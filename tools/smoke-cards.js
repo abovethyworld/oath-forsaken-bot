@@ -20,8 +20,60 @@ const fs = require('fs');
 const path = require('path');
 const S = require(path.join(__dirname, '..', 'src', 'showoff.js'));
 const DATA = path.join(__dirname, '..', 'data');
-const OWNER = '111111111111111111';
-const CHOWDER = '210259442317524993';
+// Fixtures are derived from the bot's own data files at runtime:
+// the smoke runs against live caches, and the repo carries no real
+// account names or user IDs. OWNER is a linked user with at least
+// two accounts whose types are stated; PRIMARY is the account most
+// sections render; ALT is another of the owner's accounts; OTHER is
+// a second linked user; PARTNER is that user's account (compare
+// partner and name-lookup target); SPACED is an account whose name
+// contains a space.
+const T = require(path.join(__dirname, '..', 'src', 'teams.js'));
+function readDataJson(name) {
+  try { return JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); } catch { return null; }
+}
+const linksFile = readDataJson('rsn-links.json') || {};
+const gainsFile = readDataJson('wom-gains.json') || {};
+function linkedRsns(uid) {
+  try { const e = T.getRsnEntry(uid); return (e && e.rsns) || []; } catch { return []; }
+}
+function pickFixtures() {
+  const uids = Object.keys(linksFile);
+  let owner = null;
+  for (const uid of uids) {
+    const rsns = linkedRsns(uid);
+    if (rsns.length < 2) continue;
+    const stated = rsns.filter((r) => T.getStatedBadge(uid, r));
+    if (stated.length < 2) continue;
+    const primary = stated.find((r) => {
+      const g = gainsFile[String(r).toLowerCase()];
+      return g && g.week && g.year && !S.isCold(r);
+    });
+    if (!primary) continue;
+    owner = { uid, primary, alt: stated.find((r) => r !== primary) };
+    break;
+  }
+  let other = null;
+  for (const uid of uids) {
+    if (owner && uid === owner.uid) continue;
+    const rsns = linkedRsns(uid);
+    if (!rsns.length) continue;
+    const first = rsns[0];
+    if (T.getStatedBadge(uid, first) && !S.isCold(first)) { other = { uid, primary: first }; break; }
+  }
+  if (!owner || !other) return null;
+  const spaced = [owner.alt, other.primary, owner.primary].find((r) => r && r.includes(' ')) || owner.primary;
+  return { OWNER_ID: owner.uid, PRIMARY: owner.primary, ALT: owner.alt,
+    OTHER_ID: other.uid, PARTNER: other.primary, SPACED: spaced };
+}
+const FX = pickFixtures();
+if (!FX) { console.error('SMOKE FIXTURES: could not derive linked test accounts from the data files'); process.exit(1); }
+const OWNER = FX.OWNER_ID;
+const OTHER_USER = FX.OTHER_ID;
+const PRIMARY = FX.PRIMARY;
+const ALT = FX.ALT;
+const PARTNER = FX.PARTNER;
+const SPACED = FX.SPACED;
 let pass = 0, fail = 0;
 const fails = [];
 function ok(name, cond, extra) {
@@ -37,6 +89,26 @@ function compsOf(payload) {
   });
 }
 function flat(p) { return compsOf(p).flat(); }
+function pickOptionCount(payload, prefix) {
+  for (const row of (payload && payload.components) || []) {
+    const j = row.toJSON ? row.toJSON() : row;
+    for (const c of j.components || []) {
+      if ((c.custom_id || '').startsWith(prefix)) return (c.options || []).length;
+    }
+  }
+  return 0;
+}
+// Ground truth for the dry category buttons: a category holds
+// units for this account when its Full clog page renders a
+// drill-in picker with at least one page on it.
+async function dryCatsWithUnits(rsn) {
+  const cats = [];
+  for (const c of ['Bosses', 'Clues', 'Minigames', 'Other']) {
+    const p = await S.dryListPayload(rsn, null, 'full', c);
+    if (p && p.files && pickOptionCount(p, 'drypick:') > 0) cats.push(c);
+  }
+  return cats;
+}
 function fakeIx(customId, messageComponents, userId) {
   const ix = {
     customId, user: { id: userId || OWNER },
@@ -61,25 +133,25 @@ async function t(name, fn, needFile = true) {
 
 (async () => {
   // ── A. Every card payload renders ────────────────────
-  await t('profile card', () => S.profilePayload('IronVale', OWNER));
-  await t('profile card (Go Far)', () => S.profilePayload('Go Far', OWNER));
-  await t('skills card', () => S.skillsPayload('IronVale', OWNER));
-  await t('clog total card', () => S.clogPayload('total', 'IronVale', OWNER));
-  await t('clog page card (Zulrah)', () => S.clogPayload('zulrah', 'IronVale', OWNER));
-  await t('clog clues summary card', () => S.clogPayload('clues', 'IronVale', OWNER));
-  await t('clog scrolls summary card', () => S.clogPayload('scrolls', 'IronVale', OWNER));
-  await t('dry card (Zulrah)', () => S.dryPayload('zulrah', 'IronVale', OWNER));
-  await t('gains card', () => S.gainsPayload('IronVale', 'week', OWNER), false);
-  await t('pb reply', () => S.pbPayload('', 'IronVale', OWNER), false);
-  await t('compare overall', () => S.compareOverallPayload('IronVale', 'IronStewPot', OWNER, OWNER));
-  await t('compare skills', () => S.compareSkillsPayload('IronVale', 'IronStewPot', OWNER, OWNER, {}));
-  await t('compare skill inspect (Fishing)', () => S.compareSkillsPayload('IronVale', 'IronStewPot', OWNER, OWNER, { skill: 'fishing' }));
+  await t('profile card', () => S.profilePayload(PRIMARY, OWNER));
+  await t('profile card (alt account)', () => S.profilePayload(ALT, OWNER));
+  await t('skills card', () => S.skillsPayload(PRIMARY, OWNER));
+  await t('clog total card', () => S.clogPayload('total', PRIMARY, OWNER));
+  await t('clog page card (Zulrah)', () => S.clogPayload('zulrah', PRIMARY, OWNER));
+  await t('clog clues summary card', () => S.clogPayload('clues', PRIMARY, OWNER));
+  await t('clog scrolls summary card', () => S.clogPayload('scrolls', PRIMARY, OWNER));
+  await t('dry card (Zulrah)', () => S.dryPayload('zulrah', PRIMARY, OWNER));
+  await t('gains card', () => S.gainsPayload(PRIMARY, 'week', OWNER), false);
+  await t('pb reply', () => S.pbPayload('', PRIMARY, OWNER), false);
+  await t('compare overall', () => S.compareOverallPayload(PRIMARY, PARTNER, OWNER, OWNER));
+  await t('compare skills', () => S.compareSkillsPayload(PRIMARY, PARTNER, OWNER, OWNER, {}));
+  await t('compare skill inspect (Fishing)', () => S.compareSkillsPayload(PRIMARY, PARTNER, OWNER, OWNER, { skill: 'fishing' }));
   // Regression (Nov 2): the clogs totals branch crashed on an
   // out-of-scope variable after badges were added to compare.
-  await t('compare clogs totals', () => S.compareClogsPayload('IronVale', 'IronStewPot', OWNER, OWNER, {}));
-  await t('compare clogs page (Zulrah)', () => S.compareClogsPayload('IronVale', 'IronStewPot', OWNER, OWNER, { page: 'Zulrah' }));
+  await t('compare clogs totals', () => S.compareClogsPayload(PRIMARY, PARTNER, OWNER, OWNER, {}));
+  await t('compare clogs page (Zulrah)', () => S.compareClogsPayload(PRIMARY, PARTNER, OWNER, OWNER, { page: 'Zulrah' }));
   await t('leaderboard card', () => S.leaderboardPayload(OWNER, 'overall'));
-  await t('kc card (m o u z, spaces)', () => S.kcPayload('zulrah', 'm o u z', OWNER));
+  await t('kc card (name with spaces)', () => S.kcPayload('zulrah', SPACED, OWNER));
 
   // ── B. Leaderboard boards + variant toggles ──────────
   for (const arg of ['overall', 'boss:zulrah', 'skill:fishing', 'clogtotal', 'gains']) {
@@ -131,9 +203,9 @@ async function t(name, fn, needFile = true) {
   ok('bogus lbback survives silently', !bbThrew && !bb.last);
 
   // ── C. Scoped swaps + the clog/kc button parity ──────
-  const kc = await S.kcPayload('gauntlet', 'IronVale', OWNER);
+  const kc = await S.kcPayload('gauntlet', PRIMARY, OWNER);
   const swapBtn = flat(kc)[0];
-  const ixS = fakeIx(swapBtn.id, kc.components, CHOWDER);
+  const ixS = fakeIx(swapBtn.id, kc.components, OTHER_USER);
   await S.handleLbSwapButton(ixS);
   const scopedIds = flat(ixS.last).map((c) => c.id);
   ok('scoped board has no tabs/picker',
@@ -141,7 +213,7 @@ async function t(name, fn, needFile = true) {
   ok('scoped board return label', flat(ixS.last).some((c) => c.label === '← KC card'));
   // Regression (Nov 2): the same combined card posted via /clog
   // must carry the same Leaderboard button /kc posts.
-  const clogBoss = await S.clogPayload('zulrah', 'IronVale', OWNER);
+  const clogBoss = await S.clogPayload('zulrah', PRIMARY, OWNER);
   ok('clog boss card carries Leaderboard button',
     flat(clogBoss).some((c) => c.id.startsWith('lbswap:boss:zulrah')));
 
@@ -149,7 +221,7 @@ async function t(name, fn, needFile = true) {
   for (const key of ['toa', 'cox', 'tob', 'gauntlet', 'dks', 'nightmare', 'callisto',
     'venenatis', 'vetion', 'bh', 'clues', 'colosseum', 'zulrah']) {
     let p = null, threw = false;
-    try { p = await S.kcPayload(key, 'IronVale', OWNER); } catch { threw = true; }
+    try { p = await S.kcPayload(key, PRIMARY, OWNER); } catch { threw = true; }
     ok(`kc renders: ${key}`, !threw && (hasFile(p) || typeof p.content === 'string'));
   }
 
@@ -171,11 +243,11 @@ async function t(name, fn, needFile = true) {
     const g2 = await S.kcPayload('zulrah', unstated.rsn.toLowerCase(), unstated.uid);
     ok('gate fires case-insensitively',
       typeof g2.content === 'string' && g2.content.includes('Set the account type'));
-    const g3 = await S.kcPayload('zulrah', 'IronVale', unstated.uid);
+    const g3 = await S.kcPayload('zulrah', PRIMARY, unstated.uid);
     ok('no gate on someone else\'s account',
       !(typeof g3.content === 'string' && g3.content.includes('Set the account type')));
   }
-  const own = await S.kcPayload('zulrah', 'ptstud', OWNER);
+  const own = await S.kcPayload('zulrah', PRIMARY.toLowerCase(), OWNER);
   ok('stated owner is not gated', hasFile(own));
 
   // ── F. Autocomplete abuse ────────────────────────────
@@ -199,12 +271,12 @@ async function t(name, fn, needFile = true) {
     'smithing', 'mining', 'herblore', 'agility', 'thieving', 'slayer', 'farming',
     'runecraft', 'hunter', 'construction', 'sailing'];
   for (const sk of skills) {
-    const ix = fakeIx(`lbback:skill:${sk}:IronVale`, []);
+    const ix = fakeIx(`lbback:skill:${sk}:${PRIMARY}`, []);
     let threw = false;
     try { await S.handleLbBackButton(ix); } catch { threw = true; }
     ok(`solo skill renders: ${sk}`, !threw && !!ix.last && hasFile(ix.last));
   }
-  const ixF = fakeIx('lbback:skill:fishing:IronVale', []);
+  const ixF = fakeIx('lbback:skill:fishing:' + PRIMARY, []);
   await S.handleLbBackButton(ixF);
   const fishSwap = flat(ixF.last).find((c) => c.id.startsWith('lbswap:'));
   ok('solo fishing card has swap', !!fishSwap);
@@ -216,7 +288,7 @@ async function t(name, fn, needFile = true) {
   }
 
   // ── H. Compare boss: swap, tab light, cross-user gate ──
-  const cmp = await S.compareBossPayload('zulrah', 'IronVale', 'IronStewPot', OWNER, OWNER, {});
+  const cmp = await S.compareBossPayload('zulrah', PRIMARY, PARTNER, OWNER, OWNER, {});
   ok('compare boss renders', hasFile(cmp));
   // Regression (Nov 2): the PvM tab must light (Danger, style 4)
   // on a boss card, like the other views light theirs.
@@ -228,7 +300,7 @@ async function t(name, fn, needFile = true) {
   if (cmpSwap) {
     const enc = cmpSwap.id.split(':').pop();
     const dec = Buffer.from(enc, 'base64url').toString('utf8').split('\n');
-    ok('compare swap id carries the pair', dec[0] === 'IronVale' && dec[1] === 'IronStewPot');
+    ok('compare swap id carries the pair', dec[0] === PRIMARY && dec[1] === PARTNER);
     const ixB = fakeIx(cmpSwap.id, cmp.components);
     await S.handleLbSwapButton(ixB);
     ok('compare scoped return label', flat(ixB.last).some((c) => c.label === '← Compare card'),
@@ -237,7 +309,7 @@ async function t(name, fn, needFile = true) {
   const changeBtn = flat(cmp).find((c) => c.id.startsWith('cmpswap'));
   ok('compare Change players button present', !!changeBtn);
   if (changeBtn) {
-    const ixC = fakeIx(changeBtn.id, cmp.components, CHOWDER);
+    const ixC = fakeIx(changeBtn.id, cmp.components, OTHER_USER);
     let threw = false;
     try { await S.handleCompareSwapButton(ixC); } catch { threw = true; }
     const note = (ixC.replied && ixC.replied.content) || (ixC.last && ixC.last.content) || '';
@@ -247,23 +319,23 @@ async function t(name, fn, needFile = true) {
 
   // ── I. Gains: WOM periods (Nov 2, 2026) ──────────────
   for (const per of ['day', 'week', 'month', 'year']) {
-    const gp = await S.gainsPayload('IronVale', per, OWNER);
+    const gp = await S.gainsPayload(PRIMARY, per, OWNER);
     ok(`gains card renders: ${per}`, hasFile(gp), gp && gp.content ? gp.content.slice(0, 80) : '');
   }
-  const gw = await S.gainsPayload('IronVale', 'week', OWNER);
+  const gw = await S.gainsPayload(PRIMARY, 'week', OWNER);
   const gBtns = flat(gw).filter((c) => c.id.startsWith('gains:'));
   ok('gains card carries 4 period buttons', gBtns.length === 4,
     JSON.stringify(gBtns.map((b) => b.id)));
   let flipped = null;
-  await S.handleGainsButton({ customId: 'gains:year:IronVale', user: { id: OWNER },
+  await S.handleGainsButton({ customId: 'gains:year:' + PRIMARY, user: { id: OWNER },
     update: async (p) => { flipped = p; }, reply: async (p) => { flipped = p; } });
   ok('gains period flip swaps the card', !!(flipped && flipped.files));
   let wgOk = false;
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(DATA, 'wom-gains.json'), 'utf8'));
-    wgOk = !!(raw.ptstud && raw.ptstud.week && raw.ptstud.year);
+    wgOk = !!(raw[PRIMARY.toLowerCase()] && raw[PRIMARY.toLowerCase()].week && raw[PRIMARY.toLowerCase()].year);
   } catch {}
-  ok('wom-gains.json holds IronVale week + year', wgOk);
+  ok('wom-gains.json holds the fixture week + year', wgOk);
   const gb = await S.leaderboardPayload(OWNER, 'gains');
   const pyBtn = flat(gb).find((c) => c.id.startsWith('lbg:py:'));
   ok('gains board has a Year period button', !!pyBtn);
@@ -276,18 +348,18 @@ async function t(name, fn, needFile = true) {
   }
 
   // ── K. Bridges, clue dry, per-command cooldown ──────
-  const kcZ = await S.kcPayload('zulrah', 'IronVale', OWNER);
+  const kcZ = await S.kcPayload('zulrah', PRIMARY, OWNER);
   ok('kc card has the Dry bridge', flat(kcZ).some((c) => c.id.startsWith('bridge:dry:zulrah:')));
-  const kcT = await S.kcPayload('toa', 'IronVale', OWNER);
+  const kcT = await S.kcPayload('toa', PRIMARY, OWNER);
   ok('kc card has no Dry bridge for unscored ToA', !flat(kcT).some((c) => c.id.startsWith('bridge:')));
-  const dryZ = await S.dryPayload('zulrah', 'IronVale', OWNER);
+  const dryZ = await S.dryPayload('zulrah', PRIMARY, OWNER);
   ok('dry card has the KC bridge', flat(dryZ).some((c) => c.id.startsWith('bridge:kc:zulrah:')));
   let bridged = null;
-  await S.handleBridgeButton({ customId: 'bridge:dry:zulrah:IronVale', user: { id: OWNER },
+  await S.handleBridgeButton({ customId: 'bridge:dry:zulrah:' + PRIMARY, user: { id: OWNER },
     update: async (p) => { bridged = p; }, reply: async (p) => { bridged = p; } });
   ok('bridge press swaps KC into dry', !!(bridged && bridged.files));
   let toClues = null;
-  await S.handleBridgeButton({ customId: 'bridge:clues:-:IronVale', user: { id: OWNER },
+  await S.handleBridgeButton({ customId: 'bridge:clues:-:' + PRIMARY, user: { id: OWNER },
     update: async (p) => { toClues = p; }, reply: async (p) => { toClues = p; } });
   // The summary carries its own Profile button now (hub wave);
   // the landing must show that, never the stale bridge row.
@@ -295,28 +367,28 @@ async function t(name, fn, needFile = true) {
     !!(toClues && toClues.files)
       && flat(toClues).some((c) => c.id.startsWith('prof:clogs:clues:'))
       && !flat(toClues).some((c) => c.id.startsWith('bridge:')));
-  const dryHard = await S.dryPayload('clue:hard', 'IronVale', OWNER);
+  const dryHard = await S.dryPayload('clue:hard', PRIMARY, OWNER);
   ok('dry renders for hard clues', hasFile(dryHard),
     dryHard && dryHard.content ? dryHard.content.slice(0, 80) : '');
   ok('clue dry card has the Clues bridge',
     !!(dryHard && dryHard.components) && flat(dryHard).some((c) => c.id.startsWith('bridge:clues:')));
-  const dryAll = await S.dryPayload('clue:all', 'IronVale', OWNER);
+  const dryAll = await S.dryPayload('clue:all', PRIMARY, OWNER);
   ok('dry renders for all clue tiers', hasFile(dryAll),
     dryAll && dryAll.content ? dryAll.content.slice(0, 80) : '');
   ok('all-tiers dry card has the Clues bridge',
     !!(dryAll && dryAll.components) && flat(dryAll).some((c) => c.id.startsWith('bridge:clues:')));
   let toSummary = null;
-  await S.handleBridgeButton({ customId: 'bridge:clues:hard:IronVale', user: { id: OWNER },
+  await S.handleBridgeButton({ customId: 'bridge:clues:hard:' + PRIMARY, user: { id: OWNER },
     update: async (p) => { toSummary = p; }, reply: async (p) => { toSummary = p; } });
   ok('summary landing from a dry card carries the way back',
     !!(toSummary && toSummary.files)
       && JSON.stringify(toSummary.components || []).includes('bridge:dryc:hard'));
   let backToDry = null;
-  await S.handleBridgeButton({ customId: 'bridge:dryc:hard:IronVale', user: { id: OWNER },
+  await S.handleBridgeButton({ customId: 'bridge:dryc:hard:' + PRIMARY, user: { id: OWNER },
     update: async (p) => { backToDry = p; }, reply: async (p) => { backToDry = p; } });
   ok('way-back press returns the tier dry card', !!(backToDry && backToDry.files));
   let oldLanding = null;
-  await S.handleBridgeButton({ customId: 'bridge:clues:-:IronVale', user: { id: OWNER },
+  await S.handleBridgeButton({ customId: 'bridge:clues:-:' + PRIMARY, user: { id: OWNER },
     update: async (p) => { oldLanding = p; }, reply: async (p) => { oldLanding = p; } });
   ok('pre-origin Clues buttons still land clean',
     !!(oldLanding && oldLanding.files)
@@ -347,22 +419,24 @@ async function t(name, fn, needFile = true) {
   ok('profile-luck-units.json exists with structured units', unitsOk, unitsWhy);
 
   // ── K. Cold start: warm names never seed, unknown names are cold ──
-  ok('tracked member is warm (no cold sync)', S.isCold('IronVale') === false);
+  ok('tracked member is warm (no cold sync)', S.isCold(PRIMARY) === false);
   ok('never-checked name is cold', S.isCold('zz no such rsn 42') === true);
-  const warmSeed = await S.ensureSynced('IronVale', 1000);
+  const warmSeed = await S.ensureSynced(PRIMARY, 1000);
   ok('ensureSynced no-ops for a warm name', warmSeed === false);
 
   // ── L. Dry list + driest board ──
   const dlStarted = Date.now();
-  const dl = await S.dryListPayload('IronVale', null, 'full', 'all');
+  const dl = await S.dryListPayload(PRIMARY, null, 'full', 'all');
   timings.push({ name: 'dry list (section L)', ms: Date.now() - dlStarted });
-  ok('dry list renders for IronVale', !!(dl && dl.files), JSON.stringify(dl && dl.content || ''));
+  ok('dry list renders for the fixture account', !!(dl && dl.files), JSON.stringify(dl && dl.content || ''));
   ok('dry list carries category buttons', !!dl && (dl.components || []).length >= 1);
-  ok('dry list hides IronVale\'s empty categories',
-    !!dl && flat(dl).filter((c) => c.id.startsWith('drycat:')).length === 3
-      && !flat(dl).some((c) => c.id.startsWith('drycat:Minigames'))
-      && !flat(dl).some((c) => c.id.startsWith('drycat:Other')));
-  const dlb = await S.dryListPayload('IronVale', null, 'full', 'Bosses');
+  const expectedCats = await dryCatsWithUnits(PRIMARY);
+  const shownCats = flat(dl).filter((c) => c.id.startsWith('drycat:') && !c.id.startsWith('drycat:all:'))
+    .map((c) => c.id.split(':')[1]);
+  ok('dry list hides the fixture account\'s empty categories',
+    JSON.stringify([...shownCats].sort()) === JSON.stringify([...expectedCats].sort()),
+    `shown=${shownCats} expected=${expectedCats}`);
+  const dlb = await S.dryListPayload(PRIMARY, null, 'full', 'Bosses');
   ok('dry list Bosses category renders', !!(dlb && dlb.files));
   const drb = await S.leaderboardPayload(null, 'driest');
   ok('driest board renders', !!(drb && drb.files), JSON.stringify(drb && drb.content || ''));
@@ -388,7 +462,7 @@ async function t(name, fn, needFile = true) {
     }
     return [];
   }
-  const hub = await t('hub overview renders', () => S.hubPayload('IronVale', OWNER, {}));
+  const hub = await t('hub overview renders', () => S.hubPayload(PRIMARY, OWNER, {}));
   ok('hub overview has tab + branch rows',
     !!hub && flat(hub).some((c) => c.id.startsWith('hub:tab:skills:'))
       && flat(hub).some((c) => c.id.startsWith('hub:lb:'))
@@ -397,11 +471,11 @@ async function t(name, fn, needFile = true) {
   ok('hub overview within the 5-row cap', !!hub && (hub.components || []).length <= 5,
     hub ? `${hub.components.length} rows` : 'none');
   for (const tab of ['skills', 'pvm', 'clogs', 'dry', 'gains']) {
-    const p = await t(`hub tab renders: ${tab}`, () => S.hubPayload('IronVale', OWNER, { tab }));
+    const p = await t(`hub tab renders: ${tab}`, () => S.hubPayload(PRIMARY, OWNER, { tab }));
     ok(`hub tab within the 5-row cap: ${tab}`, !!p && (p.components || []).length <= 5,
       p ? `${(p.components || []).length} rows` : 'none');
   }
-  const hubPb = await S.hubPayload('IronVale', OWNER, { tab: 'pbs' });
+  const hubPb = await S.hubPayload(PRIMARY, OWNER, { tab: 'pbs' });
   ok('hub PBs tab is the plugin notice',
     !!hubPb && (hasFile(hubPb) || String(hubPb.content || '').includes('clan plugin is live')),
     hubPb && hubPb.content ? hubPb.content.slice(0, 80) : 'no payload');
@@ -426,7 +500,7 @@ async function t(name, fn, needFile = true) {
   ok('hub solo skill has no Leaderboard button',
     !!ixSkill.last && !flat(ixSkill.last).some((c) => c.id.startsWith('lbswap:')));
   // PvM picker: category + boss selects, then the controls return.
-  const hubPvm = await S.hubPayload('IronVale', OWNER, { tab: 'pvm' });
+  const hubPvm = await S.hubPayload(PRIMARY, OWNER, { tab: 'pvm' });
   const pickBtn = flat(hubPvm).find((c) => c.id.startsWith('hub:pickboss:'));
   ok('hub PvM tab has Pick a boss', !!pickBtn);
   const ixPick = hubIx(pickBtn.id, hubPvm.components, OWNER);
@@ -447,7 +521,7 @@ async function t(name, fn, needFile = true) {
         && flat(ixBoss.last).some((c) => c.id.startsWith('hub:pickboss:')));
   }
   // ToA variant toggles ride the PvM controls row.
-  const hubToa = await S.hubPayload('IronVale', OWNER, { tab: 'pvm', sub: 'toa' });
+  const hubToa = await S.hubPayload(PRIMARY, OWNER, { tab: 'pvm', sub: 'toa' });
   const varBtns = flat(hubToa).filter((c) => c.id.startsWith('hub:var:'));
   ok('hub ToA controls carry variant toggles',
     JSON.stringify(varBtns.map((b) => b.label)) === JSON.stringify(['Total', 'Normal', 'Expert']),
@@ -466,7 +540,7 @@ async function t(name, fn, needFile = true) {
       !!tabBtn2 && tabBtn2.id.includes('toa_expert'), tabBtn2 ? tabBtn2.id : 'missing');
   }
   // Clogs picker: category buttons + page select, page view returns.
-  const hubClogs = await S.hubPayload('IronVale', OWNER, { tab: 'clogs' });
+  const hubClogs = await S.hubPayload(PRIMARY, OWNER, { tab: 'clogs' });
   const clogPickBtn = flat(hubClogs).find((c) => c.id.startsWith('hub:clogpick:'));
   ok('hub Clogs tab has Pick a page', !!clogPickBtn);
   const ixCP = hubIx(clogPickBtn.id, hubClogs.components, OWNER);
@@ -489,21 +563,22 @@ async function t(name, fn, needFile = true) {
   // Dry tab: opens on the Uniques view; the Full clog view
   // carries the category buttons, empties hidden. Drill into
   // a page from the Uniques list, return to the list.
-  const hubDry = await S.hubPayload('IronVale', OWNER, { tab: 'dry' });
+  const hubDry = await S.hubPayload(PRIMARY, OWNER, { tab: 'dry' });
   ok('hub Dry tab opens on the Uniques view',
     !!hubDry && flat(hubDry).some((c) => c.id.startsWith('hub:dryview:uniques:')));
   const dryFullBtn = flat(hubDry).find((c) => c.id.startsWith('hub:dryview:full:'));
   if (dryFullBtn) {
     const ixFull = hubIx(dryFullBtn.id, hubDry.components, OWNER);
     await S.handleHubButton(ixFull);
-    // IronVale has scored drops only in Bosses and Clues, so the empty
-    // Minigames and Other buttons hide for him (set Nov 2, 2026).
-    ok('hub Dry tab shows only his non-empty categories',
-      !!ixFull.last && flat(ixFull.last).filter((c) => c.id.startsWith('hub:drycat:')).length === 3
-        && !flat(ixFull.last).some((c) => c.id.startsWith('hub:drycat:Minigames'))
-        && !flat(ixFull.last).some((c) => c.id.startsWith('hub:drycat:Other')));
+    // Categories with nothing scored hide their button (set
+    // Nov 2, 2026); expectedCats was probed in section L.
+    const shownHubCats = flat(ixFull.last || {}).filter((c) => c.id.startsWith('hub:drycat:') && !c.id.startsWith('hub:drycat:all:'))
+      .map((c) => c.id.split(':')[2]);
+    ok('hub Dry tab shows only non-empty categories',
+      !!ixFull.last && JSON.stringify([...shownHubCats].sort()) === JSON.stringify([...expectedCats].sort()),
+      `shown=${shownHubCats} expected=${expectedCats}`);
   } else {
-    ok('hub Dry tab shows only his non-empty categories', false, 'no Full clog view button');
+    ok('hub Dry tab shows only non-empty categories', false, 'no Full clog view button');
   }
   const dryOpts = selOptions(hubDry, 'hub:drypick:').map((o) => o.value).filter(Boolean);
   ok('hub Dry tab has a drill-in picker', dryOpts.length > 0);
@@ -523,7 +598,7 @@ async function t(name, fn, needFile = true) {
         && flat(ixBack.last).some((c) => c.id.startsWith('hub:dryview:')));
   }
   // Gains flips inside the hub.
-  const hubGains = await S.hubPayload('IronVale', OWNER, { tab: 'gains' });
+  const hubGains = await S.hubPayload(PRIMARY, OWNER, { tab: 'gains' });
   const gainBtn = flat(hubGains).find((c) => c.id.startsWith('hub:gain:year:'));
   ok('hub Gains tab has period buttons', !!gainBtn);
   if (gainBtn) {
@@ -547,7 +622,7 @@ async function t(name, fn, needFile = true) {
       !!ixAlt.last && hasFile(ixAlt.last)
         && !flat(ixAlt.last).some((c) => c.id.startsWith('hub:clanpick:')));
   }
-  const ixChgX = hubIx(chgBtn.id, hub.components, CHOWDER);
+  const ixChgX = hubIx(chgBtn.id, hub.components, OTHER_USER);
   await S.handleHubButton(ixChgX);
   ok('non-owner Change player gets the make-my-own note',
     !!ixChgX.replied && String(ixChgX.replied.content || '').includes("can't change the players")
@@ -587,9 +662,9 @@ async function t(name, fn, needFile = true) {
   }
   // Compare branch: opens at once for another member, and the
   // hub return survives compare view flips.
-  const hubC = await S.hubPayload('IronVale', CHOWDER, {});
+  const hubC = await S.hubPayload(PRIMARY, OTHER_USER, {});
   const cmpBtn = flat(hubC).find((c) => c.id.startsWith('hub:cmp:'));
-  const ixCmp = hubIx(cmpBtn.id, hubC.components, CHOWDER);
+  const ixCmp = hubIx(cmpBtn.id, hubC.components, OTHER_USER);
   await S.handleHubButton(ixCmp);
   ok('hub Compare branch opens the matchup with the hub return',
     !!ixCmp.last && hasFile(ixCmp.last)
@@ -597,23 +672,23 @@ async function t(name, fn, needFile = true) {
   if (ixCmp.last) {
     const viewBtn = flat(ixCmp.last).find((c) => c.id.startsWith('cmp:skills:'));
     if (viewBtn) {
-      const ixView = hubIx(viewBtn.id, ixCmp.last.components, CHOWDER);
+      const ixView = hubIx(viewBtn.id, ixCmp.last.components, OTHER_USER);
       await S.handleCompareButton(ixView);
       ok('hub return survives compare view flips',
         !!ixView.last && flat(ixView.last).some((c) => c.id.startsWith('hubback:')));
     }
   }
   // Profile buttons on the standalone cards.
-  const kcP = await S.kcPayload('zulrah', 'IronVale', OWNER);
+  const kcP = await S.kcPayload('zulrah', PRIMARY, OWNER);
   ok('kc card carries a Profile button',
     flat(kcP).some((c) => c.id.startsWith('prof:pvm:zulrah:')));
-  const skP = await S.skillsPayload('IronVale', OWNER);
+  const skP = await S.skillsPayload(PRIMARY, OWNER);
   ok('skills card carries a Profile button',
     flat(skP).some((c) => c.id.startsWith('prof:skills:')));
-  const dlP = await S.dryListPayload('IronVale', OWNER, 'all');
+  const dlP = await S.dryListPayload(PRIMARY, OWNER, 'all');
   ok('dry list carries a Profile button',
     flat(dlP).some((c) => c.id.startsWith('prof:dry:list:')));
-  const ctP = await S.clogPayload('total', 'IronVale', OWNER);
+  const ctP = await S.clogPayload('total', PRIMARY, OWNER);
   ok('clog total carries a Profile button',
     flat(ctP).some((c) => c.id.startsWith('prof:clogs:total:')));
   const profBtnKc = flat(kcP).find((c) => c.id.startsWith('prof:'));
@@ -626,7 +701,7 @@ async function t(name, fn, needFile = true) {
   const acIx = {
     commandName: 'compare', user: { id: OWNER }, choices: null,
     options: {
-      getFocused: () => ({ name: 'player_a', value: 'pt' }),
+      getFocused: () => ({ name: 'player_a', value: PRIMARY.slice(0, 2).toLowerCase() }),
       getString: () => null,
     },
     respond: async (c) => { acIx.choices = c; },
@@ -634,7 +709,7 @@ async function t(name, fn, needFile = true) {
   await S.handleAutocomplete(acIx);
   ok('compare autocomplete returns linked/clan matches',
     Array.isArray(acIx.choices) && acIx.choices.length > 0 && acIx.choices.length <= 25
-      && acIx.choices.some((c) => c.value === 'IronVale'),
+      && acIx.choices.some((c) => c.value === PRIMARY),
     JSON.stringify(acIx.choices || []).slice(0, 120));
   const acIx2 = {
     commandName: 'compare', user: { id: OWNER }, choices: null,
@@ -649,7 +724,7 @@ async function t(name, fn, needFile = true) {
   ok('compare autocomplete survives an unmatched fragment',
     !acThrew && Array.isArray(acIx2.choices));
   // Malformed hub states survive.
-  for (const id of ['hub:tab:skills:💥💥', 'hub:lb:garbage', 'hub:chg:x|y', 'prof:pvm::IronVale', 'hubback:💥']) {
+  for (const id of ['hub:tab:skills:💥💥', 'hub:lb:garbage', 'hub:chg:x|y', 'prof:pvm::' + PRIMARY, 'hubback:💥']) {
     const ix = hubIx(id, [], OWNER);
     let threw = false;
     try {
@@ -708,18 +783,17 @@ async function t(name, fn, needFile = true) {
     await S.handleDryCommand(msg, args);
     return replies;
   }
-  const nameList = await fakeDryMsg('drytest-a', ['ksen']);
+  const nameList = await fakeDryMsg('drytest-a', [PARTNER]);
   ok('!dry <name> opens the driest list', !!(nameList[0] && nameList[0].files),
     nameList[0] && nameList[0].content);
-  const bossCard = await fakeDryMsg('drytest-b', ['zulrah', 'ksen']);
+  const bossCard = await fakeDryMsg('drytest-b', ['zulrah', PARTNER]);
   ok('!dry <boss> <name> opens the boss card', !!(bossCard[0] && bossCard[0].files),
     bossCard[0] && bossCard[0].content);
-  // Chowder's linked account, not Alex's: earlier sections
-  // already spent Alex's per-command dry cooldown in this
-  // same process, and a bare !dry is judged by its payload,
-  // not by whose list it opens. (Fresh-process proof of the
-  // Alex bare case was verified separately.)
-  const ownList = await fakeDryMsg(CHOWDER, []);
+  // The second user's linked account, not the owner's:
+  // earlier sections already spent the owner's per-command
+  // dry cooldown in this same process, and a bare !dry is
+  // judged by its payload, not by whose list it opens.
+  const ownList = await fakeDryMsg(OTHER_USER, []);
   ok('!dry alone opens own list', !!(ownList[0] && ownList[0].files),
     ownList[0] && ownList[0].content);
 
@@ -798,29 +872,29 @@ async function t(name, fn, needFile = true) {
       L.dryReport({ giant_mole: 523 }, [{ id: 33382, quantity: 0 }]) === null);
     // The list card itself: opens on Uniques with the three
     // view buttons; Full clog keeps its category buttons.
-    const listU = await S.dryListPayload('IronVale', OWNER);
+    const listU = await S.dryListPayload(PRIMARY, OWNER);
     ok('dry list opens on Uniques with the three view buttons',
       hasFile(listU)
         && ['Uniques', 'Clues', 'Full clog'].every((l) => flat(listU).some((c) => c.label === l))
         && flat(listU).some((c) => c.id.startsWith('dryview:uniques:')),
       listU && listU.content);
-    const listF = await S.dryListPayload('IronVale', OWNER, 'full', 'all');
+    const listF = await S.dryListPayload(PRIMARY, OWNER, 'full', 'all');
     ok('dry list Full clog keeps the category buttons',
       hasFile(listF) && flat(listF).some((c) => c.id.startsWith('drycat:Bosses:'))
         && flat(listF).some((c) => c.id.startsWith('dryview:full:')),
       listF && listF.content);
-    const listC = await S.dryListPayload('IronVale', OWNER, 'clues');
+    const listC = await S.dryListPayload(PRIMARY, OWNER, 'clues');
     ok('dry list Clues view renders', hasFile(listC)
       && flat(listC).some((c) => c.id.startsWith('dryview:clues:')),
       listC && listC.content);
-    const ixView = fakeIx('dryview:full:IronVale', [], OWNER);
+    const ixView = fakeIx('dryview:full:' + PRIMARY, [], OWNER);
     ixView.deferUpdate = async () => {};
     ixView.editReply = async (msg) => { ixView.last = msg; };
     await S.handleDryViewButton(ixView);
     ok('dry view button swaps the list in place',
       !!(ixView.last && ixView.last.files)
         && flat(ixView.last).some((c) => c.id.startsWith('drycat:')));
-    const hubDry2 = await S.hubPayload('IronVale', OWNER, { tab: 'dry' });
+    const hubDry2 = await S.hubPayload(PRIMARY, OWNER, { tab: 'dry' });
     ok('hub Dry tab opens on Uniques with the three view buttons',
       hasFile(hubDry2)
         && ['Uniques', 'Clues', 'Full clog'].every((l) => flat(hubDry2).some((c) => c.label === l)),
