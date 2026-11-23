@@ -1,6 +1,6 @@
-import json, time, subprocess, urllib.request, urllib.error
+import json, time, subprocess, urllib.request, urllib.error, os
 
-BASE_DIR = '/home/user/workspace/osrs-clan-bot'
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 env = open(f'{BASE_DIR}/.env').read()
 token = [l.split('=', 1)[1].strip() for l in env.splitlines() if l.startswith('DISCORD_TOKEN')][0]
 BOT_ID = '1558391167413129216'
@@ -52,14 +52,17 @@ print('cleared', flush=True)
 
 # ---- 3. post banner + panel x4 ----
 BANNERS = {
-    'GENERAL': 'media-generation-banner-general-0-83b8c1fe-e95a-4e27-bda2-52ab406725cd.webp',
-    'GROUPING': 'media-generation-banner-grouping-0-e6618bef-ca41-474a-9da0-74d2df6a3698.webp',
-    'TYPE OF IRON': 'media-generation-banner-iron-0-ccd39641-b340-4d7c-81b1-5d9ca9c7c451.webp',
-    'PREFERRED GAME SERVER': 'media-generation-banner-server-0-e6d2714a-f063-4b93-9db3-d2c7366f1e7d.webp',
+    'GENERAL': 'banner-general.webp',
+    'GROUPING': 'banner-grouping.webp',
+    'TYPE OF IRON': 'banner-iron.webp',
+    'PREFERRED GAME SERVER': 'banner-server.webp',
 }
 
 def post_banner(fname):
-    p = f'{BASE_DIR}/assets/role-banners/{fname}'
+    # Banner art lives outside the repo; point BOT_ART_DIR at the art
+    # archive (its role-banners/ folder), or restore assets/role-banners/.
+    art_dir = os.environ.get('BOT_ART_DIR', f'{BASE_DIR}/assets')
+    p = f'{art_dir}/role-banners/{fname}'
     r = subprocess.run(['curl', '-s', '-o', '/dev/null', '-w', '%{http_code}',
         '-X', 'POST', '-H', f'Authorization: Bot {token}',
         '-F', f'file=@{p}',
