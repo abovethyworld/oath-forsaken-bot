@@ -36,7 +36,10 @@ function computeMemberIds(links, groupNames) {
   const out = new Set();
   if (!group.size) return out;
   for (const [userId, entry] of Object.entries(links || {})) {
-    if (entryRsns(entry).some((rsn) => group.has(normName(rsn)))) out.add(userId);
+    // Only plugin-verified RSNs count. Link records carry no staff-linked marker,
+    // so unverified (typed or staff) links do not accrue tenure.
+    const verified = new Set(Array.isArray(entry && entry.verified) ? entry.verified : []);
+    if (entryRsns(entry).some((rsn) => verified.has(rsn) && group.has(normName(rsn)))) out.add(userId);
   }
   return out;
 }
