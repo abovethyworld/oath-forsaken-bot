@@ -5,8 +5,15 @@ require('dotenv').config();
 // unhandledRejection: a promise failed with no .catch — log it, don't crash.
 // uncaughtException: something threw outside try/catch — log it, then exit
 //   cleanly so systemd/Docker restarts us with a fresh state.
+// B36c: also tell Bot Health (throttled per message by alertHealth) once
+// the client exists.
+let healthClient = null;
 process.on('unhandledRejection', (reason) => {
   console.error('[CRASH-GUARD] Unhandled promise rejection:', reason?.message || reason);
+  if (healthClient) {
+    const msg = String((reason && reason.message) || reason).slice(0, 200);
+    require('./bot-health').alertHealth(healthClient, `unhandled:${msg.slice(0, 60)}`, `Unhandled promise rejection: ${msg}`).catch(() => {});
+  }
 });
 
 process.on('uncaughtException', (err) => {
@@ -135,30 +142,40 @@ client.once(Events.ClientReady, async (c) => {
   heartbeat();
   setInterval(heartbeat, 60 * 1000);
 
-  // Register guild slash commands (instant, no 1-hour global wait).
-  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
-  const registered = await rest.put(
-    Routes.applicationGuildCommands(process.env.CLIENT_ID, config.guildId),
-    { body: commands.map((cmd) => cmd.data.toJSON()) }
-  );
-  // /help renders slash mention pills, which need the registered
-  // command ids; hand them to the guide module.
-  if (Array.isArray(registered)) {
-    require('./guide').setCommandIds(new Map(registered.map((c) => [c.name, c.id])));
-  }
-  console.log(`Registered ${commands.length} slash commands for guild ${config.guildId}.`);
-  console.log('Bot is running. Leave this process on 24/7 (see README for hosting).');
-
   // Job tracking: records last success/failure per job and tells staff
   // about failures in the health channel.
   const jobStatus = require('./job-status');
   const { ensureHealthChannel, alertHealth } = require('./bot-health');
+  healthClient = client;
   const failOpts = (name, label) => ({
     label,
     onFail: (msg) => alertHealth(client, `job:${name}`, `Job "${name}" failed: ${msg}`),
   });
   const run = (name, fn, label) => jobStatus.track(name, fn, failOpts(name, label));
   const runSync = (name, fn, label) => jobStatus.trackSync(name, fn, failOpts(name, label));
+
+  // Register guild slash commands (instant, no 1-hour global wait).
+  // B10: a failed registration (Discord 5xx, network blip) is reported
+  // to Bot Health and the boot carries on, so every job still schedules.
+  try {
+    const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+    const registered = await rest.put(
+      Routes.applicationGuildCommands(process.env.CLIENT_ID, config.guildId),
+      { body: commands.map((cmd) => cmd.data.toJSON()) }
+    );
+    // /help renders slash mention pills, which need the registered
+    // command ids; hand them to the guide module.
+    if (Array.isArray(registered)) {
+      require('./guide').setCommandIds(new Map(registered.map((c) => [c.name, c.id])));
+    }
+    console.log(`Registered ${commands.length} slash commands for guild ${config.guildId}.`);
+  } catch (err) {
+    console.error('[startup] Slash command registration failed:', err.message);
+    jobStatus.recordFail('command-registration', err);
+    alertHealth(client, 'job:command-registration', `Slash command registration failed at boot: ${err.message}. Commands may be stale; jobs are still running.`.slice(0, 300)).catch(() => {});
+  }
+  console.log('Bot is running. Leave this process on 24/7 (see README for hosting).');
+
   (async () => {
     const ch = await ensureHealthChannel(client);
     if (ch) {
@@ -167,125 +184,140 @@ client.once(Events.ClientReady, async (c) => {
     }
   })().catch((e) => console.error('Health start-up note failed:', e.message));
 
+  // Due-based daily jobs (B12): lastOk per job lives in
+  // data/job-status.json. At boot (after the startup sweep) and every
+  // 10 minutes, any job whose lastOk is older than its period runs, so
+  // restarts never reset a daily clock.
+  const jobs = require('./jobs');
+  const guildNow = () => client.guilds.cache.get(config.guildId);
+  const DAILY = [
+    { name: 'seniority', fn: () => syncSeniority(client) },
+    { name: 'leaver-close', fn: () => require('./leaver-cleanup').closeExpiredCases(client, guildNow()) },
+    { name: 'friends', fn: () => syncFriends(client) },
+    { name: 'total-roles', fn: () => syncTotalRoles(client) },
+    { name: 'wom-group', fn: () => syncWomGroup() },
+    { name: 'comp-roster', fn: () => refreshCompRoster(guildNow()) },
+    { name: 'champions', fn: () => syncChampions(client) },
+    { name: 'competitions', fn: () => syncCompetitions() },
+    { name: 'wom-warm', fn: () => warmMemberStats(), label: 'WOM member warm failed' },
+    { name: 'profiles', fn: () => warmProfiles() },
+    { name: 'drift', fn: () => syncDrift(client) },
+    { name: 'calendar', fn: () => syncCalendar(client) },
+    { name: 'thread-keepawake', fn: () => keepThreadAwake(client) },
+    { name: 'rename-watch', fn: () => watchRenames(client), label: 'Rename watch failed' },
+    { name: 'housekeeping', sync: true, fn: () => { store.prunePolls(); store.pruneStrikes(); }, label: 'Housekeeping prune failed' },
+  ].map((j) => ({ ...j, periodMs: jobs.DAY_MS }));
+  const scheduler = jobs.createDueScheduler({ table: DAILY, run, runSync, readStatus: jobStatus.readStatus });
+
   // Startup sweep: single shared guild fetch, then run all one-time jobs.
-  // Previously 5 staggered jobs each fetched guild data independently.
+  // B11: every step goes through run(name, fn), so one failing step
+  // cannot skip the rest and each failure is named in Bot Health.
   setTimeout(async () => {
     const guild = client.guilds.cache.get(config.guildId);
-    if (!guild) return;
-    try {
-      const { getMembers } = require('./guild-cache');
-      const members = await getMembers(guild, true); // force fresh, populates cache
-
+    if (guild) {
+      const failedSteps = [];
+      const step = (name, fn, label) => run(name, async () => {
+        try { return await fn(); } catch (e) { failedSteps.push(name); throw e; }
+      }, label);
+      let members = null;
+      await step('startup:members', async () => {
+        const { getMembers } = require('./guild-cache');
+        members = await getMembers(guild, true); // force fresh, populates cache
+      });
+      await step('config-probe', () => jobs.runConfigProbe(client, guild, config, alertHealth));
       // Backfill join dates (uses shared member list)
-      const n = await backfill(guild, members);
-      if (n) console.log(`Join dates: backfilled ${n} member(s).`);
-
+      if (members) {
+        await step('join-backfill', async () => {
+          const n = await backfill(guild, members);
+          if (n) console.log(`Join dates: backfilled ${n} member(s).`);
+        });
+      }
       // Publish the WOM group membership first: the tenure ledger
       // reconciles against it, and the seniority sync reads both.
-      await syncWomGroup();
-
+      await step('wom-group', () => syncWomGroup());
       // Comp roster: rebuild once at boot so the files on disk match
       // current membership; approvals keep it fresh from here.
-      await refreshCompRoster(guild).catch(() => {});
-
+      await step('comp-roster', () => refreshCompRoster(guild));
       // Merge any RSN link requests the website dropped while the
       // bot was down (the minute loop below takes it from here).
-      mergeSiteLinkRequests();
-
+      await step('site-link-merge', () => mergeSiteLinkRequests());
       // Publish the guild roles snapshot the site API reads.
-      await publishRolesSnapshot(client);
-
+      await step('roles-snapshot', () => publishRolesSnapshot(client));
       // Seed recorded membership standing once (WOM members + rank
       // holders), before the first sync reads the records.
-      await seedMembership(client);
-
-      // Seniority sync (uses cached members)
-      await syncSeniority(client);
-
+      await step('seed-membership', () => seedMembership(client));
+      await step('seniority', () => syncSeniority(client));
       // Other one-time checks (don't need member list)
-      await syncDrift(client);
-      await syncCalendar(client);
-      await sweepExpiredBounties(client);
-      await sweepExpiredTeams(client);
-      await sweepPendingButtons(client);
-
+      await step('drift', () => syncDrift(client));
+      await step('calendar', () => syncCalendar(client));
+      await step('bounties-sweep', () => sweepExpiredBounties(client));
+      await step('teams-sweep', () => sweepExpiredTeams(client));
+      await step('pending-buttons', () => sweepPendingButtons(client));
       // Plugin syncs prove RSN ownership: member records stamped with a
       // Discord id become verified links (active name untouched), and
       // held sync conflicts are surfaced to the staff log.
-      const verifiedLinks = await reconcileVerifiedLinks();
-      if (verifiedLinks) console.log(`Plugin connect: ${verifiedLinks} verified RSN link(s) reconciled.`);
-      await surfaceHeldPosts(client);
-      await watchRenames(client);
-
+      await step('links-reconcile', async () => {
+        const verifiedLinks = await reconcileVerifiedLinks();
+        if (verifiedLinks) console.log(`Plugin connect: ${verifiedLinks} verified RSN link(s) reconciled.`);
+        await surfaceHeldPosts(client);
+      });
+      await step('rename-watch', () => watchRenames(client), 'Rename watch failed');
       // Publish Friend of the Clan role holders for the website roster.
-      await syncFriends(client);
-
+      await step('friends', () => syncFriends(client));
       // Total level bracket roles, from the same linked-RSN inputs.
-      await syncTotalRoles(client);
-
+      await step('total-roles', () => syncTotalRoles(client));
       // Archive any finished WOM competitions for the hall of champions.
-      const newChamps = await syncChampions(client);
-      if (newChamps) console.log(`Champions: archived ${newChamps} finished competition(s).`);
-
+      await step('champions', async () => {
+        const newChamps = await syncChampions(client);
+        if (newChamps) console.log(`Champions: archived ${newChamps} finished competition(s).`);
+      });
       // Publish running and upcoming WOM competitions for the website.
-      const liveComps = await syncCompetitions();
-      if (liveComps) console.log(`Competitions: published ${liveComps} running/upcoming competition(s).`);
-
+      await step('competitions', async () => {
+        const liveComps = await syncCompetitions();
+        if (liveComps) console.log(`Competitions: published ${liveComps} running/upcoming competition(s).`);
+      });
       // Warm WOM stats for linked members outside the WOM group, so
       // their website roster rows carry total level and XP.
-      await warmMemberStats();
-
+      await step('wom-warm', () => warmMemberStats());
       // Warm the RuneProfile cache for the website's tracked names, so
       // profile pages carry quest, diary, and combat achievement data.
-      await warmProfiles();
-
+      await step('profiles', () => warmProfiles());
       // Launch countdown channel: create and pin on first run, then
       // top up any missed daily banner refresh.
-      await ensureLaunchCountdown(client);
-      await ensureBumpTool(client);
-
+      await step('countdown-ensure', () => ensureLaunchCountdown(client));
+      await step('bump-ensure', () => ensureBumpTool(client));
       // Staff tool panels: repost into their configured threads on
       // boot, so a panel whose thread moved lands in its new home
       // on the next restart instead of waiting for its next use.
-      if (guild) {
-        await refreshChecklist(guild);
-        await refreshStaffLinkPanel(guild);
-        await refreshWebsiteControlsPanel(guild);
-        await refreshRoleSyncPanel(guild);
-      }
-
+      await step('panel:cc-checklist', () => refreshChecklist(guild));
+      await step('panel:staff-link', () => refreshStaffLinkPanel(guild));
+      await step('panel:website-controls', () => refreshWebsiteControlsPanel(guild));
+      await step('panel:role-sync', () => refreshRoleSyncPanel(guild));
       // About the Forsaken thread: un-archive it if it slept, so the
       // Apply-Here pointer's link keeps landing on a listed thread.
-      await keepThreadAwake(client);
-
+      await step('thread-keepawake', () => keepThreadAwake(client));
       // Daily gains baseline for !gains (cache-only, no API calls).
-      if (snapshotToday()) console.log('Gains: recorded the daily snapshot.');
-      jobStatus.recordOk('startup-sweep');
-    } catch (err) {
-      console.error('[startup] Sweep failed:', err.message);
-      jobStatus.recordFail('startup-sweep', err);
-      alertHealth(client, 'job:startup-sweep', `Job "startup-sweep" failed: ${err.message}`.slice(0, 300)).catch(() => {});
+      await step('gains-snapshot', () => {
+        if (snapshotToday()) console.log('Gains: recorded the daily snapshot.');
+      });
+      if (failedSteps.length) {
+        // Each failed step already alerted Bot Health under its own name.
+        jobStatus.recordFail('startup-sweep', new Error(`steps failed: ${failedSteps.join(', ')}`));
+      } else {
+        jobStatus.recordOk('startup-sweep');
+      }
     }
+    // Boot run for the due-based jobs (leaver-close and housekeeping
+    // included); jobs the sweep just ran are fresh and skipped.
+    await scheduler.runDue().catch((e) => console.error('[jobs] boot due run failed:', e.message));
   }, 30 * 1000);
+  scheduler.start();
 
   // Recurring loops (use cached data where possible)
   setInterval(() => runSync('site-link-merge', () => mergeSiteLinkRequests(), 'Link request merge failed'), 60 * 1000);
-  setInterval(() => run('seniority', () => syncSeniority(client)), 24 * 3600 * 1000);
-  setInterval(() => run('leaver-close', () => require('./leaver-cleanup').closeExpiredCases(client, client.guilds.cache.get(config.guildId))), 24 * 3600 * 1000);
-  setInterval(() => run('friends', () => syncFriends(client)), 24 * 3600 * 1000);
-  setInterval(() => run('total-roles', () => syncTotalRoles(client)), 24 * 3600 * 1000);
-  setInterval(() => run('wom-group', () => syncWomGroup()), 24 * 3600 * 1000);
-  setInterval(() => run('comp-roster', () => refreshCompRoster(client.guilds.cache.get(config.guildId))), 24 * 3600 * 1000);
-  setInterval(() => run('champions', () => syncChampions(client)), 24 * 3600 * 1000);
-  setInterval(() => run('competitions', () => syncCompetitions()), 24 * 3600 * 1000);
-  setInterval(() => run('wom-warm', () => warmMemberStats(), 'WOM member warm failed'), 24 * 3600 * 1000);
-  setInterval(() => run('profiles', () => warmProfiles()), 24 * 3600 * 1000);
   setInterval(() => runSync('gains-snapshot', () => snapshotToday(), 'Gains snapshot failed'), 6 * 3600 * 1000);
-  setInterval(() => run('drift', () => syncDrift(client)), 24 * 3600 * 1000);
-  setInterval(() => run('calendar', () => syncCalendar(client)), 24 * 3600 * 1000);
   setInterval(() => run('countdown', () => refreshLaunchCountdown(client)), 30 * 60 * 1000);
   setInterval(() => run('bump-tool', () => checkBumpTool(client)), 10 * 60 * 1000);
-  setInterval(() => run('thread-keepawake', () => keepThreadAwake(client)), 24 * 3600 * 1000);
   setInterval(() => run('bounties-sweep', () => sweepExpiredBounties(client)), 6 * 3600 * 1000);
   setTimeout(() => { run('bounty-sync', () => require('./bounty-sync').syncBountyPool(client)); }, 5 * 60 * 1000);
   setInterval(() => run('bounty-sync', () => require('./bounty-sync').syncBountyPool(client)), 24 * 3600 * 1000);
@@ -305,16 +337,48 @@ client.once(Events.ClientReady, async (c) => {
     const now = Date.now();
     const lag = now - lastTick - 30 * 1000;
     if (lag > 3000) console.error(`[watchdog] Event loop lagged ${(lag / 1000).toFixed(1)}s`);
+    // B34: plain Docker never restarts on an unhealthy status, so a
+    // loop starved for over a minute exits for systemd to restart us.
+    if (lag > 60 * 1000) {
+      console.error(`[watchdog] Event loop lagged ${(lag / 1000).toFixed(0)}s; exiting for restart`);
+      process.exit(1);
+    }
     lastTick = now;
   }, 30 * 1000);
   setInterval(() => run('roles-snapshot', () => publishRolesSnapshot(client), 'Roles snapshot publish failed'), 5 * 60 * 1000);
   setInterval(() => run('teams-sweep', () => sweepExpiredTeams(client)), 3600 * 1000);
   setInterval(() => run('links-reconcile', () => reconcileVerifiedLinks().then(() => surfaceHeldPosts(client))), 3600 * 1000);
-  setInterval(() => run('rename-watch', () => watchRenames(client), 'Rename watch failed'), 24 * 3600 * 1000);
-  setInterval(() => runSync('housekeeping', () => { store.prunePolls(); store.pruneStrikes(); }, 'Housekeeping prune failed'), 24 * 3600 * 1000);
   // WOM sync alerts: daily 14:00 UTC sweep of WOM group vs Discord
   // drift, posted to the CC checklist thread (self-scheduling module).
-  startWomSyncAlerts(client);
+  // B36a: both daily sweeps run through run(), so they record lastOk
+  // and a failure reaches Bot Health.
+  startWomSyncAlerts(client, run);
+
+  // B36b: stale-job watchdog. Hourly, alert Bot Health for any job whose
+  // lastOk is older than twice its period (a loop that silently died).
+  const PERIODS = {
+    ...Object.fromEntries(DAILY.map((j) => [j.name, j.periodMs])),
+    'site-link-merge': 60 * 1000,
+    'gains-snapshot': 6 * jobs.HOUR_MS,
+    countdown: 30 * 60 * 1000,
+    'bump-tool': 10 * 60 * 1000,
+    'bounties-sweep': 6 * jobs.HOUR_MS,
+    'bounty-sync': jobs.DAY_MS,
+    'luck-refresh': 6 * jobs.HOUR_MS,
+    'wom-gains': jobs.DAY_MS,
+    'roles-snapshot': 5 * 60 * 1000,
+    'teams-sweep': jobs.HOUR_MS,
+    'links-reconcile': jobs.HOUR_MS,
+    'wom-sync-sweep': jobs.DAY_MS,
+    'role-watch-sweep': jobs.DAY_MS,
+  };
+  const watchdog = setInterval(() => {
+    const stale = jobs.staleJobs(jobStatus.readStatus(), PERIODS);
+    if (stale.length) {
+      alertHealth(client, 'stale-jobs', `Stale jobs (no success in over twice their period): ${stale.join(', ')}.`).catch(() => {});
+    }
+  }, jobs.HOUR_MS);
+  watchdog.unref();
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {

@@ -164,7 +164,31 @@ function clampDesc(text) {
   return text.slice(0, EMBED_DESC_MAX - 1) + '…';
 }
 
+// B35: fetch a channel or thread the jobs depend on. Unarchives threads,
+// and tells Bot Health (throttled per label) when it is missing, so a
+// job never "succeeds" silently on a deleted or unreachable target.
+// Returns the channel, or null when absent.
+async function needChannel(client, id, label) {
+  const { alertHealth } = require('./bot-health');
+  let ch = null;
+  if (id && client && client.channels) {
+    try { ch = await client.channels.fetch(id); } catch { ch = null; }
+  }
+  if (!ch) {
+    await alertHealth(client, `missing:${label}`, `Missing channel or thread for "${label}" (id ${id || 'not configured'}). The job skipped its post.`);
+    return null;
+  }
+  if (typeof ch.isThread === 'function' && ch.isThread() && ch.archived) {
+    try { await ch.setArchived(false); } catch (e) {
+      await alertHealth(client, `missing:${label}`, `Thread for "${label}" is archived and could not be reopened: ${e.message}`);
+      return null;
+    }
+  }
+  return ch;
+}
+
 module.exports = {
+  needChannel,
   clampDesc,
   ZAMORAK_RED,
   DAY_MS,

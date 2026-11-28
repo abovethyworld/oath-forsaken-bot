@@ -41,7 +41,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
-const { safeFetch, isStaff } = require('./utils');
+const { safeFetch, isStaff, needChannel } = require('./utils');
 const { loadLinks } = require('./membership');
 const { getRsnEntry, mutateRsnLinks } = require('./teams');
 const { addEntry: addCcEntry, removeEntriesForUser } = require('./cc-checklist');
@@ -163,7 +163,7 @@ function restoreRow(userId) {
 async function postToChecklist(client, payload) {
   const threadId = config.ccChecklist && config.ccChecklist.threadId;
   if (!threadId || !client) return false;
-  const channel = await safeFetch(client.channels.fetch(threadId), 'leaver-cleanup checklist post');
+  const channel = await needChannel(client, threadId, 'leaver-cleanup checklist thread');
   if (!channel || typeof channel.send !== 'function') return false;
   try {
     await channel.send({ allowedMentions: { parse: [] }, ...payload });
