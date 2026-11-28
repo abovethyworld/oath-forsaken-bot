@@ -65,20 +65,6 @@ async function routeButton(interaction) {
   if (kind === 'hubmine') return handleHubMineButton(interaction);
   if (kind === 'prof') return handleProfileButton(interaction);
   if (kind === 'lbprof') return handleLbProfileButton(interaction);
-  if (kind === 'lbopen') {
-    await interaction.reply({
-      content: 'That button is from before the board update. Run the command again for the new one.',
-      ephemeral: true,
-    }).catch(() => {});
-    return;
-  }
-  if (kind === 'donate') {
-    await interaction.reply({
-      content: '⛧ **Support the Clan** ⛧\n\nDonate here: https://ko-fi.com/oathforsaken\n\nChaos takes all.',
-      ephemeral: true,
-    });
-    return;
-  }
   if (kind !== 'role') return;
 
   if (!panelRoleIds().has(roleId)) {
