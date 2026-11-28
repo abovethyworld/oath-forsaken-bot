@@ -141,18 +141,24 @@ async function safeRoleRemove(member, roleId, reason) {
 }
 
 // For .fetch() calls where null is a valid "not found" result.
-// Logs real errors (rate limits, permissions) but stays quiet on 404s.
-async function safeFetch(promise, label) {
+// Only error code 10008 (Unknown Message) means "gone". Any other error
+// (rate limit, 5xx, permissions, other unknown-* codes) is logged and
+// returns null; callers that must not act on a transient failure use
+// safeFetchResult to tell the two apart.
+async function safeFetchResult(promise, label) {
   try {
-    return await promise;
+    return { value: await promise, gone: false, error: null };
   } catch (err) {
-    // DiscordAPIError 10008 = Unknown Message, 10003 = Unknown Channel
-    const notFound = err.code === 10008 || err.code === 10003;
-    if (!notFound) {
+    const gone = err.code === 10008;
+    if (!gone) {
       console.error(`[safeFetch] ${label}:`, err.message);
     }
-    return null;
+    return { value: null, gone, error: err };
   }
+}
+
+async function safeFetch(promise, label) {
+  return (await safeFetchResult(promise, label)).value;
 }
 
 // Discord caps an embed description at 4096 characters; an over-long
@@ -201,4 +207,5 @@ module.exports = {
   safeRoleAdd,
   safeRoleRemove,
   safeFetch,
+  safeFetchResult,
 };
