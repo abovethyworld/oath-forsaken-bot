@@ -5,22 +5,19 @@
 //   { "<key>": { channelId, messageIds: [...] } }    multi message
 // A stored message that no longer exists (deleted by hand) falls
 // back to a fresh post, and the record is rewritten.
-const fs = require('fs');
 const path = require('path');
+const store = require('./store');
 
 const FILE = path.join(__dirname, '..', 'data', 'panel-messages.json');
 
 function loadAll() {
-  try {
-    return JSON.parse(fs.readFileSync(FILE, 'utf8'));
-  } catch {
-    return {};
-  }
+  // B20: corrupt file is moved aside and reported, not read as empty.
+  return store.loadJsonSafe(FILE, () => ({}), (v) => v && typeof v === 'object');
 }
 
 function saveAll(all) {
   try {
-    fs.writeFileSync(FILE, JSON.stringify(all, null, 2));
+    store.atomicWrite(FILE, all); // B21
   } catch (e) {
     console.error('[panel-store] save failed:', e.message);
   }

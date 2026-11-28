@@ -6,7 +6,8 @@
 // 20,000/day). Cached reads never count against the caps.
 const fs = require('fs');
 const path = require('path');
-const { atomicWrite } = require('./store');
+const store = require('./store');
+const { atomicWrite } = store;
 const { createLimiter } = require('./wom-limiter');
 
 const limiter = createLimiter();
@@ -47,11 +48,8 @@ function saveCache(cache) {
 // clan remembers. Entries refresh only when a real lookup fetches
 // fresh stats - the vault never polls on its own.
 function loadVault() {
-  try {
-    return JSON.parse(fs.readFileSync(VAULT_FILE, 'utf8'));
-  } catch {
-    return {};
-  }
+  // B20: corrupt vault is moved aside and reported, not read as empty.
+  return store.loadJsonSafe(VAULT_FILE, () => ({}), (v) => v && typeof v === 'object' && !Array.isArray(v));
 }
 
 function saveVault(vault) {
