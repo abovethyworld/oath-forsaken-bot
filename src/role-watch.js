@@ -331,6 +331,7 @@ async function runSweep(client) {
     const roster = await guildRoster(guild);
     if (!roster) {
       console.warn('[role-watch] sweep skipped: guild membership unavailable.');
+      await require('./bot-health').alertHealth(client, 'missing:role-watch roster', 'Role watch sweep skipped: guild membership was unavailable.');
       return false;
     }
     // One read of the records up front: repairs below write through
