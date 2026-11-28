@@ -481,7 +481,6 @@
   "calendar": {
     "timezone": "America/Chicago",
     "eventsChannelId": "1558428257114923019",
-    "pingRoleId": "1558399088108642366",
     "reminders": [
       60,
       15

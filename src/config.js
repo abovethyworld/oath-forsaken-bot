@@ -46,7 +46,6 @@ for (const rid of rl.staff || []) {
 const cal = config.calendar || {};
 for (const [name, id] of Object.entries({
   eventsChannelId: cal.eventsChannelId,
-  pingRoleId: cal.pingRoleId,
 })) {
   if (looksPlaceholder(id)) problems.push(`config.calendar.${name} is not set`);
 }
