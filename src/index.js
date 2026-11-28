@@ -498,6 +498,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
     console.error('Interaction error:', err);
     if (!interaction.replied && !interaction.deferred) {
       await interaction.reply({ content: 'Something went wrong. Try again.', ephemeral: true }).catch((e) => console.error("[index.js] Non-fatal error:", e.message));
+    } else if (interaction.deferred && !interaction.replied) {
+      // Deferred but never answered: edit the deferral so the member sees an error.
+      await interaction.editReply({ content: 'Something went wrong. Try again.', components: [], embeds: [] }).catch((e) => console.error("[index.js] Non-fatal error:", e.message));
     }
   }
 });
@@ -613,7 +616,7 @@ client.on(Events.GuildMemberAdd, async (member) => {
     const flag = youngAccountFlag(member.user);
     if (flag) {
       const log = member.guild.channels.cache.get(config.tickets.logChannelId);
-      if (log) await log.send(flag.text);
+      if (log) await log.send({ content: flag.text, allowedMentions: { parse: [] } });
     }
   } catch (e) {
     console.error('Under-30 join flag failed:', e.message);

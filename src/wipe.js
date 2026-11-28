@@ -51,7 +51,12 @@ async function handleWipeButton(interaction) {
     }
     const channel = await interaction.client.channels
       .fetch(TARGET_CHANNEL_ID).catch(() => null);
-    if (!channel || wiping.has(channel.id)) {
+    if (!channel) {
+      return interaction.update({
+        content: 'Wipe channel not found. Tell staff.', components: [],
+      });
+    }
+    if (wiping.has(channel.id)) {
       return interaction.update({
         content: 'A wipe is already running here.', components: [],
       });

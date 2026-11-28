@@ -10,9 +10,10 @@ const {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  escapeMarkdown,
 } = require('discord.js');
 const config = require('./config');
-const { ZAMORAK_RED } = require('./utils');
+const { ZAMORAK_RED, isStaff } = require('./utils');
 const COOLDOWN_MS = 5 * 60 * 1000;
 const cooldowns = new Map();
 
@@ -37,9 +38,23 @@ async function handleSuggestButton(interaction) {
   const anon = interaction.customId === 'suggest:open:anon' || eventsAnon;
   const events = interaction.customId === 'suggest:open:events' || eventsAnon;
 
+  // Anonymous posting is limited to the same audience as the bump panel's
+  // public button: staff, or holders of the configured member/Friend roles.
+  if (anon) {
+    const roleIds = Array.isArray(config.bumpTool && config.bumpTool.publicRoleIds) ? config.bumpTool.publicRoleIds : [];
+    const hasRole = Boolean(interaction.member && interaction.member.roles
+      && interaction.member.roles.cache.some((r) => roleIds.includes(r.id)));
+    if (!isStaff(interaction) && !hasRole) {
+      await interaction
+        .reply({ content: 'Only members and Friends of the Clan can suggest anonymously.', ephemeral: true })
+        .catch(() => {});
+      return;
+    }
+  }
+
   // Check the cooldown here, before the modal opens. A reply to the button
   // press renders reliably on mobile; a reply to the modal submit often
-  // does not. The cooldown is only *set* after a successful post.
+  // does not. The cooldown is set at modal submit, before any await.
   if (isOnCooldown(interaction.user.id)) {
     await interaction
       .reply({ content: 'Slow down. One suggestion every few minutes.', ephemeral: true })
@@ -98,11 +113,22 @@ async function handleSuggestModal(interaction) {
     return;
   }
 
+  // Claim the cooldown before the first await so parallel modals cannot all pass.
+  // Released again below if nothing was posted.
+  const cooldownKey = `suggest:${interaction.user.id}`;
+  const prevCooldown = cooldowns.get(cooldownKey);
+  cooldowns.set(cooldownKey, Date.now());
+  const releaseCooldown = () => {
+    if (prevCooldown === undefined) cooldowns.delete(cooldownKey);
+    else cooldowns.set(cooldownKey, prevCooldown);
+  };
+
   const channelId = events ? config.channels && config.channels.eventsChat : suggestionsChannelId();
   if (!channelId) {
     await interaction
       .reply({ content: 'Suggestions are not set up yet. Tell staff.', ephemeral: true })
       .catch(() => {});
+    releaseCooldown();
     return;
   }
   const channel = await interaction.client.channels.fetch(channelId).catch(() => null);
@@ -110,13 +136,14 @@ async function handleSuggestModal(interaction) {
     await interaction
       .reply({ content: 'Could not find the suggestions channel. Tell staff.', ephemeral: true })
       .catch(() => {});
+    releaseCooldown();
     return;
   }
 
   const embed = new EmbedBuilder()
     .setColor(ZAMORAK_RED)
-    .setTitle(title)
-    .setDescription(details)
+    .setTitle(escapeMarkdown(title))
+    .setDescription(escapeMarkdown(details))
     .setFooter({
       text: anon ? 'Submitted anonymously' : `Suggested by ${interaction.user.displayName}`,
     })
@@ -130,6 +157,7 @@ async function handleSuggestModal(interaction) {
     await interaction
       .reply({ content: 'Could not post that. Tell staff.', ephemeral: true })
       .catch(() => {});
+    releaseCooldown();
     return;
   }
 
@@ -153,8 +181,21 @@ async function handleSuggestModal(interaction) {
       .catch((err) => console.warn('Suggest thread message failed:', err.message));
   }
 
-  // Only burn the cooldown once the post actually landed.
-  cooldowns.set(`suggest:${interaction.user.id}`, Date.now());
+  if (anon) {
+    // Staff record of who posted. The public post stays anonymous.
+    const logId = config.channels && config.channels.modLog;
+    const logChannel = logId ? await interaction.client.channels.fetch(logId).catch(() => null) : null;
+    if (logChannel) {
+      await logChannel
+        .send({
+          content: `Anonymous suggestion posted in <#${channel.id}> by <@${interaction.user.id}>`,
+          allowedMentions: { parse: [] },
+        })
+        .catch((err) => console.warn('Suggest anon mod-log failed:', err.message));
+    } else {
+      console.warn(`Suggest anon mod-log channel not found; author was ${interaction.user.id} in ${channel.id}`);
+    }
+  }
 
   await interaction
     .reply({ content: 'Posted. Members can vote with reactions.', ephemeral: true })

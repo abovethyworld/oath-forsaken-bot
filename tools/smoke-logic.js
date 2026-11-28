@@ -2867,6 +2867,36 @@ function sec(name) {
     ok('B40: probe runs in the startup sweep', ix.includes("step('config-probe'"));
   }
 
+  sec('AUDIT-2. member-facing safety + correctness (B1-B33)');
+  {
+    const rd = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
+    const sg = rd('suggestions.js'); const tm = rd('teams.js'); const ixs = rd('index.js');
+    const cc = rd('cc-checklist.js'); const tk = rd('tickets.js'); const ut = rd('utils.js');
+    const sl = rd('staff-link.js'); const rc = rd('recruit.js'); const wp = rd('wipe.js'); const bt = rd('bump-tool.js');
+    ok('B1: anon gate names the audience and the denial text', sg.includes('Only members and Friends of the Clan can suggest anonymously.') && sg.includes('if (anon) {') && sg.includes('publicRoleIds') && sg.includes('isStaff(interaction)'));
+    ok('B1: anon post sends one mod-log line with no mentions', sg.includes('config.channels.modLog') && sg.includes('Anonymous suggestion posted in <#${channel.id}> by <@${interaction.user.id}>') && /allowedMentions: \{ parse: \[\] \}/.test(sg));
+    ok('B2: suggestion title + details escaped at render', sg.includes('.setTitle(escapeMarkdown(title))') && sg.includes('.setDescription(escapeMarkdown(details))'));
+    ok('B2: team hub, FC and note escaped at render', tm.includes('escapeMarkdown(String(team.hub))') && tm.includes('escapeMarkdown(String(team.fc))') && tm.includes('escapeMarkdown(String(team.note))'));
+    ok('B3: young-account flag carries parse: []', /log\.send\(\{ content: flag\.text, allowedMentions: \{ parse: \[\] \} \}\)/.test(ixs));
+    ok('B4: CC pings name the one role, no parse roles', !cc.includes("parse: ['roles']") && cc.split('allowedMentions: { roles: [CC_UPDATER_ROLE_ID] }').length === 3);
+    ok('B6: bump tap within 10 min is not counted', bt.includes('BUMP_DEDUPE_MS = 10 * 60 * 1000') && bt.includes('Already logged <t:'));
+    ok('B8: team post pings only its activity role', tm.includes('allowedMentions: roleId ? { roles: [roleId] } : { parse: [] }'));
+    ok('B8: team create cooldown, 2 minutes, ephemeral denial', tm.includes('TEAM_CREATE_COOLDOWN_MS = 2 * 60 * 1000') && tm.includes('Slow down. One team post every couple of minutes.') && tm.indexOf('teamCreateCooldowns.set(cdUser') < tm.indexOf('Posting your team...'));
+    ok('B14: archived or locked ticket thread is stale', tk.includes('!existing.archived && !existing.locked'));
+    ok('B16: decision recorded and checked in applications.json', rc.includes('__decided') && rc.split('isThreadDecided(interaction.guildId, thread)').length === 4 && rc.includes('markThreadDecided('));
+    ok('B17: suggestion cooldown claimed before the first await', sg.indexOf('cooldowns.set(cooldownKey, Date.now())') > 0 && sg.indexOf('cooldowns.set(cooldownKey, Date.now())') < sg.indexOf('await interaction.client.channels.fetch(channelId)'));
+    ok('B18: missing wipe channel has its own reply', wp.includes('Wipe channel not found. Tell staff.') && wp.includes('A wipe is already running here.'));
+    ok('B33: deferred interaction gets an editReply error', ixs.includes('interaction.deferred && !interaction.replied') && ixs.includes('interaction.editReply({ content: \'Something went wrong. Try again.\''));
+    ok('B15: refresh callers skip on non-10008 errors', cc.includes('safeFetchResult') && sl.includes('safeFetchResult') && cc.includes('res.error && !res.gone') && sl.includes('res.error && !res.gone'));
+    const U = require(path.join(__dirname, '..', 'src', 'utils.js'));
+    const origErr = console.error; console.error = () => {};
+    const gone = await U.safeFetchResult(Promise.reject(Object.assign(new Error('x'), { code: 10008 })), 't');
+    const other = await U.safeFetchResult(Promise.reject(Object.assign(new Error('x'), { code: 10003 })), 't');
+    const five = await U.safeFetchResult(Promise.reject(Object.assign(new Error('x'), { status: 503 })), 't');
+    console.error = origErr;
+    ok('B15: only 10008 counts as gone', gone.gone === true && other.gone === false && other.error && five.gone === false && five.value === null && (await U.safeFetch(Promise.resolve(7), 't')) === 7);
+  }
+
   sec(null);
   console.log(`SECTION-TIME total: ${secTimes.reduce((a, s) => a + s.ms, 0)}ms`);
   console.log(`\nRESULT: ${pass} pass, ${fail} fail`);

@@ -14,7 +14,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
-const { safeFetch, ZAMORAK_RED, isStaff, needChannel } = require('./utils');
+const { safeFetch, safeFetchResult, ZAMORAK_RED, isStaff, needChannel } = require('./utils');
 const { atomicWrite } = require('./store');
 
 // All IDs from config.json — no hardcoded IDs in this file.
@@ -188,9 +188,14 @@ async function refreshChecklist(guild) {
 
   try {
     if (data.messageId) {
-      const msg = await safeFetch(channel.messages.fetch(data.messageId), 'cc-checklist refresh');
-      if (msg) {
-        await msg.edit({ embeds: [embed], components }).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
+      const res = await safeFetchResult(channel.messages.fetch(data.messageId), 'cc-checklist refresh');
+      if (res.error && !res.gone) {
+        // Temporary Discord error (not 10008): skip this refresh rather than post a duplicate panel.
+        console.warn('[cc-checklist] refresh skipped (fetch failed, not Unknown Message).');
+        return;
+      }
+      if (res.value) {
+        await res.value.edit({ embeds: [embed], components }).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
         return;
       }
     }
@@ -227,7 +232,7 @@ async function addEntry(guild, userId, oldRank, newRank) {
     if (channel) {
       const pingMsg = await channel.send({
         content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: <@${userId}> - ${oldRankDisplay(oldRank)} → **${newRankDisplay(newRank)}**`,
-        allowedMentions: { parse: ['roles'] },
+        allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
       }).catch((e) => { console.error('[cc-checklist] Ping send failed:', e.message); return null; });
       if (pingMsg) {
         // Store ping message ID on the entry for cleanup
@@ -367,7 +372,7 @@ async function handleCcButton(interaction) {
         if (channel) {
           const pingMsg = await channel.send({
             content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: <@${stash.entry.userId}> - ${oldRankDisplay(stash.entry.oldRank)} → **${newRankDisplay(stash.entry.newRank)}**`,
-            allowedMentions: { parse: ['roles'] },
+            allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
           }).catch(() => null);
           if (pingMsg) {
             const d2 = load();

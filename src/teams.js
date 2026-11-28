@@ -14,6 +14,7 @@ const {
   TextInputStyle,
   PermissionFlagsBits,
   AttachmentBuilder,
+  escapeMarkdown,
 } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
@@ -1176,10 +1177,10 @@ function buildTeamEmbed(team, opts) {
   if (team.world && team.region) lines.push(`🌍 **World:** ${team.world} (${team.region})`);
   else if (team.world) lines.push(`🌍 **World:** ${team.world}`);
   else if (team.region) lines.push(`🌍 **Region:** ${team.region}`);
-  if (team.hub) lines.push(`${emojiTag('partyhub')} **Party hub:** ${team.hub}`);
-  if (team.fc && (team.activity === 'cox' || team.activity === 'cox_cm')) lines.push(`${emojiTag('fcchat')} **FC:** ${team.fc}`);
+  if (team.hub) lines.push(`${emojiTag('partyhub')} **Party hub:** ${escapeMarkdown(String(team.hub))}`);
+  if (team.fc && (team.activity === 'cox' || team.activity === 'cox_cm')) lines.push(`${emojiTag('fcchat')} **FC:** ${escapeMarkdown(String(team.fc))}`);
   if (team.contract && contractLabel(team.contract)) lines.push(`📜 **Contract:** ${contractLabel(team.contract)}`);
-  if (team.note) lines.push(`📝 **Note:** ${team.note}`);
+  if (team.note) lines.push(`📝 **Note:** ${escapeMarkdown(String(team.note))}`);
 
   lines.push('');
   lines.push(`Posted by ${names[team.organizerId] || 'organizer'}`);
@@ -1831,6 +1832,19 @@ const REGIONS = [
 // Step-by-step creation state. userId -> { activity, pre, steps, idx, data, expiresAt }.
 const CREATION_EXPIRE_MS = 5 * 60 * 1000;
 const pendingCreations = new Map();
+// Per-organizer create cooldown (in-memory), same pattern as suggestions.
+const TEAM_CREATE_COOLDOWN_MS = 2 * 60 * 1000;
+const teamCreateCooldowns = new Map(); // userId -> timestamp
+const TEAM_COOLDOWN_NOTE = 'Slow down. One team post every couple of minutes.';
+function teamCreateOnCooldown(userId) {
+  const nowMs = Date.now();
+  if (teamCreateCooldowns.size >= 1000) {
+    for (const [k, at] of teamCreateCooldowns) {
+      if (nowMs - at > TEAM_CREATE_COOLDOWN_MS) teamCreateCooldowns.delete(k);
+    }
+  }
+  return nowMs - (teamCreateCooldowns.get(userId) || 0) < TEAM_CREATE_COOLDOWN_MS;
+}
 
 // Periodic sweep for abandoned creations (expiry is also enforced lazily on access).
 setInterval(() => {
@@ -1953,6 +1967,10 @@ function renderCreationStep(creation) {
 }
 
 async function startCreation(interaction, activityKey, preId) {
+  if (teamCreateOnCooldown(interaction.user.id)) {
+    await interaction.reply({ content: TEAM_COOLDOWN_NOTE, ephemeral: true }).catch(() => {});
+    return;
+  }
   const steps = creationStepsFor(activityKey, preId);
   const creation = {
     activity: activityKey,
@@ -2053,20 +2071,35 @@ function buildTeamFromData(activityKey, preId, data, organizer) {
 
 async function finalizeCreation(interaction, creation) {
   pendingCreations.delete(interaction.user.id);
+  // Claim the cooldown before the first await so a double tap cannot post twice.
+  const cdUser = interaction.user.id;
+  const prevCd = teamCreateCooldowns.get(cdUser);
+  if (teamCreateOnCooldown(cdUser)) {
+    await interaction.update({ content: TEAM_COOLDOWN_NOTE, components: [] }).catch(() => {});
+    return;
+  }
+  teamCreateCooldowns.set(cdUser, Date.now());
+  const releaseCd = () => {
+    if (prevCd === undefined) teamCreateCooldowns.delete(cdUser);
+    else teamCreateCooldowns.set(cdUser, prevCd);
+  };
   const { team, error } = buildTeamFromData(creation.activity, creation.pre, creation.data, interaction.user);
   if (error || !team) {
     await interaction.update({ content: error || 'Could not build that team.', components: [] }).catch(() => {});
+    releaseCd();
     return;
   }
 
   const channelId = teamListingsChannelId();
   if (!channelId) {
     await interaction.update({ content: 'Team finder is not set up yet. Tell staff.', components: [] }).catch(() => {});
+    releaseCd();
     return;
   }
   const channel = await interaction.client.channels.fetch(channelId).catch(() => null);
   if (!channel || !channel.isTextBased()) {
     await interaction.update({ content: 'Could not find the team listings channel. Tell staff.', components: [] }).catch(() => {});
+    releaseCd();
     return;
   }
 
@@ -2084,6 +2117,7 @@ async function finalizeCreation(interaction, creation) {
     if (file) embed.setImage('attachment://party-board.png');
     msg = await channel.send({
       content,
+      allowedMentions: roleId ? { roles: [roleId] } : { parse: [] },
       embeds: [embed],
       components: buildListingComponents({ ...team, messageId: 'pending' }),
       files: file ? [file] : [],
@@ -2091,6 +2125,7 @@ async function finalizeCreation(interaction, creation) {
   } catch (err) {
     console.error('Team post failed:', err.message);
     await interaction.followUp({ content: 'Could not post that team. Tell staff.', ephemeral: true }).catch(() => {});
+    releaseCd();
     return;
   }
 
@@ -2106,6 +2141,7 @@ async function finalizeCreation(interaction, creation) {
     // team is gone.' Delete the post instead of leaving an orphan behind.
     await msg.delete().catch(() => {});
     await interaction.followUp({ content: 'Could not save that team. Tell staff.', ephemeral: true }).catch(() => {});
+    releaseCd();
     return;
   }
 
