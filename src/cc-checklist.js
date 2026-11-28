@@ -14,7 +14,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
-const { safeFetch, ZAMORAK_RED, isStaff } = require('./utils');
+const { safeFetch, ZAMORAK_RED, isStaff, needChannel } = require('./utils');
 const { atomicWrite } = require('./store');
 
 // All IDs from config.json — no hardcoded IDs in this file.
@@ -169,9 +169,15 @@ function buildButtons(entries, page) {
   return rows;
 }
 
+// B13: the checklist thread is fetched (archived threads are not in the
+// cache after a restart), unarchived, and reported to Bot Health if gone.
+function getChecklistThread(guild) {
+  return needChannel(guild.client, CC_THREAD_ID, 'cc-checklist thread');
+}
+
 async function refreshChecklist(guild) {
   const data = load();
-  const channel = guild.channels.cache.get(CC_THREAD_ID);
+  const channel = await getChecklistThread(guild);
   if (!channel) return;
 
   // Clamp the saved page into range so a stale page value cannot render a blank embed
@@ -217,7 +223,7 @@ async function addEntry(guild, userId, oldRank, newRank) {
   await refreshChecklist(guild);
   // Ping CC Updaters about the new entry
   try {
-    const channel = guild.channels.cache.get(CC_THREAD_ID);
+    const channel = await getChecklistThread(guild);
     if (channel) {
       const pingMsg = await channel.send({
         content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: <@${userId}> - ${oldRankDisplay(oldRank)} → **${newRankDisplay(newRank)}**`,
@@ -253,7 +259,7 @@ async function removeEntriesForUser(guild, userId) {
   const pingIds = removed.map((e) => e.pingMsgId).filter(Boolean);
   if (pingIds.length) {
     try {
-      const thread = guild.channels.cache.get(CC_THREAD_ID);
+      const thread = await getChecklistThread(guild);
       if (thread) {
         for (const pid of pingIds) {
           const pingMsg = await safeFetch(thread.messages.fetch(pid), 'cc-checklist ping cleanup');
@@ -315,7 +321,7 @@ async function handleCcButton(interaction) {
     await refreshChecklist(interaction.guild);
     // Delete all ping messages
     try {
-      const thread = interaction.guild.channels.cache.get(CC_THREAD_ID);
+      const thread = await getChecklistThread(interaction.guild);
       if (thread) {
         for (const pid of pingIds) {
           const pingMsg = await safeFetch(thread.messages.fetch(pid), 'cc-checklist ping cleanup');
@@ -357,7 +363,7 @@ async function handleCcButton(interaction) {
       // The original ping was deleted on clear; post a fresh one and
       // link it so a later clear cleans it up the same way.
       try {
-        const channel = interaction.guild.channels.cache.get(CC_THREAD_ID);
+        const channel = await getChecklistThread(interaction.guild);
         if (channel) {
           const pingMsg = await channel.send({
             content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: <@${stash.entry.userId}> - ${oldRankDisplay(stash.entry.oldRank)} → **${newRankDisplay(stash.entry.newRank)}**`,
@@ -395,7 +401,7 @@ async function handleCcButton(interaction) {
     // Delete the ping message for this entry
     if (removed.pingMsgId) {
       try {
-        const thread = interaction.guild.channels.cache.get(CC_THREAD_ID);
+        const thread = await getChecklistThread(interaction.guild);
         if (thread) {
           const pingMsg = await safeFetch(thread.messages.fetch(removed.pingMsgId), 'cc-checklist ping cleanup');
           if (pingMsg) await pingMsg.delete().catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
