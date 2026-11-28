@@ -10,7 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
-const { atomicWrite } = require('./store');
+const { atomicWrite, loadJsonSafe } = require('./store');
 const { getGroupCompetitions, getCompetition } = require('./wom');
 const { totalGainedOf } = require('./competitions');
 
@@ -18,21 +18,11 @@ const CHAMPIONS_FILE = path.join(__dirname, '..', 'data', 'champions.json');
 const RESULTS_FILE = path.join(__dirname, '..', 'data', 'comp-results.json');
 
 function loadChampions() {
-  try {
-    const list = JSON.parse(fs.readFileSync(CHAMPIONS_FILE, 'utf8'));
-    return Array.isArray(list) ? list : [];
-  } catch {
-    return [];
-  }
+  return loadJsonSafe(CHAMPIONS_FILE, () => [], Array.isArray); // B20
 }
 
 function loadResults() {
-  try {
-    const list = JSON.parse(fs.readFileSync(RESULTS_FILE, 'utf8'));
-    return Array.isArray(list) ? list : [];
-  } catch {
-    return [];
-  }
+  return loadJsonSafe(RESULTS_FILE, () => [], Array.isArray); // B20
 }
 
 function nameOf(p) {

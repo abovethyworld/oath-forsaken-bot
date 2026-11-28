@@ -71,13 +71,10 @@ const TEXT = {
 
 // ---- Case store -------------------------------------------------------
 // Only this feature's own file is ever written. A corrupt or
-// missing file reads as "no open cases" rather than throwing.
+// missing file reads as "no open cases" rather than throwing (B20: corrupt = moved aside + alert).
 function loadCases() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(CASES_FILE, 'utf8'));
-    if (raw && typeof raw === 'object') return raw;
-  } catch { /* first run or unreadable: no open cases */ }
-  return {};
+  // B20: a missing file is "no open cases"; a corrupt one is moved aside and reported.
+  return require('./store').loadJsonSafe(CASES_FILE, () => ({}), (raw) => raw && typeof raw === 'object' && !Array.isArray(raw));
 }
 
 function saveCases(cases) {

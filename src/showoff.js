@@ -2058,7 +2058,7 @@ const seedInFlight = new Map();
 
 function seedMarkers() {
   try {
-    return JSON.parse(fs.readFileSync('data/cold-seeds.json', 'utf8'));
+    return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'cold-seeds.json'), 'utf8'));
   } catch {
     return {};
   }
@@ -2068,7 +2068,7 @@ function stampSeed(key) {
   const markers = seedMarkers();
   markers[key] = Date.now();
   try {
-    fs.writeFileSync('data/cold-seeds.json', JSON.stringify(markers));
+    require('./store').atomicWrite(path.join(__dirname, '..', 'data', 'cold-seeds.json'), markers);
   } catch { /* the marker is an optimization; never fail a lookup over it */ }
 }
 
@@ -2155,10 +2155,10 @@ async function refreshProfileLuck() {
       units[rsn.toLowerCase()] = u;
     }
   }
-  fs.writeFileSync('data/profile-luck.json', JSON.stringify(out));
+  require('./store').atomicWrite(path.join(__dirname, '..', 'data', 'profile-luck.json'), out);
   // Structured twin for the share-card and card-service Overview
   // renders (driest luck tile: name, item id, percentile, dryness).
-  fs.writeFileSync('data/profile-luck-units.json', JSON.stringify(units));
+  require('./store').atomicWrite(path.join(__dirname, '..', 'data', 'profile-luck-units.json'), units);
 }
 
 async function profilePayload(rsn, userId) {

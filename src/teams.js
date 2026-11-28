@@ -2561,12 +2561,8 @@ async function maybeSyncModeRoles(client, userId) {
 const DEFAULTS_FILE = path.join(__dirname, '..', 'data', 'user-defaults.json');
 
 function loadDefaults() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(DEFAULTS_FILE, 'utf8'));
-    return raw && typeof raw === 'object' ? raw : {};
-  } catch {
-    return {};
-  }
+  // B20: corrupt defaults file is moved aside and reported, not read as empty.
+  return require('./store').loadJsonSafe(DEFAULTS_FILE, () => ({}), (raw) => raw && typeof raw === 'object');
 }
 
 function saveDefaults(defaults) {
