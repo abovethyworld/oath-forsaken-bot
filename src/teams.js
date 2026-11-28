@@ -1338,11 +1338,10 @@ function teamPanelPayload() {
 }
 
 // ─── Settings popup: per-user defaults (region, hub, world, board style) ──
-// Staff role for team management (Clear All). Separate from isStaff (senior roles).
-const TEAM_STAFF_ROLE_ID = config.teams && config.teams.staffRoleId;
+// B39: Clear All uses the same staff definition as everything else
+// (config.roles.staff or Administrator, via utils.isStaff).
 function hasTeamStaffRole(interactionOrMember) {
-  const member = interactionOrMember.member || interactionOrMember;
-  return member.roles?.cache?.some((r) => r.id === TEAM_STAFF_ROLE_ID) || false;
+  return isStaff(interactionOrMember);
 }
 
 function settingsPanelPayload(userId, isStaffUser = false) {
@@ -2337,8 +2336,8 @@ const MODE_ROLES = {
   ...((config.teams && config.teams.modeRoles) || {}),
   main: null,
 };
-const IRON_SWORN_ROLE = config.teams && config.teams.ironSwornRoleId;
-const UNBOUND_ROLE = config.teams && config.teams.unboundRoleId;
+const IRON_SWORN_ROLE = config.roles && config.roles.iron;
+const UNBOUND_ROLE = config.roles && config.roles.main;
 
 // WOM account types -> badge ids. Regular covers mains AND group irons
 // (WOM can't tell them apart), so regular maps to the main badge and
@@ -2561,12 +2560,8 @@ async function maybeSyncModeRoles(client, userId) {
 const DEFAULTS_FILE = path.join(__dirname, '..', 'data', 'user-defaults.json');
 
 function loadDefaults() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(DEFAULTS_FILE, 'utf8'));
-    return raw && typeof raw === 'object' ? raw : {};
-  } catch {
-    return {};
-  }
+  // B20: corrupt defaults file is moved aside and reported, not read as empty.
+  return require('./store').loadJsonSafe(DEFAULTS_FILE, () => ({}), (raw) => raw && typeof raw === 'object');
 }
 
 function saveDefaults(defaults) {

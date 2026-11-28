@@ -61,12 +61,8 @@ function entryId(e) {
 }
 
 function load() {
-  let data;
-  try {
-    data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-  } catch {
-    return { entries: [], messageId: null, page: 0 };
-  }
+  // B20: a corrupt file is moved aside and Bot Health told, never read as empty and saved over.
+  const data = require('./store').loadJsonSafe(DATA_FILE, () => ({ entries: [], messageId: null, page: 0 }), (d) => d && typeof d === 'object');
   for (const e of data.entries || []) {
     if (!e.id) e.id = entryId(e);
   }
@@ -456,4 +452,4 @@ const commands = [
   },
 ];
 
-module.exports = { commands, handleCcButton, addEntry, refreshChecklist, removeEntriesForUser, newRankDisplay };
+module.exports = { load, commands, handleCcButton, addEntry, refreshChecklist, removeEntriesForUser, newRankDisplay };

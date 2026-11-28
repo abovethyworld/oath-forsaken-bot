@@ -41,7 +41,7 @@ async function handleSuggestButton(interaction) {
   // Anonymous posting is limited to the same audience as the bump panel's
   // public button: staff, or holders of the configured member/Friend roles.
   if (anon) {
-    const roleIds = Array.isArray(config.bumpTool && config.bumpTool.publicRoleIds) ? config.bumpTool.publicRoleIds : [];
+    const roleIds = [config.roles.iron, config.roles.main, config.roles.friend].filter(Boolean);
     const hasRole = Boolean(interaction.member && interaction.member.roles
       && interaction.member.roles.cache.some((r) => roleIds.includes(r.id)));
     if (!isStaff(interaction) && !hasRole) {
@@ -230,13 +230,14 @@ function suggestPanelPayload() {
 }
 
 function eventSuggestPanelPayload() {
+  const E = (config.suggestions && config.suggestions.emojiIds) || {};
   return {
     embeds: [
       new EmbedBuilder()
         .setColor(ZAMORAK_RED)
         .setTitle('⛧ Event Suggestions ⛧')
         .setDescription(
-          '<:bluepartyhat:1559102058555113583> What events do you want to see us run?\n\n<:fishing:1574219634838732884> Skilling or <:tokjad:1574230189456760862> PvM. If you\'d show up to it, we want it in here.\n\nHit the button, put your idea up, and vote ✅ or ❌ on the ones you\'d come to.'
+          `<:bluepartyhat:${E.bluepartyhat}> What events do you want to see us run?\n\n<:fishing:${E.fishing}> Skilling or <:tokjad:${E.tokjad}> PvM. If you'd show up to it, we want it in here.\n\nHit the button, put your idea up, and vote ✅ or ❌ on the ones you'd come to.`
         ),
     ],
     components: [

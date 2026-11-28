@@ -522,17 +522,17 @@ function sec(name) {
         !!holdsRaw[TG] && typeof (holdsRaw[TG][U.womMember] || {}).at === 'number',
         JSON.stringify(holdsRaw[TG] || null));
       ok('holds: a stamped hold reads as held',
-        storeM.isSeniorityHeld(TG, U.womMember) && storeM.getSeniorityHolds(TG).has(U.womMember));
+        storeM.getSeniorityHolds(TG).has(U.womMember) && storeM.getSeniorityHolds(TG).has(U.womMember));
       ok('holds: the records getter returns the stamp',
         typeof (storeM.getSeniorityHoldRecords(TG)[U.womMember] || {}).at === 'number');
       writeFixture('seniority-holds.json', { [TG]: { [U.plainGuest]: true } });
       ok('holds: a legacy unstamped hold still reads as held',
-        storeM.isSeniorityHeld(TG, U.plainGuest) && !storeM.isSeniorityHeld(TG, U.womMember));
+        storeM.getSeniorityHolds(TG).has(U.plainGuest) && !storeM.getSeniorityHolds(TG).has(U.womMember));
       ok('holds: the records getter keeps a legacy hold as true',
         storeM.getSeniorityHoldRecords(TG)[U.plainGuest] === true);
       storeM.setSeniorityHold(TG, U.plainGuest, false);
       ok('holds: releasing a hold removes it',
-        !storeM.isSeniorityHeld(TG, U.plainGuest) && storeM.getSeniorityHolds(TG).size === 0);
+        !storeM.getSeniorityHolds(TG).has(U.plainGuest) && storeM.getSeniorityHolds(TG).size === 0);
       writeFixture('seniority-holds.json', {});
 
       // (f) Backfill seed: WOM-derived members and current rank
@@ -853,8 +853,8 @@ function sec(name) {
     ok('notinclan: standing set covers every family',
       Object.values(cfgN.recruit.types).every((t) => standing.has(t.roleId))
         && Object.values(cfgN.seniority.rankIds).every((id) => standing.has(id))
-        && standing.has(cfgN.seniority.friendOfClanRoleId)
-        && cfgN.tickets.staffRoleIds.every((id) => standing.has(id)),
+        && standing.has(cfgN.roles.friend)
+        && cfgN.roles.staff.every((id) => standing.has(id)),
       [...standing].join(','));
 
     // Predicate matrix: marker+standing → true for one id drawn from
@@ -862,8 +862,8 @@ function sec(name) {
     const fam = {
       'application type': cfgN.recruit.types.iron.roleId,
       'seniority ladder': cfgN.seniority.rankIds.godslayer,
-      'friend of the clan': cfgN.seniority.friendOfClanRoleId,
-      'staff': cfgN.tickets.staffRoleIds[0],
+      'friend of the clan': cfgN.roles.friend,
+      'staff': cfgN.roles.staff[0],
     };
     for (const [name, id] of Object.entries(fam)) {
       ok(`notinclan: watch fires with ${name} standing`,
@@ -1138,7 +1138,7 @@ function sec(name) {
     const WU1 = '990000000000000201';
     const WU2 = '990000000000000202';
     const WU3 = '990000000000000203';
-    const STAFF_ROLE = (cfgW.tickets?.staffRoleIds || [])[0];
+    const STAFF_ROLE = cfgW.roles.staff[0];
     const fakeIx = ({ staff, customId, guildId = WG }) => {
       const cache = new Collection();
       if (staff && STAFF_ROLE) cache.set(STAFF_ROLE, { id: STAFF_ROLE });
@@ -1242,7 +1242,7 @@ function sec(name) {
     const indexSrcCl = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
     const GIDCL = cfgCl.guildId;
     const THREADCL = cfgCl.ccChecklist.threadId;
-    const IRONCL = cfgCl.teams.ironSwornRoleId;
+    const IRONCL = cfgCl.roles.iron;
     const INITIATECL = cfgCl.seniorityRanks.find((r) => r.minMonths === 0).roleId;
     const UCL = { leaver: '990000000000000401', stayer: '990000000000000402' };
 
@@ -1942,10 +1942,10 @@ function sec(name) {
     const indexSrcR = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
     const womSyncSrcR = fs.readFileSync(path.join(__dirname, '..', 'src', 'wom-sync-alerts.js'), 'utf8');
     const GIDR = cfgR.guildId;
-    const IRON = cfgR.teams.ironSwornRoleId;
+    const IRON = cfgR.roles.iron;
     const UNBOUND = cfgR.recruit.types.main.roleId;
     const GUEST = cfgR.recruit.types.guest.roleId;
-    const FRIEND = cfgR.seniority.friendOfClanRoleId;
+    const FRIEND = cfgR.roles.friend;
     const INITIATE = cfgR.seniorityRanks.find((r) => r.minMonths === 0).roleId;
     const PING = '1558000000000000001'; // a non-access role stand-in
     const asSet = (...ids) => new Set(ids);
@@ -2873,7 +2873,7 @@ function sec(name) {
     const sg = rd('suggestions.js'); const tm = rd('teams.js'); const ixs = rd('index.js');
     const cc = rd('cc-checklist.js'); const tk = rd('tickets.js'); const ut = rd('utils.js');
     const sl = rd('staff-link.js'); const rc = rd('recruit.js'); const wp = rd('wipe.js'); const bt = rd('bump-tool.js');
-    ok('B1: anon gate names the audience and the denial text', sg.includes('Only members and Friends of the Clan can suggest anonymously.') && sg.includes('if (anon) {') && sg.includes('publicRoleIds') && sg.includes('isStaff(interaction)'));
+    ok('B1: anon gate names the audience and the denial text', sg.includes('Only members and Friends of the Clan can suggest anonymously.') && sg.includes('if (anon) {') && sg.includes('config.roles.iron') && sg.includes('isStaff(interaction)'));
     ok('B1: anon post sends one mod-log line with no mentions', sg.includes('config.channels.modLog') && sg.includes('Anonymous suggestion posted in <#${channel.id}> by <@${interaction.user.id}>') && /allowedMentions: \{ parse: \[\] \}/.test(sg));
     ok('B2: suggestion title + details escaped at render', sg.includes('.setTitle(escapeMarkdown(title))') && sg.includes('.setDescription(escapeMarkdown(details))'));
     ok('B2: team hub, FC and note escaped at render', tm.includes('escapeMarkdown(String(team.hub))') && tm.includes('escapeMarkdown(String(team.fc))') && tm.includes('escapeMarkdown(String(team.note))'));
@@ -2895,6 +2895,96 @@ function sec(name) {
     const five = await U.safeFetchResult(Promise.reject(Object.assign(new Error('x'), { status: 503 })), 't');
     console.error = origErr;
     ok('B15: only 10008 counts as gone', gone.gone === true && other.gone === false && other.error && five.gone === false && five.value === null && (await U.safeFetch(Promise.resolve(7), 't')) === 7);
+  }
+
+  sec('AUDIT-3. data integrity, config roles, probe classifier (B20, B22, B38, B39, B40)');
+  {
+    const SRC3 = path.join(__dirname, '..', 'src');
+    const J3 = require(path.join(SRC3, 'jobs.js'));
+    const store3 = require(path.join(SRC3, 'store.js'));
+    // B40 addendum: classifier unit checks
+    const cp = J3.classifyPath;
+    ok('B40: anything under channels is a channel (even channels.roles)', cp('.channels.roles') === 'channel' && cp('.channels.rules') === 'channel' && cp('.channels.aboutThreadId') === 'channel');
+    ok('B40: a threadId key is a thread/channel, not a role (.roleSync.threadId)', cp('.roleSync.threadId') === 'channel' && cp('.ccChecklist.threadId') === 'channel');
+    ok('B40: role paths still classify as roles', cp('.roles.iron') === 'role' && cp('.roles.staff[]') === 'role' && cp('.rolePanels[].buttons[].roleId') === 'role' && cp('.teams.activityRoles.toa') === 'role' && cp('.ccChecklist.rankRoleIds.Initiate') === 'role' && cp('.seniority.rankIds.initiate') === 'role' && cp('.bumpTool.pingRoleId') === 'role');
+    ok('B40: channel-id keys and emoji/message ids classify as before', cp('.tickets.panelChannelId') === 'channel' && cp('.permissions.newMemberVisibleChannels[]') === 'channel' && cp('.teams.emojis.x') === null && cp('.channels.introduceGuideMessage') === null && cp('.guildId') === null);
+    {
+      const cfg3 = require(path.join(SRC3, 'config.js'));
+      const ids3 = J3.collectConfigIds(cfg3);
+      ok('B40: real config - Roles channel and Role Sync thread are probed as channels', ids3.channels.has(cfg3.channels.roles) && !ids3.roles.has(cfg3.channels.roles) && ids3.channels.has(cfg3.roleSync.threadId) && !ids3.roles.has(cfg3.roleSync.threadId));
+      // B39
+      const R = cfg3.roles;
+      ok('B39: config.roles has iron, main, guest, friend, owner and a staff list', ['iron', 'main', 'guest', 'friend', 'owner'].every((k) => /^\d{17,20}$/.test(R[k])) && Array.isArray(R.staff) && R.staff.length >= 1 && R.staff.every((x) => /^\d{17,20}$/.test(x)));
+      ok('B39: the old duplicate role keys are gone from config', !('guestRoleId' in cfg3.recruit) && !('ironRoleId' in cfg3.seniority) && !('friendOfClanRoleId' in cfg3.seniority) && !('staffRoleId' in cfg3.teams) && !('ironSwornRoleId' in cfg3.teams) && !('memberRoleIds' in cfg3.bounty) && !('publicRoleIds' in cfg3.bumpTool) && !('countdownViewRoleIds' in cfg3.botIds) && !('lordOfChaosId' in cfg3.roles));
+      ok('B39: derived aliases equal the roles block', cfg3.recruit.types.iron.roleId === R.iron && cfg3.recruit.types.main.roleId === R.main && cfg3.recruit.types.guest.roleId === R.guest && cfg3.tickets.staffRoleIds === R.staff);
+      const tm3 = fs.readFileSync(path.join(SRC3, 'teams.js'), 'utf8');
+      ok('B39: team Clear All uses utils.isStaff (one staff definition)', /function hasTeamStaffRole[^}]*return isStaff\(/.test(tm3) && !tm3.includes('config.teams.staffRoleId'));
+    }
+    // B20 / B38: corrupt files are moved aside and reported, never read as silent empty
+    const corruptCases = [
+      ['cc-checklist.json', () => require(path.join(SRC3, 'cc-checklist.js')).load(), (v) => Array.isArray(v.entries) && v.entries.length === 0],
+      ['cleanup-cases.json', () => require(path.join(SRC3, 'leaver-cleanup.js')).loadCases(), (v) => Object.keys(v).length === 0],
+      ['champions.json', () => require(path.join(SRC3, 'champions.js')).loadChampions(), (v) => Array.isArray(v) && v.length === 0],
+      ['comp-results.json', () => require(path.join(SRC3, 'champions.js')).loadResults(), (v) => Array.isArray(v) && v.length === 0],
+      ['player-vault.json', () => require(path.join(SRC3, 'wom.js')).loadVault(), (v) => Object.keys(v).length === 0],
+      ['user-defaults.json', () => require(path.join(SRC3, 'teams.js')).getUserDefaults('123456789012345678'), (v) => v && Object.keys(v).length === 0],
+      ['strikes.json', () => store3.getStrikes('g', 'u'), (v) => Array.isArray(v) && v.length === 0],
+    ];
+    const origErr3 = console.error; console.error = () => {};
+    store3.setHealthClient(null); // earlier sections registered fake clients; queue alerts instead of sending
+    for (const [name, call, empty] of corruptCases) {
+      const file = path.join(DATA, name);
+      const backup = fs.existsSync(file) ? fs.readFileSync(file) : null;
+      for (const f of fs.readdirSync(DATA)) if (f.startsWith(`${name}.corrupt-`)) fs.unlinkSync(path.join(DATA, f));
+      store3._pendingHealthAlerts.length = 0;
+      fs.writeFileSync(file, '{"truncated": [1, 2, ');
+      const got = call();
+      const aside = fs.readdirSync(DATA).filter((f) => f.startsWith(`${name}.corrupt-`));
+      ok(`B20: ${name} - truncated JSON is moved aside, bad bytes preserved`, !fs.existsSync(file) && aside.length === 1 && fs.readFileSync(path.join(DATA, aside[0]), 'utf8') === '{"truncated": [1, 2, ');
+      ok(`B20: ${name} - loader returns its empty shape and Bot Health is queued`, empty(got) && store3._pendingHealthAlerts.some((a) => a.key === `corrupt:${name}`));
+      for (const f of aside) fs.unlinkSync(path.join(DATA, f));
+      if (backup) fs.writeFileSync(file, backup);
+      store3._pendingHealthAlerts.length = 0;
+    }
+    {
+      const file = path.join(DATA, 'panel-messages.json');
+      fs.writeFileSync(file, 'not json at all');
+      let sent = 0;
+      const chan = { id: 'c1', messages: { fetch: async () => null }, send: async () => { sent++; return { id: 'm1' }; } };
+      await require(path.join(SRC3, 'panel-store.js')).postOrEdit(chan, 'k', { content: 'x' });
+      const aside = fs.readdirSync(DATA).filter((f) => f.startsWith('panel-messages.json.corrupt-'));
+      ok('B20: panel-messages.json - corrupt file moved aside and the panel still posts', aside.length === 1 && sent === 1 && store3._pendingHealthAlerts.some((a) => a.key === 'corrupt:panel-messages.json'));
+      for (const f of aside) fs.unlinkSync(path.join(DATA, f));
+      ok('B21: panel-store write is atomic (no temp file left, valid JSON)', JSON.parse(fs.readFileSync(file, 'utf8')).k.messageId === 'm1' && !fs.readdirSync(DATA).some((f) => f.startsWith('panel-messages.json.') && f.endsWith('.tmp')));
+      fs.unlinkSync(file);
+      store3._pendingHealthAlerts.length = 0;
+    }
+    ok('B20: a missing file (ENOENT) is not treated as corruption', (() => { const f = path.join(DATA, 'definitely-absent.json'); const v = store3.loadJsonSafe(f, () => ({ none: true })); return v.none === true && !fs.readdirSync(DATA).some((x) => x.startsWith('definitely-absent')) && store3._pendingHealthAlerts.length === 0; })());
+    console.error = origErr3;
+    // B22
+    {
+      const W3 = require(path.join(SRC3, 'wom.js'));
+      const now = Date.now(); const old = now - 200 * 24 * 3600 * 1000;
+      const vault3 = { stale: { fetchedAt: old, stats: {} }, member: { fetchedAt: old, stats: {} }, fresh: { fetchedAt: now - 1000, stats: {} } };
+      const dropped = W3.pruneVault(vault3, now, new Set(['member']));
+      ok('B22: vault prune drops entries unseen 180+ days, keeps members and fresh ones', dropped === 1 && !('stale' in vault3) && 'member' in vault3 && 'fresh' in vault3);
+      const SO3 = require(path.join(SRC3, 'showoff.js'));
+      for (let i = 0; i < 700; i++) SO3.lruTouch(SO3.cmpSearchMemo, `q${i}`, { at: 0, names: [] });
+      for (let i = 0; i < 700; i++) SO3.lruTouch(SO3.cmpKnownNames, `n${i}`);
+      ok('B22: cmpSearchMemo and cmpKnownNames are capped at 500, oldest evicted', SO3.cmpSearchMemo.size === 500 && SO3.cmpKnownNames.size === 500 && !SO3.cmpSearchMemo.has('q0') && SO3.cmpSearchMemo.has('q699') && !SO3.cmpKnownNames.has('n0') && SO3.cmpKnownNames.has('n699'));
+      const LC3 = require(path.join(SRC3, 'leaver-cleanup.js'));
+      const GID = require(path.join(SRC3, 'config.js')).guildId;
+      const friendId = require(path.join(SRC3, 'config.js')).roles.friend;
+      const appsFile = path.join(DATA, 'applications.json');
+      const appsBackup = fs.existsSync(appsFile) ? fs.readFileSync(appsFile) : null;
+      fs.writeFileSync(appsFile, JSON.stringify({ [GID]: { gone1: { channelId: null, submitted: true, answers: {} }, friend1: { channelId: null, submitted: true, answers: {} } } }));
+      const guild3 = { id: GID, members: { cache: new Map([['friend1', { roles: { cache: new Map([[friendId, {}]]) } }]]) } };
+      const dropGone = LC3.dropApplicationRecord(guild3, 'gone1');
+      const dropFriend = LC3.dropApplicationRecord(guild3, 'friend1');
+      const left = JSON.parse(fs.readFileSync(appsFile, 'utf8'))[GID];
+      ok('B22: closing a leaver case drops the application record, keeps it for a current Friend', dropGone === true && dropFriend === false && !('gone1' in left) && 'friend1' in left);
+      if (appsBackup) fs.writeFileSync(appsFile, appsBackup); else fs.unlinkSync(appsFile);
+    }
   }
 
   sec(null);

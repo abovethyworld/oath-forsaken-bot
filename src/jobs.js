@@ -72,10 +72,16 @@ const SNOWFLAKE = /^\d{17,20}$/;
 
 // Classify a config path ('.teams.activityRoles.toa') as role or
 // channel by its key names. Emoji, message and guild ids are skipped.
+// Order matters (B40 addendum): anything under `channels` is a channel, and
+// a threadId / *thread* / *channel* key is a thread/channel even when an
+// earlier segment says "role" (.roleSync.threadId); only then do
+// role/roles/rankIds-style paths count as roles.
 function classifyPath(p) {
   if (/emoji|message|msg|guildid/i.test(p)) return null;
+  if (/^\.channels(\.|$)/.test(p)) return 'channel';
+  const last = p.replace(/\[\]$/g, '').split('.').pop().replace(/\[\]/g, '');
+  if (/thread|channel|categor/i.test(last) || /thread/i.test(p) || /newmembervisible/i.test(p)) return 'channel';
   if (/role|rankids/i.test(p)) return 'role';
-  if (/channel|thread|categor|newmembervisible/i.test(p)) return 'channel';
   return null;
 }
 

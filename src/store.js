@@ -5,7 +5,6 @@ const path = require('node:path');
 
 const FILE = path.join(__dirname, '..', 'data', 'strikes.json');
 const TICKETS_FILE = path.join(__dirname, '..', 'data', 'tickets.json');
-const REMINDERS_FILE = path.join(__dirname, '..', 'data', 'reminders.json');
 const APPS_FILE = path.join(__dirname, '..', 'data', 'applications.json');
 const APP_STATS_FILE = path.join(__dirname, '..', 'data', 'application-stats.json');
 const POLLS_FILE = path.join(__dirname, '..', 'data', 'polls.json');
@@ -16,17 +15,68 @@ const MEMBERSHIP_FILE = path.join(__dirname, '..', 'data', 'membership.json');
 
 const STRIKE_EXPIRY_DAYS = 90;
 
-function load() {
+// B20: one policy for every loader that would otherwise read a corrupt file
+// as "empty" and let the next save write over the real data. On a non-ENOENT
+// read/parse failure the bad file is moved aside (<file>.corrupt-<ms epoch>) and
+// Bot Health is told. Alerts queue until a client is registered
+// (setHealthClient / flushHealthAlerts) because loaders have no client.
+const pendingHealthAlerts = [];
+let healthClientRef = null;
+
+function flushHealthAlerts(client) {
+  if (client) healthClientRef = client;
+  if (!healthClientRef || !pendingHealthAlerts.length) return;
+  let alertHealth;
   try {
-    return JSON.parse(fs.readFileSync(FILE, 'utf8'));
-  } catch (err) {
-    if (err.code === 'ENOENT') return {};
-    console.error(`store: failed to parse ${FILE} (${err.message}); moving it aside and starting empty`);
-    try {
-      fs.renameSync(FILE, `${FILE}.corrupt-${Date.now()}`);
-    } catch {}
-    return {};
+    ({ alertHealth } = require('./bot-health'));
+  } catch {
+    return;
   }
+  while (pendingHealthAlerts.length) {
+    const a = pendingHealthAlerts.shift();
+    Promise.resolve(alertHealth(healthClientRef, a.key, a.text)).catch(() => {});
+  }
+}
+
+function setHealthClient(client) {
+  healthClientRef = client || null;
+  flushHealthAlerts();
+}
+
+function quarantineCorrupt(file, err) {
+  const name = path.basename(file);
+  const aside = `${file}.corrupt-${Date.now()}`;
+  console.error(`store: failed to parse ${file} (${err.message}); moving it aside to ${path.basename(aside)} and starting empty`);
+  let moved = true;
+  try {
+    fs.renameSync(file, aside);
+  } catch {
+    moved = false;
+  }
+  pendingHealthAlerts.push({
+    key: `corrupt:${name}`,
+    text: `Data file ${name} could not be read (${String(err.message).slice(0, 120)}). ${moved ? `The bad file was moved aside as ${path.basename(aside)}` : 'The bad file could NOT be moved aside'} and the bot is continuing with an empty copy. Restore from backup or ${path.basename(aside)} before the next save if you can.`,
+  });
+  flushHealthAlerts();
+  return aside;
+}
+
+// Read JSON with the B20 policy: ENOENT -> fallback(); anything else -> quarantine
+// the file and return fallback(). validate (optional) rejects wrong-shaped content.
+function loadJsonSafe(file, fallback, validate) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (validate && !validate(raw)) throw new Error('unexpected JSON shape');
+    return raw;
+  } catch (err) {
+    if (err.code === 'ENOENT') return fallback();
+    quarantineCorrupt(file, err);
+    return fallback();
+  }
+}
+
+function load() {
+  return loadJsonSafe(FILE, () => ({}));
 }
 
 // Atomic write: temp file + rename so a crash mid-write never corrupts the data file.
@@ -88,6 +138,11 @@ function pruneRosterRecords(all) {
 
 module.exports = {
   atomicWrite,
+  loadJsonSafe,
+  quarantineCorrupt,
+  setHealthClient,
+  _pendingHealthAlerts: pendingHealthAlerts,
+  flushHealthAlerts,
   addStrike(guildId, userId, reason, modId) {
     const data = load();
     data[guildId] ??= {};
@@ -157,48 +212,10 @@ module.exports = {
     return (data[guildId] && data[guildId].byChannel[channelId]) || null;
   },
 
-  // ---- Event reminders: { eventId: [minutesAlreadySent] } ----
-  wasReminded(eventId, minutes) {
-    const data = loadJson(REMINDERS_FILE);
-    return (data[eventId] || []).includes(minutes);
-  },
-  markReminded(eventId, minutes) {
-    const data = loadJson(REMINDERS_FILE);
-    data[eventId] ??= [];
-    if (!data[eventId].includes(minutes)) data[eventId].push(minutes);
-    saveJson(REMINDERS_FILE, data);
-  },
-  clearReminders(eventId) {
-    const data = loadJson(REMINDERS_FILE);
-    delete data[eventId];
-    saveJson(REMINDERS_FILE, data);
-  },
-  pruneReminders(activeEventIds) {
-    const data = loadJson(REMINDERS_FILE);
-    let changed = false;
-    for (const id of Object.keys(data)) {
-      if (!activeEventIds.includes(id)) {
-        delete data[id];
-        changed = true;
-      }
-    }
-    if (changed) saveJson(REMINDERS_FILE, data);
-  },
-
   // ---- Applications: { guildId: { userId: { channelId, submitted, submittedAt } } } ----
-  getApplication(guildId, userId) {
-    const data = loadJson(APPS_FILE);
-    return (data[guildId] && data[guildId][userId] && data[guildId][userId].channelId) || null;
-  },
   getApplicationFull(guildId, userId) {
     const data = loadJson(APPS_FILE);
     return (data[guildId] && data[guildId][userId]) || null;
-  },
-  setApplication(guildId, userId, channelId) {
-    const data = loadJson(APPS_FILE);
-    data[guildId] ??= {};
-    data[guildId][userId] = { channelId, submitted: false, submittedAt: Date.now() };
-    saveJson(APPS_FILE, data);
   },
   setApplicationSubmitted(guildId, userId) {
     const data = loadJson(APPS_FILE);
@@ -246,10 +263,6 @@ module.exports = {
   // Staff can hold a member's seniority rank (honorary/exception). Sync skips them.
   // Holds set before Nov 26, 2026 carry `true` instead of the stamp;
   // both read as held, only the stamp says since when.
-  isSeniorityHeld(guildId, userId) {
-    const data = loadJson(HOLDS_FILE);
-    return !!(data[guildId] && data[guildId][userId]);
-  },
   getSeniorityHolds(guildId) {
     const data = loadJson(HOLDS_FILE);
     return new Set(Object.keys(data[guildId] || {}));
