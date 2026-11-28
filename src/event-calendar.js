@@ -15,7 +15,7 @@ const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
 
-const { ZAMORAK_RED, safeFetch, clampDesc, isStaff } = require('./utils');
+const { ZAMORAK_RED, safeFetch, clampDesc, isStaff, needChannel } = require('./utils');
 const EVENT_CALENDAR_CHANNEL_ID = config.eventCalendar?.channelId; // #event-calendar
 const BOT_COMMANDS_CHANNEL_ID = config.eventCalendar?.botCommandsChannelId; // #bot-commands
 const CALENDAR_ID = process.env.GCAL_CALENDAR_ID || '';
@@ -189,7 +189,7 @@ function savePostedMessageId(channelId, messageId) {
 async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
   const guild = client.guilds.cache.get(config.guildId);
   if (!guild) return;
-  const channel = guild.channels.cache.get(channelId);
+  const channel = await needChannel(client, channelId, 'event-calendar');
   if (!channel) {
     console.error('Calendar: #event-calendar channel not found');
     return;

@@ -28,7 +28,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('
 const { DateTime } = require('luxon');
 const config = require('./config');
 const { atomicWrite } = require('./store');
-const { isStaff } = require('./utils');
+const { isStaff, needChannel } = require('./utils');
 
 const ZONE = 'America/New_York';
 const STATE_FILE = path.join(__dirname, '..', 'data', 'bump-tool.json');
@@ -110,7 +110,7 @@ function publicPanelEmbed(state) {
 async function fetchPublicChannel(client) {
   const s = settings();
   if (!s.publicChannelId) return null;
-  return client.channels.fetch(s.publicChannelId).catch(() => null);
+  return needChannel(client, s.publicChannelId, 'bump-tool public channel');
 }
 
 // Re-render the public panel only when what it shows has changed,
@@ -160,6 +160,20 @@ async function ensurePublicPanel(client, state) {
 
 
 
+// B7: the client default only resolves user mentions, so the reminder
+// must name the role (or the fallback user) in its own allowedMentions.
+function reminderPayload(pingRoleId, pingId) {
+  const ping = pingRoleId ? `<@&${pingRoleId}> ` : pingId ? `<@${pingId}> ` : '';
+  const allowedMentions = pingRoleId
+    ? { roles: [pingRoleId] }
+    : pingId ? { users: [pingId] } : { parse: [] };
+  return {
+    content: `${ping}**Bump time.**`,
+    components: [bumpButton()],
+    allowedMentions,
+  };
+}
+
 // Post the one live reminder in the Bump channel and remember it,
 // so no second reminder goes out for the same window and the bump
 // tap can delete it.
@@ -168,11 +182,7 @@ async function postReminder(client, state) {
   if (!channel) return false;
   const pingRoleId = settings().pingRoleId;
   const pingId = process.env.BUMP_TOOL_PING_USER_ID;
-  const ping = pingRoleId ? `<@&${pingRoleId}> ` : pingId ? `<@${pingId}> ` : '';
-  const msg = await channel.send({
-    content: `${ping}**Bump time.**`,
-    components: [bumpButton()],
-  });
+  const msg = await channel.send(reminderPayload(pingRoleId, pingId));
   state.reminderMessageId = msg.id;
   saveState(state);
   return true;
@@ -205,7 +215,22 @@ async function checkBumpTool(client) {
   const now = DateTime.now().setZone(ZONE);
   if (now.hour < 8) return;
   const state = loadState();
-  if (state.reminderMessageId) return;
+  if (state.reminderMessageId) {
+    // B9: a hand-deleted reminder must not block the tool forever.
+    const channel = await fetchPublicChannel(client);
+    if (!channel) return;
+    let gone = false;
+    try {
+      await channel.messages.fetch(state.reminderMessageId);
+    } catch (err) {
+      if (err && err.code === 10008) gone = true;
+      else throw err;
+    }
+    if (!gone) return;
+    state.reminderMessageId = null;
+    saveState(state);
+    console.log('Bump tool: stored reminder was deleted; cleared it and continuing.');
+  }
 
   const lastBump = state.lastBumpedAt ? DateTime.fromISO(state.lastBumpedAt).setZone(ZONE) : null;
   const dueAt = lastBump ? lastBump.plus({ hours: BUMP_GAP_HOURS }) : null;
@@ -287,4 +312,4 @@ async function handleBumpButton(interaction) {
   await interaction.reply({ content: `Logged. Next bump ready <t:${due}:R>.`, ephemeral: true });
 }
 
-module.exports = { ensureBumpTool, checkBumpTool, handleBumpButton, publicPanelEmbed, topBumpers };
+module.exports = { reminderPayload, ensureBumpTool, checkBumpTool, handleBumpButton, publicPanelEmbed, topBumpers };

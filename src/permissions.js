@@ -9,7 +9,8 @@
 // This module always resolves per-channel. Never check base role perms alone.
 const { PermissionFlagsBits, SlashCommandBuilder, ChannelType } = require('discord.js');
 const config = require('./config');
-const { isStaff } = require('./utils');
+const { isStaff, needChannel } = require('./utils');
+const { alertHealth } = require('./bot-health');
 
 const VIEW = PermissionFlagsBits.ViewChannel;
 
@@ -77,6 +78,7 @@ async function syncDrift(client, { silent = false } = {}) {
     const guild = client.guilds.cache.get(config.guildId);
     if (!guild) {
       console.error('Drift check: guild not found');
+      await alertHealth(client, 'missing:drift guild', 'Drift check could not find the guild; the check did not run.');
       return null;
     }
     const expected = config.permissions?.newMemberVisibleChannels || [];
@@ -91,7 +93,7 @@ async function syncDrift(client, { silent = false } = {}) {
 
     if (!silent) {
       const logId = config.permissions?.driftLogChannelId;
-      const logChan = logId ? guild.channels.cache.get(logId) : null;
+      const logChan = logId ? await needChannel(client, logId, 'drift log channel') : null;
       if (logChan) {
         await logChan.send(
           `**Permission drift detected.** These channels are visible to brand-new members ` +

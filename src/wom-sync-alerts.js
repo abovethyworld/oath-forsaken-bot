@@ -36,7 +36,7 @@ const path = require('path');
 const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
-const { safeFetch } = require('./utils');
+const { safeFetch, needChannel } = require('./utils');
 const { normName, entryRsns, loadLinks } = require('./membership');
 const { loadSettled } = require('./sync-settled');
 const { loadDeparted, saveDeparted, recordDeparture, clearDeparture } = require('./departed');
@@ -378,7 +378,7 @@ function pruneState(state, currentKeys) {
 async function postEmbedToChecklist(client, issues) {
   const threadId = config.ccChecklist && config.ccChecklist.threadId;
   if (!threadId || !client || !issues || !issues.length) return false;
-  const channel = await safeFetch(client.channels.fetch(threadId), 'wom-sync checklist post');
+  const channel = await needChannel(client, threadId, 'wom-sync checklist thread');
   if (!channel || typeof channel.send !== 'function') return false;
   try {
     await channel.send(buildPayload(issues));
@@ -513,7 +513,7 @@ async function collectIssues(client) {
   });
 }
 
-async function runSweep(client) {
+async function runSweep(client, { rethrow = false } = {}) {
   try {
     if (!client) return false;
     const issues = await collectIssues(client);
@@ -536,6 +536,7 @@ async function runSweep(client) {
     return posted;
   } catch (err) {
     console.error('[wom-sync] sweep failed:', err.message);
+    if (rethrow) throw err; // lets run() record the failure and alert Bot Health
     return false;
   }
 }
@@ -550,12 +551,15 @@ function msUntilNextSweep(now = new Date()) {
   return delay;
 }
 
-function startWomSyncAlerts(client) {
+function startWomSyncAlerts(client, run) {
   // One daily pass for both membership-sync sweeps: the WOM drift
   // check above and the role watch in src/role-watch.js.
+  // B36a: with a run(name, fn) wrapper from index.js the sweeps record
+  // lastOk and report failures to Bot Health.
+  const track = typeof run === 'function' ? run : (name, fn) => Promise.resolve().then(fn).catch(() => {});
   const runDailyPass = () => {
-    runSweep(client);
-    roleWatch.runSweep(client);
+    track('wom-sync-sweep', () => runSweep(client, { rethrow: true }));
+    track('role-watch-sweep', () => roleWatch.runSweep(client, { rethrow: true }));
   };
   const timer = setTimeout(() => {
     runDailyPass();
