@@ -66,7 +66,7 @@ const TEXT = {
 
 // The only role a WOM sync post may ping: Lord of Chaos, the clan
 // owner. Sourced from config so a role re-make is a config edit.
-const PING_ROLE_ID = (config.roles && config.roles.lordOfChaosId) || null;
+const PING_ROLE_ID = (config.roles && config.roles.owner) || null;
 
 const LINES = {
   leave: (name, rsns) => `${name} — left the server. Still in the group: ${rsns}. Needs removing by hand.`,

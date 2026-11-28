@@ -41,7 +41,7 @@ async function handleSuggestButton(interaction) {
   // Anonymous posting is limited to the same audience as the bump panel's
   // public button: staff, or holders of the configured member/Friend roles.
   if (anon) {
-    const roleIds = Array.isArray(config.bumpTool && config.bumpTool.publicRoleIds) ? config.bumpTool.publicRoleIds : [];
+    const roleIds = [config.roles.iron, config.roles.main, config.roles.friend].filter(Boolean);
     const hasRole = Boolean(interaction.member && interaction.member.roles
       && interaction.member.roles.cache.some((r) => roleIds.includes(r.id)));
     if (!isStaff(interaction) && !hasRole) {

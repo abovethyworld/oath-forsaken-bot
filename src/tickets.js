@@ -156,10 +156,10 @@ async function createTicketInner(interaction, ticketType) {
   );
   await thread.send({
     // Staff are tagged on new tickets and the role ping notifies for real (live since launch).
-    content: `${interaction.user} <@&${config.tickets.staffRoleIds[0]}>`.trim(),
+    content: `${interaction.user} <@&${config.roles.staff[0]}>`.trim(),
     embeds: [embed],
     components: [closeRow],
-    allowedMentions: { users: [interaction.user.id], roles: [config.tickets.staffRoleIds[0]] },
+    allowedMentions: { users: [interaction.user.id], roles: [config.roles.staff[0]] },
   });
 
   await interaction.editReply(`Ticket created: ${thread}`);
