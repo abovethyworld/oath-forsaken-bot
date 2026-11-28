@@ -1,0 +1,154 @@
+// Job scheduling helpers (audit B12, B36, B40).
+//
+// - isDue / staleJobs: pure functions over lastOk timestamps, so the
+//   scheduler's decisions can be tested without a clock or a client.
+// - createDueScheduler: runs any due-based job whose lastOk (kept in
+//   data/job-status.json by job-status.js) is older than its period.
+//   Called at boot and every 10 minutes, so a restart never resets a
+//   daily job's clock.
+// - collectConfigIds / probeConfig: boot-time check that every channel
+//   and role id in config (including ids inside copy strings) resolves.
+
+const HOUR_MS = 3600 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const DUE_CHECK_MS = 10 * 60 * 1000;
+
+// A job is due when it has never succeeded (no usable lastOk) or its
+// last success is at least one period old.
+function isDue(lastOk, periodMs, now = Date.now()) {
+  const t = typeof lastOk === 'number' ? lastOk : Date.parse(lastOk);
+  if (!Number.isFinite(t)) return true;
+  return now - t >= periodMs;
+}
+
+// Names of jobs whose lastOk is older than 2x their period. A job that
+// has never recorded a success is not reported (it has had no chance
+// to run yet; the due scheduler picks it up).
+function staleJobs(status, periods, now = Date.now()) {
+  const stale = [];
+  for (const [name, periodMs] of Object.entries(periods)) {
+    const lastOk = status && status[name] && status[name].lastOk;
+    const t = Date.parse(lastOk);
+    if (!Number.isFinite(t)) continue;
+    if (now - t > 2 * periodMs) stale.push(name);
+  }
+  return stale;
+}
+
+// table: [{ name, periodMs, fn, sync?, label? }]. run/runSync are the
+// index.js wrappers (job-status tracking + Bot Health on failure).
+function createDueScheduler({ table, run, runSync, readStatus, now = () => Date.now() }) {
+  const running = new Set();
+  async function runJob(job) {
+    if (running.has(job.name)) return false;
+    running.add(job.name);
+    try {
+      if (job.sync) runSync(job.name, job.fn, job.label);
+      else await run(job.name, job.fn, job.label);
+    } finally {
+      running.delete(job.name);
+    }
+    return true;
+  }
+  async function runDue() {
+    const status = readStatus();
+    const due = table.filter((j) => isDue(status[j.name] && status[j.name].lastOk, j.periodMs, now()));
+    const ran = [];
+    for (const job of due) {
+      if (await runJob(job)) ran.push(job.name);
+    }
+    return ran;
+  }
+  function start() {
+    const timer = setInterval(() => { runDue().catch((e) => console.error('[jobs] due check failed:', e.message)); }, DUE_CHECK_MS);
+    if (typeof timer.unref === 'function') timer.unref();
+    return timer;
+  }
+  return { runDue, runJob, start };
+}
+
+// ─── Config id probe (B40) ──────────────────────────────────────────
+const SNOWFLAKE = /^\d{17,20}$/;
+
+// Classify a config path ('.teams.activityRoles.toa') as role or
+// channel by its key names. Emoji, message and guild ids are skipped.
+function classifyPath(p) {
+  if (/emoji|message|msg|guildid/i.test(p)) return null;
+  if (/role|rankids/i.test(p)) return 'role';
+  if (/channel|thread|categor|newmembervisible/i.test(p)) return 'channel';
+  return null;
+}
+
+// Returns { channels: Map(id -> [where]), roles: Map(id -> [where]) }.
+function collectConfigIds(cfg) {
+  const channels = new Map();
+  const roles = new Map();
+  const add = (map, id, where) => {
+    if (!map.has(id)) map.set(id, []);
+    const list = map.get(id);
+    if (list.length < 3 && !list.includes(where)) list.push(where);
+  };
+  (function walk(o, p) {
+    if (Array.isArray(o)) { o.forEach((x) => walk(x, `${p}[]`)); return; }
+    if (o && typeof o === 'object') { for (const [k, v] of Object.entries(o)) walk(v, `${p}.${k}`); return; }
+    if (typeof o !== 'string') return;
+    if (SNOWFLAKE.test(o)) {
+      const kind = classifyPath(p);
+      if (kind === 'role') add(roles, o, p);
+      else if (kind === 'channel') add(channels, o, p);
+      return;
+    }
+    // Ids embedded in copy: <#channel> and <@&role> mentions.
+    for (const m of o.matchAll(/<#(\d{17,20})>/g)) add(channels, m[1], `${p} (copy)`);
+    for (const m of o.matchAll(/<@&(\d{17,20})>/g)) add(roles, m[1], `${p} (copy)`);
+  })(cfg, '');
+  return { channels, roles };
+}
+
+// Resolves every id against the live guild. Returns the missing ones.
+async function probeConfig(client, guild, cfg) {
+  const { channels, roles } = collectConfigIds(cfg);
+  const missingRoles = [];
+  const missingChannels = [];
+  await guild.roles.fetch().catch(() => null);
+  for (const [id, where] of roles) {
+    if (!guild.roles.cache.has(id)) missingRoles.push({ id, where });
+  }
+  for (const [id, where] of channels) {
+    if (guild.channels.cache.has(id)) continue;
+    const ch = await client.channels.fetch(id).catch(() => null);
+    if (!ch) missingChannels.push({ id, where });
+  }
+  return { missingRoles, missingChannels, checked: channels.size + roles.size };
+}
+
+function formatProbe(result) {
+  const lines = [];
+  const fmt = (m) => `• ${m.id} (${m.where.join(', ')})`;
+  if (result.missingChannels.length) lines.push('Channels / threads that do not resolve:', ...result.missingChannels.map(fmt));
+  if (result.missingRoles.length) lines.push('Roles that do not resolve:', ...result.missingRoles.map(fmt));
+  return `Config check at boot: ${result.missingChannels.length + result.missingRoles.length} of ${result.checked} configured ids are missing from the server.\n${lines.join('\n')}`;
+}
+
+// One Bot Health message, only when something is missing.
+async function runConfigProbe(client, guild, cfg, alertHealth) {
+  const result = await probeConfig(client, guild, cfg);
+  if (result.missingChannels.length || result.missingRoles.length) {
+    await alertHealth(client, 'config-probe', formatProbe(result));
+  }
+  return result;
+}
+
+module.exports = {
+  HOUR_MS,
+  DAY_MS,
+  DUE_CHECK_MS,
+  isDue,
+  staleJobs,
+  createDueScheduler,
+  classifyPath,
+  collectConfigIds,
+  probeConfig,
+  formatProbe,
+  runConfigProbe,
+};

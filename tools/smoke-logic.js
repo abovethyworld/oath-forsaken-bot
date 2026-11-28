@@ -449,8 +449,8 @@ function sec(name) {
       !senioritySrc4.includes('strip seniority') && !senioritySrc4.includes('GRACE_MS'));
     ok('standing: sync keeps an assigned record and honors staff removals',
       senioritySrc4.includes('getSeniorityAssigned') && senioritySrc4.includes('assignedRecords[m.id]'));
-    const seedAt = indexSrc4.indexOf('await seedMembership(client)');
-    const firstSyncAt = indexSrc4.indexOf('await syncSeniority(client)');
+    const seedAt = indexSrc4.indexOf('seedMembership(client)');
+    const firstSyncAt = indexSrc4.indexOf("step('seniority', () => syncSeniority(client))");
     ok('standing: startup seeds standing before the first sync', seedAt >= 0 && firstSyncAt > seedAt);
 
     // Snapshot every data file the fixtures touch.
@@ -833,7 +833,7 @@ function sec(name) {
       const idxSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
       ok('m2: guildMemberRemove revokes the connect code', /GuildMemberRemove[\s\S]{0,200}revokeCodeFor\(member\.id\)/.test(idxSrc));
       ok('m1: snapshot published at startup and on a 5-minute loop',
-        idxSrc.includes('await publishRolesSnapshot(client)') && /roles-snapshot[^\n]*5 \* 60 \* 1000/.test(idxSrc));
+        idxSrc.includes("step('roles-snapshot', () => publishRolesSnapshot(client))") && /roles-snapshot[^\n]*5 \* 60 \* 1000/.test(idxSrc));
     }
   }
 
@@ -1595,7 +1595,7 @@ function sec(name) {
     const leaveHookAtW = indexSrcW.indexOf('onWomSyncLeave(client, member)', revokeAtW);
     ok('womsync: index imports the module', indexSrcW.includes("require('./wom-sync-alerts')"));
     ok('womsync: leave hook runs after the connect-code revoke', revokeAtW >= 0 && leaveHookAtW > revokeAtW);
-    ok('womsync: daily sweep timer starts on ready', indexSrcW.includes('startWomSyncAlerts(client)'));
+    ok('womsync: daily sweep timer starts on ready', indexSrcW.includes('startWomSyncAlerts(client, run)'));
     ok('womsync: index clears the departed case on rejoin', indexSrcW.includes('onWomSyncRejoin(member.id)'));
 
     // Name matching: case and underscores fold; alt notations split.
@@ -1958,7 +1958,7 @@ function sec(name) {
       indexSrcR.includes("require('./role-watch')")
       && indexSrcR.includes('onRoleWatchUpdate(client, oldMember, newMember)'));
     ok('rolewatch: the role sweep rides the daily WOM pass',
-      womSyncSrcR.includes('roleWatch.runSweep(client)'));
+      womSyncSrcR.includes('roleWatch.runSweep(client, { rethrow: true })'));
     ok('rolewatch: the old weekly WOM report is retired',
       !indexSrcR.includes('reportUncoveredMembers')
       && typeof womWarmM.warmMemberStats === 'function'
@@ -2764,6 +2764,107 @@ function sec(name) {
     ok('event suggest: modal carries the placeholder hints', sgSrc.includes("setPlaceholder('e.g. Wintertodt mass')") && sgSrc.includes("setPlaceholder('What is it, when should we run it, anything else?')"));
     ok('event suggest: events-anon wired through both handlers', sgSrc.includes("'suggest:modal:events:anon'") && sgSrc.includes("'suggest:open:events:anon'"));
     ok('event suggest: config carries the events chat channel', Boolean(require(path.join(__dirname, '..', 'src', 'config.js')).channels.eventsChat));
+  }
+
+  sec('AH. reliability core (audit fixes 1)');
+  {
+    const src = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
+    const J = require(path.join(__dirname, '..', 'src', 'jobs.js'));
+    const BT2 = require(path.join(__dirname, '..', 'src', 'bump-tool.js'));
+    const U = require(path.join(__dirname, '..', 'src', 'utils.js'));
+    // B7: effective mentions
+    const withRole = BT2.reminderPayload('123456789012345678', 'u9');
+    ok('B7: reminder with a role carries allowedMentions roles', withRole.content.startsWith('<@&123456789012345678> ') && JSON.stringify(withRole.allowedMentions) === JSON.stringify({ roles: ['123456789012345678'] }));
+    const withUser = BT2.reminderPayload(undefined, '555');
+    ok('B7: user fallback carries allowedMentions users', JSON.stringify(withUser.allowedMentions) === JSON.stringify({ users: ['555'] }) && withUser.content.startsWith('<@555> '));
+    ok('B7: no ping configured pings no one', JSON.stringify(BT2.reminderPayload(undefined, undefined).allowedMentions) === JSON.stringify({ parse: [] }));
+    // B9
+    const btS = src('bump-tool.js');
+    ok('B9: checkBumpTool clears the reminder id on 10008', btS.includes('err.code === 10008') && btS.includes('state.reminderMessageId = null;') && btS.includes('channel.messages.fetch(state.reminderMessageId)'));
+    // B12: due logic
+    const T0 = Date.parse('2026-11-28T12:00:00Z');
+    ok('B12: never-run job is due', J.isDue(undefined, J.DAY_MS, T0) && J.isDue('garbage', J.DAY_MS, T0));
+    ok('B12: fresh job is not due', !J.isDue(new Date(T0 - 3600e3).toISOString(), J.DAY_MS, T0));
+    ok('B12: job older than its period is due (boundary inclusive)', J.isDue(new Date(T0 - J.DAY_MS).toISOString(), J.DAY_MS, T0) && J.isDue(new Date(T0 - 30 * 3600e3).toISOString(), J.DAY_MS, T0));
+    // scheduler: runs only due jobs, skips fresh ones
+    {
+      const ranJobs = [];
+      const status = { fresh: { lastOk: new Date(T0 - 1000).toISOString() }, old: { lastOk: new Date(T0 - 2 * J.DAY_MS).toISOString() } };
+      const sch = J.createDueScheduler({
+        table: [
+          { name: 'fresh', periodMs: J.DAY_MS, fn: () => {} },
+          { name: 'old', periodMs: J.DAY_MS, fn: () => {} },
+          { name: 'never', periodMs: J.DAY_MS, fn: () => {} },
+          { name: 'syncjob', periodMs: J.DAY_MS, sync: true, fn: () => {} },
+        ],
+        run: async (n) => { ranJobs.push(n); },
+        runSync: (n) => { ranJobs.push(n); },
+        readStatus: () => status,
+        now: () => T0,
+      });
+      const ran = await sch.runDue();
+      ok('B12: scheduler runs due jobs only (old, never, sync) and skips fresh', JSON.stringify(ran) === JSON.stringify(['old', 'never', 'syncjob']) && ranJobs.length === 3);
+    }
+    const ix = src('index.js');
+    ok('B12: leaver-close and housekeeping are in the due table with boot run', ix.includes("name: 'leaver-close'") && ix.includes("name: 'housekeeping'") && ix.includes('await scheduler.runDue()') && ix.includes('scheduler.start()'));
+    ok('B12: daily bare 24h setIntervals are gone for due jobs', !/setInterval\(\(\) => run(Sync)?\('(seniority|leaver-close|friends|total-roles|wom-group|comp-roster|champions|competitions|wom-warm|profiles|drift|calendar|thread-keepawake|rename-watch|housekeeping)'/.test(ix));
+    // B10, B11, B34, B36c
+    const regAt = ix.indexOf('rest.put(');
+    ok('B10: command registration sits in a try/catch that alerts Bot Health', regAt > 0 && /try \{[^}]*?const rest = new REST/s.test(ix) && ix.includes("'job:command-registration'"));
+    ok('B11: startup sweep steps run through run(name, fn)', ix.includes('const step = (name, fn, label) => run(name') && !ix.includes("jobStatus.recordFail('startup-sweep', err)"));
+    ok('B34: event-loop lag over 60s exits for restart', /lag > 60 \* 1000\) \{[\s\S]*?process\.exit\(1\)/.test(ix));
+    ok('B36c: unhandledRejection alerts Bot Health', /unhandledRejection[\s\S]{0,400}alertHealth/.test(ix));
+    ok('B36a: WOM sync and role-watch sweeps run through run()', src('wom-sync-alerts.js').includes("track('wom-sync-sweep'") && src('wom-sync-alerts.js').includes("track('role-watch-sweep'") && ix.includes('startWomSyncAlerts(client, run)'));
+    // B36b
+    const PER = { a: J.DAY_MS, b: 60 * 1000, c: J.HOUR_MS };
+    const st = { a: { lastOk: new Date(T0 - 49 * 3600e3).toISOString() }, b: { lastOk: new Date(T0 - 30 * 1000).toISOString() }, c: { lastOk: new Date(T0 - 3 * 3600e3).toISOString() }, d: { lastOk: '2000-01-01T00:00:00Z' } };
+    ok('B36b: stale = lastOk older than 2x period; unknown and never-run jobs are ignored', JSON.stringify(J.staleJobs(st, PER, T0)) === JSON.stringify(['a', 'c']) && J.staleJobs({}, PER, T0).length === 0);
+    // B35
+    ok('B35: needChannel exists', typeof U.needChannel === 'function');
+    {
+      const alerts = [];
+      const bh = require(path.join(__dirname, '..', 'src', 'bot-health.js'));
+      const missing = await U.needChannel({ channels: { fetch: async () => { throw new Error('Unknown Channel'); } }, guilds: { cache: new Map() } }, '1', 'test-label');
+      ok('B35: needChannel returns null for a missing channel', missing === null);
+      let reopened = false;
+      const thread = { archived: true, isThread: () => true, setArchived: async () => { reopened = true; } };
+      const got = await U.needChannel({ channels: { fetch: async () => thread } }, '2', 'test-thread');
+      ok('B35: needChannel unarchives a thread and returns it', got === thread && reopened);
+    }
+    for (const [file, label] of [['bump-tool.js', 'needChannel(client, s.publicChannelId'], ['event-calendar.js', 'needChannel(client, channelId'], ['permissions.js', 'needChannel(client, logId'], ['leaver-cleanup.js', 'needChannel(client, threadId'], ['wom-sync-alerts.js', 'needChannel(client, threadId'], ['cc-checklist.js', 'needChannel(guild.client, CC_THREAD_ID']]) {
+      ok(`B35: ${file} uses needChannel at its silent-return site`, src(file).includes(label));
+    }
+    ok('B35: role-watch skipped sweep alerts Bot Health', src('role-watch.js').includes("'missing:role-watch roster'"));
+    ok('B13: cc-checklist has no cache-only thread lookups left', !src('cc-checklist.js').includes('channels.cache.get(CC_THREAD_ID)'));
+    // B40
+    const ids = J.collectConfigIds({
+      guildId: '111111111111111111',
+      channels: { rules: '222222222222222222', introduceGuideMessage: '333333333333333333' },
+      tickets: { staffRoleIds: ['444444444444444444'] },
+      teams: { activityRoles: { toa: '555555555555555555' }, emojis: { x: '666666666666666666' } },
+      welcome: { message: 'see <#777777777777777777> and <@&888888888888888888> and <@999999999999999999>' },
+    });
+    ok('B40: collectConfigIds finds channel ids, role ids and ids in copy; skips guild, message, emoji and user ids',
+      JSON.stringify([...ids.channels.keys()].sort()) === JSON.stringify(['222222222222222222', '777777777777777777'])
+      && JSON.stringify([...ids.roles.keys()].sort()) === JSON.stringify(['444444444444444444', '555555555555555555', '888888888888888888']));
+    const btCfg = require(path.join(__dirname, '..', 'src', 'config.js'));
+    const real = J.collectConfigIds(btCfg);
+    ok('B40: real config yields a sane id set', real.channels.size > 15 && real.roles.size > 40 && real.channels.has(btCfg.bumpTool.publicChannelId) && real.roles.has(btCfg.bumpTool.pingRoleId) && real.channels.has(btCfg.ccChecklist.threadId));
+    {
+      const fakeGuild = {
+        roles: { fetch: async () => null, cache: new Map([['444444444444444444', {}]]) },
+        channels: { cache: new Map([['222222222222222222', {}]]) },
+      };
+      const fakeClient = { channels: { fetch: async () => { throw new Error('nope'); } } };
+      const posts = [];
+      const cfg = { channels: { rules: '222222222222222222', gone: '123123123123123123' }, tickets: { staffRoleIds: ['444444444444444444', '321321321321321321'] } };
+      const res = await J.runConfigProbe(fakeClient, fakeGuild, cfg, async (c, key, text) => { posts.push({ key, text }); });
+      ok('B40: probe posts ONE Bot Health message listing only the missing ids', posts.length === 1 && posts[0].key === 'config-probe' && posts[0].text.includes('123123123123123123') && posts[0].text.includes('321321321321321321') && !posts[0].text.includes('222222222222222222') && res.missingChannels.length === 1 && res.missingRoles.length === 1);
+      const posts2 = [];
+      await J.runConfigProbe(fakeClient, fakeGuild, { channels: { rules: '222222222222222222' } }, async (c, k, t) => { posts2.push(t); });
+      ok('B40: probe stays quiet when everything resolves', posts2.length === 0);
+    }
+    ok('B40: probe runs in the startup sweep', ix.includes("step('config-probe'"));
   }
 
   sec(null);
