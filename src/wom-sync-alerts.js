@@ -36,7 +36,7 @@ const path = require('path');
 const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
-const { safeFetch } = require('./utils');
+const { safeFetch, needChannel } = require('./utils');
 const { normName, entryRsns, loadLinks } = require('./membership');
 const { loadSettled } = require('./sync-settled');
 const { loadDeparted, saveDeparted, recordDeparture, clearDeparture } = require('./departed');
@@ -378,7 +378,7 @@ function pruneState(state, currentKeys) {
 async function postEmbedToChecklist(client, issues) {
   const threadId = config.ccChecklist && config.ccChecklist.threadId;
   if (!threadId || !client || !issues || !issues.length) return false;
-  const channel = await safeFetch(client.channels.fetch(threadId), 'wom-sync checklist post');
+  const channel = await needChannel(client, threadId, 'wom-sync checklist thread');
   if (!channel || typeof channel.send !== 'function') return false;
   try {
     await channel.send(buildPayload(issues));
