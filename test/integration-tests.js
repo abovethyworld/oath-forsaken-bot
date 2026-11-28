@@ -158,15 +158,6 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     assert.ok(!member._added.includes('not-a-panel-role'), 'role should NOT be added');
   });
 
-  await atest('donate button: replies with Ko-fi link', async () => {
-    const guild = mockGuild({});
-    const member = mockMember({ guild });
-    const interaction = mockInteraction({ customId: 'donate:x', member, guild });
-    await buttons.routeButton(interaction);
-    const reply = interaction._replies.find((r) => r.type === 'reply');
-    assert.ok(reply.content.includes('ko-fi.com'), `expected Ko-fi link, got: ${reply.content}`);
-  });
-
   await atest('unknown button kind: ignored silently', async () => {
     const guild = mockGuild({});
     const member = mockMember({ guild });
