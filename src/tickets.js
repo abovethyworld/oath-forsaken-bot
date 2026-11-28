@@ -100,20 +100,16 @@ async function createTicketInner(interaction, ticketType) {
 
   const existingId = store.getTicket(interaction.guildId, interaction.user.id);
   if (existingId) {
-    // Check if it's a thread that still exists
-    const existing = interaction.guild.channels.cache.get(existingId);
-    if (existing) {
+    // A thread that still exists blocks a new ticket, unless it is archived
+    // or locked (a moderator closed it by hand): that record is stale.
+    let existing = interaction.guild.channels.cache.get(existingId);
+    if (!existing) {
+      existing = await safeFetch(interaction.guild.channels.fetch(existingId), 'ticket channel fetch');
+    }
+    if (existing && !existing.archived && !existing.locked) {
       await interaction.reply({ content: `You already have an open ticket: ${existing}`, ephemeral: true });
       return;
     }
-    // Also check threads
-    try {
-      const thread = await safeFetch(interaction.guild.channels.fetch(existingId), 'ticket channel fetch');
-      if (thread) {
-        await interaction.reply({ content: `You already have an open ticket: ${thread}`, ephemeral: true });
-        return;
-      }
-    } catch {}
     store.removeTicket(interaction.guildId, interaction.user.id); // stale record
   }
 
