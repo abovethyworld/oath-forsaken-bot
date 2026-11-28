@@ -3862,6 +3862,12 @@ function clogAutocompleteChoices(focused) {
 // typed in full once and is then cached.
 const cmpKnownNames = new Set();
 const cmpSearchMemo = new Map();
+// B22: both caches are capped (LRU, Map/Set insertion order = recency).
+const CMP_CACHE_MAX = 500;
+function lruTouch(coll, key, value) {
+  if (coll instanceof Map) { coll.delete(key); coll.set(key, value); } else { coll.delete(key); coll.add(key); }
+  while (coll.size > CMP_CACHE_MAX) coll.delete(coll instanceof Map ? coll.keys().next().value : coll.values().next().value);
+}
 
 async function compareAutocompleteChoices(interaction) {
   const focused = interaction.options.getFocused(true);
@@ -3890,14 +3896,15 @@ async function compareAutocompleteChoices(interaction) {
   if (!matches.length && q.length >= 2) {
     const memo = cmpSearchMemo.get(q);
     let found = memo && Date.now() - memo.at < 10 * 60 * 1000 ? memo.names : null;
+    if (found) lruTouch(cmpSearchMemo, q, memo);
     if (!found) {
       found = await Promise.race([
         searchPlayers(String(focused.value || '').trim()),
         new Promise((r) => setTimeout(() => r(null), 2500)),
       ]);
       if (found) {
-        cmpSearchMemo.set(q, { at: Date.now(), names: found });
-        for (const n of found) cmpKnownNames.add(n);
+        lruTouch(cmpSearchMemo, q, { at: Date.now(), names: found });
+        for (const n of found) lruTouch(cmpKnownNames, n);
       }
     }
     if (found) matches = found.filter((n) => !other || normName(n) !== normName(other));
@@ -5933,4 +5940,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handlePbCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, pbPayload, skillsPayload, skillsCardAttachment, totalPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handlePbCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, pbPayload, skillsPayload, skillsCardAttachment, totalPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
