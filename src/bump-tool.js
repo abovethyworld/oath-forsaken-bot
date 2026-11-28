@@ -271,6 +271,8 @@ async function checkBumpTool(client) {
 // "I bumped" - records the bump, deletes the reminder (the tapped
 // one, or the live one when the tap came from the panel), refreshes
 // the panel, and tells the tapper when the next bump is due.
+const BUMP_DEDUPE_MS = 10 * 60 * 1000;
+
 async function handleBumpButton(interaction) {
   const s = settings();
   const pingUserId = process.env.BUMP_TOOL_PING_USER_ID;
@@ -288,6 +290,15 @@ async function handleBumpButton(interaction) {
     return;
   }
   const state = loadState();
+  // B6: a tap within 10 minutes of the last logged bump (any bumper) is not
+  // counted and does not reset the clock.
+  if (state.lastBumpedAt) {
+    const lastMs = DateTime.fromISO(state.lastBumpedAt).toMillis();
+    if (Number.isFinite(lastMs) && Date.now() - lastMs < BUMP_DEDUPE_MS) {
+      await interaction.reply({ content: `Already logged <t:${Math.floor(lastMs / 1000)}:R>`, ephemeral: true }).catch(() => {});
+      return;
+    }
+  }
   state.lastBumpedAt = DateTime.now().setZone(ZONE).toISO();
   state.lastBumpedBy = interaction.user.id;
   state.counts = state.counts || {};
