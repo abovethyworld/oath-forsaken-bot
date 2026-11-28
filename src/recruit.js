@@ -25,6 +25,8 @@ const {
 } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
+const fs = require('fs');
+const path = require('path');
 const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED } = require('./utils');
 const { postOrEdit } = require('./panel-store');
 const { getStats } = require('./wom');
@@ -720,6 +722,46 @@ async function finalizeApplication(interaction, p) {
 
 // isStaff imported from utils.js
 
+// B16: the decision is recorded in applications.json (per thread, under a
+// reserved "__decided" key in the guild's record) and checked there before
+// acting. The thread-name check stays as a backup signal only. The record
+// is per thread, not per applicant: the application record itself is
+// cleared on a decision so the member can reapply (ruling 2026-11-21).
+const APPS_DATA_FILE = path.join(__dirname, '..', 'data', 'applications.json');
+
+function readAppsData() {
+  try {
+    return JSON.parse(fs.readFileSync(APPS_DATA_FILE, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
+function isThreadDecided(guildId, thread) {
+  if (!thread || !thread.isThread()) return false;
+  try {
+    const data = readAppsData();
+    if (data[guildId] && data[guildId].__decided && data[guildId].__decided[thread.id]) return true;
+  } catch (err) {
+    console.error('[recruit] decision record unreadable, using the thread name only:', err.message);
+  }
+  return / - (Approved|Denied)/.test(thread.name);
+}
+
+function markThreadDecided(guildId, thread, decision, byId) {
+  if (!thread || !thread.isThread()) return;
+  try {
+    const data = readAppsData();
+    data[guildId] ??= {};
+    data[guildId].__decided ??= {};
+    data[guildId].__decided[thread.id] = { decision, by: byId, at: Date.now() };
+    store.atomicWrite(APPS_DATA_FILE, data);
+  } catch (err) {
+    console.error('[recruit] could not record the decision:', err.message);
+  }
+}
+
 async function handleDenyReasonPrompt(interaction) {
   // customId: apply:denyreason:<userId>:<type>:<bracket>
   const [, , userId, type, bracket] = interaction.customId.split(':');
@@ -734,7 +776,7 @@ async function handleDenyReasonPrompt(interaction) {
     return;
   }
   const thread = interaction.channel;
-  if (thread && thread.isThread() && / - (Approved|Denied)/.test(thread.name)) {
+  if (isThreadDecided(interaction.guildId, thread)) {
     await interaction.reply({ content: 'This application was already decided.', ephemeral: true });
     return;
   }
@@ -769,11 +811,12 @@ async function handleDenyReasonSubmit(interaction) {
     return;
   }
   const thread = interaction.channel;
-  if (thread && thread.isThread() && / - (Approved|Denied)/.test(thread.name)) {
+  if (isThreadDecided(interaction.guildId, thread)) {
     await interaction.reply({ content: 'This application was already decided.', ephemeral: true });
     return;
   }
   decisionLocks.add(lockKey);
+  markThreadDecided(interaction.guildId, thread, 'deny', interaction.user.id);
   try {
   const reason = interaction.fields.getTextInputValue('reason');
   // Reuse handleDecision by faking a deny interaction customId, then add reason
@@ -894,11 +937,12 @@ async function handleDecision(interaction) {
   // Idempotency: if the thread was already decided (e.g. bot restarted mid-decision),
   // don't process again. The verdict is in the thread name.
   const thread = interaction.channel;
-  if (thread && thread.isThread() && / - (Approved|Denied)/.test(thread.name)) {
+  if (isThreadDecided(interaction.guildId, thread)) {
     await interaction.reply({ content: 'This application was already decided.', ephemeral: true });
     return;
   }
   decisionLocks.add(lockKey);
+  markThreadDecided(interaction.guildId, thread, decision === 'approve' ? 'approve' : 'deny', interaction.user.id);
   try {
   const types = appTypes();
   const t = types[type] || {};
