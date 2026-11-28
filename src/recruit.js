@@ -1097,14 +1097,6 @@ async function handleDecision(interaction) {
 
   await interaction.editReply(decision === 'approve' ? `Approved <@${userId}> as ${t.label || type}.` : `Denied <@${userId}>.`);
 
-  // Close their private application channel
-  const appChannelId = store.getApplication(guild.id, userId);
-  if (appChannelId) {
-    const ch = guild.channels.cache.get(appChannelId);
-    store.removeApplication(guild.id, userId);
-    if (ch) setTimeout(() => ch.delete('Application decided').catch((e) => console.error("[recruit.js] Non-fatal error:", e.message)), 5000);
-  }
-
   const log = guild.channels.cache.get(config.tickets.logChannelId);
   if (log) {
     await log.send(`Application **${decision}d** (${t.label || type}): <@${userId}> by ${interaction.user.tag}`).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));

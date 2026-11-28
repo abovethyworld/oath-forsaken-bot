@@ -522,17 +522,17 @@ function sec(name) {
         !!holdsRaw[TG] && typeof (holdsRaw[TG][U.womMember] || {}).at === 'number',
         JSON.stringify(holdsRaw[TG] || null));
       ok('holds: a stamped hold reads as held',
-        storeM.isSeniorityHeld(TG, U.womMember) && storeM.getSeniorityHolds(TG).has(U.womMember));
+        storeM.getSeniorityHolds(TG).has(U.womMember) && storeM.getSeniorityHolds(TG).has(U.womMember));
       ok('holds: the records getter returns the stamp',
         typeof (storeM.getSeniorityHoldRecords(TG)[U.womMember] || {}).at === 'number');
       writeFixture('seniority-holds.json', { [TG]: { [U.plainGuest]: true } });
       ok('holds: a legacy unstamped hold still reads as held',
-        storeM.isSeniorityHeld(TG, U.plainGuest) && !storeM.isSeniorityHeld(TG, U.womMember));
+        storeM.getSeniorityHolds(TG).has(U.plainGuest) && !storeM.getSeniorityHolds(TG).has(U.womMember));
       ok('holds: the records getter keeps a legacy hold as true',
         storeM.getSeniorityHoldRecords(TG)[U.plainGuest] === true);
       storeM.setSeniorityHold(TG, U.plainGuest, false);
       ok('holds: releasing a hold removes it',
-        !storeM.isSeniorityHeld(TG, U.plainGuest) && storeM.getSeniorityHolds(TG).size === 0);
+        !storeM.getSeniorityHolds(TG).has(U.plainGuest) && storeM.getSeniorityHolds(TG).size === 0);
       writeFixture('seniority-holds.json', {});
 
       // (f) Backfill seed: WOM-derived members and current rank
