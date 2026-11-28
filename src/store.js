@@ -39,7 +39,8 @@ function flushHealthAlerts(client) {
 }
 
 function setHealthClient(client) {
-  flushHealthAlerts(client);
+  healthClientRef = client || null;
+  flushHealthAlerts();
 }
 
 function quarantineCorrupt(file, err) {
@@ -140,6 +141,7 @@ module.exports = {
   loadJsonSafe,
   quarantineCorrupt,
   setHealthClient,
+  _pendingHealthAlerts: pendingHealthAlerts,
   flushHealthAlerts,
   addStrike(guildId, userId, reason, modId) {
     const data = load();

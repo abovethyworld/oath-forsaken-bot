@@ -166,6 +166,7 @@ async function syncWinnerRoles(client, recorded) {
 }
 
 async function syncChampions(client) {
+  require('./store').setHealthClient(client); // B20: flush queued corrupt-file alerts
   try {
     const recorded = loadChampions();
     const results = loadResults();
@@ -244,4 +245,4 @@ async function syncChampions(client) {
   }
 }
 
-module.exports = { syncChampions, winnersOf, resultsOf };
+module.exports = { loadChampions, loadResults, syncChampions, winnersOf, resultsOf };

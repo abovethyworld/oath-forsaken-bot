@@ -452,4 +452,4 @@ const commands = [
   },
 ];
 
-module.exports = { commands, handleCcButton, addEntry, refreshChecklist, removeEntriesForUser, newRankDisplay };
+module.exports = { load, commands, handleCcButton, addEntry, refreshChecklist, removeEntriesForUser, newRankDisplay };
