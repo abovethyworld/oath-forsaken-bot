@@ -147,6 +147,7 @@ client.once(Events.ClientReady, async (c) => {
   const jobStatus = require('./job-status');
   const { ensureHealthChannel, alertHealth } = require('./bot-health');
   healthClient = client;
+  require('./store').setHealthClient(client);
   const failOpts = (name, label) => ({
     label,
     onFail: (msg) => alertHealth(client, `job:${name}`, `Job "${name}" failed: ${msg}`),
