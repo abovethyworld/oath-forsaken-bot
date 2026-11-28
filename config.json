@@ -470,10 +470,6 @@
     "panelChannelId": "1558399103757717518",
     "categoryId": "1558399100263604258",
     "logChannelId": "1558460761074962434",
-    "staffRoleIds": [
-      "1558578603359207555",
-      "1558578608233119765"
-    ],
     "applyPingRoleId": "1574814195604652103",
     "title": "Need help?",
     "color": 5793266,
@@ -499,7 +495,6 @@
         "label": "Ironman",
         "buttonLabel": "Apply as Ironman",
         "emoji": "\u2694\ufe0f",
-        "roleId": "1558540424048803860",
         "questions": [
           {
             "id": "rsn",
@@ -526,7 +521,6 @@
         "label": "Main",
         "buttonLabel": "Apply as Main",
         "emoji": "\ud83d\udee1\ufe0f",
-        "roleId": "1558540434652008569",
         "questions": [
           {
             "id": "rsn",
@@ -553,7 +547,6 @@
         "label": "Guest",
         "buttonLabel": "Apply as Guest",
         "emoji": "\ud83d\udc4b",
-        "roleId": "1558540445611728997",
         "questions": [
           {
             "id": "rsn",
@@ -578,7 +571,6 @@
       }
     },
     "generalChannelId": "1558583385440395476",
-    "guestRoleId": "1558540445611728997",
     "contactStaffChannelId": "1558399103757717518",
     "ironEmojiId": "1558623401302564996",
     "mainEmojiId": "1558623453438025828",
@@ -685,17 +677,7 @@
     "footer": "Questions about ranks, ask a mod."
   },
   "botIds": {
-    "wipeChannelId": "1561979844470775839",
-    "countdownViewRoleIds": [
-      "1558621489283211316",
-      "1558540434652008569",
-      "1558540424048803860",
-      "1558540445611728997"
-    ],
-    "countdownStaffRoleIds": [
-      "1558578603359207555",
-      "1558578608233119765"
-    ]
+    "wipeChannelId": "1561979844470775839"
   },
   "winnerRoles": [
     {
@@ -729,11 +711,6 @@
     "roleId": "1560855011163115586",
     "roleName": "Reaper of Chaos",
     "claimEmojiId": "1559104599032594442",
-    "memberRoleIds": [
-      "1558540424048803860",
-      "1558540434652008569",
-      "1558621489283211316"
-    ],
     "laneRoles": {
       "PvM": {
         "name": "Reaper of Chaos",
@@ -751,7 +728,15 @@
   "roles": {
     "oathForsakersId": "1559575596407857182",
     "notInClanYetId": "1568425058823569468",
-    "lordOfChaosId": "1558578603359207555"
+    "iron": "1558540424048803860",
+    "main": "1558540434652008569",
+    "guest": "1558540445611728997",
+    "friend": "1558621489283211316",
+    "staff": [
+      "1558578603359207555",
+      "1558578608233119765"
+    ],
+    "owner": "1558578603359207555"
   },
   "roleSync": {
     "threadId": "1575620420252467240"
@@ -791,10 +776,6 @@
   },
   "seniority": {
     "generalChannelId": "1558583385440395476",
-    "ironRoleId": "1558540424048803860",
-    "mainRoleId": "1558540434652008569",
-    "staffRoleId": "1558735997922054225",
-    "friendOfClanRoleId": "1558621489283211316",
     "rankIds": {
       "initiate": "1558452023790276659",
       "acolyte": "1558452012797136960",
@@ -828,9 +809,6 @@
       "wag": "1558468981105365024"
     },
     "listingsChannelId": "1561600601861783562",
-    "staffRoleId": "1558735997922054225",
-    "ironSwornRoleId": "1558540424048803860",
-    "unboundRoleId": "1558540434652008569",
     "modeRoles": {
       "ironman": "1558469085287682088",
       "hc": "1558469100139716609",
@@ -871,11 +849,6 @@
   },
   "bumpTool": {
     "publicChannelId": "1575895794437853347",
-    "publicRoleIds": [
-      "1558540424048803860",
-      "1558540434652008569",
-      "1558621489283211316"
-    ],
     "pingRoleId": "1575970815638241321",
     "forumThreadUrl": "https://discord.com/channels/324132423636090880/1574272902289821736",
     "times": [

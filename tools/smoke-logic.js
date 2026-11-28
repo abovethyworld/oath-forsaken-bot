@@ -853,8 +853,8 @@ function sec(name) {
     ok('notinclan: standing set covers every family',
       Object.values(cfgN.recruit.types).every((t) => standing.has(t.roleId))
         && Object.values(cfgN.seniority.rankIds).every((id) => standing.has(id))
-        && standing.has(cfgN.seniority.friendOfClanRoleId)
-        && cfgN.tickets.staffRoleIds.every((id) => standing.has(id)),
+        && standing.has(cfgN.roles.friend)
+        && cfgN.roles.staff.every((id) => standing.has(id)),
       [...standing].join(','));
 
     // Predicate matrix: marker+standing → true for one id drawn from
@@ -862,8 +862,8 @@ function sec(name) {
     const fam = {
       'application type': cfgN.recruit.types.iron.roleId,
       'seniority ladder': cfgN.seniority.rankIds.godslayer,
-      'friend of the clan': cfgN.seniority.friendOfClanRoleId,
-      'staff': cfgN.tickets.staffRoleIds[0],
+      'friend of the clan': cfgN.roles.friend,
+      'staff': cfgN.roles.staff[0],
     };
     for (const [name, id] of Object.entries(fam)) {
       ok(`notinclan: watch fires with ${name} standing`,
@@ -1138,7 +1138,7 @@ function sec(name) {
     const WU1 = '990000000000000201';
     const WU2 = '990000000000000202';
     const WU3 = '990000000000000203';
-    const STAFF_ROLE = (cfgW.tickets?.staffRoleIds || [])[0];
+    const STAFF_ROLE = cfgW.roles.staff[0];
     const fakeIx = ({ staff, customId, guildId = WG }) => {
       const cache = new Collection();
       if (staff && STAFF_ROLE) cache.set(STAFF_ROLE, { id: STAFF_ROLE });
@@ -1242,7 +1242,7 @@ function sec(name) {
     const indexSrcCl = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
     const GIDCL = cfgCl.guildId;
     const THREADCL = cfgCl.ccChecklist.threadId;
-    const IRONCL = cfgCl.teams.ironSwornRoleId;
+    const IRONCL = cfgCl.roles.iron;
     const INITIATECL = cfgCl.seniorityRanks.find((r) => r.minMonths === 0).roleId;
     const UCL = { leaver: '990000000000000401', stayer: '990000000000000402' };
 
@@ -1942,10 +1942,10 @@ function sec(name) {
     const indexSrcR = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
     const womSyncSrcR = fs.readFileSync(path.join(__dirname, '..', 'src', 'wom-sync-alerts.js'), 'utf8');
     const GIDR = cfgR.guildId;
-    const IRON = cfgR.teams.ironSwornRoleId;
+    const IRON = cfgR.roles.iron;
     const UNBOUND = cfgR.recruit.types.main.roleId;
     const GUEST = cfgR.recruit.types.guest.roleId;
-    const FRIEND = cfgR.seniority.friendOfClanRoleId;
+    const FRIEND = cfgR.roles.friend;
     const INITIATE = cfgR.seniorityRanks.find((r) => r.minMonths === 0).roleId;
     const PING = '1558000000000000001'; // a non-access role stand-in
     const asSet = (...ids) => new Set(ids);
@@ -2873,7 +2873,7 @@ function sec(name) {
     const sg = rd('suggestions.js'); const tm = rd('teams.js'); const ixs = rd('index.js');
     const cc = rd('cc-checklist.js'); const tk = rd('tickets.js'); const ut = rd('utils.js');
     const sl = rd('staff-link.js'); const rc = rd('recruit.js'); const wp = rd('wipe.js'); const bt = rd('bump-tool.js');
-    ok('B1: anon gate names the audience and the denial text', sg.includes('Only members and Friends of the Clan can suggest anonymously.') && sg.includes('if (anon) {') && sg.includes('publicRoleIds') && sg.includes('isStaff(interaction)'));
+    ok('B1: anon gate names the audience and the denial text', sg.includes('Only members and Friends of the Clan can suggest anonymously.') && sg.includes('if (anon) {') && sg.includes('config.roles.iron') && sg.includes('isStaff(interaction)'));
     ok('B1: anon post sends one mod-log line with no mentions', sg.includes('config.channels.modLog') && sg.includes('Anonymous suggestion posted in <#${channel.id}> by <@${interaction.user.id}>') && /allowedMentions: \{ parse: \[\] \}/.test(sg));
     ok('B2: suggestion title + details escaped at render', sg.includes('.setTitle(escapeMarkdown(title))') && sg.includes('.setDescription(escapeMarkdown(details))'));
     ok('B2: team hub, FC and note escaped at render', tm.includes('escapeMarkdown(String(team.hub))') && tm.includes('escapeMarkdown(String(team.fc))') && tm.includes('escapeMarkdown(String(team.note))'));

@@ -67,7 +67,7 @@ async function syncTotalRoles(client) {
   const members = await getMembers(guild);
   if (!members) return 0;
   const standings = (readJson(MEMBERSHIP_FILE, {}) || {})[config.guildId] || {};
-  const friendRoleId = (config.seniority || {}).friendOfClanRoleId;
+  const friendRoleId = (config.roles || {}).friend;
   const cache = readJson(CACHE_FILE, {}) || {};
   let cacheDirty = false;
   let changed = 0;

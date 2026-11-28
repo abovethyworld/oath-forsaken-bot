@@ -16,10 +16,10 @@ function markerRoleId() {
 function standingRoleIds() {
   const ids = [
     ...Object.values(config.recruit?.types || {}).map((t) => t.roleId),
-    config.recruit?.guestRoleId,
+    config.roles?.guest,
     ...Object.values(config.seniority?.rankIds || {}),
-    config.seniority?.friendOfClanRoleId,
-    ...(config.tickets?.staffRoleIds || []),
+    config.roles?.friend,
+    ...(config.roles?.staff || []),
   ];
   return new Set(ids.filter(Boolean));
 }

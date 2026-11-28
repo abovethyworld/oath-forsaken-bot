@@ -691,7 +691,7 @@ async function finalizeApplication(interaction, p) {
     // Staff ping on new applications: the Doorman role mention
     // notifies whoever holds door duty (the first staff role is
     // the fallback when no ping role is configured).
-    const pingRoleId = config.tickets.applyPingRoleId || config.tickets.staffRoleIds[0];
+    const pingRoleId = config.tickets.applyPingRoleId || config.roles.staff[0];
     await thread.send({
       content: `<@&${pingRoleId}> New ${t.label} application from ${interaction.user}.`,
       allowedMentions: { users: [interaction.user.id], roles: [pingRoleId] },
@@ -1133,11 +1133,11 @@ async function handleApplyButton(interaction) {
     // name lookups break silently on rename)
     const types = appTypes();
     const memberRoleIds = [
-      types.iron?.roleId,
-      types.main?.roleId,
-      types.guest?.roleId,
-      config.seniority?.friendOfClanRoleId,
-      ...(config.tickets?.staffRoleIds || []),
+      config.roles?.iron,
+      config.roles?.main,
+      config.roles?.guest,
+      config.roles?.friend,
+      ...(config.roles?.staff || []),
     ].filter(Boolean);
     const member = interaction.member;
     const hasBlockedRole = member.roles.cache.some((r) => memberRoleIds.includes(r.id)) || isStaff(interaction);

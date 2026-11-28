@@ -61,12 +61,10 @@ const SETTLE_MS = 5000;
 // Access roles, all read from config - never hardcoded. Iron Sworn
 // and Unbound are the member roles; Guest is the visitor role.
 // Holding Friend of the Clan exempts a person from every check.
-const IRON_SWORN_ID = config.teams && config.teams.ironSwornRoleId;
-const UNBOUND_ID = config.recruit && config.recruit.types && config.recruit.types.main
-  ? config.recruit.types.main.roleId : null;
-const GUEST_ID = config.recruit && config.recruit.types && config.recruit.types.guest
-  ? config.recruit.types.guest.roleId : null;
-const FRIEND_ID = (config.seniority || {}).friendOfClanRoleId;
+const IRON_SWORN_ID = (config.roles || {}).iron;
+const UNBOUND_ID = (config.roles || {}).main || null;
+const GUEST_ID = (config.roles || {}).guest || null;
+const FRIEND_ID = (config.roles || {}).friend;
 const MEMBER_ROLE_IDS = [IRON_SWORN_ID, UNBOUND_ID].filter(Boolean);
 const ACCESS_ROLE_IDS = [...MEMBER_ROLE_IDS, GUEST_ID].filter(Boolean);
 

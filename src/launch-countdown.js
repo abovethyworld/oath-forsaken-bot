@@ -25,11 +25,12 @@ const MAX_RENDERED_DAYS = 18; // renders exist for day-01 .. day-18 and today
 // The member-view overwrite set mirrors #general as of Nov 5, 2026:
 // these four roles can view #general, everyone else is denied at
 // @everyone. Staff send access mirrors the read-only panel channels.
-const BOT_IDS = require('./config').botIds || {};
+const CFG = require('./config');
+const BOT_IDS = CFG.botIds || {};
 // View roles: Friend of the Clan, Unbound, Iron Sworn, Guest.
 // Staff send roles: Lord of Chaos, Warmonger.
-const VIEW_ROLE_IDS = BOT_IDS.countdownViewRoleIds || [];
-const STAFF_SEND_ROLE_IDS = BOT_IDS.countdownStaffRoleIds || [];
+const VIEW_ROLE_IDS = [CFG.roles.friend, CFG.roles.main, CFG.roles.iron, CFG.roles.guest].filter(Boolean);
+const STAFF_SEND_ROLE_IDS = CFG.roles.staff || [];
 
 function launchInstant() {
   return DateTime.fromISO(`${LAUNCH_DATE}T${LAUNCH_TIME}`, { zone: ZONE });

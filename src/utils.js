@@ -14,7 +14,7 @@ const MONTH_MS = 30.44 * DAY_MS;
 // Single source of truth. Was duplicated in recruit.js and tickets.js.
 function isStaff(interactionOrMember) {
   const member = interactionOrMember.member || interactionOrMember;
-  const staffIds = config.tickets?.staffRoleIds || [];
+  const staffIds = config.roles?.staff || [];
   return (
     member.roles.cache.some((r) => staffIds.includes(r.id)) ||
     member.permissions?.has(PermissionFlagsBits.Administrator)
@@ -55,7 +55,7 @@ function buildInitiateWelcome(userId, linkedNames) {
     : null;
   const rolesId = config.channels?.roles;
   const botGuideId = config.channels?.botGuide;
-  const staffId = config.tickets?.staffRoleIds?.[0];
+  const staffId = config.roles?.staff?.[0];
   const initiateId = config.seniorityRanks?.find((r) => r.minMonths === 0)?.roleId;
   // Pre-linked applicants (application flow, Nov 5, 2026) already have
   // their names on file: telling them to hit Link RSN would be wrong.
@@ -80,7 +80,7 @@ function buildInitiateWelcome(userId, linkedNames) {
 // ─── Guest welcome message ────────────────────────────────────────
 // Single source of truth for the guest welcome posted in #general.
 function buildGuestWelcome(userId, linkedNames) {
-  const guestId = config.recruit?.guestRoleId;
+  const guestId = config.roles?.guest;
   const introduceId = config.channels?.introduceYourself;
   const introGuideId = config.channels?.introduceGuideMessage;
   const introLink = introGuideId
