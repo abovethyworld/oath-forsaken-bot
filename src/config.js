@@ -34,24 +34,23 @@ for (const [name, id] of Object.entries({
 })) {
   if (looksPlaceholder(id)) problems.push(`config.tickets.${name} is not set`);
 }
-for (const rid of t.staffRoleIds || []) {
-  if (looksPlaceholder(rid)) problems.push('config.tickets.staffRoleIds has an unset role');
+// B39: one roles block. Every member/staff role read comes from here.
+const rl = config.roles || {};
+for (const name of ['iron', 'main', 'guest', 'friend', 'owner']) {
+  if (looksPlaceholder(rl[name])) problems.push(`config.roles.${name} is not set`);
+}
+if (!Array.isArray(rl.staff) || rl.staff.length === 0) problems.push('config.roles.staff must be a non-empty list');
+for (const rid of rl.staff || []) {
+  if (looksPlaceholder(rid)) problems.push('config.roles.staff has an unset role');
 }
 const cal = config.calendar || {};
 for (const [name, id] of Object.entries({
   eventsChannelId: cal.eventsChannelId,
-  pingRoleId: cal.pingRoleId,
 })) {
   if (looksPlaceholder(id)) problems.push(`config.calendar.${name} is not set`);
 }
 if (!cal.timezone) problems.push('config.calendar.timezone is not set');
 const sen = config.seniority || {};
-for (const [name, id] of Object.entries({
-  ironRoleId: sen.ironRoleId,
-  mainRoleId: sen.mainRoleId,
-})) {
-  if (looksPlaceholder(id)) problems.push(`config.seniority.${name} is not set`);
-}
 
 // The sync assigns roles from seniorityRanks while rank-up stories mention
 // roles from seniority.rankIds, so the two lists must name the same roles.
@@ -85,6 +84,18 @@ if (ranks.length > 0) {
     if (seenIds.has(r.roleId)) problems.push(`config.seniorityRanks: duplicate roleId ${r.roleId}`);
     seenIds.add(r.roleId);
   }
+}
+
+// B39 aliases, derived from config.roles at load (never stored in config.json):
+//  - recruit.types.{iron,main,guest}.roleId: the type objects are iterated
+//    generically (t.roleId) by recruit/tickets/not-in-clan and read by suites.
+//  - tickets.staffRoleIds: read by test/integration-tests.js and
+//    test/refactor-tests.js, which are outside this job's touch list.
+if (problems.length === 0) {
+  const types = (config.recruit && config.recruit.types) || {};
+  for (const k of ['iron', 'main', 'guest']) if (types[k]) types[k].roleId = rl[k];
+  config.tickets = config.tickets || {};
+  config.tickets.staffRoleIds = rl.staff;
 }
 
 if (problems.length > 0) {

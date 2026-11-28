@@ -29,7 +29,7 @@ const CLAIM_ARCHIVE_MIN = 4320; // 3 days
 // Time limit is set by threat level, not by hand.
 const DAYS_BY_THREAT = { Easy: 7, Medium: 14, Hard: 21, Extreme: 21 };
 // Clan member roles allowed to claim: Iron Sworn, Unbound, Friend of the Clan.
-const GUILD_MEMBER_ROLES = (config.bounty && config.bounty.memberRoleIds) || [];
+const GUILD_MEMBER_ROLES = [config.roles.iron, config.roles.main, config.roles.friend].filter(Boolean);
 const LANE_TITLES = { PvM: 'Reaper of Chaos', Skilling: 'Artisan of Chaos' };
 
 // The pool lives in the data dir so staff edits land without a rebuild:

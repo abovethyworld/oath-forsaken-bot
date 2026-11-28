@@ -6,7 +6,8 @@
 // 20,000/day). Cached reads never count against the caps.
 const fs = require('fs');
 const path = require('path');
-const { atomicWrite } = require('./store');
+const store = require('./store');
+const { atomicWrite } = store;
 const { createLimiter } = require('./wom-limiter');
 
 const limiter = createLimiter();
@@ -46,12 +47,51 @@ function saveCache(cache) {
 // are fresh enough to serve without a fetch; the vault is what the
 // clan remembers. Entries refresh only when a real lookup fetches
 // fresh stats - the vault never polls on its own.
-function loadVault() {
+const VAULT_MAX_AGE_MS = 180 * 24 * 3600 * 1000;
+let vaultPruned = false;
+
+function memberRsnKeys() {
+  // Lazy: teams.js requires this module.
+  const keys = new Set();
   try {
-    return JSON.parse(fs.readFileSync(VAULT_FILE, 'utf8'));
-  } catch {
-    return {};
+    for (const entry of Object.values(require('./teams').loadRsnLinks() || {})) {
+      const e = entry && typeof entry === 'object' ? entry : {};
+      for (const n of [...(Array.isArray(e.rsns) ? e.rsns : []), e.rsn, e.active]) {
+        if (n) keys.add(String(n).toLowerCase().trim());
+      }
+    }
+  } catch { /* no links readable: caller keeps everything */ return null; }
+  return keys;
+}
+
+// B22: drop vault entries last seen over 180 days ago; anyone in rsn-links
+// is exempt. Runs once per boot, on the first vault load (there is no daily
+// vault maintenance job). Returns the number dropped.
+function pruneVault(vault, now = Date.now(), exempt = memberRsnKeys()) {
+  if (!exempt) return 0;
+  let dropped = 0;
+  for (const [key, entry] of Object.entries(vault)) {
+    const seen = entry && typeof entry.fetchedAt === 'number' ? entry.fetchedAt : 0;
+    if (now - seen > VAULT_MAX_AGE_MS && !exempt.has(key)) {
+      delete vault[key];
+      dropped++;
+    }
   }
+  return dropped;
+}
+
+function loadVault() {
+  // B20: corrupt vault is moved aside and reported, not read as empty.
+  const vault = store.loadJsonSafe(VAULT_FILE, () => ({}), (v) => v && typeof v === 'object' && !Array.isArray(v));
+  if (!vaultPruned) {
+    vaultPruned = true;
+    try {
+      if (pruneVault(vault) > 0) saveVault(vault);
+    } catch (err) {
+      console.warn('Vault prune failed:', err.message);
+    }
+  }
+  return vault;
 }
 
 function saveVault(vault) {
@@ -584,4 +624,4 @@ async function searchPlayers(username) {
   });
 }
 
-module.exports = { getStats, getCachedStats, statsFetchedAt, kcStandings, cacheLookup, combatLevel, parseStats, getGroupMembers, getGroupMemberships, getGroupCompetitions, getCompetition, loadVault, mergedPlayers, vaultUpsert, getPlayerIdentity, getPlayerById, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, CACHE_MS, NOTFOUND_MS };
+module.exports = { pruneVault, getStats, getCachedStats, statsFetchedAt, kcStandings, cacheLookup, combatLevel, parseStats, getGroupMembers, getGroupMemberships, getGroupCompetitions, getCompetition, loadVault, mergedPlayers, vaultUpsert, getPlayerIdentity, getPlayerById, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, CACHE_MS, NOTFOUND_MS };

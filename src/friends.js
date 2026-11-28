@@ -20,7 +20,7 @@ const tenure = require('./tenure');
 const FRIENDS_FILE = path.join(__dirname, '..', 'data', 'friends.json');
 const RANKS_FILE = path.join(__dirname, '..', 'data', 'rank-holders.json');
 const GROUP_FILE = path.join(__dirname, '..', 'data', 'wom-group.json');
-const FRIEND_ROLE_ID = (config.seniority || {}).friendOfClanRoleId;
+const FRIEND_ROLE_ID = (config.roles || {}).friend;
 // Seniority rank roles, highest first, so a member holding more than one
 // is published under the highest. Keys in config are lowercase.
 const RANK_ORDER = ['godslayer', 'heretic', 'zealot', 'devout', 'acolyte', 'initiate'];

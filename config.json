@@ -13,8 +13,7 @@
     "suggestions": "1560559333337468942",
     "eventsChat": "1558428257626619997",
     "botGuide": "1561976856780210186",
-    "aboutThreadId": "1573455016943943813",
-    "goalsAndAchievements": "1558428264135925813"
+    "aboutThreadId": "1573455016943943813"
   },
   "guildId": "1558390769746845718",
   "womGroupId": 26687,
@@ -467,20 +466,10 @@
     ],
     "title": "\u26e7 Strike System \u26e7"
   },
-  "welcome": {
-    "banner": "",
-    "color": 5763719,
-    "message": "Welcome {user} to **{server}**!\n\nRead the rules, grab your roles in <#1558399101454786670>, and hit **Link RSN** in <#1561976856780210186> so the clan bot knows your name. See you in Gielinor.",
-    "title": "Welcome to the clan! \u2694\ufe0f"
-  },
   "tickets": {
     "panelChannelId": "1558399103757717518",
     "categoryId": "1558399100263604258",
     "logChannelId": "1558460761074962434",
-    "staffRoleIds": [
-      "1558578603359207555",
-      "1558578608233119765"
-    ],
     "applyPingRoleId": "1574814195604652103",
     "title": "Need help?",
     "color": 5793266,
@@ -492,7 +481,6 @@
   "calendar": {
     "timezone": "America/Chicago",
     "eventsChannelId": "1558428257114923019",
-    "pingRoleId": "1558399088108642366",
     "reminders": [
       60,
       15
@@ -506,7 +494,6 @@
         "label": "Ironman",
         "buttonLabel": "Apply as Ironman",
         "emoji": "\u2694\ufe0f",
-        "roleId": "1558540424048803860",
         "questions": [
           {
             "id": "rsn",
@@ -533,7 +520,6 @@
         "label": "Main",
         "buttonLabel": "Apply as Main",
         "emoji": "\ud83d\udee1\ufe0f",
-        "roleId": "1558540434652008569",
         "questions": [
           {
             "id": "rsn",
@@ -560,7 +546,6 @@
         "label": "Guest",
         "buttonLabel": "Apply as Guest",
         "emoji": "\ud83d\udc4b",
-        "roleId": "1558540445611728997",
         "questions": [
           {
             "id": "rsn",
@@ -585,7 +570,6 @@
       }
     },
     "generalChannelId": "1558583385440395476",
-    "guestRoleId": "1558540445611728997",
     "contactStaffChannelId": "1558399103757717518",
     "ironEmojiId": "1558623401302564996",
     "mainEmojiId": "1558623453438025828",
@@ -598,144 +582,6 @@
       "hcgim": "1558644592352436344"
     }
   },
-  "gcal": {
-    "calendarId": "primary",
-    "enabled": true
-  },
-  "ranks": [
-    {
-      "name": "Maxed",
-      "displayName": "Maxed [2376]",
-      "roleId": "1558440214739943505",
-      "minTotal": 2376,
-      "maxTotal": 2376,
-      "emoji": {
-        "name": "maxed",
-        "id": "1558454796611100743"
-      },
-      "color": 16730955
-    },
-    {
-      "name": "Zamorakian",
-      "displayName": "Zamorakian [2300-2375]",
-      "roleId": "1558440222029651978",
-      "minTotal": 2300,
-      "maxTotal": 2375,
-      "emoji": {
-        "name": "zamorakian",
-        "id": "1558454806744666182"
-      },
-      "color": 15943238
-    },
-    {
-      "name": "Wrath",
-      "displayName": "Wrath [2150-2299]",
-      "roleId": "1558450336665182228",
-      "minTotal": 2150,
-      "maxTotal": 2299,
-      "emoji": {
-        "name": "wrath",
-        "id": "1558454818396176394"
-      },
-      "color": 14827841
-    },
-    {
-      "name": "Destroyer",
-      "displayName": "Destroyer [2000-2149]",
-      "roleId": "1558450347251343481",
-      "minTotal": 2000,
-      "maxTotal": 2149,
-      "emoji": {
-        "name": "destroyer",
-        "id": "1558454830056476672"
-      },
-      "color": 13712444
-    },
-    {
-      "name": "Unholy",
-      "displayName": "Unholy [1850-1999]",
-      "roleId": "1558450357573521465",
-      "minTotal": 1850,
-      "maxTotal": 1999,
-      "emoji": {
-        "name": "unholy",
-        "id": "1558454842094256208"
-      },
-      "color": 12597047
-    },
-    {
-      "name": "Skulled",
-      "displayName": "Skulled [1650-1849]",
-      "roleId": "1558440247140810772",
-      "minTotal": 1650,
-      "maxTotal": 1849,
-      "emoji": {
-        "name": "skulled",
-        "id": "1558454852596531310"
-      },
-      "color": 11481650
-    },
-    {
-      "name": "Death",
-      "displayName": "Death [1450-1649]",
-      "roleId": "1558440218418221086",
-      "minTotal": 1450,
-      "maxTotal": 1649,
-      "emoji": {
-        "name": "death",
-        "id": "1558454863149662208"
-      },
-      "color": 10366253
-    },
-    {
-      "name": "Imp",
-      "displayName": "Imp [1250-1449]",
-      "roleId": "1558440250714492999",
-      "minTotal": 1250,
-      "maxTotal": 1449,
-      "emoji": {
-        "name": "imp",
-        "id": "1558454873924833457"
-      },
-      "color": 9250856
-    },
-    {
-      "name": "Goblin",
-      "displayName": "Goblin [1000-1249]",
-      "roleId": "1558450368927637504",
-      "minTotal": 1000,
-      "maxTotal": 1249,
-      "emoji": {
-        "name": "goblin",
-        "id": "1558454884880089121"
-      },
-      "color": 8135459
-    },
-    {
-      "name": "Necromancer",
-      "displayName": "Necromancer [500-999]",
-      "roleId": "1558440225401999380",
-      "minTotal": 500,
-      "maxTotal": 999,
-      "emoji": {
-        "name": "necromancer",
-        "id": "1558454896095797259"
-      },
-      "color": 7020062
-    },
-    {
-      "name": "Wizard",
-      "displayName": "Wizard [0-499]",
-      "roleId": "1558450379572781096",
-      "minTotal": 0,
-      "maxTotal": 499,
-      "emoji": {
-        "name": "wizard",
-        "id": "1558454906803847308"
-      },
-      "color": 5904922
-    }
-  ],
   "seniorityRanks": [
     {
       "name": "Godslayer",
@@ -829,21 +675,8 @@
     ],
     "footer": "Questions about ranks, ask a mod."
   },
-  "categories": {
-    "staff": "1558456075248996454"
-  },
   "botIds": {
-    "wipeChannelId": "1561979844470775839",
-    "countdownViewRoleIds": [
-      "1558621489283211316",
-      "1558540434652008569",
-      "1558540424048803860",
-      "1558540445611728997"
-    ],
-    "countdownStaffRoleIds": [
-      "1558578603359207555",
-      "1558578608233119765"
-    ]
+    "wipeChannelId": "1561979844470775839"
   },
   "winnerRoles": [
     {
@@ -862,20 +695,6 @@
       "color": 16766720
     }
   ],
-  "memberRoles": [
-    {
-      "name": "Iron Sworn",
-      "roleId": "1558540424048803860"
-    },
-    {
-      "name": "Unbound",
-      "roleId": "1558540434652008569"
-    },
-    {
-      "name": "Guest",
-      "roleId": "1558540445611728997"
-    }
-  ],
   "permissions": {
     "_comment": "Channels visible to brand-new members (@everyone, no roles). Drift check alerts if others become visible.",
     "newMemberVisibleChannels": [
@@ -891,11 +710,6 @@
     "roleId": "1560855011163115586",
     "roleName": "Reaper of Chaos",
     "claimEmojiId": "1559104599032594442",
-    "memberRoleIds": [
-      "1558540424048803860",
-      "1558540434652008569",
-      "1558621489283211316"
-    ],
     "laneRoles": {
       "PvM": {
         "name": "Reaper of Chaos",
@@ -913,7 +727,15 @@
   "roles": {
     "oathForsakersId": "1559575596407857182",
     "notInClanYetId": "1568425058823569468",
-    "lordOfChaosId": "1558578603359207555"
+    "iron": "1558540424048803860",
+    "main": "1558540434652008569",
+    "guest": "1558540445611728997",
+    "friend": "1558621489283211316",
+    "staff": [
+      "1558578603359207555",
+      "1558578608233119765"
+    ],
+    "owner": "1558578603359207555"
   },
   "roleSync": {
     "threadId": "1575620420252467240"
@@ -953,12 +775,6 @@
   },
   "seniority": {
     "generalChannelId": "1558583385440395476",
-    "ironRoleId": "1558540424048803860",
-    "mainRoleId": "1558540434652008569",
-    "introduceChannelId": "1558428255940378715",
-    "rolesChannelId": "1558399101454786670",
-    "staffRoleId": "1558735997922054225",
-    "friendOfClanRoleId": "1558621489283211316",
     "rankIds": {
       "initiate": "1558452023790276659",
       "acolyte": "1558452012797136960",
@@ -992,9 +808,6 @@
       "wag": "1558468981105365024"
     },
     "listingsChannelId": "1561600601861783562",
-    "staffRoleId": "1558735997922054225",
-    "ironSwornRoleId": "1558540424048803860",
-    "unboundRoleId": "1558540434652008569",
     "modeRoles": {
       "ironman": "1558469085287682088",
       "hc": "1558469100139716609",
@@ -1035,11 +848,6 @@
   },
   "bumpTool": {
     "publicChannelId": "1575895794437853347",
-    "publicRoleIds": [
-      "1558540424048803860",
-      "1558540434652008569",
-      "1558621489283211316"
-    ],
     "pingRoleId": "1575970815638241321",
     "forumThreadUrl": "https://discord.com/channels/324132423636090880/1574272902289821736",
     "times": [
@@ -1053,10 +861,11 @@
     "mid": "1575938989607755878",
     "high": "1575939053985996860"
   },
-  "goalBoardsGuide": {
-    "channel": "1558428264135925813",
-    "messageId": "1574450850477379617",
-    "color": 10688033,
-    "intro": "\u26e7 **Goal Boards** \u26e7\n\nYour Goal Board is your list of goals on the clan website. It fills itself in as you play, from the account data you already sync.\n\n**Set yours up**\n1. Go to [oathforsaken.cc/boards](https://oathforsaken.cc/boards) and sign in with Discord.\n2. Link your RuneScape name in Settings if you have not yet. Your board needs it.\n3. Start a new board: pick 5x5 or 7x7 for a blank one, or copy a clanmate's board.\n4. Fill it by hand, or press Fill the rest to top it up from your account.\n5. Press Post board. You can keep editing it after.\n\n**Sharing it**\nYour board page has a Download image button. Save the picture and drop it in this channel so the Forsaken can see what you are chasing."
+  "suggestions": {
+    "emojiIds": {
+      "bluepartyhat": "1559102058555113583",
+      "fishing": "1574219634838732884",
+      "tokjad": "1574230189456760862"
+    }
   }
 }

@@ -4,6 +4,7 @@
 #   bash tools/run-suites.sh            # card suite, then logic suite
 #   bash tools/run-suites.sh card       # card suite only
 #   bash tools/run-suites.sh logic      # logic suite only
+#   bash tools/run-suites.sh tests      # test/*.js only (also part of 'all')
 #
 # Builds a throwaway copy of the tree (src/, tools/, config.json,
 # package.json, assets/, node_modules symlinked), generates fixture
@@ -19,7 +20,7 @@ set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WHICH="${1:-all}"
-case "$WHICH" in all|card|logic) ;; *) echo "usage: run-suites.sh [all|card|logic]" >&2; exit 3 ;; esac
+case "$WHICH" in all|card|logic|tests) ;; *) echo "usage: run-suites.sh [all|card|logic|tests]" >&2; exit 3 ;; esac
 REAL_DATA="${SMOKE_REAL_DATA:-$ROOT/data}"
 
 checksum_real() {
@@ -51,7 +52,8 @@ cleanup() {
 trap 'cleanup' EXIT
 trap 'exit 130' INT TERM
 
-cp -r "$ROOT/src" "$ROOT/tools" "$SB/" || exit 3
+cp -r "$ROOT/src" "$ROOT/tools" "$SB/"
+[ -d "$ROOT/test" ] && cp -r "$ROOT/test" "$SB/" || exit 3
 for f in config.json package.json package-lock.json; do [ -f "$ROOT/$f" ] && cp "$ROOT/$f" "$SB/"; done
 [ -d "$ROOT/assets" ] && cp -r "$ROOT/assets" "$SB/"
 [ -d "$ROOT/node_modules" ] && ln -s "$ROOT/node_modules" "$SB/node_modules"
@@ -87,6 +89,25 @@ $name: ${line:-no RESULT line (exit $rc)} | wall $(printf '%.1f' "$(echo "$t1 - 
 
 [ "$WHICH" = all ] || [ "$WHICH" = card ] && run_suite card smoke-cards.js
 [ "$WHICH" = all ] || [ "$WHICH" = logic ] && run_suite logic smoke-logic.js
+
+# B37: the hand-written test/*.js files run in the same sandbox copy (cwd =
+# sandbox, so nothing they write can reach the real data/). One line each.
+run_test_files() {
+  local f name rc t0 t1
+  for f in "$SB"/test/*.js; do
+    [ -f "$f" ] || continue
+    name="test/$(basename "$f")"
+    echo "=== suite: $name ==="
+    t0=$(date +%s.%N)
+    ( cd "$SB" && node "$f" ) 2>&1 | tee "$SB/$(basename "$f").log"
+    rc=${PIPESTATUS[0]}
+    t1=$(date +%s.%N)
+    SUMMARY="$SUMMARY
+$name: exit $rc | wall $(printf '%.1f' "$(echo "$t1 - $t0" | bc)")s"
+    [ "$rc" -ne 0 ] && RC=1
+  done
+}
+[ "$WHICH" = all ] || [ "$WHICH" = tests ] && run_test_files
 
 echo
 echo "=== runner summary ==="

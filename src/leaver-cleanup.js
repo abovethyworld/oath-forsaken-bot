@@ -71,13 +71,10 @@ const TEXT = {
 
 // ---- Case store -------------------------------------------------------
 // Only this feature's own file is ever written. A corrupt or
-// missing file reads as "no open cases" rather than throwing.
+// missing file reads as "no open cases" rather than throwing (B20: corrupt = moved aside + alert).
 function loadCases() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(CASES_FILE, 'utf8'));
-    if (raw && typeof raw === 'object') return raw;
-  } catch { /* first run or unreadable: no open cases */ }
-  return {};
+  // B20: a missing file is "no open cases"; a corrupt one is moved aside and reported.
+  return require('./store').loadJsonSafe(CASES_FILE, () => ({}), (raw) => raw && typeof raw === 'object' && !Array.isArray(raw));
 }
 
 function saveCases(cases) {
@@ -332,12 +329,31 @@ function loadClosed() {
   return {};
 }
 
+// B22: when a leaver case closes, drop that user's applications.json record
+// (it only exists to feed Become a Member). Kept when they are a Friend now.
+// Never throws.
+function dropApplicationRecord(guild, userId) {
+  try {
+    const friendId = config.roles && config.roles.friend;
+    const gid = (guild && guild.id) || config.guildId;
+    const member = guild && guild.members && guild.members.cache ? guild.members.cache.get(userId) : null;
+    if (friendId && member && member.roles && member.roles.cache && member.roles.cache.has(friendId)) return false;
+    if (!store.getApplicationFull(gid, userId)) return false;
+    store.removeApplication(gid, userId);
+    return true;
+  } catch (err) {
+    console.error(`${TAG} application record drop failed for ${userId}:`, err.message);
+    return false;
+  }
+}
+
 // Closes every case open 7+ days (by openedAt). Per case: archive plugin
 // records, write the tombstone (no priorLink / priorRoleIds), delete the
 // live case, post one staff line. A failure in the first two leaves the
 // case open. Idempotent; never throws. Returns the closed user ids.
 async function closeExpiredCases(client, guild, now = Date.now()) {
   const closedIds = [];
+  store.setHealthClient(client); // B20: hand Bot Health the client so queued corrupt-file alerts go out
   try {
     const due = Object.entries(loadCases())
       .filter(([, c]) => c && typeof c.openedAt === 'number' && now - c.openedAt >= CLOSE_AFTER_MS);
@@ -356,6 +372,7 @@ async function closeExpiredCases(client, guild, now = Date.now()) {
         delete cases[userId];
         saveCases(cases);
         closedIds.push(userId);
+        dropApplicationRecord(guild, userId);
         console.log(`${TAG} case closed for ${userId} (day-7)`);
         await postToChecklist(client, { content: TEXT.closed(c.name || `user ${userId}`, rsns) });
       } catch (err) {
@@ -402,6 +419,7 @@ async function handleCleanupButton(interaction) {
 }
 
 module.exports = {
+  dropApplicationRecord,
   TEXT,
   CASES_FILE,
   loadCases,
