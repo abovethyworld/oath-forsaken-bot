@@ -2526,14 +2526,9 @@ async function syncModeRoles(client, userId) {
     if (!guild) return finish(true);
     const member = await guild.members.fetch(userId).catch(() => null);
     if (!member) return finish(true);
-    // Roles model (Nov 28, 2026): a recorded guest ends with the
-    // Guest role and the Iron Sworn / Unbound label only, so the sync
-    // grants a guest no mode role. Anything it granted earlier comes
-    // off below. A recorded member, or someone with no record, is
-    // synced as before (their Member role and label are granted by
-    // approval / promotion, not here).
-    const standing = (require('./store').getMembership(config.guildId)[userId] || {}).standing;
-    const wanted = standing === 'guest' ? [] : wantedModeRoles(userId);
+    // Guests keep the cosmetic type-of-iron roles (Correction 2): the
+    // sync never grants Member or a label, approval does that.
+    const wanted = wantedModeRoles(userId);
     const granted = new Set(rec.granted);
     // A failed add or remove stays pending, so the next interaction
     // retries it instead of the grant silently going missing.

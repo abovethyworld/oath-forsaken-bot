@@ -31,7 +31,7 @@ function memberWith(ids) {
     id: 'u1',
     roles: {
       cache,
-      add: async (id) => { log.added.push(id); m.set(id, { id }); },
+      add: async (r) => { const id = (r && r.id) || r; log.added.push(id); m.set(id, { id }); },
       remove: async (id) => { log.removed.push(id); m.delete(id); },
     },
     log,
@@ -190,7 +190,7 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     const guild = {
       id: 'g-approve', channels: { cache: { get: () => ({ send: async (p) => { posts.push(p); } }) } },
       members: { fetch: async () => target },
-      roles: { cache: { get: () => null } },
+      roles: { cache: { get: (id) => (id === config.roles.oathForsakersId ? { id } : null) } },
     };
     store.setApplicationAnswers(guild.id, 'u-approve', answers);
     const i = {
@@ -209,6 +209,7 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     assert.ok(added.includes(R.iron), 'Iron Sworn label');
     assert.ok(!added.includes(R.guest), 'no Guest');
     assert.ok(added.includes(config.seniorityRanks.find((r) => r.minMonths === 0).roleId), 'Initiate');
+    assert.ok(added.includes(config.roles.oathForsakersId), 'Oath Forsakers');
   });
   await t('main member approval: Member + Unbound', async () => {
     const { i, added } = approveInteraction('main', { rsn: '', nickname: '', gameMode: 'main' });
@@ -216,17 +217,17 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     assert.ok(added.includes(R.member) && added.includes(R.main) && !added.includes(R.iron));
   });
   for (const [mode, label, other] of [['iron', R.iron, R.main], ['main', R.main, R.iron]]) {
-    await t(`guest approval (${mode}): Guest + label only, no Member, no Initiate`, async () => {
+    await t(`guest approval (${mode}): Guest + label + Oath Forsakers, no Member, no Initiate`, async () => {
       const { i, added } = approveInteraction('guest', { rsn: '', nickname: '', gameMode: mode });
       await recruit.handleApplyButton(i);
-      assert.deepStrictEqual(added.sort(), [R.guest, label].sort());
+      assert.deepStrictEqual(added.sort(), [R.guest, label, config.roles.oathForsakersId].sort());
       assert.ok(!added.includes(other));
     });
   }
-  await t('guest approval with no recorded pick grants Guest only', async () => {
+  await t('guest approval with no recorded pick grants Guest + Oath Forsakers', async () => {
     const { i, added } = approveInteraction('guest', { rsn: '', nickname: '' });
     await recruit.handleApplyButton(i);
-    assert.deepStrictEqual(added, [R.guest]);
+    assert.deepStrictEqual(added.sort(), [R.guest, config.roles.oathForsakersId].sort());
   });
 
   console.log('\nRole watch and not-in-clan');

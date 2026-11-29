@@ -13,7 +13,8 @@
 // live on the post's starter message.
 // Approve: a member gets Member + their label (Iron Sworn/Unbound) +
 // Initiate seniority + a CC checklist entry; a guest gets Guest + the
-// label only. Iron Sworn and Unbound are labels and grant nothing.
+// label (no Member, Initiate or checklist entry). Both get Oath Forsakers.
+// Iron Sworn and Unbound are labels and grant nothing.
 // Approval also pre-links the confirmed RSNs and their stated types,
 // renames the post to "... - Approved", and locks it.
 const {
@@ -992,16 +993,16 @@ async function handleDecision(interaction) {
     } else {
       if (config.roles?.member) await target.roles.add(config.roles.member).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
       if (t.roleId) await target.roles.add(t.roleId).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-      // Oath Forsakers (the everyone-ping role): members only. Guests
-      // get the Guest role and label and nothing else.
-      try {
-        const pingRole = getPingRole(guild);
-        if (pingRole && !target.roles.cache.has(pingRole.id)) {
-          await target.roles.add(pingRole, 'Everyone-ping role on approval');
-        }
-      } catch (e) {
-        console.error('[recruit.js] Ping role assign failed:', e.message);
+    }
+    // Oath Forsakers (the everyone-ping role): every approval, guest or
+    // member.
+    try {
+      const pingRole = getPingRole(guild);
+      if (pingRole && !target.roles.cache.has(pingRole.id)) {
+        await target.roles.add(pingRole, 'Everyone-ping role on approval');
       }
+    } catch (e) {
+      console.error('[recruit.js] Ping role assign failed:', e.message);
     }
     // Not in the Clan Yet marker comes off on every approval, guests
     // included: approval means they are in, one way or the other.
