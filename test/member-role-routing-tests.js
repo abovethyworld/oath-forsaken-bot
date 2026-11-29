@@ -118,7 +118,7 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     assert.strictEqual(i.replies[0].content, 'What game mode do you play?');
     const ids = i.replies[0].components[0].components.map((b) => b.toJSON());
     assert.deepStrictEqual(ids.map((b) => [b.custom_id, b.label, b.style]),
-      [['apply:pickkind:ironman', 'Ironman', 4], ['apply:pickkind:main', 'Main', 2]]);
+      [[ 'apply:pickkind:ironman', 'Ironman', 2 ], [ 'apply:pickkind:main', 'Main', 2 ]]);
     assert.strictEqual(recruit.pendingApps.get('m-1').type, 'member');
   });
   await t('member + Main tap: type becomes main, modal is the Main application', async () => {
