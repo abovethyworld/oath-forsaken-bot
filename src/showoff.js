@@ -3039,6 +3039,101 @@ async function skillsCardAttachment(rsn) {
   }
 }
 
+
+// The six raid boxes on the PvM card, in the order Gavin ruled
+// (Nov 28, 2026): split by mode, never summed. The ToB box
+// carries a +N HMT line only when the player has hard mode kills.
+const PVM_RAIDS = [
+  { metric: 'chambers_of_xeric', label: 'COX' },
+  { metric: 'chambers_of_xeric_challenge_mode', label: 'COX CM' },
+  { metric: 'theatre_of_blood', label: 'TOB', hmtMetric: 'theatre_of_blood_hard_mode' },
+  { metric: 'tombs_of_amascut', label: 'TOA NORMAL' },
+  { metric: 'tombs_of_amascut_expert', label: 'TOA EXPERT' },
+  { metric: 'the_fractured_archive', label: 'TFA' },
+];
+
+// Pure data builder for the PvM card: the top 5 bosses from the
+// compare catalog's boss universe (no raids, no minigame scores,
+// folded pairs summed) plus the six raid boxes. Split out from
+// the fetch so the tests can drive it without the network.
+function pvmCardData(rsn, st) {
+  const kc = (st && st.kc) || {};
+  const byMetric = new Map();
+  for (const key of Object.keys(KC_KEYS)) {
+    if (CMP_RAID_MEMBER_KEYS.has(key)) continue;
+    if (CMP_COMBINED_EXTRA_KEYS.has(key)) continue;
+    const entry = kcEntry(key);
+    if (!entry || !entry.cols || !entry.cols.length) continue;
+    const variantKey = key === 'cg' || /(_expert|_cm|_hard)$/.test(key);
+    const col = entry.cols.length > 1 && variantKey
+      ? entry.cols[entry.cols.length - 1] : entry.cols[0];
+    if (byMetric.has(col.metric)) continue;
+    if (NON_KC_SCORES.has(col.metric)) continue;
+    if (RAID_METRICS.includes(col.metric)) continue;
+    const n = kc[col.metric];
+    if (typeof n === 'number' && n > 0) {
+      byMetric.set(col.metric, { key: col.metric, name: entry.name, kc: n });
+    }
+  }
+  for (const r of CMP_COMBINED_EXTRA) {
+    const entry = kcEntry(r.key);
+    if (!entry || !entry.cols || !entry.cols.length) continue;
+    let total = 0;
+    for (const col of entry.cols) {
+      const n = kc[col.metric];
+      if (typeof n === 'number' && n > 0) total += n;
+    }
+    if (total > 0) {
+      const base = CMP_COMBINED_BASE_METRIC[r.key] || entry.cols[0].metric;
+      byMetric.set(base, { key: base, name: r.name, kc: total });
+    }
+  }
+  const topBosses = [...byMetric.values()]
+    .sort((a, b) => b.kc - a.kc || String(a.name).localeCompare(String(b.name)))
+    .slice(0, 5);
+  const raids = PVM_RAIDS.map((r) => {
+    const n = kc[r.metric];
+    const out = { key: r.metric, label: r.label, kc: typeof n === 'number' && n > 0 ? n : 0 };
+    if (r.hmtMetric) {
+      const h = kc[r.hmtMetric];
+      if (typeof h === 'number' && h > 0) out.sub = `+${h.toLocaleString('en-US')} HMT`;
+    }
+    return out;
+  });
+  return { rsn, badge: cardBadgeFor(rsn, st ? st.accountType : null), topBosses, raids };
+}
+
+// Card-building core for the PvM card, same shape as
+// buildSkillsCard: { fail } or { card }; card is null when the
+// card service is down.
+async function buildPvmCard(rsn) {
+  await ensureSynced(rsn);
+  let st;
+  try {
+    st = await getStats(rsn);
+  } catch (err) {
+    return { fail: { content: 'Could not reach the stats service right now. Try again in a bit.' } };
+  }
+  if (!st) return { fail: { content: 'Could not reach the stats service right now. Try again in a bit.' } };
+  if (st.notFound) return { fail: { content: `Could not find the RuneScape name **${rsn}**. Check the spelling and try again.` } };
+  const card = await fetchCard('/pvm', pvmCardData(rsn, st));
+  return { card };
+}
+
+// Gate-free PvM card for the application path: an
+// AttachmentBuilder for the card PNG, or null on any failure.
+// Never throws, never notes a use.
+async function pvmCardAttachment(rsn) {
+  try {
+    if (!rsn) return null;
+    const r = await buildPvmCard(rsn);
+    if (r.fail || !r.card) return null;
+    return new AttachmentBuilder(r.card, { name: 'pvm.png' });
+  } catch {
+    return null;
+  }
+}
+
 // !skills: the full skill grid from Wise Old Man, same numbers the
 // website profile pages show.
 async function skillsPayload(rsn, userId) {
@@ -5940,4 +6035,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handlePbCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, pbPayload, skillsPayload, skillsCardAttachment, totalPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handlePbCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, pbPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };

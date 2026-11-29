@@ -727,6 +727,22 @@ async function finalizeApplication(interaction, p) {
     } catch (e) {
       console.log(`[recruit.js] Skills card skipped for ${interaction.user.id}: ${e.message}`);
     }
+    // PvM card right after the skills card (Gavin, Nov 28, 2026):
+    // top 5 bosses and the six raid boxes for the same RSN.
+    // Silent on any failure; must never block the application.
+    try {
+      const cardRsn = p.answers && p.answers.rsn ? String(p.answers.rsn).split(/[,/]/)[0].trim() : '';
+      if (cardRsn) {
+        const pvmFile = await require('./showoff').pvmCardAttachment(cardRsn);
+        if (pvmFile) {
+          await thread.send({ files: [pvmFile], allowedMentions: { parse: [] } });
+        } else {
+          console.log(`[recruit.js] PvM card skipped for ${interaction.user.id}: no card`);
+        }
+      }
+    } catch (e) {
+      console.log(`[recruit.js] PvM card skipped for ${interaction.user.id}: ${e.message}`);
+    }
     // Fail safe: the owner asked to be told personally when an
     // application comes through on the fail safe, with the issue.
     // His user ID lives in the FAILSAFE_PING_USER_ID env var, never

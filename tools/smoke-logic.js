@@ -2987,6 +2987,75 @@ function sec(name) {
     }
   }
 
+  sec('AI. PvM card on application');
+  // PvM card on application (Gavin, Nov 28, 2026): posts at
+  // submit right after the skills card, for the one RSN on the
+  // application. Data builder checked by shape; the attachment
+  // helper is gate-free like the skills one.
+  {
+    ok('pvm card: pvmCardAttachment is exported', typeof S.pvmCardAttachment === 'function');
+    ok('pvm card: pvmCardData is exported', typeof S.pvmCardData === 'function');
+    const data = S.pvmCardData('Test', { accountType: null, kc: {
+      araxxor: 10, zulrah: 30, pvp_arena: 999, wintertodt: 8,
+      callisto: 4, artio: 6,
+      chambers_of_xeric: 7, chambers_of_xeric_challenge_mode: 2,
+      theatre_of_blood: 5, theatre_of_blood_hard_mode: 3,
+      tombs_of_amascut: 11, tombs_of_amascut_expert: 13,
+      the_fractured_archive: 1,
+    } });
+    ok('pvm card: top bosses exclude raids and minigame scores, fold pairs',
+      data.topBosses.length === 4
+      && data.topBosses[0].key === 'zulrah' && data.topBosses[0].kc === 30
+      && data.topBosses.some((b) => b.name === 'Callisto and Artio' && b.kc === 10)
+      && !data.topBosses.some((b) => b.key === 'pvp_arena')
+      && !data.topBosses.some((b) => b.key === 'chambers_of_xeric'),
+      JSON.stringify(data.topBosses));
+    ok('pvm card: six raid boxes in the ruled order',
+      data.raids.length === 6
+      && data.raids.map((r) => r.label).join(',') === 'COX,COX CM,TOB,TOA NORMAL,TOA EXPERT,TFA'
+      && data.raids[0].kc === 7 && data.raids[5].kc === 1,
+      JSON.stringify(data.raids));
+    ok('pvm card: ToB carries the HMT line only when earned',
+      data.raids[2].sub === '+3 HMT'
+      && !('sub' in S.pvmCardData('Test', { accountType: null, kc: { theatre_of_blood: 5 } }).raids[2]));
+    ok('pvm card: missing raids read as zero, not missing',
+      S.pvmCardData('Test', { accountType: null, kc: {} }).raids.every((r) => r.kc === 0));
+    const realFetch = global.fetch;
+    let cardCalls = 0;
+    global.fetch = async (url, opts) => {
+      if (String(url).includes('/pvm')) {
+        cardCalls++;
+        return { ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer };
+      }
+      return realFetch(url, opts);
+    };
+    try {
+      const att = await S.pvmCardAttachment(PRIMARY);
+      ok('pvm card: known RSN returns an attachment named pvm.png',
+        !!att && att.name === 'pvm.png' && cardCalls === 1, `calls=${cardCalls}`);
+      ok('pvm card: empty RSN returns null', (await S.pvmCardAttachment('')) === null);
+      const none = await S.pvmCardAttachment('zzq no such rsn 9981');
+      ok('pvm card: unknown RSN returns null', none === null);
+    } finally {
+      global.fetch = realFetch;
+    }
+    const recruitSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'recruit.js'), 'utf8');
+    const hookAt = recruitSrc.indexOf('pvmCardAttachment');
+    ok('pvm card: recruit.js references the helper exactly once',
+      hookAt >= 0 && recruitSrc.indexOf('pvmCardAttachment', hookAt + 1) === -1);
+    const skillsAt = recruitSrc.indexOf('skillsCardAttachment');
+    const createAt = recruitSrc.indexOf('forum.threads');
+    const approveAt = recruitSrc.indexOf("decision === 'approve'");
+    ok('pvm card: hook sits in the submit path after the skills card, before the decision handler',
+      createAt >= 0 && skillsAt > createAt && hookAt > skillsAt && approveAt > hookAt);
+    const showSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'showoff.js'), 'utf8');
+    const fnAt = showSrc.indexOf('async function pvmCardAttachment');
+    const fnBody = showSrc.slice(fnAt, showSrc.indexOf('\n}\n', fnAt));
+    ok('pvm card: helper has no gate and no cooldown call',
+      fnAt > 0 && !/ownAccountGate|noteUse/.test(fnBody));
+  }
+
+
   sec(null);
   console.log(`SECTION-TIME total: ${secTimes.reduce((a, s) => a + s.ms, 0)}ms`);
   console.log(`\nRESULT: ${pass} pass, ${fail} fail`);
