@@ -303,12 +303,13 @@ function buildFixModal(type, prefill) {
 // Posts the 3-button application panel to a channel.
 // Used by /setup-applications and for the #apply-here channel.
 async function postApplicationPanel(channel) {
-  // Ruled word for word by Gavin, Nov 28, 2026. The Member entry has
-  // no emoji on purpose (open call); the Guest entry keeps its crown.
+  // Ruled word for word by Gavin, Nov 28, 2026. The Member entry
+  // carries the Initiate emoji (Gavin's pick, Nov 28, 2026); the
+  // Guest entry keeps its crown.
   const embed = new EmbedBuilder()
     .setTitle('⛧ Clan Application ⛧')
     .setDescription(
-      `**Member** - As a member you have access to our full Discord, WOM comps and a personalized profile on our website, and you're an official member in our CC.\n\n` +
+      `<:initiate:${config.recruit?.memberEmojiId}> **Member** - As a member you have access to our full Discord, WOM comps and a personalized profile on our website, and you're an official member in our CC.\n\n` +
         `<:guest:${config.recruit?.guestEmojiId}> **Guest** - As a guest you have access to our Discord, you can view our website, and you can guest in our CC.`
     )
     .setColor(ZAMORAK_RED);

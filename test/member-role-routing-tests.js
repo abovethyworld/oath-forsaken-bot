@@ -71,7 +71,7 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     assert.strictEqual(embed.title, '⛧ Clan Application ⛧');
     assert.strictEqual(
       embed.description,
-      `**Member** - As a member you have access to our full Discord, WOM comps and a personalized profile on our website, and you're an official member in our CC.\n\n` +
+      `<:initiate:1558454896095797259> **Member** - As a member you have access to our full Discord, WOM comps and a personalized profile on our website, and you're an official member in our CC.\n\n` +
       `<:guest:${config.recruit.guestEmojiId}> **Guest** - As a guest you have access to our Discord, you can view our website, and you can guest in our CC.`
     );
     const btns = sent[0].components[0].components.map((b) => b.toJSON());
