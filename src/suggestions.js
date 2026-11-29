@@ -46,7 +46,7 @@ async function handleSuggestButton(interaction) {
       && interaction.member.roles.cache.some((r) => roleIds.includes(r.id)));
     if (!isStaff(interaction) && !hasRole) {
       await interaction
-        .reply({ content: 'Only members and Friends of the Clan can suggest anonymously.', ephemeral: true })
+        .reply({ content: 'Anonymous suggestions are members and Friends of the Clan only. You can still post one with your name on it.', ephemeral: true })
         .catch(() => {});
       return;
     }
@@ -57,7 +57,7 @@ async function handleSuggestButton(interaction) {
   // does not. The cooldown is set at modal submit, before any await.
   if (isOnCooldown(interaction.user.id)) {
     await interaction
-      .reply({ content: 'Slow down. One suggestion every few minutes.', ephemeral: true })
+      .reply({ content: 'Slow down. One suggestion every 5 minutes.', ephemeral: true })
       .catch(() => {});
     return;
   }

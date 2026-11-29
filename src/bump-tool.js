@@ -295,7 +295,7 @@ async function handleBumpButton(interaction) {
   if (state.lastBumpedAt) {
     const lastMs = DateTime.fromISO(state.lastBumpedAt).toMillis();
     if (Number.isFinite(lastMs) && Date.now() - lastMs < BUMP_DEDUPE_MS) {
-      await interaction.reply({ content: `Already logged <t:${Math.floor(lastMs / 1000)}:R>`, ephemeral: true }).catch(() => {});
+      await interaction.reply({ content: `That bump is already logged <t:${Math.floor(lastMs / 1000)}:R>.`, ephemeral: true }).catch(() => {});
       return;
     }
   }
