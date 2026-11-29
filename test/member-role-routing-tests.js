@@ -1,0 +1,346 @@
+// Member role routing tests (Nov 28, 2026): the Apply panel's two
+// buttons, the Ironman / Main tap on both tracks, approval grants,
+// the guest-holder block line, role-watch reading the Member role,
+// and the Become a Member guards and promotion. Stubs only, no
+// Discord connection. These write to data/: run them through the sandbox
+// runner (bash tools/run-suites.sh tests), never bare against a live data/.
+const assert = require('node:assert');
+const config = require('../src/config');
+const recruit = require('../src/recruit');
+const roleWatch = require('../src/role-watch');
+const notInClan = require('../src/not-in-clan');
+const tickets = require('../src/tickets');
+
+const R = config.roles;
+let passed = 0;
+let failed = 0;
+async function t(name, fn) {
+  try { await fn(); passed += 1; console.log(`  ok - ${name}`); }
+  catch (e) { failed += 1; console.log(`  FAIL - ${name}: ${e.message}`); }
+}
+
+function roleCache(ids) {
+  const m = new Map(ids.map((id) => [id, { id }]));
+  const cache = { has: (id) => m.has(id), some: (fn) => [...m.values()].some(fn), get: (id) => m.get(id), keys: () => m.keys() };
+  return { cache, m };
+}
+function memberWith(ids) {
+  const { cache, m } = roleCache(ids);
+  const log = { added: [], removed: [] };
+  return {
+    id: 'u1',
+    roles: {
+      cache,
+      add: async (id) => { log.added.push(id); m.set(id, { id }); },
+      remove: async (id) => { log.removed.push(id); m.delete(id); },
+    },
+    log,
+  };
+}
+function buttonInteraction(customId, roleIds, userId = 'u1') {
+  const member = memberWith(roleIds);
+  const i = {
+    customId, member, user: { id: userId }, guildId: config.guildId, replies: [], modal: null,
+    reply: async (p) => { i.replies.push(p); },
+    update: async (p) => { i.replies.push(p); },
+    showModal: async (m) => { i.modal = m; },
+  };
+  return i;
+}
+
+(async () => {
+  console.log('\nApply panel');
+  await t('config carries the Member role id', () => {
+    assert.strictEqual(R.member, '1576431386410221789');
+  });
+  await t('panel: two red buttons, exact labels, no emoji; exact embed body', async () => {
+    const sent = [];
+    const channel = {
+      id: 'chan-1', guild: { name: 'Oath Forsaken' },
+      messages: { fetch: async () => null },
+      send: async (p) => { sent.push(p); return { id: 'm1' }; },
+    };
+    const cmd = recruit.commands.find((c) => c.data.name === 'setup-applications');
+    const { PermissionFlagsBits } = require('discord.js');
+    await cmd.run({
+      memberPermissions: { has: (f) => f === PermissionFlagsBits.Administrator },
+      deferReply: async () => {}, editReply: async () => {}, channel,
+    });
+    assert.strictEqual(sent.length, 1);
+    const embed = sent[0].embeds[0].toJSON();
+    assert.strictEqual(embed.title, '⛧ Clan Application ⛧');
+    assert.strictEqual(
+      embed.description,
+      `**Member** - As a member you have access to our full Discord, WOM comps and a personalized profile on our website, and you're an official member in our CC.\n\n` +
+      `<:guest:${config.recruit.guestEmojiId}> **Guest** - As a guest you have access to our Discord, you can view our website, and you can guest in our CC.`
+    );
+    const btns = sent[0].components[0].components.map((b) => b.toJSON());
+    assert.deepStrictEqual(btns.map((b) => [b.custom_id, b.label, b.style, b.emoji]), [
+      ['apply:type:member', 'Join as Member', 4, undefined],
+      ['apply:type:guest', 'Join as Guest', 4, undefined],
+    ]);
+  });
+
+  console.log('\nPanel block list');
+  const ownedBlock = 'You are already a member of the clan.';
+  for (const [name, id] of [['Member', R.member], ['Friend of the Clan', R.friend], ['staff', R.staff[0]]]) {
+    await t(`${name} is blocked with the member line`, async () => {
+      const i = buttonInteraction('apply:type:member', [id]);
+      await recruit.handleApplyButton(i);
+      assert.strictEqual(i.replies[0].content, ownedBlock);
+    });
+  }
+  await t('Guest holder gets the Become a Member line with a real channel mention', async () => {
+    const i = buttonInteraction('apply:type:member', [R.guest, R.iron]);
+    await recruit.handleApplyButton(i);
+    assert.strictEqual(i.replies[0].content,
+      `You already have the Guest role. To join the clan, press Become a Member in <#${config.tickets.panelChannelId}>.`);
+  });
+  await t('Guest who also holds Member gets the member line', async () => {
+    const i = buttonInteraction('apply:type:guest', [R.guest, R.member]);
+    await recruit.handleApplyButton(i);
+    assert.strictEqual(i.replies[0].content, ownedBlock);
+  });
+  for (const [name, id] of [['Iron Sworn', R.iron], ['Unbound', R.main]]) {
+    await t(`${name} alone no longer blocks the panel`, async () => {
+      recruit.pendingApps.clear();
+      const i = buttonInteraction('apply:type:member', [id], 'blk-' + name);
+      await recruit.handleApplyButton(i);
+      assert.strictEqual(i.replies[0].content, 'What game mode do you play?');
+    });
+  }
+
+  console.log('\nIronman / Main routing');
+  await t('member button stages the pick and shows the existing screen', async () => {
+    recruit.pendingApps.clear();
+    const i = buttonInteraction('apply:type:member', [], 'm-1');
+    await recruit.handleApplyButton(i);
+    assert.strictEqual(i.replies[0].content, 'What game mode do you play?');
+    const ids = i.replies[0].components[0].components.map((b) => b.toJSON());
+    assert.deepStrictEqual(ids.map((b) => [b.custom_id, b.label, b.style]),
+      [['apply:pickkind:ironman', 'Ironman', 4], ['apply:pickkind:main', 'Main', 2]]);
+    assert.strictEqual(recruit.pendingApps.get('m-1').type, 'member');
+  });
+  await t('member + Main tap: type becomes main, modal is the Main application', async () => {
+    recruit.pendingApps.clear();
+    await recruit.handleApplyButton(buttonInteraction('apply:type:member', [], 'm-2'));
+    const i = buttonInteraction('apply:pickkind:main', [], 'm-2');
+    await recruit.handleApplyButton(i);
+    assert.strictEqual(recruit.pendingApps.get('m-2').type, 'main');
+    assert.strictEqual(i.modal.toJSON().title, 'Main Application');
+    assert.strictEqual(i.modal.toJSON().custom_id, 'apply:modal:main:none');
+  });
+  await t('member + Ironman tap: type becomes iron, kind-of-iron screen, then Ironman modal', async () => {
+    recruit.pendingApps.clear();
+    await recruit.handleApplyButton(buttonInteraction('apply:type:member', [], 'm-3'));
+    const i = buttonInteraction('apply:pickkind:ironman', [], 'm-3');
+    await recruit.handleApplyButton(i);
+    assert.strictEqual(recruit.pendingApps.get('m-3').type, 'iron');
+    assert.strictEqual(i.replies[0].content, 'What kind of iron are you?');
+    const j = buttonInteraction('apply:pick:hc', [], 'm-3');
+    await recruit.handleApplyButton(j);
+    assert.strictEqual(j.modal.toJSON().title, 'Ironman Application');
+  });
+  await t('guest + Main tap keeps type guest and remembers main for the label', async () => {
+    recruit.pendingApps.clear();
+    await recruit.handleApplyButton(buttonInteraction('apply:type:guest', [], 'g-1'));
+    const i = buttonInteraction('apply:pickkind:main', [], 'g-1');
+    await recruit.handleApplyButton(i);
+    const p = recruit.pendingApps.get('g-1');
+    assert.strictEqual(p.type, 'guest');
+    assert.strictEqual(p.gameMode, 'main');
+    assert.strictEqual(i.modal.toJSON().title, 'Guest Application');
+  });
+  await t('guest + Ironman tap remembers iron', async () => {
+    recruit.pendingApps.clear();
+    await recruit.handleApplyButton(buttonInteraction('apply:type:guest', [], 'g-2'));
+    await recruit.handleApplyButton(buttonInteraction('apply:pickkind:ironman', [], 'g-2'));
+    await recruit.handleApplyButton(buttonInteraction('apply:pick:auto', [], 'g-2'));
+    const p = recruit.pendingApps.get('g-2');
+    assert.strictEqual(p.type, 'guest');
+    assert.strictEqual(p.gameMode, 'iron');
+  });
+  await t('gameModeOf: member types carry it, guests need the staged pick', () => {
+    assert.strictEqual(recruit.gameModeOf('iron', null), 'iron');
+    assert.strictEqual(recruit.gameModeOf('main', null), 'main');
+    assert.strictEqual(recruit.gameModeOf('guest', { gameMode: 'main' }), 'main');
+    assert.strictEqual(recruit.gameModeOf('guest', null), null);
+  });
+  await t('old Apply as Ironman / Apply as Main buttons still route', async () => {
+    recruit.pendingApps.clear();
+    const a = buttonInteraction('apply:type:iron', [], 'o-1');
+    await recruit.handleApplyButton(a);
+    assert.strictEqual(a.replies[0].content, 'What kind of iron are you?');
+    const b = buttonInteraction('apply:type:main', [], 'o-2');
+    await recruit.handleApplyButton(b);
+    assert.strictEqual(b.modal.toJSON().title, 'Main Application');
+  });
+
+  console.log('\nApproval grants');
+  function approveInteraction(type, answers) {
+    const store = require('../src/store');
+    const target = memberWith([R.guest === undefined ? 'x' : 'none']);
+    const added = target.log.added;
+    const posts = [];
+    const thread = {
+      id: 'th-' + type + Math.random(), name: 'App', isThread: () => true,
+      setName: async () => {}, setLocked: async () => {}, setArchived: async () => {},
+      fetchStarterMessage: async () => null, send: async () => {},
+    };
+    const guild = {
+      id: 'g-approve', channels: { cache: { get: () => ({ send: async (p) => { posts.push(p); } }) } },
+      members: { fetch: async () => target },
+      roles: { cache: { get: () => null } },
+    };
+    store.setApplicationAnswers(guild.id, 'u-approve', answers);
+    const i = {
+      customId: `apply:approve:u-approve:${type}:none`, guildId: guild.id, guild, channel: thread,
+      user: { id: 'staff1', tag: 'staff#1' }, client: { guilds: { cache: new Map() } },
+      member: { roles: { cache: roleCache([R.staff[0]]).cache } },
+      memberPermissions: { has: () => true },
+      deferReply: async () => {}, editReply: async () => {}, reply: async () => {},
+    };
+    return { i, added, target };
+  }
+  await t('member approval: Member + label + Initiate + Oath Forsakers', async () => {
+    const { i, added } = approveInteraction('iron', { rsn: '', nickname: '', gameMode: 'iron' });
+    await recruit.handleApplyButton(i);
+    assert.ok(added.includes(R.member), 'Member');
+    assert.ok(added.includes(R.iron), 'Iron Sworn label');
+    assert.ok(!added.includes(R.guest), 'no Guest');
+    assert.ok(added.includes(config.seniorityRanks.find((r) => r.minMonths === 0).roleId), 'Initiate');
+  });
+  await t('main member approval: Member + Unbound', async () => {
+    const { i, added } = approveInteraction('main', { rsn: '', nickname: '', gameMode: 'main' });
+    await recruit.handleApplyButton(i);
+    assert.ok(added.includes(R.member) && added.includes(R.main) && !added.includes(R.iron));
+  });
+  for (const [mode, label, other] of [['iron', R.iron, R.main], ['main', R.main, R.iron]]) {
+    await t(`guest approval (${mode}): Guest + label only, no Member, no Initiate`, async () => {
+      const { i, added } = approveInteraction('guest', { rsn: '', nickname: '', gameMode: mode });
+      await recruit.handleApplyButton(i);
+      assert.deepStrictEqual(added.sort(), [R.guest, label].sort());
+      assert.ok(!added.includes(other));
+    });
+  }
+  await t('guest approval with no recorded pick grants Guest only', async () => {
+    const { i, added } = approveInteraction('guest', { rsn: '', nickname: '' });
+    await recruit.handleApplyButton(i);
+    assert.deepStrictEqual(added, [R.guest]);
+  });
+
+  console.log('\nRole watch and not-in-clan');
+  const cls = (standing, ids) => roleWatch.classify({ standing, roleIds: new Set(ids), isBot: false });
+  await t('recorded guest holding Iron Sworn or Unbound never promotes', () => {
+    assert.strictEqual(cls('guest', [R.guest, R.iron]), null);
+    assert.strictEqual(cls('guest', [R.guest, R.main]), null);
+  });
+  await t('recorded guest gaining Member promotes (manual fallback)', () => {
+    assert.strictEqual(cls('guest', [R.guest, R.iron, R.member]), 'promote');
+  });
+  await t('recorded member holding Member (with a label) is consistent', () => {
+    assert.strictEqual(cls('member', [R.member, R.iron]), null);
+  });
+  await t('record already written by the button: Member + member standing does nothing', () => {
+    assert.strictEqual(cls('member', [R.member, R.main]), null);
+  });
+  await t('recorded member holding only a label reads as a lost member role', () => {
+    assert.strictEqual(cls('member', [R.iron]), 'demotion');
+    assert.strictEqual(cls('member', [R.guest, R.iron]), 'demote');
+  });
+  await t('no record + Member flags; no record + label only does not', () => {
+    assert.strictEqual(cls(null, [R.member]), 'norecord');
+    assert.strictEqual(cls(null, [R.iron]), null);
+  });
+  await t('access roles are Member and Guest only', () => {
+    assert.deepStrictEqual(roleWatch.MEMBER_ROLE_IDS, [R.member]);
+    assert.ok(!roleWatch.ACCESS_ROLE_IDS.includes(R.iron) && !roleWatch.ACCESS_ROLE_IDS.includes(R.main));
+  });
+  await t('not-in-clan: Member counts as standing, labels do not', () => {
+    const ids = notInClan.standingRoleIds();
+    assert.ok(ids.has(R.member) && ids.has(R.guest) && ids.has(R.friend));
+    assert.ok(!ids.has(R.iron) && !ids.has(R.main));
+    const marker = config.roles.notInClanYetId;
+    assert.strictEqual(notInClan.shouldRemoveMarker({ isBot: false, roleIds: new Set([marker, R.member]) }), true);
+    assert.strictEqual(notInClan.shouldRemoveMarker({ isBot: false, roleIds: new Set([marker, R.iron]) }), false);
+  });
+
+  console.log('\nBecome a Member');
+  function ticketInteraction(customId, roleIds, values) {
+    const member = memberWith(roleIds);
+    const posts = [];
+    const guildRoles = new Map([R.member, R.iron, R.main, R.guest].map((id) => [id, { id }]));
+    const i = {
+      customId, member, values, user: { id: 'u-tix' }, replies: [], posts,
+      guild: {
+        id: 'g-tix', roles: { cache: { get: (id) => guildRoles.get(id) } },
+        channels: { cache: { get: () => ({ send: async (p) => { posts.push(p); } }) } },
+      },
+      reply: async (p) => { i.replies.push(p); },
+      update: async (p) => { i.replies.push(p); },
+      deferReply: async () => {}, deferUpdate: async () => {},
+      editReply: async (p) => { i.replies.push(p); },
+    };
+    return i;
+  }
+  await t('labelled guest is NOT told they are a member (menu opens)', async () => {
+    const i = ticketInteraction('ticket:create:member', [R.guest, R.iron]);
+    await tickets.handleTicketButton(i);
+    assert.strictEqual(i.replies[0].content, 'Pick your account type.');
+  });
+  await t('holding Member is told they are already a member', async () => {
+    const i = ticketInteraction('ticket:create:member', [R.guest, R.member]);
+    await tickets.handleTicketButton(i);
+    assert.strictEqual(i.replies[0].content, 'You are already a member of the clan.');
+  });
+  await t('pick guard reads Member too', async () => {
+    const i = ticketInteraction('member:select', [R.member], ['iron']);
+    await tickets.handleMemberSelect(i);
+    assert.strictEqual(i.replies[0].content, 'You are already a member of the clan.');
+  });
+  for (const [pick, held, want, drop] of [
+    ['iron', [R.guest, R.main], R.iron, R.main],
+    ['main', [R.guest, R.main], R.main, R.iron],
+    ['main', [R.guest], R.main, R.iron],
+  ]) {
+    await t(`promotion (${pick}, held ${held.length - 1 ? 'other label' : 'no label'}): Member on, Guest off, label follows, Initiate on`, async () => {
+      const i = ticketInteraction('member:select', held, [pick]);
+      await tickets.handleMemberSelect(i);
+      const { added, removed } = i.member.log;
+      const initiate = config.seniorityRanks.find((r) => r.minMonths === 0).roleId;
+      assert.ok(added.includes(R.member), 'Member on');
+      assert.ok(removed.includes(R.guest), 'Guest off');
+      assert.ok(i.member.roles.cache.has(want), 'label held');
+      assert.ok(!i.member.roles.cache.has(drop), 'other label off');
+      assert.ok(added.includes(initiate), 'Initiate on');
+      assert.ok(!added.includes(config.roles.oathForsakersId), 'Oath Forsakers untouched');
+      assert.ok(!removed.includes(config.roles.oathForsakersId), 'Oath Forsakers untouched');
+    });
+  }
+  await t('promotion queues the CC checklist entry and records member standing', async () => {
+    const store = require('../src/store');
+    const i = ticketInteraction('member:select', [R.guest, R.iron], ['iron']);
+    await tickets.handleMemberSelect(i);
+    const rec = store.getMembership('g-tix')[i.member.id];
+    assert.strictEqual(rec && rec.standing, 'member');
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'tickets.js'), 'utf8');
+    assert.ok(/addCcEntry\(guild, member\.id, 'None', 'Initiate'\)/.test(src));
+  });
+
+  console.log('\nGates');
+  await t('bounty / bump / suggestions gates list Member + Friend, not the labels', () => {
+    const fs = require('fs');
+    const read = (f) => fs.readFileSync(require('path').join(__dirname, '..', 'src', f), 'utf8');
+    for (const f of ['bounty.js', 'bump-tool.js', 'suggestions.js']) {
+      const src = read(f);
+      assert.ok(/config\.roles\.member, config\.roles\.friend/.test(src), f);
+      assert.ok(!/config\.roles\.(iron|main)\b/.test(src), `${f} still reads a label`);
+    }
+    const lc = read('launch-countdown.js');
+    assert.ok(/CFG\.roles\.friend, CFG\.roles\.member, CFG\.roles\.guest/.test(lc));
+    assert.ok(!/CFG\.roles\.(iron|main)\b/.test(lc));
+  });
+
+  console.log(`\nResults: ${passed} passed, ${failed} failed`);
+  if (failed) process.exit(1);
+})();

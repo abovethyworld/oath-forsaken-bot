@@ -1,6 +1,6 @@
 // Role watch: staff promote guests to members by editing Discord
-// roles by hand, so the bot watches the access roles (Iron Sworn,
-// Unbound, Guest) and lines the records up behind a hand move.
+// roles by hand, so the bot watches the access roles (Member,
+// Guest) and lines the records up behind a hand move.
 //
 // A hand promotion used to strand people: the roles said member
 // while the membership record still said guest, so the website,
@@ -58,14 +58,15 @@ const panel = require('./role-sync-panel');
 const SNAPSHOT_FILE = path.join(__dirname, '..', 'data', 'plugin-sync', 'roles-snapshot.json');
 const SETTLE_MS = 5000;
 
-// Access roles, all read from config - never hardcoded. Iron Sworn
-// and Unbound are the member roles; Guest is the visitor role.
-// Holding Friend of the Clan exempts a person from every check.
-const IRON_SWORN_ID = (config.roles || {}).iron;
-const UNBOUND_ID = (config.roles || {}).main || null;
+// Access roles, all read from config - never hardcoded. Member is
+// the one member role; Guest is the visitor role. Iron Sworn and
+// Unbound are labels that members and guests both hold, so they are
+// never read here. Holding Friend of the Clan exempts a person from
+// every check.
+const MEMBER_ID = (config.roles || {}).member || null;
 const GUEST_ID = (config.roles || {}).guest || null;
 const FRIEND_ID = (config.roles || {}).friend;
-const MEMBER_ROLE_IDS = [IRON_SWORN_ID, UNBOUND_ID].filter(Boolean);
+const MEMBER_ROLE_IDS = [MEMBER_ID].filter(Boolean);
 const ACCESS_ROLE_IDS = [...MEMBER_ROLE_IDS, GUEST_ID].filter(Boolean);
 
 // ---- Role sets --------------------------------------------------------

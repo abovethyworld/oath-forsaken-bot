@@ -36,7 +36,7 @@ for (const [name, id] of Object.entries({
 }
 // B39: one roles block. Every member/staff role read comes from here.
 const rl = config.roles || {};
-for (const name of ['iron', 'main', 'guest', 'friend', 'owner']) {
+for (const name of ['member', 'iron', 'main', 'guest', 'friend', 'owner']) {
   if (looksPlaceholder(rl[name])) problems.push(`config.roles.${name} is not set`);
 }
 if (!Array.isArray(rl.staff) || rl.staff.length === 0) problems.push('config.roles.staff must be a non-empty list');
