@@ -27,9 +27,9 @@ const MAX_RENDERED_DAYS = 18; // renders exist for day-01 .. day-18 and today
 // @everyone. Staff send access mirrors the read-only panel channels.
 const CFG = require('./config');
 const BOT_IDS = CFG.botIds || {};
-// View roles: Friend of the Clan, Unbound, Iron Sworn, Guest.
+// View roles: Friend of the Clan, Member, Guest.
 // Staff send roles: Lord of Chaos, Warmonger.
-const VIEW_ROLE_IDS = [CFG.roles.friend, CFG.roles.main, CFG.roles.iron, CFG.roles.guest].filter(Boolean);
+const VIEW_ROLE_IDS = [CFG.roles.friend, CFG.roles.member, CFG.roles.guest].filter(Boolean);
 const STAFF_SEND_ROLE_IDS = CFG.roles.staff || [];
 
 function launchInstant() {

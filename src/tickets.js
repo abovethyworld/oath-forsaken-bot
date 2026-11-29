@@ -15,6 +15,7 @@ const config = require('./config');
 const store = require('./store');
 const { isStaff, buildInitiateWelcome, safeFetch, ZAMORAK_RED } = require('./utils');
 const { postOrEdit } = require('./panel-store');
+const { addEntry: addCcEntry } = require('./cc-checklist');
 
 // Per-button ticket themes (every ticket themed to the button clicked)
 const TICKET_TYPES = {
@@ -206,6 +207,15 @@ async function handleTicketButton(interaction) {
   if (action === 'close') return closeTicket(interaction);
 }
 
+// The Member role is what makes someone a member. Iron Sworn and
+// Unbound are labels (guests hold them), so the guards never read them.
+function holdsMemberRole(member) {
+  return member.roles.cache.has(config.roles.member);
+}
+function memberRoleExists(guild) {
+  return !!guild.roles.cache.get(config.roles.member);
+}
+
 // Become a Member: guest picks iron/main, bot promotes instantly
 async function showMemberSelect(interaction) {
   const types = config.recruit?.types || {};
@@ -214,8 +224,7 @@ async function showMemberSelect(interaction) {
     await interaction.reply({ content: 'The guest role is not set up. Tell staff.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
-  const memberRoleIds = [types.iron?.roleId, types.main?.roleId].filter(Boolean);
-  if (member.roles.cache.some((r) => memberRoleIds.includes(r.id))) {
+  if (holdsMemberRole(member)) {
     await interaction.reply({ content: 'You are already a member of the clan.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
@@ -253,8 +262,7 @@ async function handleMemberSelect(interaction) {
   }
   // Re-verify guest status: they may have been approved via normal application
   // between opening the menu and picking. Prevents double promotion.
-  const memberRoleIds = [types.iron?.roleId, types.main?.roleId].filter(Boolean);
-  if (member.roles.cache.some((r) => memberRoleIds.includes(r.id))) {
+  if (holdsMemberRole(member)) {
     await interaction.reply({ content: 'You are already a member of the clan.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
@@ -264,7 +272,7 @@ async function handleMemberSelect(interaction) {
   }
   // Verify the role still exists (config could have changed since the menu was shown)
   const role = interaction.guild.roles.cache.get(t.roleId);
-  if (!role) {
+  if (!role || !memberRoleExists(interaction.guild)) {
     await interaction.reply({ content: 'That member role no longer exists. Tell staff.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
@@ -321,8 +329,7 @@ async function handleMemberConfirm(interaction) {
   // Re-verify before executing: roles may have changed since the pick.
   const types = config.recruit?.types || {};
   const member = interaction.member;
-  const memberRoleIds = [types.iron?.roleId, types.main?.roleId].filter(Boolean);
-  if (member.roles.cache.some((r) => memberRoleIds.includes(r.id))) {
+  if (holdsMemberRole(member)) {
     await interaction.update({ content: 'You are already a member of the clan.', components: [] }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
@@ -331,7 +338,7 @@ async function handleMemberConfirm(interaction) {
     return;
   }
   const t = types[staged.choice];
-  if (!t || !t.roleId || !interaction.guild.roles.cache.get(t.roleId)) {
+  if (!t || !t.roleId || !interaction.guild.roles.cache.get(t.roleId) || !memberRoleExists(interaction.guild)) {
     await interaction.update({ content: 'Something went wrong. Try again.', components: [] }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
@@ -347,13 +354,24 @@ async function executePromotion(interaction, choice) {
   const member = interaction.member;
   const guild = interaction.guild;
 
-  // Swap Guest for the member role + Initiate
+  // Member on, Guest off. Member is what makes them a member; the
+  // Iron Sworn / Unbound label follows the pick (t.roleId) and the
+  // other label comes off if they hold it, so nobody holds both.
+  // Oath Forsakers is deliberately not touched here (open call).
+  await member.roles.add(config.roles.member, 'Guest to member promotion').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
   if (types.guest?.roleId && member.roles.cache.has(types.guest.roleId)) {
     await member.roles.remove(types.guest.roleId, 'Guest to member promotion').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
   }
   await member.roles.add(t.roleId, 'Guest to member promotion').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+  const otherLabel = (choice === 'iron' ? types.main : types.iron)?.roleId;
+  if (otherLabel && otherLabel !== t.roleId && member.roles.cache.has(otherLabel)) {
+    await member.roles.remove(otherLabel, 'Guest to member promotion: label follows the pick').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+  }
   const entry = (config.seniorityRanks || []).find((r) => r.minMonths === 0);
   if (entry) await member.roles.add(entry.roleId, 'New member tenure rank').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+  // Queue the CC Rank Checklist entry (None -> Initiate), as an
+  // approval does, so staff set the in-game rank.
+  await addCcEntry(guild, member.id, 'None', 'Initiate').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
 
   // Record the promotion as membership (ruling Nov 20, 2026): an
   // approval writes this record, and the seniority sync, the website
