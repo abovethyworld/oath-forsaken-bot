@@ -497,7 +497,7 @@
         "questions": [
           {
             "id": "rsn",
-            "label": "What are your RuneScape names?",
+            "label": "What is your RSN",
             "style": "short",
             "required": true
           },
@@ -523,7 +523,7 @@
         "questions": [
           {
             "id": "rsn",
-            "label": "What are your RuneScape names?",
+            "label": "What is your RSN",
             "style": "short",
             "required": true
           },
@@ -549,7 +549,7 @@
         "questions": [
           {
             "id": "rsn",
-            "label": "What are your RuneScape names?",
+            "label": "What is your RSN",
             "style": "short",
             "required": true
           },
