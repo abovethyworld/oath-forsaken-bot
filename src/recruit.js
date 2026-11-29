@@ -224,7 +224,7 @@ function guestKindPayload() {
   const ironBtn = new ButtonBuilder()
     .setCustomId('apply:pickkind:ironman')
     .setLabel('Ironman')
-    .setStyle(ButtonStyle.Danger);
+    .setStyle(ButtonStyle.Secondary);
   if (rc.ironEmojiId) ironBtn.setEmoji({ id: rc.ironEmojiId, name: 'ironsworn' });
   const mainBtn = new ButtonBuilder()
     .setCustomId('apply:pickkind:main')
