@@ -30,7 +30,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
-const { ZAMORAK_RED, isStaff, safeFetch } = require('./utils');
+const { ZAMORAK_RED, isStaff, safeFetchResult } = require('./utils');
 const store = require('./store');
 
 const TAG = '[website-controls]';
@@ -94,9 +94,14 @@ async function refreshWebsiteControlsPanel(guild) {
     }
     const state = loadState();
     if (state.messageId && (!state.channelId || state.channelId === channel.id)) {
-      const msg = await safeFetch(channel.messages.fetch(state.messageId), 'website-controls panel refresh');
-      if (msg) {
-        await msg.edit(payload);
+      const res = await safeFetchResult(channel.messages.fetch(state.messageId), 'website-controls panel refresh');
+      if (res.error && !res.gone) {
+        // Temporary Discord error (not 10008): skip this refresh rather than post a duplicate panel.
+        console.warn(`${TAG} refresh skipped (fetch failed, not Unknown Message).`);
+        return false;
+      }
+      if (res.value) {
+        await res.value.edit(payload);
         return true;
       }
     }
