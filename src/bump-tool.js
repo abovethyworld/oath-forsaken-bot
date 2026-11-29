@@ -278,7 +278,7 @@ async function handleBumpButton(interaction) {
   const pingUserId = process.env.BUMP_TOOL_PING_USER_ID;
   const inPublic = Boolean(s.publicChannelId) && interaction.channelId === s.publicChannelId;
   if (inPublic) {
-    const roleIds = [config.roles.iron, config.roles.main, config.roles.friend].filter(Boolean);
+    const roleIds = [config.roles.member, config.roles.friend].filter(Boolean);
     const hasRole = Boolean(interaction.member && interaction.member.roles
       && interaction.member.roles.cache.some((r) => roleIds.includes(r.id)));
     if (!isStaff(interaction) && !hasRole) {

@@ -2526,6 +2526,8 @@ async function syncModeRoles(client, userId) {
     if (!guild) return finish(true);
     const member = await guild.members.fetch(userId).catch(() => null);
     if (!member) return finish(true);
+    // Guests keep the cosmetic type-of-iron roles (Correction 2): the
+    // sync never grants Member or a label, approval does that.
     const wanted = wantedModeRoles(userId);
     const granted = new Set(rec.granted);
     // A failed add or remove stays pending, so the next interaction

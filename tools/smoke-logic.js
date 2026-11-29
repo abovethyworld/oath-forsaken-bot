@@ -851,7 +851,7 @@ function sec(name) {
 
     const standing = NC.standingRoleIds();
     ok('notinclan: standing set covers every family',
-      Object.values(cfgN.recruit.types).every((t) => standing.has(t.roleId))
+      standing.has(cfgN.roles.member) && standing.has(cfgN.roles.guest)
         && Object.values(cfgN.seniority.rankIds).every((id) => standing.has(id))
         && standing.has(cfgN.roles.friend)
         && cfgN.roles.staff.every((id) => standing.has(id)),
@@ -860,7 +860,7 @@ function sec(name) {
     // Predicate matrix: marker+standing → true for one id drawn from
     // each standing family; every other shape → false.
     const fam = {
-      'application type': cfgN.recruit.types.iron.roleId,
+      'member': cfgN.roles.member,
       'seniority ladder': cfgN.seniority.rankIds.godslayer,
       'friend of the clan': cfgN.roles.friend,
       'staff': cfgN.roles.staff[0],
@@ -1242,7 +1242,7 @@ function sec(name) {
     const indexSrcCl = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
     const GIDCL = cfgCl.guildId;
     const THREADCL = cfgCl.ccChecklist.threadId;
-    const IRONCL = cfgCl.roles.iron;
+    const IRONCL = cfgCl.roles.member;
     const INITIATECL = cfgCl.seniorityRanks.find((r) => r.minMonths === 0).roleId;
     const UCL = { leaver: '990000000000000401', stayer: '990000000000000402' };
 
@@ -1942,8 +1942,8 @@ function sec(name) {
     const indexSrcR = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
     const womSyncSrcR = fs.readFileSync(path.join(__dirname, '..', 'src', 'wom-sync-alerts.js'), 'utf8');
     const GIDR = cfgR.guildId;
-    const IRON = cfgR.roles.iron;
-    const UNBOUND = cfgR.recruit.types.main.roleId;
+    const IRON = cfgR.roles.member;
+    const UNBOUND = cfgR.roles.main; // a label only, never an access role
     const GUEST = cfgR.recruit.types.guest.roleId;
     const FRIEND = cfgR.roles.friend;
     const INITIATE = cfgR.seniorityRanks.find((r) => r.minMonths === 0).roleId;
@@ -1988,8 +1988,8 @@ function sec(name) {
 
     // The classifier, case by case.
     const cls = (standing, roleIds, isBot = false) => rw.classify({ standing, roleIds, isBot });
-    ok('rolewatch: guest with Iron Sworn promotes', cls('guest', asSet(IRON, GUEST)) === 'promote');
-    ok('rolewatch: guest with Unbound promotes', cls('guest', asSet(UNBOUND)) === 'promote');
+    ok('rolewatch: guest with the Member role promotes', cls('guest', asSet(IRON, GUEST)) === 'promote');
+    ok('rolewatch: guest with only the Unbound label is left alone', cls('guest', asSet(UNBOUND, GUEST)) === null);
     ok('rolewatch: guest with no member role is left alone', cls('guest', asSet(GUEST)) === null);
     ok('rolewatch: member with a member role is consistent', cls('member', asSet(IRON)) === null);
     ok('rolewatch: member holding only Guest is a hand swap to guest', cls('member', asSet(GUEST)) === 'demote');
@@ -2422,7 +2422,7 @@ function sec(name) {
 
       // No record: a panel row, and no standing is created.
       const strayOld = fakeMemberR(UR.stray, 'Stray', [PING]);
-      const strayNew = fakeMemberR(UR.stray, 'Stray', [PING, UNBOUND]);
+      const strayNew = fakeMemberR(UR.stray, 'Stray', [PING, IRON]);
       const strayGuild = liveGuildR([strayNew]);
       strayOld.guild = strayGuild; strayNew.guild = strayGuild;
       const straySeen = await rw.onMemberUpdate(liveClientR(strayGuild), strayOld, strayNew, { settleMs: 0 });
@@ -2493,7 +2493,7 @@ function sec(name) {
       const repairMember = fakeMemberR(UR.repair, 'Repair', [GUEST, IRON]);
       addSweepMember(repairMember);
       addSweepMember(fakeMemberR(UR.sweepDemoted, 'SweepDemoted', [GUEST]));
-      addSweepMember(fakeMemberR(UR.stray2, 'StrayTwo', [UNBOUND]));
+      addSweepMember(fakeMemberR(UR.stray2, 'StrayTwo', [IRON]));
       addSweepMember(fakeMemberR(UR.quiet, 'Quiet', [IRON]));
       addSweepMember(fakeMemberR(UR.friend, 'Friend', [GUEST, FRIEND, IRON]));
       addSweepMember(fakeMemberR(UR.turtle, 'Turtle', [PING]));
@@ -2873,7 +2873,7 @@ function sec(name) {
     const sg = rd('suggestions.js'); const tm = rd('teams.js'); const ixs = rd('index.js');
     const cc = rd('cc-checklist.js'); const tk = rd('tickets.js'); const ut = rd('utils.js');
     const sl = rd('staff-link.js'); const rc = rd('recruit.js'); const wp = rd('wipe.js'); const bt = rd('bump-tool.js');
-    ok('B1: anon gate names the audience and the denial text', sg.includes('Only members and Friends of the Clan can suggest anonymously.') && sg.includes('if (anon) {') && sg.includes('config.roles.iron') && sg.includes('isStaff(interaction)'));
+    ok('B1: anon gate names the audience and the denial text', sg.includes('Only members and Friends of the Clan can suggest anonymously.') && sg.includes('if (anon) {') && sg.includes('config.roles.member') && sg.includes('isStaff(interaction)'));
     ok('B1: anon post sends one mod-log line with no mentions', sg.includes('config.channels.modLog') && sg.includes('Anonymous suggestion posted in <#${channel.id}> by <@${interaction.user.id}>') && /allowedMentions: \{ parse: \[\] \}/.test(sg));
     ok('B2: suggestion title + details escaped at render', sg.includes('.setTitle(escapeMarkdown(title))') && sg.includes('.setDescription(escapeMarkdown(details))'));
     ok('B2: team hub, FC and note escaped at render', tm.includes('escapeMarkdown(String(team.hub))') && tm.includes('escapeMarkdown(String(team.fc))') && tm.includes('escapeMarkdown(String(team.note))'));
