@@ -2669,9 +2669,10 @@ function sec(name) {
     }
   }
 
-  sec('AD. skills card on approval');
-  // Skills card on approval (2026-11-26): gate-free helper plus the
-  // approve-path hook, checked by source shape.
+  sec('AD. skills card on application');
+  // Skills card on application (posted at submit since Gavin's
+  // Nov 28, 2026 ruling; originally on approval, 2026-11-26):
+  // gate-free helper plus the submit-path hook, checked by shape.
   {
     ok('skills approval: skillsCardAttachment is exported', typeof S.skillsCardAttachment === 'function');
     const realFetch = global.fetch;
@@ -2697,11 +2698,10 @@ function sec(name) {
     const hookAt = recruitSrc.indexOf('skillsCardAttachment');
     ok('skills approval: recruit.js references the helper exactly once',
       hookAt >= 0 && recruitSrc.indexOf('skillsCardAttachment', hookAt + 1) === -1);
+    const createAt = recruitSrc.indexOf('forum.threads');
     const approveAt = recruitSrc.indexOf("decision === 'approve'");
-    const prelinkAt = recruitSrc.indexOf('await runApprovalPrelink(');
-    const renameAt = recruitSrc.indexOf('thread.setName(`${base} - ${verdict}`');
-    ok('skills approval: hook sits after prelink and before the rename/lock block',
-      approveAt >= 0 && prelinkAt > approveAt && hookAt > prelinkAt && renameAt > hookAt);
+    ok('skills approval: hook sits in the submit path, before the decision handler',
+      createAt >= 0 && hookAt > createAt && approveAt > hookAt);
     const showSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'showoff.js'), 'utf8');
     const fnAt = showSrc.indexOf('async function skillsCardAttachment');
     const fnBody = showSrc.slice(fnAt, showSrc.indexOf('\n}\n', fnAt));
