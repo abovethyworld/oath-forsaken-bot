@@ -11,11 +11,12 @@ function markerRoleId() {
 }
 
 // Every role that means the person has standing and is no longer
-// waiting: the three application-type roles, the seven seniority
-// ladder ranks, Friend of the Clan, and the staff roles.
+// waiting: Member, Guest, the seven seniority ladder ranks, Friend of
+// the Clan, and the staff roles. Iron Sworn and Unbound are labels
+// only and never count as standing.
 function standingRoleIds() {
   const ids = [
-    ...Object.values(config.recruit?.types || {}).map((t) => t.roleId),
+    config.roles?.member,
     config.roles?.guest,
     ...Object.values(config.seniority?.rankIds || {}),
     config.roles?.friend,

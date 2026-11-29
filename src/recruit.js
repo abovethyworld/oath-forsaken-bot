@@ -1,7 +1,9 @@
-// Recruitment applications — three types: ironman, main, guest.
-// On member join: opens a private application channel with three buttons.
-// Ironman and guest applicants pick their account type first (buttons,
-// before any typing); main applicants skip the pick. Applicants then fill
+// Recruitment applications — two tracks: member and guest. The panel has
+// two buttons (Join as Member, Join as Guest); the member track ends as
+// type iron or main once the Ironman / Main tap is made, so thread
+// titles and stats keep the three types. Both tracks pick Ironman or
+// Main first (buttons, before any typing); Ironman then picks a kind of
+// iron. Old Apply as Ironman / Apply as Main buttons still route. Applicants then fill
 // a modal (RSN, nickname, how they heard). On submit the bot checks every
 // RSN on Wise Old Man and shows the found names back for a confirm tap
 // (the double ask); a bad name is fixed through an RSN-only modal that
@@ -9,9 +11,12 @@
 // post in the applications forum titled "<Type> App from <username>" with
 // the answers, so staff can discuss in the thread. Approve / Deny buttons
 // live on the post's starter message.
-// Approve assigns the right member role (Iron Sworn/Unbound/Guest) +
-// Initiate seniority, pre-links the confirmed RSNs and their stated
-// types, renames the post to "... - Approved", and locks it.
+// Approve: a member gets Member + their label (Iron Sworn/Unbound) +
+// Initiate seniority + a CC checklist entry; a guest gets Guest + the
+// label (no Member, Initiate or checklist entry). Both get Oath Forsakers.
+// Iron Sworn and Unbound are labels and grant nothing.
+// Approval also pre-links the confirmed RSNs and their stated types,
+// renames the post to "... - Approved", and locks it.
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -232,6 +237,15 @@ function guestKindPayload() {
   };
 }
 
+// The Ironman / Main tap, as 'iron' or 'main'. Member-track types
+// carry it in the type itself; a guest carries it on the staged pick
+// and it must survive to approval so the label (Iron Sworn / Unbound)
+// can be granted. Null when no tap was staged (legacy guest panel).
+function gameModeOf(type, staged) {
+  if (type === 'iron' || type === 'main') return type;
+  return staged && (staged.gameMode === 'iron' || staged.gameMode === 'main') ? staged.gameMode : null;
+}
+
 // The badge an application's names are stored with on Confirm. Main
 // applications are main by definition. An unchecked application keeps
 // no badge at all: the type pick never applies to unverified names.
@@ -289,29 +303,20 @@ function buildFixModal(type, prefill) {
 // Posts the 3-button application panel to a channel.
 // Used by /setup-applications and for the #apply-here channel.
 async function postApplicationPanel(channel) {
-  const types = appTypes();
-  const guild = channel.guild;
-
+  // Ruled word for word by Gavin, Nov 28, 2026. The Member entry has
+  // no emoji on purpose (open call); the Guest entry keeps its crown.
   const embed = new EmbedBuilder()
     .setTitle('⛧ Clan Application ⛧')
     .setDescription(
-      `To join **${guild.name}**, pick the application that fits you.\n\n` +
-        `**Ironman** - you play an ironman.\n` +
-        `**Main** - you play a main.\n` +
-        `**Guest** - you're just visiting or here for a friend.`
+      `**Member** - As a member you have access to our full Discord, WOM comps and a personalized profile on our website, and you're an official member in our CC.\n\n` +
+        `<:guest:${config.recruit?.guestEmojiId}> **Guest** - As a guest you have access to our Discord, you can view our website, and you can guest in our CC.`
     )
     .setColor(ZAMORAK_RED);
 
-  const row = new ActionRowBuilder();
-  for (const [key, t] of Object.entries(types)) {
-    row.addComponents(
-      new ButtonBuilder()
-        .setCustomId(`apply:type:${key}`)
-        .setLabel(t.buttonLabel || t.label)
-        .setStyle(ButtonStyle.Danger)
-        .setEmoji(t.emoji || '📝')
-    );
-  }
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('apply:type:member').setLabel('Join as Member').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId('apply:type:guest').setLabel('Join as Guest').setStyle(ButtonStyle.Danger)
+  );
   await postOrEdit(channel, `applications:${channel.id}`, { embeds: [embed], components: [row] }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
 }
 
@@ -379,6 +384,7 @@ async function handleModalSubmit(interaction) {
   const staged = getPending(interaction.user.id);
   const badgePicked = type !== 'main' && !!staged && staged.stage === 'pick' && staged.type === type && !!staged.badgePicked;
   const pickedBadge = badgePicked ? staged.badge ?? null : null;
+  const gameMode = gameModeOf(type, staged && staged.stage === 'pick' && staged.type === type ? staged : null);
 
   await interaction.deferReply({ ephemeral: true });
 
@@ -406,6 +412,7 @@ async function handleModalSubmit(interaction) {
     typedRsn: answers.rsn,
     badge: pickedBadge,
     badgePicked,
+    gameMode,
     found: check.found,
     dropped: check.dropped,
     linkState: linkStateOf(check),
@@ -534,6 +541,7 @@ async function handleConfirm(interaction) {
   const badge = recordBadgeFor(p);
   const record = {
     ...p.answers,
+    gameMode: gameModeOf(p.type, p),
     rsn: p.found.map((f) => f.canonical).join(', '),
     prelink: {
       names: p.found.map((f) => ({ name: f.canonical, badge })),
@@ -559,6 +567,7 @@ async function letThroughFailsafe(interaction, p) {
   p.linkState = 'failsafe';
   const record = {
     ...p.answers,
+    gameMode: gameModeOf(p.type, p),
     rsn: typed.join(', '),
     prelink: {
       names: p.found.map((f) => ({ name: f.canonical, badge: null })),
@@ -592,25 +601,30 @@ async function handleFixName(interaction) {
   await interaction.showModal(buildFixModal(p.type, p.typedRsn || p.answers.rsn));
 }
 
-// Guest kind pick, before the form. Ironman leads to the kind-of-iron
-// pick screen; Main completes the pick and opens the form modal.
+// Ironman / Main tap, before the form (both tracks). Ironman leads to
+// the kind-of-iron pick screen; Main completes the pick and opens the
+// form modal. On the member track the tap sets the type to iron or
+// main (so thread titles and stats are unchanged); a guest stays type
+// guest and keeps the tap as gameMode for the label at approval.
 async function handleGuestKindPick(interaction, pick) {
   const p = getPending(interaction.user.id);
-  if (!p || p.stage !== 'pick' || p.type !== 'guest') {
+  if (!p || p.stage !== 'pick' || (p.type !== 'guest' && p.type !== 'member')) {
     await interaction.reply({ content: 'That step timed out. Start again from the application panel.', ephemeral: true }).catch(() => {});
     return;
   }
+  if (pick !== 'ironman' && pick !== 'main') return;
+  p.gameMode = pick === 'ironman' ? 'iron' : 'main';
+  if (p.type === 'member') p.type = p.gameMode;
   if (pick === 'ironman') {
     p.pickStage = 'flavour';
     setPending(interaction.user.id, p);
     await interaction.update(modePickPayload()).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
     return;
   }
-  if (pick !== 'main') return;
   p.badge = 'main';
   p.badgePicked = true;
   setPending(interaction.user.id, p);
-  await showApplicationModal(interaction, 'guest', null);
+  await showApplicationModal(interaction, p.type, null);
 }
 
 // Kind-of-iron pick, before the form (iron applications directly,
@@ -965,8 +979,23 @@ async function handleDecision(interaction) {
   }
 
   if (decision === 'approve' && target) {
-    if (t.roleId) await target.roles.add(t.roleId).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-    // Everyone-ping role: added on every approval regardless of application type
+    // Roles model (Nov 28, 2026): Member and Guest carry standing and
+    // access; Iron Sworn / Unbound are labels that grant nothing.
+    //  - member track (type iron / main): Member + the label of the type.
+    //  - guest track: Guest + the label of the Ironman / Main tap kept
+    //    on the application record (none when no tap was recorded).
+    const appAnswers = store.getApplicationAnswers(guild.id, userId);
+    if (type === 'guest') {
+      if (t.roleId) await target.roles.add(t.roleId).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+      const mode = appAnswers && appAnswers.gameMode;
+      const labelId = mode === 'iron' ? config.roles?.iron : mode === 'main' ? config.roles?.main : null;
+      if (labelId) await target.roles.add(labelId, 'Guest label from application pick').catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+    } else {
+      if (config.roles?.member) await target.roles.add(config.roles.member).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+      if (t.roleId) await target.roles.add(t.roleId).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+    }
+    // Oath Forsakers (the everyone-ping role): every approval, guest or
+    // member.
     try {
       const pingRole = getPingRole(guild);
       if (pingRole && !target.roles.cache.has(pingRole.id)) {
@@ -1003,7 +1032,6 @@ async function handleDecision(interaction) {
       console.error('[recruit.js] Membership record failed:', e.message);
     }
     // Auto-nickname: "Nickname [RSN]" (all 3 application types)
-    const appAnswers = store.getApplicationAnswers(guild.id, userId);
     if (appAnswers && appAnswers.nickname && appAnswers.rsn) {
       const nick = String(appAnswers.nickname).trim();
       const firstRsn = String(appAnswers.rsn).split(/[,/]/)[0].trim();
@@ -1054,7 +1082,8 @@ async function handleDecision(interaction) {
 
     // Public welcome in #general - plain text (finalized 2026-10-13)
     // Guest gets the guest welcome; iron/main get the Initiate announcement.
-    // This also handles guest-to-member promotions (they get the Initiate post).
+    // Guest-to-member promotions do not come through here: the Become a
+    // Member button (tickets.js) promotes and posts its own welcome.
     const linkedNames = prelink.attempted && !prelink.failed.length ? prelink.linked : null;
     const generalChan = guild.channels.cache.get(config.recruit?.generalChannelId || config.channels?.general);
     if (generalChan) {
@@ -1132,10 +1161,11 @@ async function handleApplyButton(interaction) {
     // Prevent members and staff from applying (IDs from config, not names —
     // name lookups break silently on rename)
     const types = appTypes();
+    // Member, Friend of the Clan and staff block. Guest holders block
+    // too but get their own line. Iron Sworn / Unbound are labels
+    // (guests hold them) and no longer block.
     const memberRoleIds = [
-      config.roles?.iron,
-      config.roles?.main,
-      config.roles?.guest,
+      config.roles?.member,
       config.roles?.friend,
       ...(config.roles?.staff || []),
     ].filter(Boolean);
@@ -1145,30 +1175,35 @@ async function handleApplyButton(interaction) {
       await interaction.reply({ content: 'You are already a member of the clan.', ephemeral: true }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
       return;
     }
+    if (config.roles?.guest && member.roles.cache.has(config.roles.guest)) {
+      await interaction.reply({ content: `You already have the Guest role. To join the clan, press Become a Member in <#${config.tickets?.panelChannelId}>.`, ephemeral: true }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+      return;
+    }
     // Prevent starting a second application
     if (store.isApplicationSubmitted(interaction.guildId, interaction.user.id)) {
       await interaction.reply({ content: 'You already have an application in. Staff will get to it.', ephemeral: true }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
       return;
     }
     const type = parts[2];
-    // Main applications go straight to the form. Ironman and guest
-    // applications pick their account type first: the pick is staged
-    // in the pending record and the pick screen is shown now; the
-    // form modal opens from the pick tap itself.
+    // The panel's two buttons (member, guest) both stage the pick and
+    // show the Ironman / Main tap; the form modal opens from the pick
+    // tap itself. The old Apply as Main button (an old panel copy may
+    // still be up) goes straight to the form, and the old Apply as
+    // Ironman button goes straight to the kind-of-iron screen.
     if (type === 'main') return showApplicationModal(interaction, type, null);
-    if (type !== 'iron' && type !== 'guest') return;
+    if (type !== 'iron' && type !== 'guest' && type !== 'member') return;
     setPending(interaction.user.id, {
       userId: interaction.user.id,
       guildId: interaction.guildId,
       type,
       bracket: 'none',
       stage: 'pick',
-      pickStage: type === 'guest' ? 'kind' : 'flavour',
+      pickStage: type === 'iron' ? 'flavour' : 'kind',
       badge: null,
       badgePicked: false,
     });
     await interaction.reply({
-      ...(type === 'guest' ? guestKindPayload() : modePickPayload()),
+      ...(type === 'iron' ? modePickPayload() : guestKindPayload()),
       ephemeral: true,
     }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
     return;
@@ -1282,6 +1317,7 @@ module.exports = {
   modePickPayload,
   guestKindPayload,
   recordBadgeFor,
+  gameModeOf,
   buildFormModal,
   buildFixModal,
   runApprovalPrelink,
