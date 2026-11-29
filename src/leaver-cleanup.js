@@ -131,13 +131,21 @@ function heldRankName(userId, member) {
   return null;
 }
 
-// The roles worth restoring: access roles (Iron Sworn / Unbound /
-// Guest) plus seniority rank roles. Everything else a member wore
-// is theirs to re-earn or staff's to re-grant by hand.
+// The label roles (Iron Sworn / Unbound) and the type-of-iron mode
+// roles the application flow grants, all read from config.
+function labelAndModeRoleIds() {
+  const roles = config.roles || {};
+  const modeRoles = (config.teams && config.teams.modeRoles) || {};
+  return [roles.iron, roles.main, ...Object.values(modeRoles)].filter(Boolean).map(String);
+}
+
+// The roles worth restoring: access roles (Member / Guest), the label
+// and mode roles, plus seniority rank roles. Everything else a member
+// wore is theirs to re-earn or staff's to re-grant by hand.
 function restorableRoleIds(member) {
   if (!member) return [];
   const held = roleIdsOf(member);
-  const wanted = new Set([...(ACCESS_ROLE_IDS || []), ...rankRoleIds()]);
+  const wanted = new Set([...(ACCESS_ROLE_IDS || []), ...labelAndModeRoleIds(), ...rankRoleIds()]);
   return [...held].filter((id) => wanted.has(id));
 }
 

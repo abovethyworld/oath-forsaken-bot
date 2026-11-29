@@ -2888,6 +2888,21 @@ function sec(name) {
     ok('B18: missing wipe channel has its own reply', wp.includes('Wipe channel not found. It is not set up.') && wp.includes('A wipe is already running here.'));
     ok('B33: deferred interaction gets an editReply error', ixs.includes('interaction.deferred && !interaction.replied') && ixs.includes('interaction.editReply({ content: \'Something went wrong. Try again.\''));
     ok('B15: refresh callers skip on non-10008 errors', cc.includes('safeFetchResult') && sl.includes('safeFetchResult') && cc.includes('res.error && !res.gone') && sl.includes('res.error && !res.gone'));
+    const wcB15 = fs.readFileSync(path.join(__dirname, '..', 'src', 'website-controls.js'), 'utf8');
+    ok('B15: website-controls panel refresh skips on non-10008 errors', wcB15.includes('safeFetchResult(channel.messages.fetch') && wcB15.includes('res.error && !res.gone') && !wcB15.includes('safeFetch(channel'));
+    const hcStart = rc.indexOf('async function handleConfirm');
+    const hcBody = rc.slice(hcStart, rc.indexOf('async function letThroughFailsafe'));
+    ok('review1: handleConfirm defers the update right after the stage check', hcBody.indexOf('interaction.deferUpdate()') > hcBody.indexOf("p.stage !== 'confirm'") && hcBody.indexOf('interaction.deferUpdate()') < hcBody.indexOf('store.setApplicationAnswers'));
+    const faBody = rc.slice(rc.indexOf('async function finalizeApplication'), rc.indexOf('// isStaff imported from utils.js'));
+    ok('review1: finalize answers with editReply and marks submitted before the cards', !faBody.includes('interaction.update(') && faBody.includes('interaction.editReply(') && faBody.indexOf('store.setApplicationSubmitted') > faBody.indexOf('forum.threads') && faBody.indexOf('store.setApplicationSubmitted') < faBody.indexOf('skillsCardAttachment'));
+    for (const [nm, fn] of [['handleDecision', 'async function handleDecision'], ['deny-with-reason', 'async function handleDenyReasonSubmit']]) {
+      const b = rc.slice(rc.indexOf(fn), rc.indexOf(fn) + 1200);
+      ok(`review4: ${nm} defers before it marks the thread decided`, b.indexOf('interaction.deferReply') > 0 && b.indexOf('interaction.deferReply') < b.indexOf('markThreadDecided('));
+    }
+    ok('review4: a throw after the mark clears it and tells staff', rc.includes('function clearThreadDecided') && rc.split('await reportDecisionFailure(interaction, thread, err)').length === 3);
+    const lcB = fs.readFileSync(path.join(__dirname, '..', 'src', 'leaver-cleanup.js'), 'utf8');
+    ok('review5b: restore snapshot covers label and mode roles from config', lcB.includes('config.roles.iron') === false && lcB.includes('roles.iron') && lcB.includes('roles.main') && lcB.includes('config.teams.modeRoles') && lcB.includes('...labelAndModeRoleIds()'));
+    ok('review6: a Main / Ironman re-tap after the modal closes is the same step', rc.includes('p.track = track') && rc.includes("track === 'member' && (p.type === 'iron' || p.type === 'main')"));
     const U = require(path.join(__dirname, '..', 'src', 'utils.js'));
     const origErr = console.error; console.error = () => {};
     const gone = await U.safeFetchResult(Promise.reject(Object.assign(new Error('x'), { code: 10008 })), 't');
