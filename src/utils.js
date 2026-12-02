@@ -64,7 +64,7 @@ function buildInitiateWelcome(userId, linkedNames) {
     : `• Hit **Link RSN** in <#${botGuideId}> so the clan bot knows your name`;
 
   return (
-    `⛧ <@&${initiateId}> ⛧\n` +
+    `⛧ Welcome ⛧\n` +
     `⛧ ━━━━━━━━━━━━━━━━━━━━━━━━ ⛧\n` +
     `<@${userId}> has joined Oath Forsaken.\n\n` +
     `Welcome to Oath Forsaken! Glad you're here. Take a look around and make yourself at home.\n\n` +
@@ -95,9 +95,9 @@ function buildGuestWelcome(userId, linkedNames) {
     : '';
 
   return (
-    `Welcome, <@&${guestId}>\n` +
+    `Welcome, <@${userId}>\n` +
     `⛧ ━━━━━━━━━━━━━━━━ ⛧\n` +
-    `<@${userId}>\n\n` +
+    `\n` +
     `The door's open. Come see what the forsaken built.\n\n` +
     (introLink
       ? `• [**Drop an intro**](${introLink})\n`

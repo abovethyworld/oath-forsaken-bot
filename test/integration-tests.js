@@ -220,7 +220,7 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     const utils = require('../src/utils');
     const msg = utils.buildInitiateWelcome('999');
     // Must match the format staff expects (was triple-duplicated, now single source)
-    assert.ok(msg.startsWith('⛧ <@&'), 'should start with role header');
+    assert.ok(msg.startsWith('⛧ Welcome ⛧'), 'should start with the Welcome header (no role mention)');
     assert.ok(msg.includes('⛧ ━'), 'should have divider');
     assert.ok(msg.includes('<@999> has joined Oath Forsaken.'), 'should have join line');
     assert.ok(msg.includes('Drop an intro'), 'should have intro action');
