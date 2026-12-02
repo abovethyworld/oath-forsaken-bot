@@ -1821,12 +1821,41 @@ function sec(name) {
     try { fs.unlinkSync(path.join(DATA, 'wom-sync-alerts.json')); } catch {}
 
     const sentW = [];
-    const fakeChannelW = { send: async (opts) => { sentW.push(opts); return { id: 'womsync-fake' }; } };
+    const editsW = [];
+    const deletesW = [];
+    const liveMsgsW = new Map();
+    let msgSeqW = 0;
+    const makeMsgW = (opts) => {
+      const m = {
+        id: `womsync-msg-${++msgSeqW}`,
+        author: { id: 'bot-user' },
+        content: opts.content || '',
+        embeds: opts.embeds || [],
+        edit: async (pl) => { editsW.push(pl); m.embeds = pl.embeds; return m; },
+        delete: async () => { deletesW.push(m.id); liveMsgsW.delete(m.id); },
+      };
+      liveMsgsW.set(m.id, m);
+      return m;
+    };
+    const fakeChannelW = {
+      send: async (opts) => { sentW.push(opts); return makeMsgW(opts); },
+      messages: {
+        fetch: async (arg) => {
+          if (typeof arg === 'string') {
+            const m = liveMsgsW.get(arg);
+            if (!m) throw new Error('Unknown Message');
+            return m;
+          }
+          return new Map(liveMsgsW);
+        },
+      },
+    };
     const guildMembersW = new Map([
       [UW.stayer, { id: UW.stayer, displayName: 'Stayer', user: { username: 'stayer' } }],
     ]);
     const fakeGuildW = { id: GIDW, members: { fetch: async () => guildMembersW, cache: guildMembersW } };
     const fakeClientW = {
+      user: { id: 'bot-user' },
       channels: { fetch: async () => fakeChannelW },
       guilds: { cache: new Map([[GIDW, fakeGuildW]]) },
     };
@@ -1856,43 +1885,51 @@ function sec(name) {
       const postedQuiet = await ws.onMemberLeave(fakeClientW, quietMember);
       ok('womsync: leave with no RSNs in the group stays silent', postedQuiet === false && sentW.length === 1);
 
-      // Sweep: the leaver's removal is already recorded by the leave
-      // alert, so only the unknown name is fresh.
+      // Sweep: the standing embed already shows the leaver's removal
+      // and the unknown name (the leave post carries every open
+      // issue), so the same open set changes nothing.
       const sweptOnce = await ws.runSweep(fakeClientW);
-      ok('womsync: sweep posts fresh drift as one message and does not repeat the leave alert',
-        sweptOnce === true && sentW.length === 2
-        && sentW[1].embeds[0].description.includes('Mystery Name. No member is linked to these; some may be renames.')
-        && sentW[1].embeds[0].description.includes('**In the group, not a member**'),
-        JSON.stringify(sentW.map((s) => s.content)));
+      ok('womsync: a sweep with the same open set leaves the standing embed alone',
+        sweptOnce === false && sentW.length === 1 && editsW.length === 0
+        && sentW[0].embeds[0].description.includes('Mystery Name. No member is linked to these; some may be renames.')
+        && sentW[0].embeds[0].description.includes('**In the group, not a member**'),
+        JSON.stringify(sentW.map((x) => x.content)));
 
-      // Stayer drops out of the group: one missing line, nothing else.
+      // Stayer drops out of the group: a fresh case, so the standing
+      // embed is reposted (old one deleted, owner pinged again) and
+      // shows all three open cases at once.
       groupStub = ['Leaver Rsn', 'Mystery Name'];
       const sweptTwice = await ws.runSweep(fakeClientW);
-      ok('womsync: sweep flags a member who fell out of the group',
-        sweptTwice === true && sentW.length === 3
-        && sentW[2].embeds[0].description.includes('Stayer: add Stayer Rsn to the group.')
-        && sentW[2].embeds[0].description.includes('**Missing from the group**'),
-        JSON.stringify(sentW.map((s) => s.content)));
+      ok('womsync: a fresh case reposts the standing embed with every open case on it',
+        sweptTwice === true && sentW.length === 2 && deletesW.length === 1
+        && sentW[1].embeds[0].description.includes('Stayer: add Stayer Rsn to the group.')
+        && sentW[1].embeds[0].description.includes('**Missing from the group**')
+        && sentW[1].embeds[0].description.includes('Leaver (Leaver Rsn). Remove from the group by hand.'),
+        JSON.stringify(sentW.map((x) => x.content)));
       const sweptThrice = await ws.runSweep(fakeClientW);
-      ok('womsync: a repeat sweep with the same drift stays silent', sweptThrice === false && sentW.length === 3);
+      ok('womsync: a repeat sweep with the same drift stays silent', sweptThrice === false && sentW.length === 2);
 
       // WOM unreachable: no alerts, no crash, from either trigger.
       womM.getGroupMembers = async () => null;
       const failLeave = await ws.onMemberLeave(fakeClientW, { id: UW.stayer, displayName: 'Stayer', user: { username: 'stayer' }, guild: { id: GIDW } });
       const failSweep = await ws.runSweep(fakeClientW);
-      ok('womsync: a failed WOM fetch stays silent', failLeave === false && failSweep === false && sentW.length === 3);
+      ok('womsync: a failed WOM fetch stays silent', failLeave === false && failSweep === false && sentW.length === 2);
 
-      // Drift resolved (stayer back in, mystery name gone): the
-      // sweep posts nothing and the resolved keys clear, leaving
+      // Drift resolved (stayer back in, mystery name gone): no fresh
+      // case, so the standing embed is edited in place - the resolved
+      // lines drop off it - and the resolved keys clear, leaving
       // only the leaver's still-open removal key.
       womM.getGroupMembers = async () => groupStub;
       groupStub = ['Leaver Rsn', 'Stayer Rsn'];
       const sweptClean = await ws.runSweep(fakeClientW);
       const stateAfter = JSON.parse(fs.readFileSync(path.join(DATA, 'wom-sync-alerts.json'), 'utf8'));
-      ok('womsync: resolved issues clear their dedup keys',
-        sweptClean === false && sentW.length === 3
+      ok('womsync: resolved issues drop off the standing embed and clear their dedup keys',
+        sweptClean === true && sentW.length === 2 && editsW.length === 1
+        && editsW[0].embeds[0].description.includes('Leaver (Leaver Rsn). Remove from the group by hand.')
+        && !editsW[0].embeds[0].description.includes('Mystery Name')
         && Object.keys(stateAfter.sent).length === 1
-        && Object.keys(stateAfter.sent)[0].startsWith(`remove:${UW.leaver}:`),
+        && Object.keys(stateAfter.sent)[0].startsWith(`remove:${UW.leaver}:`)
+        && typeof stateAfter.messageId === 'string' && liveMsgsW.has(stateAfter.messageId),
         JSON.stringify(stateAfter));
 
       // The leaver cleanup's shape: the record is marked left and
@@ -1911,7 +1948,7 @@ function sec(name) {
       const sweptCleaned = await ws.runSweep(fakeClientW);
       const stateCleaned = JSON.parse(fs.readFileSync(path.join(DATA, 'wom-sync-alerts.json'), 'utf8'));
       ok('womsync: the removal case survives the cleanup shape',
-        sweptCleaned === false && sentW.length === 3
+        sweptCleaned === false && sentW.length === 2 && editsW.length === 1
         && Object.keys(stateCleaned.sent).some((k) => k.startsWith(`remove:${UW.leaver}:`)),
         JSON.stringify(stateCleaned));
       ws.onMemberRejoin(UW.leaver);
