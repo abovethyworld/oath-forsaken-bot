@@ -1791,7 +1791,7 @@ function sec(name) {
       JSON.stringify(payloadW));
 
     // Wrappers against fixture files, a stubbed fetch, a fake thread.
-    const touchedW = ['membership.json', 'rsn-links.json', 'wom-sync-alerts.json', 'departed.json'];
+    const touchedW = ['membership.json', 'rsn-links.json', 'wom-sync-alerts.json', 'departed.json', 'cc-checklist.json'];
     const savedW = {};
     for (const name of touchedW) {
       const p = path.join(DATA, name);
@@ -1818,6 +1818,7 @@ function sec(name) {
       [UW.quiet]: { rsns: ['Quiet Rsn'] },
       [UW.stayer]: { rsns: ['Stayer Rsn'] },
     });
+    writeFixtureW('cc-checklist.json', { entries: [], messageId: null, page: 0 });
     try { fs.unlinkSync(path.join(DATA, 'wom-sync-alerts.json')); } catch {}
 
     const sentW = [];
@@ -1908,6 +1909,10 @@ function sec(name) {
         JSON.stringify(sentW.map((x) => x.content)));
       const sweptThrice = await ws.runSweep(fakeClientW);
       ok('womsync: a repeat sweep with the same drift stays silent', sweptThrice === false && sentW.length === 2);
+      const ccMid = JSON.parse(fs.readFileSync(path.join(DATA, 'cc-checklist.json'), 'utf8'));
+      ok('womsync: an open missing case sits on the CC checklist as a WOM entry',
+        ccMid.entries.some((e) => e.kind === 'wom' && e.userId === UW.stayer && e.rsn === 'Stayer Rsn'),
+        JSON.stringify(ccMid.entries));
 
       // WOM unreachable: no alerts, no crash, from either trigger.
       womM.getGroupMembers = async () => null;
@@ -1951,9 +1956,41 @@ function sec(name) {
         sweptCleaned === false && sentW.length === 2 && editsW.length === 1
         && Object.keys(stateCleaned.sent).some((k) => k.startsWith(`remove:${UW.leaver}:`)),
         JSON.stringify(stateCleaned));
+      const ccEnd = JSON.parse(fs.readFileSync(path.join(DATA, 'cc-checklist.json'), 'utf8'));
+      ok('womsync: a resolved missing case comes off the CC checklist',
+        !ccEnd.entries.some((e) => e.kind === 'wom'),
+        JSON.stringify(ccEnd.entries));
       ws.onMemberRejoin(UW.leaver);
       ok('womsync: a rejoin clears the departed entry',
         !depM.loadDeparted()[UW.leaver]);
+
+      // WOM entries on the checklist itself: add, render, dedupe,
+      // and a removal that leaves rank entries alone.
+      const ccM = require(path.join(__dirname, '..', 'src', 'cc-checklist.js'));
+      const fakeGuildCc = { client: fakeClientW };
+      const sendsBeforeCc = sentW.length;
+      await ccM.addWomEntry(fakeGuildCc, UW.quiet, ['Quiet Rsn']);
+      const ccUnit1 = JSON.parse(fs.readFileSync(path.join(DATA, 'cc-checklist.json'), 'utf8'));
+      const ccSends = sentW.slice(sendsBeforeCc);
+      const panelSend = ccSends.find((x) => x.embeds && x.embeds[0] && x.embeds[0].data);
+      const pingSend = ccSends.find((x) => typeof x.content === 'string' && x.content.includes('New WOM update needed'));
+      ok('ccwom: a WOM entry is added, rendered as the job, and pinged to CC Updaters',
+        ccUnit1.entries.some((e) => e.kind === 'wom' && e.userId === UW.quiet && e.rsn === 'Quiet Rsn')
+        && !!panelSend && panelSend.embeds[0].data.description.includes('[Quiet Rsn]')
+        && panelSend.embeds[0].data.description.includes('**Add to the Wise Old Man group**')
+        && !!pingSend && pingSend.content.includes('add Quiet Rsn to the Wise Old Man group'),
+        JSON.stringify(ccSends.map((x) => x.content || 'panel')));
+      await ccM.addWomEntry(fakeGuildCc, UW.quiet, ['Quiet Rsn']);
+      const ccUnit2 = JSON.parse(fs.readFileSync(path.join(DATA, 'cc-checklist.json'), 'utf8'));
+      ok('ccwom: a repeat add does not duplicate the entry',
+        ccUnit2.entries.filter((e) => e.kind === 'wom' && e.userId === UW.quiet).length === 1);
+      await ccM.addEntry(fakeGuildCc, UW.quiet, 'None', 'Initiate');
+      await ccM.removeWomEntry(fakeGuildCc, UW.quiet);
+      const ccUnit3 = JSON.parse(fs.readFileSync(path.join(DATA, 'cc-checklist.json'), 'utf8'));
+      ok('ccwom: removing the WOM entry leaves the rank entry alone',
+        !ccUnit3.entries.some((e) => e.kind === 'wom')
+        && ccUnit3.entries.some((e) => e.userId === UW.quiet && e.newRank === 'Initiate'),
+        JSON.stringify(ccUnit3.entries));
     } finally {
       womM.getGroupMembers = realGroupFetch;
       guildCacheM.invalidateCache();
@@ -2922,7 +2959,7 @@ function sec(name) {
     ok('B2: suggestion title + details escaped at render', sg.includes('.setTitle(escapeMarkdown(title))') && sg.includes('.setDescription(escapeMarkdown(details))'));
     ok('B2: team hub, FC and note escaped at render', tm.includes('escapeMarkdown(String(team.hub))') && tm.includes('escapeMarkdown(String(team.fc))') && tm.includes('escapeMarkdown(String(team.note))'));
     ok('B3: young-account flag carries parse: []', /log\.send\(\{ content: flag\.text, allowedMentions: \{ parse: \[\] \} \}\)/.test(ixs));
-    ok('B4: CC pings name the one role, no parse roles', !cc.includes("parse: ['roles']") && cc.split('allowedMentions: { roles: [CC_UPDATER_ROLE_ID] }').length === 3);
+    ok('B4: CC pings name the one role, no parse roles', !cc.includes("parse: ['roles']") && cc.split('allowedMentions: { roles: [CC_UPDATER_ROLE_ID] }').length === 4);
     ok('B6: bump tap within 10 min is not counted', bt.includes('BUMP_DEDUPE_MS = 10 * 60 * 1000') && bt.includes('That bump is already logged <t:'));
     ok('B8: team post pings only its activity role', tm.includes('allowedMentions: roleId ? { roles: [roleId] } : { parse: [] }'));
     ok('B8: team create cooldown, 2 minutes, ephemeral denial', tm.includes('TEAM_CREATE_COOLDOWN_MS = 2 * 60 * 1000') && tm.includes('Slow down. One team post every 2 minutes.') && tm.indexOf('teamCreateCooldowns.set(cdUser') < tm.indexOf('Posting your team...'));
