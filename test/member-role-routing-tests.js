@@ -253,6 +253,13 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     assert.strictEqual(cls(null, [R.member]), 'norecord');
     assert.strictEqual(cls(null, [R.iron]), null);
   });
+  await t('standing record + Friend and no access role flags as friend; Friend with an access role or no record does not', () => {
+    assert.strictEqual(cls('guest', [R.friend]), 'friend');
+    assert.strictEqual(cls('member', [R.friend]), 'friend');
+    assert.strictEqual(cls('guest', [R.friend, R.guest]), null);
+    assert.strictEqual(cls('member', [R.friend, R.member]), null);
+    assert.strictEqual(cls(null, [R.friend]), null);
+  });
   await t('access roles are Member and Guest only', () => {
     assert.deepStrictEqual(roleWatch.MEMBER_ROLE_IDS, [R.member]);
     assert.ok(!roleWatch.ACCESS_ROLE_IDS.includes(R.iron) && !roleWatch.ACCESS_ROLE_IDS.includes(R.main));

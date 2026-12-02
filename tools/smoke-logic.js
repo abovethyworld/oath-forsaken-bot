@@ -1971,6 +1971,7 @@ function sec(name) {
       && PT.flagsHeading === 'Needs a staff call'
       && PT.flag.demotion(1, '42', 100) === '**1.** <@42>: member on record, no member role. <t:100:R>'
       && PT.flag.norecord(2, '42', 100) === '**2.** <@42>: member role, no record. <t:100:R>'
+      && PT.flag.friend(3, '42', 100) === '**3.** <@42>: standing record, but holds Friend of the Clan instead of a member/guest role. <t:100:R>'
       && PT.flagsEmpty === 'Nothing needs a staff call.'
       && PT.recentHeading === 'Done by the bot'
       && PT.recent.promote('42', 100) === '<@42> set to member. Checklist entry added. <t:100:R>'
@@ -1997,10 +1998,16 @@ function sec(name) {
     ok('rolewatch: member with no access role flags demotion drift', cls('member', asSet(PING)) === 'demotion');
     ok('rolewatch: no record with a member role flags for staff', cls(null, asSet(IRON)) === 'norecord');
     ok('rolewatch: no record with only a non-access role is untouched', cls(null, asSet(PING)) === null);
-    ok('rolewatch: Friend holders are exempt in every state',
+    ok('rolewatch: Friend holders with no record or a held access role are exempt',
       cls('guest', asSet(IRON, FRIEND)) === null
-      && cls('member', asSet(FRIEND)) === null
+      && cls('guest', asSet(GUEST, FRIEND)) === null
       && cls(null, asSet(IRON, FRIEND)) === null);
+    ok('rolewatch: a standing record holding Friend and no access role flags as friend',
+      cls('guest', asSet(FRIEND)) === 'friend'
+      && cls('member', asSet(FRIEND)) === 'friend');
+    ok('rolewatch: Friend gain or loss wakes the watcher',
+      rw.friendChanged(asSet(GUEST), asSet(GUEST, FRIEND)) === true
+      && rw.friendChanged(asSet(FRIEND), asSet(FRIEND)) === false);
     ok('rolewatch: bots are exempt', cls('guest', asSet(IRON), true) === null && cls(null, asSet(IRON), true) === null);
     ok('rolewatch: an unrecognised standing is left alone', cls('weird', asSet(IRON)) === null);
 

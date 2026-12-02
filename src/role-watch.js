@@ -28,7 +28,12 @@
 //    with no record at all. Those two are staff lines only -
 //    the watcher never creates standing from roles alone.
 //  - Friend of the Clan holders are a separate track and are
-//    always exempt, as are bots.
+//    exempt from every automatic move, as are bots. One exception
+//    (Dec 2, 2026): a person with a standing record who holds
+//    Friend and neither access role was hand-moved to Friend and
+//    their record was left behind, so that case opens a staff
+//    flag ('friend') instead of going silent - the record itself
+//    is never changed by the watcher.
 //  - People on the settled list (src/sync-settled.js) are exempt
 //    from the two staff-call flags: staff have already ruled on
 //    their case. Settling never blocks a promotion repair.
@@ -96,6 +101,15 @@ function accessChanged(oldIds, newIds) {
   return false;
 }
 
+// The Friend role is not an access role, but gaining or losing it
+// can strand a standing record the same way (the Dec 2, 2026 case:
+// Guest removed and Friend added in one hand move), so it wakes
+// the watcher too. classify() decides whether anything is owed.
+function friendChanged(oldIds, newIds) {
+  if (!FRIEND_ID) return false;
+  return oldIds.has(FRIEND_ID) !== newIds.has(FRIEND_ID);
+}
+
 // ---- The classifier ---------------------------------------------------
 // Pure decision: given a person's recorded standing ('member',
 // 'guest', or null for no record), the role ids they hold, and
@@ -104,6 +118,8 @@ function accessChanged(oldIds, newIds) {
 //   'demote'   - recorded member holding Guest and no member role
 //   'demotion' - recorded member holding no member role, no Guest
 //   'norecord' - no record, holding a member access role
+//   'friend'   - standing record, holding Friend of the Clan and
+//                neither access role (staff flag only, no auto fix)
 //   null       - nothing to do (includes bots, Friend holders,
 //                records with an unrecognised standing, and every
 //                consistent state)
@@ -111,8 +127,12 @@ function classify({ standing, roleIds, isBot }) {
   if (isBot) return null;
   if (standing !== null && standing !== 'member' && standing !== 'guest') return null;
   const roles = roleIds instanceof Set ? roleIds : new Set(roleIds || []);
-  if (FRIEND_ID && roles.has(FRIEND_ID)) return null;
   const hasMemberRole = MEMBER_ROLE_IDS.some((id) => roles.has(id));
+  const hasGuestRole = GUEST_ID ? roles.has(GUEST_ID) : false;
+  if (FRIEND_ID && roles.has(FRIEND_ID)) {
+    if (standing !== null && !hasMemberRole && !hasGuestRole) return 'friend';
+    return null;
+  }
   if (standing === 'guest' && hasMemberRole) return 'promote';
   if (standing === 'member' && !hasMemberRole && GUEST_ID && roles.has(GUEST_ID)) return 'demote';
   if (standing === 'member' && !hasMemberRole) return 'demotion';
@@ -229,7 +249,7 @@ async function onMemberUpdate(client, oldMember, newMember, opts = {}) {
     if (newMember.user && newMember.user.bot) return false;
     const oldIds = roleIdsOf(oldMember);
     const newIds = roleIdsOf(newMember);
-    if (!accessChanged(oldIds, newIds)) return false;
+    if (!accessChanged(oldIds, newIds) && !friendChanged(oldIds, newIds)) return false;
     const guild = newMember.guild;
     if (!guild) return false;
     if (pending.has(newMember.id)) return false;
@@ -387,6 +407,7 @@ module.exports = {
   roleIdsOf,
   displayNameOf,
   accessChanged,
+  friendChanged,
   classify,
   linkedRsns,
   onMemberUpdate,
