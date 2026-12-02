@@ -47,6 +47,7 @@ const { loadSettled } = require('./sync-settled');
 const { loadDeparted, saveDeparted, recordDeparture, clearDeparture } = require('./departed');
 const wom = require('./wom');
 const roleWatch = require('./role-watch');
+const ccChecklist = require('./cc-checklist');
 
 const STATE_FILE = path.join(__dirname, '..', 'data', 'wom-sync-alerts.json');
 const SNAPSHOT_FILE = path.join(__dirname, '..', 'data', 'plugin-sync', 'roles-snapshot.json');
@@ -295,6 +296,8 @@ function computeSweep({ membership, links, groupNames, inGuild, nameOf, now, set
         issue: {
           key: `missing:${userId}:${keyPart(missing)}`,
           kind: 'missing',
+          userId,
+          rsns: missing,
           line: LINES.missing(resolve(userId), missing.join(', ')),
           text: TEXT.missing(resolve(userId), missing.join(', ')),
         },
@@ -601,6 +604,35 @@ async function collectIssues(client) {
   });
 }
 
+// Keep the CC checklist in step with the missing cases (Dec 2,
+// 2026): every open "missing from the group" case gets a WOM entry
+// on the checklist, and an entry whose case has closed comes off.
+// Runs on the computed list whether or not the embed changed, so
+// an entry cleared by hand while its case is still open is
+// re-listed here. Never throws.
+async function syncChecklist(client, issues) {
+  try {
+    const guild = client.guilds.cache.get(config.guildId);
+    if (!guild) return;
+    const missing = new Map();
+    for (const issue of issues || []) {
+      if (issue && issue.kind === 'missing' && issue.userId) {
+        missing.set(issue.userId, issue.rsns || []);
+      }
+    }
+    for (const entry of ccChecklist.load().entries) {
+      if (entry.kind === 'wom' && !missing.has(entry.userId)) {
+        await ccChecklist.removeWomEntry(guild, entry.userId);
+      }
+    }
+    for (const [userId, rsns] of missing) {
+      await ccChecklist.addWomEntry(guild, userId, rsns);
+    }
+  } catch (err) {
+    console.error('[wom-sync] checklist sync failed:', err.message);
+  }
+}
+
 // Line the standing embed up with one computed issue list: prune
 // resolved keys, work out which issues are fresh (never pinged
 // for), update the embed, and remember what is now on it. Returns
@@ -617,10 +649,11 @@ async function applyIssues(client, issues) {
     }
     saveState(state);
     console.log(`WOM sync: standing embed ${action} (${issues.length} open, ${fresh.length} new).`);
-    return true;
+  } else if (changed) {
+    saveState(state);
   }
-  if (changed) saveState(state);
-  return false;
+  await syncChecklist(client, issues);
+  return !!action;
 }
 
 async function runSweep(client, { rethrow = false } = {}) {
@@ -682,6 +715,7 @@ module.exports = {
   buildStandingPayload,
   signatureOf,
   updateStandingEmbed,
+  syncChecklist,
   applyIssues,
   onMemberLeave,
   onMemberRejoin,

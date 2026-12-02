@@ -3,6 +3,14 @@
 // it adds an entry here. Staff updates the in-game CC manually (no API),
 // then hits Done to clear. Hold button for exceptions.
 // Built 2026-10-13 (bot idea #12).
+//
+// WOM entries (Dec 2, 2026): the daily WOM sync sweep
+// (src/wom-sync-alerts.js) also puts its "missing from the Wise Old
+// Man group" cases here as kind 'wom' entries, so the group add is
+// worked from this same list. The sweep adds an entry for every
+// open case and removes it when the case closes; a Done press on a
+// case that is still open re-lists it at the next sweep, because
+// the sweep reads the group itself, not the button.
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -46,6 +54,7 @@ function oldRankDisplay(rankName) {
 // the words staff act on, not as a rank name.
 function newRankDisplay(newRank) {
   if (newRank === 'Remove') return 'Remove CC rank';
+  if (newRank === 'WOM') return 'Add to the Wise Old Man group';
   return rankDisplay(newRank || '');
 }
 const DATA_FILE = path.join(__dirname, '..', 'data', 'cc-checklist.json');
@@ -92,6 +101,9 @@ function buildEmbed(entries, page) {
   const lines = pageEntries.map((e, i) => {
     const num = start + i + 1;
     const holdTag = e.held ? ' \u23f8\ufe0f **HELD**' : '';
+    if (e.kind === 'wom') {
+      return `**${num}.** <@${e.userId}> [${e.rsn}] - **${newRankDisplay('WOM')}**${holdTag}\n\u26e7 <t:${e.at}:R>`;
+    }
     return `**${num}.** <@${e.userId}> - ${oldRankDisplay(e.oldRank)} \u2192 **${newRankDisplay(e.newRank)}**${holdTag}\n\u26e7 <t:${e.at}:R>`;
   });
 
@@ -253,6 +265,79 @@ async function removeEntriesForUser(guild, userId) {
   const removed = data.entries.filter((e) => e.userId === userId);
   if (!removed.length) return 0;
   data.entries = data.entries.filter((e) => e.userId !== userId);
+  const totalPages = Math.ceil(data.entries.length / PER_PAGE);
+  if (data.page >= totalPages && data.page > 0) data.page = Math.max(0, totalPages - 1);
+  save(data);
+  await refreshChecklist(guild);
+  const pingIds = removed.map((e) => e.pingMsgId).filter(Boolean);
+  if (pingIds.length) {
+    try {
+      const thread = await getChecklistThread(guild);
+      if (thread) {
+        for (const pid of pingIds) {
+          const pingMsg = await safeFetch(thread.messages.fetch(pid), 'cc-checklist ping cleanup');
+          if (pingMsg) await pingMsg.delete().catch((e) => console.error('[cc-checklist.js] Non-fatal error:', e.message));
+        }
+      }
+    } catch {}
+  }
+  return removed.length;
+}
+
+// Add (or refresh) the WOM entry for one member: add RSN to the
+// Wise Old Man group. One entry per member; a repeat call only
+// updates the RSN text. Pings CC Updaters like a rank entry does.
+async function addWomEntry(guild, userId, rsns) {
+  const rsnText = (Array.isArray(rsns) ? rsns : [rsns]).filter(Boolean).join(', ');
+  const data = load();
+  const existing = data.entries.find((e) => e.userId === userId && e.kind === 'wom');
+  if (existing) {
+    if (rsnText && existing.rsn !== rsnText) {
+      existing.rsn = rsnText;
+      save(data);
+      await refreshChecklist(guild);
+    }
+    return;
+  }
+  const at = Math.floor(Date.now() / 1000);
+  data.entries.push({
+    id: `${userId}:WOM:${at}`,
+    userId,
+    oldRank: 'None',
+    newRank: 'WOM',
+    kind: 'wom',
+    rsn: rsnText,
+    at,
+    held: false,
+  });
+  save(data);
+  await refreshChecklist(guild);
+  try {
+    const channel = await getChecklistThread(guild);
+    if (channel) {
+      const pingMsg = await channel.send({
+        content: `<@&${CC_UPDATER_ROLE_ID}> New WOM update needed: <@${userId}> - add ${rsnText} to the Wise Old Man group`,
+        allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
+      }).catch((e) => { console.error('[cc-checklist] WOM ping send failed:', e.message); return null; });
+      if (pingMsg) {
+        const d2 = load();
+        const entry = d2.entries.find((e) => e.userId === userId && e.kind === 'wom' && !e.pingMsgId);
+        if (entry) {
+          entry.pingMsgId = pingMsg.id;
+          save(d2);
+        }
+      }
+    }
+  } catch {}
+}
+
+// Close one member's WOM entry (their rank entries are untouched)
+// and delete its ping message, the same cleanup Done does.
+async function removeWomEntry(guild, userId) {
+  const data = load();
+  const removed = data.entries.filter((e) => e.userId === userId && e.kind === 'wom');
+  if (!removed.length) return 0;
+  data.entries = data.entries.filter((e) => !(e.userId === userId && e.kind === 'wom'));
   const totalPages = Math.ceil(data.entries.length / PER_PAGE);
   if (data.page >= totalPages && data.page > 0) data.page = Math.max(0, totalPages - 1);
   save(data);
@@ -452,4 +537,4 @@ const commands = [
   },
 ];
 
-module.exports = { load, commands, handleCcButton, addEntry, refreshChecklist, removeEntriesForUser, newRankDisplay };
+module.exports = { load, commands, handleCcButton, addEntry, addWomEntry, removeWomEntry, refreshChecklist, removeEntriesForUser, newRankDisplay };
