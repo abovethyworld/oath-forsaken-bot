@@ -80,17 +80,19 @@ function publicPanelEmbed(state) {
   const s = settings();
   const invite = s.inviteUrl || 'https://discord.gg/5mJmWEw2zJ';
   const lines = [
-    '**How bumping works**',
+    '**\u{1F4CB} How bumping works**',
     'Our clan thread is in the Old School RuneScape Discord, in the ironman recruitment forum. Every post in that thread puts it back at the top of the list, where people looking for a clan will see it.',
     '',
-    `**1.** Open the thread:\n${s.forumThreadUrl}`,
-    `**2.** Check the last post is at least 2 hours old, then post our Discord invite link or a gif or emoji.\nInvite link: ${invite}`,
-    '**3.** Come back here and press **I bumped** below. That logs your bump and starts the timer.',
+    `\u0031\uFE0F\u20E3 Open the thread:\n${s.forumThreadUrl}`,
+    `\u0032\uFE0F\u20E3 Check the last post is at least 2 hours old, then post our Discord invite link or a gif or emoji.\nInvite link: ${invite}`,
+    '\u0033\uFE0F\u20E3 Come back here and press **I bumped** below. That logs your bump and starts the timer.',
     '',
-    '**The forum rules**',
+    '**\u26A0\uFE0F The forum rules**',
     "\u2022 One bump every 2 hours, counted from the last message posted in the thread. Bumping early breaks the Old School RuneScape Discord's rules, and the mods can suspend the clan from the channel.",
     '',
-    'Only press **I bumped** after a bump post. Pressing it without posting locks in a 2 hour wait, and the clan gets nothing from it.',
+    '\u26D4 Only press **I bumped** after a bump post. Pressing it without posting locks in a 2 hour wait, and the clan gets nothing from it.',
+    '',
+    '\u2500'.repeat(10),
     '',
   ];
   if (state.lastBumpedAt) {
@@ -98,24 +100,29 @@ function publicPanelEmbed(state) {
     const due = last + BUMP_GAP_HOURS * 3600;
     lines.push(`Last bump: <t:${last}:f>${state.lastBumpedBy ? ` by <@${state.lastBumpedBy}>` : ''}`);
     if (Math.floor(DateTime.now().toSeconds()) >= due) {
-      lines.push('Status: **Ready to bump**');
+      lines.push('Status: \u{1F7E2} **Ready to bump**');
     } else {
-      lines.push(`Status: Next bump ready at <t:${due}:t>`);
+      lines.push(`Status: \u231B Next bump ready at <t:${due}:t>`);
     }
   } else {
-    lines.push('Status: **Ready to bump**');
+    lines.push('Status: \u{1F7E2} **Ready to bump**');
   }
   const top = topBumpers(state);
   if (top.length) {
     const medals = ['\u{1F947}', '\u{1F948}', '\u{1F949}'];
-    lines.push('', '**Top bumpers**');
+    lines.push('', '**\u{1F3C6} Top bumpers**');
     top.forEach(([uid, n], i) => {
-      lines.push(`${medals[i] || `${i + 1}.`} <@${uid}>${i === 0 ? ' \u2605' : ''} - ${n}`);
+      // Stored display name, not a mention: Discord clients sometimes
+      // fail to resolve one member's mention inside an embed and show
+      // the raw <@id> instead (FatalLegends, Dec 2 2026). The name is
+      // saved at every bump, so it is current for anyone still bumping.
+      const name = (state.names && state.names[uid]) || `<@${uid}>`;
+      lines.push(`${medals[i] || `${i + 1}.`} ${name}${i === 0 ? ' \u2605' : ''} - ${n}`);
     });
   }
   return new EmbedBuilder()
     .setColor(0xA31621)
-    .setTitle('Bump')
+    .setTitle('\u{1F4E3} Bump')
     .setDescription(lines.join('\n'));
 }
 
@@ -182,7 +189,7 @@ function reminderPayload(pingRoleId, pingId) {
   const s = settings();
   const invite = s.inviteUrl || 'https://discord.gg/5mJmWEw2zJ';
   return {
-    content: `${ping}**Bump time.** Open the clan thread and check the last post is at least 2 hours old. Then post our invite link or a gif or emoji, and press **I bumped** here.\nThread: ${s.forumThreadUrl}\nInvite link: ${invite}`,
+    content: `${ping}\u{1F4E3} **Bump time.** Open the clan thread and check the last post is at least 2 hours old. Then post our invite link or a gif or emoji, and press **I bumped** here.\nThread: ${s.forumThreadUrl}\nInvite link: ${invite}`,
     components: [bumpButton()],
     allowedMentions,
   };
