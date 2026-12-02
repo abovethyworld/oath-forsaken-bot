@@ -28,9 +28,14 @@
 // The same 14:00 UTC pass also runs the role watch sweep
 // (src/role-watch.js): one daily membership-sync pass, two checks,
 // each module keeping its own alert state.
-// Sent alerts are remembered in data/wom-sync-alerts.json so the same
-// unresolved issue is never posted twice; a key clears when the sweep
-// sees the issue is gone.
+// One standing embed (Dec 2, 2026): the checklist thread holds a
+// single WOM Sync Check post that always shows every open issue.
+// It is edited in place as cases resolve; when a new case appears
+// it is reposted (the old one deleted) so the owner still gets the
+// ping and the thread still shows unread. State in
+// data/wom-sync-alerts.json remembers the standing message, what
+// is on it, and which issue keys have already been pinged for; a
+// key clears when the sweep sees the issue is gone.
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
@@ -124,6 +129,27 @@ function buildPayload(issues) {
     payload.allowedMentions = { parse: [] };
   }
   return payload;
+}
+
+// The standing embed when nothing is open. One new line, kept in
+// the same shape as the Role Sync panel's all-clear.
+const ALL_CLEAR = 'Nothing open. Discord and the Wise Old Man group match.';
+
+function buildStandingPayload(issues) {
+  if (!issues || !issues.length) {
+    return {
+      embeds: [{ title: '⛧ WOM Sync Check ⛧', color: EMBED_COLOR, description: ALL_CLEAR, footer: { text: EMBED_FOOTER } }],
+      allowedMentions: { parse: [] },
+    };
+  }
+  return buildPayload(issues);
+}
+
+// What is on the standing embed, as one comparable string: issue
+// keys plus their rendered lines, in display order. A nick change
+// moves the signature even when the keys stand still.
+function signatureOf(issues) {
+  return JSON.stringify((issues || []).map((i) => [i.key, i.line]));
 }
 
 // ---- Name matching --------------------------------------------------
@@ -348,15 +374,19 @@ function loadState() {
   try {
     const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
     if (raw && typeof raw === 'object' && raw.sent && typeof raw.sent === 'object') {
-      return { sent: { ...raw.sent } };
+      return {
+        sent: { ...raw.sent },
+        messageId: typeof raw.messageId === 'string' ? raw.messageId : null,
+        sig: typeof raw.sig === 'string' ? raw.sig : null,
+      };
     }
   } catch { /* first run or unreadable: start empty */ }
-  return { sent: {} };
+  return { sent: {}, messageId: null, sig: null };
 }
 
 function saveState(state) {
   fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-  atomicWrite(STATE_FILE, { sent: state.sent });
+  atomicWrite(STATE_FILE, { sent: state.sent, messageId: state.messageId || null, sig: state.sig || null });
 }
 
 // Drop keys whose issue is no longer in the current set (the member
@@ -373,17 +403,66 @@ function pruneState(state, currentKeys) {
   return changed;
 }
 
-// ---- Posting ----------------------------------------------------------
-async function postEmbedToChecklist(client, issues) {
+// ---- Posting: the standing embed ---------------------------------------
+// Delete the bot's older WOM Sync Check posts in the thread (the
+// pre-standing-embed pile, or a replaced standing message's
+// leftovers). Only ever the bot's own posts with this embed title.
+async function clearOldSyncEmbeds(client, channel) {
+  try {
+    if (!channel.messages || typeof channel.messages.fetch !== 'function') return;
+    if (!client.user || !client.user.id) return;
+    const fetched = await channel.messages.fetch({ limit: 50 });
+    const list = fetched ? [...fetched.values()] : [];
+    for (const msg of list) {
+      if (!msg || !msg.author || msg.author.id !== client.user.id) continue;
+      const title = msg.embeds && msg.embeds[0] && msg.embeds[0].title;
+      if (title !== '⛧ WOM Sync Check ⛧') continue;
+      await msg.delete().catch(() => {});
+    }
+  } catch (err) {
+    console.error('[wom-sync] old embed cleanup failed:', err.message);
+  }
+}
+
+// Bring the standing embed in line with the current issue list.
+// Mutates state.messageId / state.sig; the caller saves. Returns
+// 'posted', 'reposted', 'edited', or false when nothing changed or
+// the update failed. A fresh issue (one not yet pinged for) forces
+// a repost - delete plus a new post - because an edit never pings
+// and never marks the thread unread; every other change edits in
+// place. The first-ever update clears the old one-post-per-case
+// pile out of the thread before posting.
+async function updateStandingEmbed(client, state, issues, freshAppeared) {
   const threadId = config.ccChecklist && config.ccChecklist.threadId;
-  if (!threadId || !client || !issues || !issues.length) return false;
+  if (!threadId || !client) return false;
   const channel = await needChannel(client, threadId, 'wom-sync checklist thread');
   if (!channel || typeof channel.send !== 'function') return false;
+  const sig = signatureOf(issues);
   try {
-    await channel.send(buildPayload(issues));
-    return true;
+    let msg = null;
+    if (state.messageId && channel.messages && typeof channel.messages.fetch === 'function') {
+      msg = await safeFetch(channel.messages.fetch(state.messageId), 'wom-sync standing embed');
+    }
+    if (!msg) {
+      if (!state.messageId) await clearOldSyncEmbeds(client, channel);
+      const posted = await channel.send(buildStandingPayload(issues));
+      state.messageId = posted.id;
+      state.sig = sig;
+      return 'posted';
+    }
+    if (state.sig === sig) return false;
+    if (freshAppeared) {
+      await msg.delete().catch(() => {});
+      const posted = await channel.send(buildStandingPayload(issues));
+      state.messageId = posted.id;
+      state.sig = sig;
+      return 'reposted';
+    }
+    await msg.edit({ embeds: buildStandingPayload(issues).embeds, allowedMentions: { parse: [] } });
+    state.sig = sig;
+    return 'edited';
   } catch (err) {
-    console.error('[wom-sync] checklist post failed:', err.message);
+    console.error('[wom-sync] standing embed update failed:', err.message);
     return false;
   }
 }
@@ -417,12 +496,22 @@ async function onMemberLeave(client, member) {
     const issue = removeIssue(member.id, rsnsInGroup(entry, groupIndex(groupNames)));
     if (!issue) return false;
 
+    // The standing embed is the only post: run the same apply path
+    // as the sweep, which recomputes every open issue (this
+    // departure included, via the registry snapshot above).
+    const issues = await collectIssues(client);
+    if (issues) return applyIssues(client, issues);
+
+    // The sweep could not compute (guild presence unavailable): a
+    // gap in the inputs is not drift, so only post when there is
+    // no standing embed yet and this case was never alerted. The
+    // next daily sweep rebuilds the full list either way.
     const state = loadState();
-    if (state.sent[issue.key]) return false;
-    const posted = await postEmbedToChecklist(client, [
-      { kind: 'remove', line: LINES.leave(name, issue.rsns.join(', ')) },
-    ]);
-    if (!posted) return false;
+    if (state.messageId || state.sent[issue.key]) return false;
+    const action = await updateStandingEmbed(client, state, [
+      { ...issue, kind: 'remove', line: LINES.leave(name, issue.rsns.join(', ')) },
+    ], true);
+    if (!action) return false;
     state.sent[issue.key] = Date.now();
     saveState(state);
     return true;
@@ -512,27 +601,34 @@ async function collectIssues(client) {
   });
 }
 
+// Line the standing embed up with one computed issue list: prune
+// resolved keys, work out which issues are fresh (never pinged
+// for), update the embed, and remember what is now on it. Returns
+// true when the embed changed (posted, reposted, or edited).
+async function applyIssues(client, issues) {
+  const state = loadState();
+  const changed = pruneState(state, new Set(issues.map((i) => i.key)));
+  const fresh = issues.filter((i) => !state.sent[i.key]);
+  const action = await updateStandingEmbed(client, state, issues, fresh.length > 0);
+  if (action) {
+    const now = Date.now();
+    for (const issue of issues) {
+      if (!state.sent[issue.key]) state.sent[issue.key] = now;
+    }
+    saveState(state);
+    console.log(`WOM sync: standing embed ${action} (${issues.length} open, ${fresh.length} new).`);
+    return true;
+  }
+  if (changed) saveState(state);
+  return false;
+}
+
 async function runSweep(client, { rethrow = false } = {}) {
   try {
     if (!client) return false;
     const issues = await collectIssues(client);
     if (!issues) return false;
-
-    const state = loadState();
-    const changed = pruneState(state, new Set(issues.map((i) => i.key)));
-    const fresh = issues.filter((i) => !state.sent[i.key]);
-    let posted = false;
-    if (fresh.length) {
-      posted = await postEmbedToChecklist(client, fresh);
-      if (posted) {
-        for (const issue of fresh) state.sent[issue.key] = Date.now();
-      }
-    }
-    if (changed || posted) saveState(state);
-    if (fresh.length && posted) {
-      console.log(`WOM sync sweep: posted ${fresh.length} alert line(s) to the CC checklist thread.`);
-    }
-    return posted;
+    return applyIssues(client, issues);
   } catch (err) {
     console.error('[wom-sync] sweep failed:', err.message);
     if (rethrow) throw err; // lets run() record the failure and alert Bot Health
@@ -583,7 +679,10 @@ module.exports = {
   loadState,
   saveState,
   pruneState,
-  postEmbedToChecklist,
+  buildStandingPayload,
+  signatureOf,
+  updateStandingEmbed,
+  applyIssues,
   onMemberLeave,
   onMemberRejoin,
   runSweep,
