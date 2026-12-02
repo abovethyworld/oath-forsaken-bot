@@ -78,8 +78,20 @@ function topBumpers(state) {
 
 function publicPanelEmbed(state) {
   const s = settings();
+  const invite = s.inviteUrl || 'https://discord.gg/5mJmWEw2zJ';
   const lines = [
-    `Forum thread: ${s.forumThreadUrl}`,
+    '**How bumping works**',
+    'Our clan thread is in the Old School RuneScape Discord, in the ironman recruitment forum. Every post in that thread puts it back at the top of the list, where people looking for a clan will see it.',
+    '',
+    `**1.** Open the thread:\n${s.forumThreadUrl}`,
+    `**2.** Check the last post is at least 2 hours old, then post our Discord invite link or a gif or emoji.\nInvite link: ${invite}`,
+    '**3.** Come back here and press **I bumped** below. That logs your bump and starts the timer.',
+    '',
+    '**The forum rules**',
+    "\u2022 One bump every 2 hours, counted from the last message posted in the thread. Bumping early breaks the Old School RuneScape Discord's rules, and the mods can suspend the clan from the channel.",
+    '',
+    'Only press **I bumped** after a bump post. Pressing it without posting locks in a 2 hour wait, and the clan gets nothing from it.',
+    '',
   ];
   if (state.lastBumpedAt) {
     const last = Math.floor(DateTime.fromISO(state.lastBumpedAt).toSeconds());
@@ -167,8 +179,10 @@ function reminderPayload(pingRoleId, pingId) {
   const allowedMentions = pingRoleId
     ? { roles: [pingRoleId] }
     : pingId ? { users: [pingId] } : { parse: [] };
+  const s = settings();
+  const invite = s.inviteUrl || 'https://discord.gg/5mJmWEw2zJ';
   return {
-    content: `${ping}**Bump time.**`,
+    content: `${ping}**Bump time.** Open the clan thread and check the last post is at least 2 hours old. Then post our invite link or a gif or emoji, and press **I bumped** here.\nThread: ${s.forumThreadUrl}\nInvite link: ${invite}`,
     components: [bumpButton()],
     allowedMentions,
   };
