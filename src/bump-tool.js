@@ -16,8 +16,7 @@
 //   slot when the last bump is already 2+ hours old (or none is
 //   logged). A slot never fires while a reminder is live or inside
 //   the 2 hours after a bump, so the same window never pings twice.
-//   Reminders only fire between 8am and midnight New York time; one
-//   that comes due overnight fires at 8am.
+//   There is no quiet window: a due reminder fires at any hour.
 //
 // A slot only posts if the check runs within 30 minutes after it,
 // so a bot restart late in the day never fires a stale bump into
@@ -234,7 +233,6 @@ async function checkBumpTool(client) {
   const s = settings();
   if (!s.publicChannelId || !Array.isArray(s.times)) return;
   const now = DateTime.now().setZone(ZONE);
-  if (now.hour < 8) return;
   const state = loadState();
   if (state.reminderMessageId) {
     // B9: a hand-deleted reminder must not block the tool forever.

@@ -1962,9 +1962,10 @@ function sec(name) {
       },
     });
     const ccThreadIdW = cfgW.ccChecklist.threadId;
-    const staffChatIdW = cfgW.ccChecklist.staffChatId;
+    const staffChatIdW = cfgW.womSync.panelChannelId;
+    const realStaffChatIdW = cfgW.ccChecklist.staffChatId;
     const ccThreadW = makeChannelW(ccThreadIdW);
-    const womThreadW = { ...makeChannelW('wom-thread-1'), name: 'WOM Sync', archived: false, isThread: () => true };
+    const womThreadW = { ...makeChannelW('wom-thread-1'), name: 'WOM Sync', archived: false, parentId: cfgW.womSync.panelChannelId, isThread: () => true };
     let womThreadExists = false;
     let threadCreates = 0;
     const staffChatW = {
@@ -2018,6 +2019,57 @@ function sec(name) {
       await ws.handleWomSyncButton(interaction);
       return calls;
     };
+    // Panel home: Bot-Commands-Staff, never Staff-Chat; a stored thread
+    // under another parent is abandoned and replaced.
+    {
+      ok('womsync home: config names Bot-Commands-Staff, distinct from staff chat',
+        cfgW.womSync.panelChannelId === '1573498380510826567' && cfgW.womSync.panelChannelId !== realStaffChatIdW);
+      const touched = [];
+      const mkParent = (id, existing) => ({
+        id,
+        threads: {
+          fetchActive: async () => { touched.push(['active', id]); return { threads: new Map(existing ? [[existing.id, existing]] : []) }; },
+          fetchArchived: async () => { touched.push(['archived', id]); return { threads: new Map() }; },
+          create: async (o) => { touched.push(['create', id]); return { id: `new-thread-in-${id}`, name: o.name, parentId: id, archived: false, isThread: () => false }; },
+        },
+      });
+      const wrongThread = { id: 'old-staffchat-thread', name: 'WOM Sync', parentId: realStaffChatIdW, archived: false, isThread: () => false };
+      const rightThread = { id: 'right-thread', name: 'WOM Sync', parentId: cfgW.womSync.panelChannelId, archived: false, isThread: () => false };
+      const parents = { [cfgW.womSync.panelChannelId]: mkParent(cfgW.womSync.panelChannelId, null), [realStaffChatIdW]: mkParent(realStaffChatIdW, wrongThread) };
+      const byId = { ...parents, [wrongThread.id]: wrongThread, [rightThread.id]: rightThread };
+      const homeClient = { channels: { fetch: async (id) => { if (byId[id]) return byId[id]; throw new Error('Unknown Channel'); } } };
+      // (a) no stored id: creates under Bot-Commands-Staff only.
+      const st1 = { threadId: null, messageId: null, sig: null, pings: {} };
+      const t1 = await ws.findPanelThread(homeClient, st1).catch((e) => ({ err: e.message }));
+      byId['new-thread-in-' + cfgW.womSync.panelChannelId] = { id: 'new-thread-in-' + cfgW.womSync.panelChannelId, parentId: cfgW.womSync.panelChannelId, archived: false, isThread: () => false };
+      ok('womsync home: new thread is created under Bot-Commands-Staff, Staff-Chat untouched',
+        touched.some((x) => x[0] === 'create' && x[1] === cfgW.womSync.panelChannelId) && !touched.some((x) => x[1] === realStaffChatIdW),
+        JSON.stringify(touched));
+      // (a) name search fallback searches the new parent only.
+      touched.length = 0;
+      parents[cfgW.womSync.panelChannelId] = mkParent(cfgW.womSync.panelChannelId, rightThread);
+      byId[cfgW.womSync.panelChannelId] = parents[cfgW.womSync.panelChannelId];
+      const st2 = { threadId: null, messageId: 'm', sig: 's', pings: { a: 1 } };
+      const t2 = await ws.findPanelThread(homeClient, st2).catch((e) => ({ err: e.message }));
+      ok('womsync home: name search finds the thread in the new parent only',
+        st2.threadId === 'right-thread' && touched.every((x) => x[1] === cfgW.womSync.panelChannelId) && !touched.some((x) => x[0] === 'create'),
+        JSON.stringify(touched));
+      // (b) stored thread under the wrong parent is abandoned and replaced.
+      touched.length = 0;
+      const st3 = { threadId: wrongThread.id, messageId: 'old-msg', sig: 'old-sig', pings: { x: 1 } };
+      const t3 = await ws.findPanelThread(homeClient, st3).catch((e) => ({ err: e.message }));
+      ok('womsync home: a stored thread under the wrong parent is abandoned and replaced',
+        st3.threadId === 'right-thread' && st3.messageId === null && st3.sig === null && Object.keys(st3.pings).length === 0
+        && !touched.some((x) => x[1] === realStaffChatIdW),
+        JSON.stringify({ st3, touched }));
+      // A stored thread under the right parent is kept as is.
+      touched.length = 0;
+      const st4 = { threadId: rightThread.id, messageId: 'keep-msg', sig: 'keep', pings: { y: 1 } };
+      await ws.findPanelThread(homeClient, st4).catch(() => {});
+      ok('womsync home: a stored thread under the right parent is kept untouched',
+        st4.threadId === 'right-thread' && st4.messageId === 'keep-msg' && st4.pings.y === 1 && touched.length === 0);
+    }
+
     const panelMsgW = () => liveMsgsW.get(ws.loadState().messageId);
     const buttonIdFor = (needle) => {
       const msg = panelMsgW();
@@ -3060,6 +3112,33 @@ function sec(name) {
     const btSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'bump-tool.js'), 'utf8');
     ok('bump ping: reminder prefers the role ping', btSrc2.includes('pingRoleId ? `<@&${pingRoleId}> `'));
     ok('bump ping: reminder posts in the public channel, no staff thread left', !btSrc2.includes('fetchThread') && btSrc2.includes('const channel = await fetchPublicChannel(client);'));
+  }
+
+  sec('AE2. bump reminder has no quiet window');
+  {
+    const { DateTime, Settings } = require('luxon');
+    const btSrcQ = fs.readFileSync(path.join(__dirname, '..', 'src', 'bump-tool.js'), 'utf8');
+    ok('bump quiet: no hour-of-day early return left in checkBumpTool', !/now\.hour\s*</.test(btSrcQ));
+    const stateQ = path.join(__dirname, '..', 'data', 'bump-tool.json');
+    const hadQ = fs.existsSync(stateQ) ? fs.readFileSync(stateQ) : null;
+    const realNow = Settings.now;
+    const cfgQ = require(path.join(__dirname, '..', 'src', 'config.js'));
+    const BTQ = require(path.join(__dirname, '..', 'src', 'bump-tool.js'));
+    try {
+      // 3 AM New York, last bump 3 hours ago: the due ping is overdue.
+      const at3 = DateTime.fromISO('2026-12-04T03:00:00', { zone: 'America/New_York' });
+      Settings.now = () => at3.toMillis();
+      fs.writeFileSync(stateQ, JSON.stringify({ lastBumpedAt: at3.minus({ hours: 3 }).toISO(), lastBumpedBy: 'u1', counts: { u1: 1 }, names: { u1: 'A' } }));
+      const sentQ = [];
+      const chanQ = { id: cfgQ.bumpTool.publicChannelId, send: async (o) => { sentQ.push(o); return { id: 'rem-1' }; }, messages: { fetch: async () => { throw new Error('none'); } } };
+      const clientQ = { channels: { fetch: async () => chanQ } };
+      await BTQ.checkBumpTool(clientQ);
+      const afterQ = JSON.parse(fs.readFileSync(stateQ, 'utf8'));
+      ok('bump quiet: a due reminder at 3 AM fires', sentQ.length === 1 && afterQ.reminderMessageId === 'rem-1' && afterQ.duePingFor === afterQ.lastBumpedAt, JSON.stringify({ n: sentQ.length, afterQ }));
+    } finally {
+      Settings.now = realNow;
+      if (hadQ === null) { try { fs.unlinkSync(stateQ); } catch {} } else fs.writeFileSync(stateQ, hadQ);
+    }
   }
 
   sec('AF. total level bracket roles');
