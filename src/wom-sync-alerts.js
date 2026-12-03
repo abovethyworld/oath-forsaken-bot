@@ -28,25 +28,46 @@
 // The same 14:00 UTC pass also runs the role watch sweep
 // (src/role-watch.js): one daily membership-sync pass, two checks,
 // each module keeping its own alert state.
-// Sent alerts are remembered in data/wom-sync-alerts.json so the same
-// unresolved issue is never posted twice; a key clears when the sweep
-// sees the issue is gone.
+// WOM Sync panel (Dec 3, 2026): one standing panel in its own
+// "WOM Sync" thread under staff chat (never the CC checklist
+// thread), modelled on the CC Rank Checklist panel. Every open
+// case is numbered on it, each with a check button that clears it:
+// missing / rename / unknown settle the names in
+// data/sync-settled.json (rsns only, never userIds), a removal
+// clears only after a live recheck finds the names out of the
+// group, an applicant case is dismissed in panel state only.
+// Each new case posts one ping that mentions the owner role
+// only and deletes itself when the case clears. State in
+// data/wom-sync-alerts.json holds the thread and panel message
+// ids, the cases on the panel, the ping message ids, the
+// applicant cases, and `sent` (which keys have been pinged for).
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+} = require('discord.js');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
-const { safeFetch, needChannel } = require('./utils');
+const { safeFetch, needChannel, isStaff } = require('./utils');
 const { normName, entryRsns, loadLinks } = require('./membership');
-const { loadSettled } = require('./sync-settled');
+const { loadSettled, settleRsns } = require('./sync-settled');
 const { loadDeparted, saveDeparted, recordDeparture, clearDeparture } = require('./departed');
 const wom = require('./wom');
 const roleWatch = require('./role-watch');
+const ccChecklist = require('./cc-checklist');
 
 const STATE_FILE = path.join(__dirname, '..', 'data', 'wom-sync-alerts.json');
 const SNAPSHOT_FILE = path.join(__dirname, '..', 'data', 'plugin-sync', 'roles-snapshot.json');
 const APPROVAL_AGE_MS = 24 * 3600 * 1000;
 const SWEEP_HOUR_UTC = 14;
+const PANEL_THREAD_NAME = 'WOM Sync';
+const PER_PAGE = 5; // same page size as the CC Rank Checklist panel
+const PANEL_TITLE = '⛧ WOM Sync Check ⛧';
 
 // =====================================================================
 // ALERT TEXT - approved Nov 29, 2026 (wording pass items 1, 2, 4).
@@ -61,6 +82,19 @@ const TEXT = {
   missing: (name, rsns) => `WOM sync: ${name} is a member, but ${rsns} isn't in the Wise Old Man group. Add by hand.`,
   rename: (name, rsns, newName) => `WOM sync: ${name} may have changed RSN. Their link says ${rsns}, the group says ${newName}. Update the link to match.`,
   unknown: (names) => `WOM sync: names in the Wise Old Man group that match no member: ${names}. Could be renames.`,
+  // ---- DRAFT strings (Dec 3, 2026), not yet ruled on by the owner. ----
+  applicant: (userId, typed, names) => `WOM sync: <@${userId}> applied as ${typed}. Not found on Wise Old Man: ${names}. Check the spelling with them.`,
+  ping: (roleMention, text) => `${roleMention} ${text}`,
+  stillInGroup: (rsns) => `Still in the Wise Old Man group: ${rsns}. Remove them there first, then tap again.`,
+  settleFailed: 'Could not save that as settled: the settled file could not be read. Nothing was changed.',
+  checkFailed: 'Could not check the Wise Old Man group right now. Try again in a bit.',
+  cleared: (n) => `Cleared case ${n}.`,
+  caseGone: 'That case is not on the panel any more.',
+  staffOnly: 'Only staff can use the WOM Sync panel.',
+  clearAllConfirm: (n) => `Clear all ${n} cases? Missing, renamed and unknown names are settled and stop being flagged. Left-the-server cases only clear once their names are out of the group. This cannot be undone.`,
+  clearAllNothing: 'Nothing to clear.',
+  clearAllDone: (cleared, kept) => `Cleared ${cleared}.${kept ? ` ${kept} left, still in the group.` : ''}`,
+  cancelled: 'Cancelled.',
 };
 
 // The only role a WOM sync post may ping: Lord of Chaos, the clan
@@ -72,6 +106,8 @@ const LINES = {
   missing: (name, rsns) => `${name}: add ${rsns} to the group.`,
   rename: (name, rsns, newName) => `${name}: link says ${rsns}, group says ${newName}. Update the link to match.`,
   unknown: (names) => `${names}. No member is linked to these; some may be renames.`,
+  // DRAFT (Dec 3, 2026): see TEXT.
+  applicant: (userId, typed, names) => `<@${userId}> applied as ${typed}. Not found on Wise Old Man: ${names}. Check the spelling with them.`,
 };
 
 // Embed sections, in display order: [issue kind, heading].
@@ -80,50 +116,107 @@ const HEADINGS = [
   ['missing', 'Missing from the group'],
   ['rename', 'Looks renamed'],
   ['unknown', 'In the group, not a member'],
+  ['applicant', 'Applied, name not on Wise Old Man'], // DRAFT (Dec 3, 2026)
 ];
 
 const EMBED_COLOR = 0xA31621;
 const EMBED_FOOTER = "Fixed cases aren't posted again. The bot changes nothing in the group; adds, removals and renames are done by hand.";
 
-// One message payload for a set of issues: an owner-role ping plus
-// a single embed with the issues grouped under their headings. The
-// description stays under Discord's cap by dropping trailing lines
-// and saying how many were left out, never by failing the post.
-function buildPayload(issues) {
-  const byKind = new Map();
-  for (const issue of issues || []) {
-    if (!issue || !issue.line) continue;
-    if (!byKind.has(issue.kind)) byKind.set(issue.kind, []);
-    byKind.get(issue.kind).push(issue.line);
+// The standing embed when nothing is open. One line, kept in the
+// same shape as the Role Sync panel's all-clear.
+const ALL_CLEAR = 'Nothing open. Discord and the Wise Old Man group match.';
+
+// Panel cases in display order: the existing heading order, ties kept
+// in the order the sweep produced them. Numbering follows this order.
+function orderCases(cases) {
+  const rank = new Map(HEADINGS.map(([kind], i) => [kind, i]));
+  return (cases || [])
+    .filter((c) => c && c.line && rank.has(c.kind))
+    .map((c, i) => ({ c, i }))
+    .sort((a, b) => rank.get(a.c.kind) - rank.get(b.c.kind) || a.i - b.i)
+    .map((x) => x.c);
+}
+
+// Short stable id for a case key, for button custom ids (keys can be
+// long, ids are capped at 100 characters).
+function caseId(key) {
+  return crypto.createHash('sha256').update(String(key)).digest('hex').slice(0, 12);
+}
+
+function clampLine(line) {
+  return line.length > 700 ? `${line.slice(0, 697)}...` : line;
+}
+
+function pageCount(total) {
+  return Math.max(1, Math.ceil(total / PER_PAGE));
+}
+
+// The panel payload for an ordered case list: one embed (a page of
+// cases, numbered across pages, grouped under their headings) plus
+// button rows - one check button per case number, page flips when
+// the cases pass one page, and Clear All. It never mentions anyone
+// (the ping is its own message).
+function buildPanelPayload(cases, page = 0) {
+  const list = orderCases(cases);
+  const embed = { title: PANEL_TITLE, color: EMBED_COLOR, footer: { text: EMBED_FOOTER } };
+  if (!list.length) {
+    embed.description = ALL_CLEAR;
+    return { embeds: [embed], components: [], allowedMentions: { parse: [] } };
   }
-  const parts = [];
+  const pages = pageCount(list.length);
+  const pg = Math.min(Math.max(0, page || 0), pages - 1);
+  const start = pg * PER_PAGE;
+  const slice = list.slice(start, start + PER_PAGE);
+  const sections = [];
   for (const [kind, heading] of HEADINGS) {
-    const lines = byKind.get(kind);
-    if (lines && lines.length) parts.push({ heading, lines: [...lines] });
+    const rows = [];
+    slice.forEach((c, i) => {
+      if (c.kind === kind) rows.push(`**${start + i + 1}.** ${clampLine(c.line)}`);
+    });
+    if (rows.length) sections.push(`**${heading}**\n${rows.join('\n')}`);
   }
-  let dropped = 0;
-  const render = () => parts
-    .filter((p) => p.lines.length)
-    .map((p) => `**${p.heading}**\n${p.lines.join('\n')}`)
-    .join('\n\n') + (dropped ? `\n\n+ ${dropped} more not shown.` : '');
-  let description = render();
-  while (description.length > 3900) {
-    const last = [...parts].reverse().find((p) => p.lines.length);
-    if (!last) break;
-    last.lines.pop();
-    dropped += 1;
-    description = render();
+  embed.description = sections.join('\n\n');
+  if (pages > 1) embed.footer = { text: `${EMBED_FOOTER} Page ${pg + 1} of ${pages} (${list.length} total).` };
+
+  const doneRow = new ActionRowBuilder();
+  slice.forEach((c, i) => {
+    doneRow.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`womsync:done:${caseId(c.key)}`)
+        .setLabel(`${start + i + 1}`)
+        .setStyle(ButtonStyle.Success)
+        .setEmoji('\u2705'),
+    );
+  });
+  const navRow = new ActionRowBuilder();
+  if (pages > 1) {
+    navRow.addComponents(
+      new ButtonBuilder().setCustomId('womsync:prev').setLabel('Prev').setStyle(ButtonStyle.Secondary)
+        .setEmoji('\u25c0\ufe0f').setDisabled(pg === 0),
+      new ButtonBuilder().setCustomId('womsync:next').setLabel('Next').setStyle(ButtonStyle.Secondary)
+        .setEmoji('\u25b6\ufe0f').setDisabled(pg >= pages - 1),
+    );
   }
-  const payload = {
-    embeds: [{ title: '⛧ WOM Sync Check ⛧', color: EMBED_COLOR, description, footer: { text: EMBED_FOOTER } }],
+  navRow.addComponents(
+    new ButtonBuilder().setCustomId('womsync:clearall').setLabel('Clear All').setStyle(ButtonStyle.Danger).setEmoji('🗑️'),
+  );
+  return { embeds: [embed], components: [doneRow, navRow], allowedMentions: { parse: [] } };
+}
+
+// The ping for one new case: owner role only, nobody else.
+function buildPingPayload(c) {
+  if (!PING_ROLE_ID) return { content: c.text || c.line, allowedMentions: { parse: [] } };
+  return {
+    content: TEXT.ping(`<@&${PING_ROLE_ID}>`, c.text || c.line),
+    allowedMentions: { roles: [PING_ROLE_ID] },
   };
-  if (PING_ROLE_ID) {
-    payload.content = `<@&${PING_ROLE_ID}>`;
-    payload.allowedMentions = { roles: [PING_ROLE_ID] };
-  } else {
-    payload.allowedMentions = { parse: [] };
-  }
-  return payload;
+}
+
+// What is on the panel, as one comparable string: case keys plus
+// their rendered lines in display order, and the page. A nick change
+// moves the signature even when the keys stand still.
+function signatureOf(cases, page = 0) {
+  return JSON.stringify([page || 0, orderCases(cases).map((i) => [i.key, i.line])]);
 }
 
 // ---- Name matching --------------------------------------------------
@@ -204,8 +297,10 @@ function removeIssue(userId, inGroupRsns) {
 // Pure sweep: given the recorded standings, the link store, the live
 // group list, who is still in the guild, a name resolver, and the
 // settled cases, work out every open issue. Returns the issues
-// (with dedup keys and the exact lines to post) in a stable order:
-// removals, renames, missing, unknown.
+// (with dedup keys, the exact lines to post, and for the settleable
+// kinds the names a check button settles) in a stable order:
+// removals, renames, missing, unknown. The panel orders them by
+// HEADINGS when it numbers them.
 function computeSweep({ membership, links, groupNames, inGuild, nameOf, now, settled, departed }) {
   const gIndex = groupIndex(groupNames);
   const resolve = typeof nameOf === 'function' ? nameOf : (id) => `user ${id}`;
@@ -269,6 +364,9 @@ function computeSweep({ membership, links, groupNames, inGuild, nameOf, now, set
         issue: {
           key: `missing:${userId}:${keyPart(missing)}`,
           kind: 'missing',
+          userId,
+          rsns: missing,
+          settle: missing,
           line: LINES.missing(resolve(userId), missing.join(', ')),
           text: TEXT.missing(resolve(userId), missing.join(', ')),
         },
@@ -319,6 +417,8 @@ function computeSweep({ membership, links, groupNames, inGuild, nameOf, now, set
     renames.push({
       key: `rename:${candidates[0].userId}:${key}`,
       kind: 'rename',
+      userId: candidates[0].userId,
+      settle: [...candidates[0].rsns, display],
       line: LINES.rename(resolve(candidates[0].userId), candidates[0].rsns.join(', '), display),
       text: TEXT.rename(resolve(candidates[0].userId), candidates[0].rsns.join(', '), display),
     });
@@ -334,6 +434,7 @@ function computeSweep({ membership, links, groupNames, inGuild, nameOf, now, set
     issues.push({
       key: `unknown:${keyPart(remainingUnknown)}`,
       kind: 'unknown',
+      settle: [...remainingUnknown],
       line: LINES.unknown(remainingUnknown.join(', ')),
       text: TEXT.unknown(remainingUnknown.join(', ')),
     });
@@ -343,25 +444,63 @@ function computeSweep({ membership, links, groupNames, inGuild, nameOf, now, set
 
 // ---- Alert state ----------------------------------------------------
 // Only this feature's own file is ever written. A corrupt or missing
-// file reads as "nothing sent yet" rather than throwing.
+// file reads as a first run rather than throwing, and a file from
+// before the panel (just { sent, messageId, sig }) loads with every
+// newer field empty.
+//   sent       key -> ms it was first pinged for (the ping dedup)
+//   threadId   the WOM Sync thread; messageId the panel message in it
+//   cases      what the panel shows now (the button handlers read it)
+//   pings      key -> the ping message id, deleted when the case clears
+//   appCases   userId -> open applicant name case (never swept away)
+//   page       the panel page being shown
+//   cleanedOld / ccDropped  one-time migration flags
+function emptyState() {
+  return {
+    sent: {}, messageId: null, sig: null, threadId: null, cases: [], pings: {},
+    appCases: {}, page: 0, cleanedOld: false, ccDropped: false,
+  };
+}
+
 function loadState() {
+  const out = emptyState();
   try {
     const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    if (raw && typeof raw === 'object' && raw.sent && typeof raw.sent === 'object') {
-      return { sent: { ...raw.sent } };
-    }
+    if (!raw || typeof raw !== 'object') return out;
+    const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? { ...v } : {});
+    out.sent = obj(raw.sent);
+    out.messageId = typeof raw.messageId === 'string' ? raw.messageId : null;
+    out.sig = typeof raw.sig === 'string' ? raw.sig : null;
+    out.threadId = typeof raw.threadId === 'string' ? raw.threadId : null;
+    out.cases = Array.isArray(raw.cases) ? raw.cases.filter((c) => c && typeof c.key === 'string') : [];
+    out.pings = obj(raw.pings);
+    out.appCases = obj(raw.appCases);
+    out.page = Number.isInteger(raw.page) && raw.page > 0 ? raw.page : 0;
+    out.cleanedOld = raw.cleanedOld === true;
+    out.ccDropped = raw.ccDropped === true;
   } catch { /* first run or unreadable: start empty */ }
-  return { sent: {} };
+  return out;
 }
 
 function saveState(state) {
   fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-  atomicWrite(STATE_FILE, { sent: state.sent });
+  atomicWrite(STATE_FILE, {
+    sent: state.sent,
+    messageId: state.messageId || null,
+    sig: state.sig || null,
+    threadId: state.threadId || null,
+    cases: state.cases || [],
+    pings: state.pings || {},
+    appCases: state.appCases || {},
+    page: state.page || 0,
+    cleanedOld: !!state.cleanedOld,
+    ccDropped: !!state.ccDropped,
+  });
 }
 
-// Drop keys whose issue is no longer in the current set (the member
-// was removed from the group, added to it, or the name matched again).
-// Returns true when anything changed.
+// Drop `sent` keys whose issue is no longer in the current set (the
+// member was removed from the group, added to it, or the name matched
+// again). Returns true when anything changed. Only `sent` is pruned:
+// applicant cases live in appCases and end by their own rule.
 function pruneState(state, currentKeys) {
   let changed = false;
   for (const key of Object.keys(state.sent)) {
@@ -373,19 +512,243 @@ function pruneState(state, currentKeys) {
   return changed;
 }
 
-// ---- Posting ----------------------------------------------------------
-async function postEmbedToChecklist(client, issues) {
-  const threadId = config.ccChecklist && config.ccChecklist.threadId;
-  if (!threadId || !client || !issues || !issues.length) return false;
-  const channel = await needChannel(client, threadId, 'wom-sync checklist thread');
-  if (!channel || typeof channel.send !== 'function') return false;
+// State writers run one at a time: a button tap, the sweep and a
+// leave can all land together, and each reads then rewrites the file.
+let lockTail = Promise.resolve();
+function withLock(fn) {
+  const run = lockTail.then(fn, fn);
+  lockTail = run.catch(() => {});
+  return run;
+}
+
+// ---- Applicant cases ----------------------------------------------------
+function applicantCase(userId, rec) {
+  const names = (rec.names || []).join(', ');
+  return {
+    key: `applicant:${userId}`,
+    kind: 'applicant',
+    userId,
+    line: LINES.applicant(userId, rec.typed, names),
+    text: TEXT.applicant(userId, rec.typed, names),
+  };
+}
+
+function applicantCases(state) {
+  return Object.entries(state.appCases || {}).map(([userId, rec]) => applicantCase(userId, rec));
+}
+
+// The recruit flow's hook (the apply-form job): file, or refresh, the
+// "name not on Wise Old Man" case for one applicant. Async, never
+// throws, true when the case is on the panel. Filing again for the
+// same user replaces the line and posts no second ping.
+async function addApplicantNameCase(client, { userId, typed, names } = {}) {
   try {
-    await channel.send(buildPayload(issues));
-    return true;
+    const id = userId ? String(userId) : '';
+    const dropped = (Array.isArray(names) ? names : [names]).map((n) => String(n || '').trim()).filter(Boolean);
+    if (!client || !id || !dropped.length) return false;
+    return await withLock(async () => {
+      const state = loadState();
+      state.appCases[id] = {
+        typed: String(typed || '').trim() || dropped.join(', '),
+        names: dropped,
+        at: (state.appCases[id] && state.appCases[id].at) || Date.now(),
+      };
+      const sweepCases = state.cases.filter((c) => c.kind !== 'applicant');
+      const action = await updatePanel(client, state, [...sweepCases, ...applicantCases(state)]);
+      saveState(state);
+      return action !== null;
+    });
   } catch (err) {
-    console.error('[wom-sync] checklist post failed:', err.message);
+    console.error('[wom-sync] applicant case failed:', err.message);
     return false;
   }
+}
+
+// Every sweep re-checks each open applicant case: it clears when every
+// dropped name resolves on Wise Old Man (getStats, not group
+// membership) or the applicant's rsn-links hold the name. A failed
+// lookup keeps the case. Mutates state.appCases; returns true on change.
+async function recheckApplicantCases(state) {
+  let changed = false;
+  const links = loadLinks();
+  for (const [userId, rec] of Object.entries(state.appCases)) {
+    const linked = new Set(memberRsns(links[userId]).map(normName));
+    let allOk = true;
+    for (const name of rec.names || []) {
+      if (linked.has(normName(name))) continue;
+      let stats = null;
+      try { stats = await wom.getStats(name); } catch { stats = null; }
+      if (!stats || stats.notFound) { allOk = false; break; }
+    }
+    if (allOk) {
+      delete state.appCases[userId];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// ---- Panel home ---------------------------------------------------------
+// The "WOM Sync" thread under staff chat: the stored id first, then a
+// search of active and archived threads by name, else a new thread.
+// Never the CC checklist thread. Returns the thread or null.
+async function findPanelThread(client, state) {
+  const staffChatId = config.ccChecklist && config.ccChecklist.staffChatId;
+  let id = null;
+  if (state.threadId) {
+    let existing = null;
+    try { existing = await client.channels.fetch(state.threadId); } catch { existing = null; }
+    if (existing) id = existing.id;
+  }
+  if (!id) {
+    const parent = staffChatId ? await needChannel(client, staffChatId, 'wom-sync staff chat') : null;
+    if (!parent || !parent.threads) return null;
+    let found = null;
+    try {
+      const active = await parent.threads.fetchActive();
+      found = [...active.threads.values()].find((t) => t.name === PANEL_THREAD_NAME) || null;
+    } catch { /* fall through to archived */ }
+    if (!found) {
+      try {
+        const archived = await parent.threads.fetchArchived({ limit: 100 });
+        found = [...archived.threads.values()].find((t) => t.name === PANEL_THREAD_NAME) || null;
+      } catch { /* fall through to create */ }
+    }
+    if (!found) {
+      try {
+        found = await parent.threads.create({
+          name: PANEL_THREAD_NAME,
+          autoArchiveDuration: 10080,
+          type: ChannelType.PublicThread,
+          reason: 'WOM Sync panel',
+        });
+      } catch (err) {
+        console.error('[wom-sync] could not create the WOM Sync thread:', err.message);
+        return null;
+      }
+    }
+    id = found.id;
+    // A different thread than the one the panel message lived in.
+    if (state.threadId !== id) {
+      state.messageId = null;
+      state.sig = null;
+      state.pings = {};
+    }
+    state.threadId = id;
+  }
+  const threadId = state.threadId;
+  return needChannel(client, threadId, 'wom-sync panel thread');
+}
+
+// First-run cleanup of the old posts: the bot's own WOM Sync Check
+// embeds in the CC Rank Checklist thread (the old posts were never
+// tracked), found in its last 100 messages.
+async function clearOldSyncEmbeds(client) {
+  const ccThreadId = config.ccChecklist && config.ccChecklist.threadId;
+  if (!ccThreadId || !client.user || !client.user.id) return true;
+  try {
+    const old = await client.channels.fetch(ccThreadId);
+    if (!old || !old.messages || typeof old.messages.fetch !== 'function') return false;
+    const fetched = await old.messages.fetch({ limit: 100 });
+    for (const msg of fetched ? [...fetched.values()] : []) {
+      if (!msg || !msg.author || msg.author.id !== client.user.id) continue;
+      const title = msg.embeds && msg.embeds[0] && (msg.embeds[0].title || (msg.embeds[0].data && msg.embeds[0].data.title));
+      if (title !== PANEL_TITLE) continue;
+      await msg.delete().catch(() => {});
+    }
+    return true;
+  } catch (err) {
+    console.error('[wom-sync] old embed cleanup failed:', err.message);
+    return false;
+  }
+}
+
+// First-run migrations, each flagged in state once it has succeeded:
+// the old posts out of the CC thread, the old WOM entries out of
+// the CC checklist.
+async function runMigrations(client, state) {
+  if (!state.cleanedOld && await clearOldSyncEmbeds(client)) state.cleanedOld = true;
+  if (!state.ccDropped) {
+    try {
+      const guild = client.guilds && client.guilds.cache.get(config.guildId);
+      if (guild) {
+        const n = await ccChecklist.dropWomEntries(guild);
+        if (n) console.log(`WOM sync: dropped ${n} old WOM entries from the CC checklist.`);
+        state.ccDropped = true;
+      }
+    } catch (err) {
+      console.error('[wom-sync] CC checklist WOM drop failed:', err.message);
+    }
+  }
+}
+
+async function deleteMessage(channel, id) {
+  if (!id || !channel || !channel.messages) return;
+  const msg = await safeFetch(channel.messages.fetch(id), 'wom-sync ping cleanup');
+  if (msg) await msg.delete().catch(() => {});
+}
+
+// ---- Panel update ---------------------------------------------------------
+// Bring the panel in line with a full case list (sweep issues plus
+// applicant cases): post or edit the panel, post one owner-only ping
+// per new case, delete the ping of every case that is gone. Mutates
+// state (the caller saves). Returns 'posted' / 'edited' / 'silent',
+// or null when the panel could not be reached (nothing was changed,
+// so the caller's pings stay owed).
+async function updatePanel(client, state, cases, { force = false } = {}) {
+  if (!client) return null;
+  await runMigrations(client, state);
+  const channel = await findPanelThread(client, state);
+  if (!channel || typeof channel.send !== 'function') return null;
+  const list = orderCases(cases);
+  const keys = new Set(list.map((c) => c.key));
+  pruneState(state, keys);
+
+  // Keep the page in range, then work out the panel message.
+  const pages = pageCount(list.length);
+  state.page = Math.min(Math.max(0, state.page || 0), pages - 1);
+  const sig = signatureOf(list, state.page);
+  let action = 'silent';
+  try {
+    let msg = null;
+    if (state.messageId) {
+      msg = await safeFetch(channel.messages.fetch(state.messageId), 'wom-sync panel');
+    }
+    const payload = buildPanelPayload(list, state.page);
+    if (!msg) {
+      const posted = await channel.send(payload);
+      state.messageId = posted.id;
+      state.sig = sig;
+      action = 'posted';
+    } else if (force || state.sig !== sig) {
+      await msg.edit({ embeds: payload.embeds, components: payload.components, allowedMentions: payload.allowedMentions });
+      state.sig = sig;
+      action = 'edited';
+    }
+  } catch (err) {
+    console.error('[wom-sync] panel update failed:', err.message);
+    return null;
+  }
+  state.cases = list;
+
+  // Pings: a ping goes out for a key never pinged for; a ping whose
+  // case is gone comes down.
+  for (const [key, pingId] of Object.entries(state.pings)) {
+    if (keys.has(key)) continue;
+    await deleteMessage(channel, pingId);
+    delete state.pings[key];
+  }
+  for (const c of list) {
+    if (state.sent[c.key]) continue;
+    try {
+      const ping = await channel.send(buildPingPayload(c));
+      state.pings[c.key] = ping.id;
+      state.sent[c.key] = Date.now();
+    } catch (err) {
+      console.error('[wom-sync] ping failed:', err.message);
+    }
+  }
+  return action;
 }
 
 // ---- Leave handler ----------------------------------------------------
@@ -417,15 +780,26 @@ async function onMemberLeave(client, member) {
     const issue = removeIssue(member.id, rsnsInGroup(entry, groupIndex(groupNames)));
     if (!issue) return false;
 
-    const state = loadState();
-    if (state.sent[issue.key]) return false;
-    const posted = await postEmbedToChecklist(client, [
-      { kind: 'remove', line: LINES.leave(name, issue.rsns.join(', ')) },
-    ]);
-    if (!posted) return false;
-    state.sent[issue.key] = Date.now();
-    saveState(state);
-    return true;
+    // The standing embed is the only post: run the same apply path
+    // as the sweep, which recomputes every open issue (this
+    // departure included, via the registry snapshot above).
+    const issues = await collectIssues(client);
+    if (issues) return applyIssues(client, issues);
+
+    // The sweep could not compute (guild presence unavailable): a
+    // gap in the inputs is not drift, so only post when there is
+    // no panel yet and this case was never alerted. The next daily
+    // sweep rebuilds the full list either way.
+    return await withLock(async () => {
+      const state = loadState();
+      if (state.messageId || state.sent[issue.key]) return false;
+      const action = await updatePanel(client, state, [
+        { ...issue, kind: 'remove', line: LINES.leave(name, issue.rsns.join(', ')), text: TEXT.leave(name, issue.rsns.join(', ')) },
+        ...applicantCases(state),
+      ]);
+      saveState(state);
+      return action !== null;
+    });
   } catch (err) {
     console.error('[wom-sync] leave alert failed:', err.message);
     return false;
@@ -512,32 +886,167 @@ async function collectIssues(client) {
   });
 }
 
+// Line the panel up with one computed issue list: applicant cases
+// ride along (they are never pruned by the issue set), the panel and
+// pings follow. Returns true when the panel changed (posted or
+// edited). The sweep passes { sweep: true } to re-check the open
+// applicant cases first.
+async function applyIssues(client, issues, { sweep = false } = {}) {
+  return withLock(async () => {
+    const state = loadState();
+    if (sweep) await recheckApplicantCases(state);
+    const cases = [...issues, ...applicantCases(state)];
+    const before = Object.keys(state.sent).length;
+    const action = await updatePanel(client, state, cases);
+    if (action === null) {
+      if (sweep) saveState(state); // applicant clears still stand
+      return false;
+    }
+    saveState(state);
+    if (action !== 'silent') {
+      console.log(`WOM sync: panel ${action} (${cases.length} open, ${Object.keys(state.sent).length - before} new).`);
+    }
+    return action !== 'silent';
+  });
+}
+
 async function runSweep(client, { rethrow = false } = {}) {
   try {
     if (!client) return false;
     const issues = await collectIssues(client);
     if (!issues) return false;
-
-    const state = loadState();
-    const changed = pruneState(state, new Set(issues.map((i) => i.key)));
-    const fresh = issues.filter((i) => !state.sent[i.key]);
-    let posted = false;
-    if (fresh.length) {
-      posted = await postEmbedToChecklist(client, fresh);
-      if (posted) {
-        for (const issue of fresh) state.sent[issue.key] = Date.now();
-      }
-    }
-    if (changed || posted) saveState(state);
-    if (fresh.length && posted) {
-      console.log(`WOM sync sweep: posted ${fresh.length} alert line(s) to the CC checklist thread.`);
-    }
-    return posted;
+    return await applyIssues(client, issues, { sweep: true });
   } catch (err) {
     console.error('[wom-sync] sweep failed:', err.message);
     if (rethrow) throw err; // lets run() record the failure and alert Bot Health
     return false;
   }
+}
+
+// ---- Buttons ------------------------------------------------------------------
+// What the check button does for one case. Returns 'cleared', 'kept'
+// (a removal whose names are still in the group; `rsns` says which),
+// or 'failed' (the live recheck could not reach Wise Old Man).
+async function settleCase(state, c) {
+  if (c.kind === 'applicant') {
+    // Panel state only: settling the name would silence a later real
+    // missing-from-group alert for it once they are a member.
+    delete state.appCases[c.userId];
+    return { result: 'cleared' };
+  }
+  if (c.kind === 'remove') {
+    // Removals are never settled away: clear only when the names are
+    // really out of the group right now.
+    const groupNames = await wom.getGroupMembers(config.womGroupId);
+    if (!groupNames) return { result: 'failed' };
+    const still = rsnsInGroup({ rsns: c.rsns || [] }, groupIndex(groupNames));
+    if (still.length) return { result: 'kept', rsns: still };
+    return { result: 'cleared' };
+  }
+  if (settleRsns(c.settle || []) === null) return { result: 'failed', why: 'settle' };
+  return { result: 'cleared' };
+}
+
+async function rebuildAfterButtons(client, state, clearedKeys) {
+  // Truth first: recompute every case. When the inputs are gone, keep
+  // the panel's own list minus what was just cleared.
+  const issues = await collectIssues(client);
+  const sweepCases = issues || state.cases.filter((c) => c.kind !== 'applicant' && !clearedKeys.has(c.key));
+  await updatePanel(client, state, [...sweepCases, ...applicantCases(state)], { force: true });
+  saveState(state);
+}
+
+async function handleWomSyncButton(interaction) {
+  const parts = interaction.customId.split(':');
+  if (parts[0] !== 'womsync') return false;
+  const action = parts[1];
+  const client = interaction.client;
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
+    return true;
+  }
+
+  if (action === 'prev' || action === 'next') {
+    await withLock(async () => {
+      const state = loadState();
+      const pages = pageCount(state.cases.length);
+      if (action === 'prev' && state.page > 0) state.page -= 1;
+      if (action === 'next' && state.page < pages - 1) state.page += 1;
+      await updatePanel(client, state, state.cases, { force: true });
+      saveState(state);
+    });
+    await interaction.deferUpdate().catch(() => {});
+    return true;
+  }
+
+  if (action === 'cancelclear') {
+    await interaction.update({ content: TEXT.cancelled, components: [] });
+    return true;
+  }
+
+  if (action === 'clearall') {
+    const count = loadState().cases.length;
+    if (!count) {
+      await interaction.reply({ content: TEXT.clearAllNothing, ephemeral: true });
+      return true;
+    }
+    const confirmRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('womsync:confirmclear').setLabel(`Yes, clear all ${count}`).setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId('womsync:cancelclear').setLabel('Cancel').setStyle(ButtonStyle.Secondary),
+    );
+    await interaction.reply({ content: TEXT.clearAllConfirm(count), components: [confirmRow], ephemeral: true });
+    return true;
+  }
+
+  if (action === 'confirmclear') {
+    await interaction.deferUpdate().catch(() => {});
+    const out = await withLock(async () => {
+      const state = loadState();
+      const cleared = new Set();
+      let kept = 0;
+      let failed = 0;
+      for (const c of [...state.cases]) {
+        let r;
+        try { r = await settleCase(state, c); } catch (err) {
+          console.error('[wom-sync] clear failed:', err.message);
+          r = { result: 'failed' };
+        }
+        if (r.result === 'cleared') cleared.add(c.key);
+        else if (r.result === 'kept') kept += 1;
+        else failed += 1;
+      }
+      await rebuildAfterButtons(client, state, cleared);
+      return { cleared: cleared.size, kept: kept + failed };
+    });
+    await interaction.editReply({ content: TEXT.clearAllDone(out.cleared, out.kept), components: [] }).catch(() => {});
+    return true;
+  }
+
+  if (action === 'done') {
+    const id = parts.slice(2).join(':');
+    await interaction.deferReply({ ephemeral: true }).catch(() => {});
+    const out = await withLock(async () => {
+      const state = loadState();
+      const idx = orderCases(state.cases).findIndex((c) => caseId(c.key) === id);
+      if (idx < 0) return { gone: true };
+      const c = orderCases(state.cases)[idx];
+      let r;
+      try { r = await settleCase(state, c); } catch (err) {
+        console.error('[wom-sync] settle failed:', err.message);
+        r = { result: 'failed' };
+      }
+      if (r.result === 'cleared') await rebuildAfterButtons(client, state, new Set([c.key]));
+      return { r, n: idx + 1 };
+    });
+    let content;
+    if (out.gone) content = TEXT.caseGone;
+    else if (out.r.result === 'kept') content = TEXT.stillInGroup(out.r.rsns.join(', '));
+    else if (out.r.result === 'failed') content = out.r.why === 'settle' ? TEXT.settleFailed : TEXT.checkFailed;
+    else content = TEXT.cleared(out.n);
+    await interaction.editReply({ content }).catch(() => {});
+    return true;
+  }
+  return false;
 }
 
 // One run a day at 14:00 UTC (a quiet hour for the clan): a timeout
@@ -571,8 +1080,14 @@ function startWomSyncAlerts(client, run) {
 module.exports = {
   TEXT,
   LINES,
+  HEADINGS,
   PING_ROLE_ID,
-  buildPayload,
+  PANEL_THREAD_NAME,
+  PER_PAGE,
+  buildPanelPayload,
+  buildPingPayload,
+  orderCases,
+  caseId,
   nameKeys,
   memberRsns,
   groupIndex,
@@ -583,7 +1098,12 @@ module.exports = {
   loadState,
   saveState,
   pruneState,
-  postEmbedToChecklist,
+  signatureOf,
+  updatePanel,
+  applyIssues,
+  addApplicantNameCase,
+  recheckApplicantCases,
+  handleWomSyncButton,
   onMemberLeave,
   onMemberRejoin,
   runSweep,

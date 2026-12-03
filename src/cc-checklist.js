@@ -3,6 +3,11 @@
 // it adds an entry here. Staff updates the in-game CC manually (no API),
 // then hits Done to clear. Hold button for exceptions.
 // Built 2026-10-13 (bot idea #12).
+//
+// WOM entries retired (Dec 3, 2026): the WOM sync cases live on their
+// own panel (src/wom-sync-alerts.js). This checklist keeps rank
+// entries only; dropWomEntries below clears any leftover WOM-kind
+// entries once, from the sync module's first run.
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -272,6 +277,34 @@ async function removeEntriesForUser(guild, userId) {
   return removed.length;
 }
 
+// One-time cleanup (Dec 3, 2026): drop every open WOM-kind entry
+// left from when the sync sweep filed its cases here, delete their
+// ping messages, and refresh the panel. Rank entries are untouched.
+// Returns how many entries were dropped.
+async function dropWomEntries(guild) {
+  const data = load();
+  const removed = data.entries.filter((e) => e.kind === 'wom');
+  if (!removed.length) return 0;
+  data.entries = data.entries.filter((e) => e.kind !== 'wom');
+  const totalPages = Math.ceil(data.entries.length / PER_PAGE);
+  if (data.page >= totalPages && data.page > 0) data.page = Math.max(0, totalPages - 1);
+  save(data);
+  await refreshChecklist(guild);
+  const pingIds = removed.map((e) => e.pingMsgId).filter(Boolean);
+  if (pingIds.length) {
+    try {
+      const thread = await getChecklistThread(guild);
+      if (thread) {
+        for (const pid of pingIds) {
+          const pingMsg = await safeFetch(thread.messages.fetch(pid), 'cc-checklist ping cleanup');
+          if (pingMsg) await pingMsg.delete().catch((e) => console.error('[cc-checklist.js] Non-fatal error:', e.message));
+        }
+      }
+    } catch {}
+  }
+  return removed.length;
+}
+
 async function handleCcButton(interaction) {
   const parts = interaction.customId.split(':');
   if (parts[0] !== 'cc') return false;
@@ -452,4 +485,4 @@ const commands = [
   },
 ];
 
-module.exports = { load, commands, handleCcButton, addEntry, refreshChecklist, removeEntriesForUser, newRankDisplay };
+module.exports = { load, commands, handleCcButton, addEntry, dropWomEntries, refreshChecklist, removeEntriesForUser, newRankDisplay };

@@ -2,9 +2,11 @@
 // only reporting surface for the role watcher (src/role-watch.js).
 //
 // Two parts:
-//  - Open flags: the two cases a person has to decide (a recorded
-//    member holding no member role, and a member role held with no
-//    record). A flag clears on its own once roles and record agree
+//  - Open flags: the cases a person has to decide (a recorded
+//    member holding no member role, a member role held with no
+//    record, and a standing record whose holder now holds Friend
+//    of the Clan and neither access role). A flag clears on its
+//    own once roles and record agree
 //    again, the person is settled, or they leave the server.
 //  - Done by the bot: the last 10 things the watcher did itself
 //    (promotions, record repairs, moves to guest), dropped after
@@ -39,7 +41,7 @@ const STATE_FILE = path.join(__dirname, '..', 'data', 'role-watch.json');
 const PER_PAGE = 5;
 const MAX_RECENT = 10;
 const RECENT_MAX_AGE_S = 7 * 24 * 60 * 60;
-const FLAG_ACTIONS = ['demotion', 'norecord'];
+const FLAG_ACTIONS = ['demotion', 'norecord', 'friend'];
 
 // =====================================================================
 // PANEL TEXT. Approved by Gavin on Nov 26, 2026. Every string the
@@ -53,6 +55,7 @@ const TEXT = {
   flag: {
     demotion: (n, id, since) => `**${n}.** <@${id}>: member on record, no member role. <t:${since}:R>`,
     norecord: (n, id, since) => `**${n}.** <@${id}>: member role, no record. <t:${since}:R>`,
+    friend: (n, id, since) => `**${n}.** <@${id}>: standing record, but holds Friend of the Clan instead of a member/guest role. <t:${since}:R>`,
   },
   flagsEmpty: 'Nothing needs a staff call.',
   recentHeading: 'Done by the bot',

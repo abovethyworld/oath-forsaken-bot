@@ -4,6 +4,7 @@ const { handleTicketButton, handleMemberConfirm } = require('./tickets');
 const { handleApplyButton } = require('./recruit');
 const { handlePollButton } = require('./polls');
 const { handleCcButton } = require('./cc-checklist');
+const { handleWomSyncButton } = require('./wom-sync-alerts');
 const { handleRosterButton } = require('./roster');
 const { handleSuggestButton } = require('./suggestions');
 const { handleBountyButton } = require('./bounty');
@@ -42,6 +43,7 @@ async function routeButton(interaction) {
   if (kind === 'apply') return handleApplyButton(interaction);
   if (kind === 'poll') return handlePollButton(interaction);
   if (kind === 'cc') return handleCcButton(interaction);
+  if (kind === 'womsync') return handleWomSyncButton(interaction);
   if (kind === 'strikes') return handleStrikesButton(interaction);
   if (kind === 'roster') return handleRosterButton(interaction);
   if (kind === 'suggest') return handleSuggestButton(interaction);

@@ -336,8 +336,10 @@ console.log('\nrun async tests...');
     assert.strictEqual(result, null);
   });
 
-  test('buildGuestWelcome: contains guest role and channel links', () => {
+  test('buildGuestWelcome: greets the user (no role mention) and channel links', () => {
     const msg = utils.buildGuestWelcome('777');
+    assert.ok(msg.startsWith('Welcome, <@777>'), 'should greet the user, not the Guest role');
+    assert.ok(!msg.includes('<@&'), 'should not mention any role');
     assert.ok(msg.includes('<@777>'), 'should mention user');
     assert.ok(msg.includes("The door's open"), 'should have tagline');
     assert.ok(msg.includes('Become a Member'), 'should have member CTA');
