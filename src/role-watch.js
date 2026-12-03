@@ -54,7 +54,7 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./config');
 const store = require('./store');
-const { safeFetch, buildInitiateWelcome } = require('./utils');
+const { safeFetch, buildPromotionWelcome } = require('./utils');
 const { addEntry: addCcEntry } = require('./cc-checklist');
 const { getRsnEntry } = require('./teams');
 const { loadSettled, isUserSettled } = require('./sync-settled');
@@ -157,8 +157,9 @@ function linkedRsns(userId) {
   return out;
 }
 
-// The Initiate welcome, posted in General on a live promotion -
-// the same message the application approval flow posts.
+// The promotion welcome, posted in General when staff hand a recorded
+// guest the Member role by hand - the same short message the Become a
+// Member button posts (not the new-joiner welcome).
 async function postWelcome(client, guild, userId) {
   const generalId = (config.recruit && config.recruit.generalChannelId)
     || (config.channels && config.channels.general);
@@ -169,10 +170,9 @@ async function postWelcome(client, guild, userId) {
     channel = await safeFetch(client.channels.fetch(generalId), 'role-watch welcome post');
   }
   if (!channel || typeof channel.send !== 'function') return false;
-  const rsns = linkedRsns(userId);
   try {
     await channel.send({
-      content: buildInitiateWelcome(userId, rsns.length ? rsns : null),
+      content: buildPromotionWelcome(userId),
       allowedMentions: { parse: ['users'] },
     });
     return true;

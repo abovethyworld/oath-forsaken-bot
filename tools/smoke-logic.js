@@ -383,6 +383,9 @@ function sec(name) {
     // Welcome posts: linked members are not told to link.
     ok('prelink: initiate welcome swaps the link bullet', U.buildInitiateWelcome('111', ['Found Name']).includes('**Your RSN is already linked:** **Found Name**')
       && U.buildInitiateWelcome('111').includes('Hit **Link RSN**'));
+    ok('promotion welcome: exact approved wording, real Initiate emoji, literal label',
+      U.buildPromotionWelcome('123456789012345678') ===
+        '<:initiate:1558454896095797259> Initiate\n⛧ ━━━━━━━━━━ ⛧\n\n<@123456789012345678> has now become a member of Oath Forsaken.\n\n⛧ Welcome officially to the Forsaken ⛧');
     ok('prelink: guest welcome only adds the line when linked', U.buildGuestWelcome('111', ['Found Name']).includes('**Your RSN is already linked:** **Found Name**')
       && !U.buildGuestWelcome('111').includes('already linked'));
 
@@ -2460,7 +2463,7 @@ function sec(name) {
         && promoNew.roles.cache.has(INITIATE)
         && readCcR().entries.some((e) => e.userId === UR.promo && e.oldRank === 'None' && e.newRank === 'Initiate')
         && rosterRefreshes >= 1
-        && generalSentR.length === 1 && generalSentR[0].content.includes(`<@${UR.promo}> has joined Oath Forsaken.`)
+        && generalSentR.length === 1 && generalSentR[0].content.includes(`<@${UR.promo}> has now become a member of Oath Forsaken.`)
         && stPromo.recent.length === 1 && stPromo.recent[0].action === 'promote' && stPromo.recent[0].userId === UR.promo
         && panelDesc().includes(`<@${UR.promo}> set to member. Checklist entry added.`),
         JSON.stringify(stPromo));
