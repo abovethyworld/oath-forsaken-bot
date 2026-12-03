@@ -589,19 +589,29 @@ async function recheckApplicantCases(state) {
 }
 
 // ---- Panel home ---------------------------------------------------------
-// The "WOM Sync" thread under staff chat: the stored id first, then a
-// search of active and archived threads by name, else a new thread.
-// Never the CC checklist thread. Returns the thread or null.
+// The "WOM Sync" thread under Bot-Commands-Staff
+// (config.womSync.panelChannelId), like the other staff panels: the
+// stored id first, then a search of active and archived threads by
+// name in that parent only, else a new thread. A stored thread whose
+// parent is not the configured one is abandoned (never deleted from
+// here). Never the CC checklist thread. Returns the thread or null.
 async function findPanelThread(client, state) {
-  const staffChatId = config.ccChecklist && config.ccChecklist.staffChatId;
+  const parentId = config.womSync && config.womSync.panelChannelId;
   let id = null;
   if (state.threadId) {
     let existing = null;
     try { existing = await client.channels.fetch(state.threadId); } catch { existing = null; }
+    if (existing && parentId && existing.parentId !== parentId) existing = null;
     if (existing) id = existing.id;
+    else {
+      state.threadId = null;
+      state.messageId = null;
+      state.sig = null;
+      state.pings = {};
+    }
   }
   if (!id) {
-    const parent = staffChatId ? await needChannel(client, staffChatId, 'wom-sync staff chat') : null;
+    const parent = parentId ? await needChannel(client, parentId, 'wom-sync panel parent') : null;
     if (!parent || !parent.threads) return null;
     let found = null;
     try {
@@ -1100,6 +1110,7 @@ module.exports = {
   pruneState,
   signatureOf,
   updatePanel,
+  findPanelThread,
   applyIssues,
   addApplicantNameCase,
   recheckApplicantCases,
