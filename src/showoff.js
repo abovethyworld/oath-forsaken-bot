@@ -2,11 +2,12 @@
 // !profile [name], !leaderboard. Needs the Message Content privileged intent
 // (code + portal toggle).
 const { AttachmentBuilder, EmbedBuilder, SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const womMod = require('./wom');
 const { getStats, getCachedStats, statsFetchedAt, combatLevel, kcStandings, mergedPlayers, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS } = require('./wom');
 const { runRefresh, peekRefresh } = require('./refresh');
 const { loadFlags } = require('./plugin-connect');
 const { getClogPageWithItems, getClogPages, getClogTotal, getClogSummary, getProfile, getCachedClogTotal, getCachedClogPage, getCachedClogPageItems, seedCollectionLog, hasCachedClogPages } = require('./runeprofile');
-const { ACTIVITIES, kcColumnsForTeam, getRsn, clogPageForActivity, loadRsnLinks, rsnLinkRow, getRsnEntry, getStatedBadge, badgeForAccount, BADGE_WORDS } = require('./teams');
+const { ACTIVITIES, kcColumnsForTeam, getRsn, clogPageForActivity, loadRsnLinks, rsnLinkRow, getRsnEntry, getStatedBadge, setStatedBadge, womBadgeFor, badgeForAccount, BADGE_WORDS } = require('./teams');
 const { decodePng } = require('./party-board');
 const { getItemIcon } = require('./item-icons');
 const { luckForPage, itemLuckScores, dryReport, scoredCounters, pluginCountersFor, inDryView } = require('./luck');
@@ -18,6 +19,7 @@ const countersFor = (stats, rsn) => ({
   ...pluginCountersFor(rsn),
 });
 const { bountyAutocompleteChoices } = require('./bounty');
+const { loadGroupNames } = require('./membership');
 const config = require('./config');
 const fs = require('fs');
 const path = require('path');
@@ -654,12 +656,49 @@ async function petsForSide(pageItems, petIds) {
 // ─── Account-type gate ───────────────────────────────────────────────
 // A member's own account gets no card until its game mode is stated.
 // Looking up someone else is never gated. Returns the setup reply, or
-// null when the card may run.
-function ownAccountGate(userId, rsn) {
+// null when the card may run. A missing statement heals itself: WOM's
+// account type is looked up (cached read first) and, when it maps to a
+// badge, stored exactly as the Account Type button stores it. When WOM
+// cannot settle the name (group ironman family, not on WOM, lookup
+// failed) the setup reply stands, and that outcome is remembered per
+// (user, rsn) for 10 minutes so a run of cards fires one lookup.
+const GATE_MEMO_MS = 10 * 60 * 1000;
+const gateMemo = new Map();
+
+async function autoStateBadge(userId, rsn, maxMs) {
+  const key = `${userId}:${String(rsn).toLowerCase()}`;
+  const memo = gateMemo.get(key);
+  if (memo && Date.now() - memo < GATE_MEMO_MS) return false;
+  let timer = null;
+  let timedOut = false;
+  let st = null;
+  try {
+    const lookup = Promise.resolve().then(() => womMod.getStats(rsn)).catch(() => null);
+    st = maxMs
+      ? await Promise.race([lookup, new Promise((r) => { timer = setTimeout(() => { timedOut = true; r(null); }, maxMs); })])
+      : await lookup;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  const badge = st && !st.notFound ? womBadgeFor(st.accountType) : null;
+  if (badge) {
+    setStatedBadge(userId, rsn, badge);
+    return true;
+  }
+  // A timed-out lookup keeps running and fills the stats cache, so the
+  // next command settles it; do not memoise it as unsettleable.
+  if (!timedOut) lruTouch(gateMemo, key, Date.now());
+  return false;
+}
+
+// maxMs (optional) bounds the WOM lookup for callers that have not yet
+// acknowledged the interaction.
+async function ownAccountGate(userId, rsn, maxMs) {
   if (!userId || !rsn) return null;
   const entry = getRsnEntry(userId);
   if (!entry.rsns.some((r) => r.toLowerCase() === String(rsn).toLowerCase())) return null;
   if (getStatedBadge(userId, rsn)) return null;
+  if (await autoStateBadge(userId, rsn, maxMs)) return null;
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('team:badge')
@@ -746,7 +785,7 @@ function withRefreshButton(payload, refreshId, userId) {
 }
 
 async function kcPayload(activity, rsn, userId) {
-  const gate = ownAccountGate(userId, rsn);
+  const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   const entry = activity ? kcEntry(activity) : null;
   if (!entry) {
@@ -833,7 +872,7 @@ async function dryPayload(activity, rsn, userId) {
     if (tier === 'all') return dryCluesAllPayload(rsn, userId);
     return dryCluePayload(tier, rsn, userId);
   }
-  const gate = ownAccountGate(userId, rsn);
+  const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   const entry = activity ? kcEntry(activity) : null;
   if (!entry) {
@@ -910,7 +949,7 @@ async function dryPayload(activity, rsn, userId) {
 // map carries them all), and every row names its tier. The
 // word is the merged verdict across the whole clue log.
 async function dryCluesAllPayload(rsn, userId) {
-  const gate = ownAccountGate(userId, rsn);
+  const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   if (userId) noteUse(userId, 'dry');
   await ensureSynced(rsn);
@@ -1128,7 +1167,7 @@ function dryViewReturnRow(view, rsn) {
 }
 
 async function dryListPayload(rsn, userId, view = 'uniques', cat = 'all') {
-  const gate = ownAccountGate(userId, rsn);
+  const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   if (userId) noteUse(userId, 'dry');
   await ensureSynced(rsn);
@@ -1243,7 +1282,7 @@ async function dryCluePayload(tierKey, rsn, userId) {
   if (!t) return { content: 'Pick a tier: `!dry beginner clues`, `!dry easy clues`, `!dry medium clues`, `!dry hard clues`, `!dry elite clues`, or `!dry master clues`.' };
   const [label, title, , metric] = t;
   const name = `${label} Clue Scrolls`;
-  const gate = ownAccountGate(userId, rsn);
+  const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   if (userId) noteUse(userId, 'dry');
   await ensureSynced(rsn);
@@ -1350,7 +1389,7 @@ function gainsPeriodRow(period, rsn) {
 
 async function gainsPayload(rsn, periodIn, userId) {
   const period = gainsPeriod(periodIn);
-  const gate = ownAccountGate(userId, rsn);
+  const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   if (userId) noteUse(userId, 'gains');
   await ensureSynced(rsn);
@@ -1748,7 +1787,7 @@ async function clueSummaryPayload(rsn, userId) {
 }
 
 async function clogPayload(key, rsn, userId) {
-  const gate = ownAccountGate(userId, rsn);
+  const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   if (!key) return { content: 'Usage: `!clog <activity|total> [name]`' };
   await ensureSynced(rsn);
@@ -2162,7 +2201,7 @@ async function refreshProfileLuck() {
 }
 
 async function profilePayload(rsn, userId) {
-  const gate = ownAccountGate(userId, rsn);
+  const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   if (userId) noteUse(userId, 'profile'); // a real lookup fires: start the cooldown
   await ensureSynced(rsn);
@@ -2911,7 +2950,7 @@ async function pbPayload(activity, rsn, userId) {
   if (!loadFlags().pluginLive) {
     return { content: 'Personal bests come from the clan plugin, which is not live yet.' };
   }
-  const gate = ownAccountGate(userId, rsn);
+  const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   await ensureSynced(rsn);
   const record = pluginRecord(rsn);
@@ -3137,7 +3176,7 @@ async function pvmCardAttachment(rsn) {
 // !skills: the full skill grid from Wise Old Man, same numbers the
 // website profile pages show.
 async function skillsPayload(rsn, userId) {
-  const gate = ownAccountGate(userId, rsn);
+  const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   if (userId) noteUse(userId, 'skills'); // a real lookup fires: start the cooldown
   const { fail, card, rank } = await buildSkillsCard(rsn);
@@ -3173,7 +3212,7 @@ function takeSkill(args) {
 }
 
 async function skillPayload(rsn, skillKey, userId) {
-  const gate = ownAccountGate(userId, rsn);
+  const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   if (userId) noteUse(userId, 'skills');
   await ensureSynced(rsn);
@@ -3794,20 +3833,20 @@ async function compareBossBasePayload(aName, bName, userId, ownerId, ui = {}) {
 
 // Splits the text-command tail into the two players. A name on its
 // own means "that player vs my linked RSN"; two names need " vs ".
-function compareNames(rest, userId) {
+async function compareNames(rest, userId) {
   const parts = rest.split(/\s+vs\s+/i).map((s) => s.trim()).filter(Boolean);
   const first = resolveNameFor(userId, parts[0] || null);
   if (first.error || first.payload) return first;
   if (parts.length > 1) {
     const second = resolveNameFor(userId, parts[1]);
     if (second.error || second.payload) return second;
-    const gate = ownAccountGate(userId, first.rsn) || ownAccountGate(userId, second.rsn);
+    const gate = await ownAccountGate(userId, first.rsn) || await ownAccountGate(userId, second.rsn);
     if (gate) return { payload: gate };
     return { a: first.rsn, b: second.rsn };
   }
   const linked = resolveNameFor(userId, null);
   if (linked.error || linked.payload) return linked;
-  const gate = ownAccountGate(userId, first.rsn) || ownAccountGate(userId, linked.rsn);
+  const gate = await ownAccountGate(userId, first.rsn) || await ownAccountGate(userId, linked.rsn);
   if (gate) return { payload: gate };
   return { a: first.rsn, b: linked.rsn };
 }
@@ -3820,7 +3859,7 @@ async function handleCompareCommand(message, args) {
   if (!joined) { await message.reply(usage).catch(() => {}); return; }
   const uid = message.author.id;
   if (/^skills\s+/i.test(joined)) {
-    const names = compareNames(joined.replace(/^skills\s+/i, ''), uid);
+    const names = await compareNames(joined.replace(/^skills\s+/i, ''), uid);
     if (names.error) { await message.reply(names.error).catch(() => {}); return; }
     if (names.payload) { await message.reply(names.payload).catch(() => {}); return; }
     if (normName(names.a) === normName(names.b)) { await message.reply('Pick two different players to compare.').catch(() => {}); return; }
@@ -3830,14 +3869,14 @@ async function handleCompareCommand(message, args) {
   const tokens = joined.split(/\s+/);
   const actKey = takeOptionalActivity(tokens);
   if (actKey && tokens.length) {
-    const names = compareNames(tokens.join(' '), uid);
+    const names = await compareNames(tokens.join(' '), uid);
     if (names.error) { await message.reply(names.error).catch(() => {}); return; }
     if (names.payload) { await message.reply(names.payload).catch(() => {}); return; }
     if (normName(names.a) === normName(names.b)) { await message.reply('Pick two different players to compare.').catch(() => {}); return; }
     await replyPayload(message, [names.a, names.b], compareBossPayload(actKey, names.a, names.b, uid));
     return;
   }
-  const names = compareNames(joined, uid);
+  const names = await compareNames(joined, uid);
   if (names.error) { await message.reply(names.error).catch(() => {}); return; }
   if (names.payload) { await message.reply(names.payload).catch(() => {}); return; }
   if (normName(names.a) === normName(names.b)) { await message.reply('Pick two different players to compare.').catch(() => {}); return; }
@@ -3964,12 +4003,14 @@ function lruTouch(coll, key, value) {
   while (coll.size > CMP_CACHE_MAX) coll.delete(coll instanceof Map ? coll.keys().next().value : coll.values().next().value);
 }
 
-async function compareAutocompleteChoices(interaction) {
-  const focused = interaction.options.getFocused(true);
-  const q = String(focused.value || '').trim().toLowerCase();
-  const uid = interaction.user.id;
-  const otherName = focused.name === 'player_a' ? 'player_b' : 'player_a';
-  const other = interaction.options.getString(otherName);
+// Shared name stack for every player box: the tapper's own linked
+// accounts, ranked names, every linked RSN, plugin-synced players, then
+// (card commands only) the clan's Wise Old Man group roster, then names
+// seen before. The group roster is the published data/wom-group.json
+// (membership.loadGroupNames, written by friends.syncWomGroup): a file
+// read, never a network call. `other` drops one name from the list.
+async function playerNameChoices(uid, focusedValue, other, withGroup) {
+  const q = String(focusedValue || '').trim().toLowerCase();
   const ordered = [];
   const seen = new Set();
   const push = (n) => {
@@ -3985,6 +4026,7 @@ async function compareAutocompleteChoices(interaction) {
     else if (e.rsn) push(e.rsn);
   }
   for (const n of Object.keys(mergedPlayers() || {})) push(n);
+  if (withGroup) for (const n of loadGroupNames() || []) push(n);
   for (const n of cmpKnownNames) push(n);
   let matches = ordered.filter((n) => !q || n.toLowerCase().includes(q));
   if (other) matches = matches.filter((n) => normName(n) !== normName(other));
@@ -3993,10 +4035,15 @@ async function compareAutocompleteChoices(interaction) {
     let found = memo && Date.now() - memo.at < 10 * 60 * 1000 ? memo.names : null;
     if (found) lruTouch(cmpSearchMemo, q, memo);
     if (!found) {
-      found = await Promise.race([
-        searchPlayers(String(focused.value || '').trim()),
-        new Promise((r) => setTimeout(() => r(null), 2500)),
-      ]);
+      let timer = null;
+      try {
+        found = await Promise.race([
+          searchPlayers(String(focusedValue || '').trim()),
+          new Promise((r) => { timer = setTimeout(() => r(null), 2500); }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
       if (found) {
         lruTouch(cmpSearchMemo, q, { at: Date.now(), names: found });
         for (const n of found) lruTouch(cmpKnownNames, n);
@@ -4007,9 +4054,20 @@ async function compareAutocompleteChoices(interaction) {
   return matches.slice(0, 25).map((n) => ({ name: n.slice(0, 100), value: n.slice(0, 100) }));
 }
 
+async function compareAutocompleteChoices(interaction) {
+  const focused = interaction.options.getFocused(true);
+  const otherName = focused.name === 'player_a' ? 'player_b' : 'player_a';
+  return playerNameChoices(interaction.user.id, focused.value, interaction.options.getString(otherName), false);
+}
+
 async function handleAutocomplete(interaction) {
   if (interaction.commandName === 'compare') {
     await interaction.respond(await compareAutocompleteChoices(interaction)).catch(() => {});
+    return;
+  }
+  const focusedOpt = interaction.options.getFocused(true);
+  if (focusedOpt && focusedOpt.name === 'player') {
+    await interaction.respond(await playerNameChoices(interaction.user.id, focusedOpt.value, null, true)).catch(() => {});
     return;
   }
   const focused = interaction.options.getFocused();
@@ -4922,7 +4980,7 @@ async function resolveComparePair(interaction) {
     await interaction.reply({ content: 'Pick two different players to compare.', ephemeral: true }).catch(() => {});
     return null;
   }
-  const gate = ownAccountGate(uid, aRes.rsn) || ownAccountGate(uid, bRes.rsn);
+  const gate = await ownAccountGate(uid, aRes.rsn, 2000) || await ownAccountGate(uid, bRes.rsn, 2000);
   if (gate) { await interaction.reply({ ...gate, ephemeral: true }).catch(() => {}); return null; }
   return { a: aRes.rsn, b: bRes.rsn };
 }
@@ -4933,7 +4991,7 @@ const commands = [
       .setName('kc')
       .setDescription("Show a player's boss kill count card")
       .addStringOption((o) => o.setName('activity').setDescription('Which boss or activity').setRequired(true).setAutocomplete(true))
-      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)')),
+      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)').setAutocomplete(true)),
     run: async (interaction) => {
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
@@ -4947,7 +5005,7 @@ const commands = [
       .setName('clog')
       .setDescription("Show a player's collection log card")
       .addStringOption((o) => o.setName('activity').setDescription('Which page, or the whole log').setRequired(true).setAutocomplete(true))
-      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)')),
+      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)').setAutocomplete(true)),
     run: async (interaction) => {
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
@@ -4960,7 +5018,7 @@ const commands = [
     data: new SlashCommandBuilder()
       .setName('profile')
       .setDescription("Show a player's profile card")
-      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)'))
+      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)').setAutocomplete(true))
       .addStringOption((o) => o.setName('tab').setDescription('Open the profile on this tab')
         .addChoices(
           { name: 'Overview', value: 'overview' },
@@ -4996,7 +5054,7 @@ const commands = [
     data: new SlashCommandBuilder()
       .setName('skills')
       .setDescription("Show a player's skill levels card")
-      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)'))
+      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)').setAutocomplete(true))
       .addStringOption((o) => o.setName('skill').setDescription('One skill on its own card (blank = all skills)').setAutocomplete(true)),
     run: async (interaction) => {
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
@@ -5014,7 +5072,7 @@ const commands = [
     data: new SlashCommandBuilder()
       .setName('total')
       .setDescription("Show a player's in-game skills tab")
-      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)')),
+      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)').setAutocomplete(true)),
     run: async (interaction) => {
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
@@ -5028,7 +5086,7 @@ const commands = [
       .setName('pb')
       .setDescription("Show a player's personal best times from the clan plugin")
       .addStringOption((o) => o.setName('activity').setDescription('One boss (leave empty for all of them)').setAutocomplete(true))
-      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)')),
+      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)').setAutocomplete(true)),
     run: async (interaction) => {
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
@@ -5041,7 +5099,7 @@ const commands = [
     data: new SlashCommandBuilder()
       .setName('gains')
       .setDescription("Show a player's XP and KC gains")
-      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)'))
+      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)').setAutocomplete(true))
       .addStringOption((o) => o.setName('period').setDescription('How far back to compare')
         .addChoices(
           { name: 'Last day', value: 'day' },
@@ -5061,7 +5119,7 @@ const commands = [
       .setName('dry')
       .setDescription("Check a player's drop luck, or their driest drops overall")
       .addStringOption((o) => o.setName('activity').setDescription('Boss to check (blank = driest drops list)').setAutocomplete(true))
-      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)')),
+      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)').setAutocomplete(true)),
     run: async (interaction) => {
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
@@ -5699,7 +5757,7 @@ async function hubCmpRender(interaction, st, other) {
     await priv({ content: 'Pick two different players to compare.', ephemeral: true });
     return;
   }
-  const gate = ownAccountGate(uid, st.rsn) || ownAccountGate(uid, other);
+  const gate = await ownAccountGate(uid, st.rsn) || await ownAccountGate(uid, other);
   if (gate) {
     await priv({ ...gate, ephemeral: true });
     return;
