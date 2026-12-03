@@ -81,6 +81,7 @@ const MEMBER_GROUPS = [
     ['clog', 'Posts your collection log card, or one page of it.'],
     ['dry', 'Posts what you are dry on at a boss, and your luck.'],
     ['skills', 'Posts the skill levels card for you or another player.'],
+    ['total', 'Posts the in-game skills tab card for you or another player.'],
     ['gains', 'Posts the XP and KC gained over the last day, week, month, or year.'],
     ['profile', 'Posts the profile card for you or another player.'],
     ['pb', 'Posts the personal best card for you or another player.'],
@@ -88,7 +89,7 @@ const MEMBER_GROUPS = [
     ['compare', 'Compares two players on one card.'],
   ]],
   ['Clan', [
-    ['events', 'Lists the events coming up in the server.'],
+    ['bounty', 'Posts the bounty board with the current contracts.'],
     ['poll', 'Creates a poll with button voting that staff approve first.'],
     ['poll-close', 'Closes your most recent open poll in this channel.'],
     ['lore', 'Posts a random piece of Zamorak lore.'],
