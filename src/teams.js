@@ -2344,6 +2344,12 @@ const UNBOUND_ROLE = config.roles && config.roles.main;
 // group badges are manual-only.
 const WOM_BADGE = { ironman: 'ironman', hardcore: 'hc', ultimate: 'ult', regular: 'main' };
 
+// Badge id for a WOM account type, or null when WOM cannot settle it
+// (the group-ironman family has no automatic badge).
+function womBadgeFor(accountType) {
+  return accountType && WOM_BADGE[accountType] ? WOM_BADGE[accountType] : null;
+}
+
 function badgeValid(id) {
   return BADGES.some((b) => b.id === id);
 }
@@ -4089,6 +4095,7 @@ module.exports = {
   setManualBadge,
   getStatedBadge,
   setStatedBadge,
+  womBadgeFor,
   moveBadgeStatement,
   badgeForAccount,
   linkOwnerOf,
