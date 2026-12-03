@@ -1523,6 +1523,16 @@ function sec(name) {
       && menuDesc.includes('</compare:111> - Compares two players on one card.')
       && menuDesc.includes('</help:116> - Opens this help menu.'),
     menuDesc ? menuDesc.slice(0, 120) : 'no reply');
+  ok('help: menu has no events row (command does not exist)',
+    !!menuDesc && !menuDesc.includes('Lists the events coming up in the server.')
+      && !/<\/events:\d+>|`\/events`/.test(menuDesc),
+    menuDesc ? menuDesc.slice(0, 120) : 'no reply');
+  ok('help: menu has the total row with the approved line',
+    !!menuDesc && /(<\/total:\d+>|`\/total`) - Posts the in-game skills tab card for you or another player\.(\n|$)/.test(menuDesc),
+    menuDesc ? menuDesc.slice(0, 120) : 'no reply');
+  ok('help: menu has the bounty row with the approved line, first in Clan',
+    !!menuDesc && menuDesc.includes('**Clan**\n</bounty:130> - Posts the bounty board with the current contracts.\n'),
+    menuDesc ? menuDesc.slice(0, 120) : 'no reply');
   const menuRows = menuPayload ? compsOf(menuPayload) : [];
   const menuBtns = menuRows.flat();
   const menuLinkUrl = menuPayload && menuPayload.components && menuPayload.components[0]
