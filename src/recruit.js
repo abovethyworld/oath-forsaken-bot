@@ -5,9 +5,9 @@
 // Main first (buttons, before any typing); Ironman then picks a kind of
 // iron. Old Apply as Ironman / Apply as Main buttons still route. Applicants then fill
 // a modal (RSN, nickname, how they heard). On submit the bot checks every
-// RSN on Wise Old Man and shows the found names back for a confirm tap
-// (the double ask); a bad name is fixed through an RSN-only modal that
-// keeps the other answers. Only after Confirm does the flow open a forum
+// RSN and the application is sent at once with the names as typed (no
+// Wise Old Man gate; a background check files unknown names on the WOM
+// Sync panel). The flow opens a forum
 // post in the applications forum titled "<Type> App from <username>" with
 // the answers, so staff can discuss in the thread. Approve / Deny buttons
 // live on the post's starter message.
@@ -15,7 +15,7 @@
 // Initiate seniority + a CC checklist entry; a guest gets Guest + the
 // label (no Member, Initiate or checklist entry). Both get Oath Forsakers.
 // Iron Sworn and Unbound are labels and grant nothing.
-// Approval also pre-links the confirmed RSNs and their stated types,
+// Approval also pre-links the typed RSNs and their stated types,
 // renames the post to "... - Approved", and locks it.
 const {
   ActionRowBuilder,
@@ -55,11 +55,10 @@ function accountAgeDays(user) {
 // Nov 6, 2026) ──────────────────────────────────────────────────────
 // Pending flow state: userId -> staged application. The stage starts
 // at the panel button tap ('pick': the account type buttons shown
-// before the form) and moves to 'confirm' once the form is submitted
-// and the RSN check has run. In-memory only: if the bot restarts
-// mid-flow the applicant simply reapplies. Confirm is the point of no
-// return: it persists the staged names and badge pick into the
-// stored application answers, the record approval reads.
+// before the form) and is dropped when the form is submitted, which
+// persists the typed names and badge pick into the stored application
+// answers, the record approval reads. In-memory only: if the bot
+// restarts mid-flow the applicant simply reapplies.
 const pendingApps = new Map();
 const PENDING_TTL_MS = 15 * 60 * 1000;
 
@@ -131,43 +130,11 @@ async function checkApplicationRsns(names, statsFn = getStats) {
   return { found, dropped, lookupFailed };
 }
 
-function linkStateOf(check) {
-  if (check.lookupFailed) return 'unchecked';
-  if (check.dropped.length) return 'partial';
-  return 'verified';
-}
-
 function linkStateFieldText(linkState, droppedCount) {
   if (linkState === 'failsafe') return 'Fail safe: name not on Wise Old Man after two tries - let through unchecked';
   if (linkState === 'unchecked') return 'Unchecked: Wise Old Man unreachable at submit';
   if (linkState === 'partial') return `Partial: ${droppedCount} name(s) dropped at check`;
   return 'Links on approval';
-}
-
-// The fail-safe gate. Failed checks are counted per user in their
-// own map, not on the pending record, so starting the application
-// over from the panel does not reset the count (a restart of the
-// bot still does - the count is in memory, like the pending record
-// itself). A check that finds a name clears the count. Returns
-// 'confirm' when a name was found, 'stop' for the first all-fail
-// check (the Fix name screen), and 'through' for the second (the
-// fail safe lets the application go to staff).
-const rsnFailCounts = new Map();
-const RSN_FAIL_TTL_MS = 24 * 60 * 60 * 1000;
-function noteRsnCheck(userId, foundCount) {
-  if (foundCount > 0) {
-    rsnFailCounts.delete(userId);
-    return 'confirm';
-  }
-  const now = Date.now();
-  const cur = rsnFailCounts.get(userId);
-  const count = cur && now - cur.at < RSN_FAIL_TTL_MS ? cur.count + 1 : 1;
-  if (count >= 2) {
-    rsnFailCounts.delete(userId);
-    return 'through';
-  }
-  rsnFailCounts.set(userId, { count, at: now });
-  return 'stop';
 }
 
 // The staff ping for a young account at join (index.js GuildMemberAdd
@@ -246,9 +213,10 @@ function gameModeOf(type, staged) {
   return staged && (staged.gameMode === 'iron' || staged.gameMode === 'main') ? staged.gameMode : null;
 }
 
-// The badge an application's names are stored with on Confirm. Main
-// applications are main by definition. An unchecked application keeps
-// no badge at all: the type pick never applies to unverified names.
+// The badge an application's names are stored with on submit. Main
+// applications are main by definition. A typed application carries the
+// pick like any other. Old stored 'unchecked' / 'failsafe' states keep
+// no badge: the type pick never applied to those unverified names.
 // Anything else is the up-front pick (null for "Not sure"), or null
 // when no pick was staged (a panel posted before this flow shipped).
 function recordBadgeFor(p) {
@@ -275,26 +243,6 @@ function buildFormModal(type, totalBracket) {
     modal.addComponents(new ActionRowBuilder().addComponents(input));
   }
   return modal;
-}
-
-// The RSN-only fix modal: one field, prefilled with what the applicant
-// typed. The nickname and how-heard answers are already held in the
-// pending record and are never asked twice.
-function buildFixModal(type, prefill) {
-  const t = appTypes()[type] || {};
-  const rsnQ = (t.questions || []).find((q) => q.id === 'rsn');
-  const input = new TextInputBuilder()
-    .setCustomId('rsn')
-    .setLabel(rsnQ ? rsnQ.label : 'What is your RSN')
-    .setStyle(TextInputStyle.Short)
-    .setRequired(true)
-    .setMaxLength(100);
-  const value = String(prefill || '').slice(0, 100);
-  if (value) input.setValue(value);
-  return new ModalBuilder()
-    .setCustomId('apply:fixmodal')
-    .setTitle('Fix name')
-    .addComponents(new ActionRowBuilder().addComponents(input));
 }
 
 // (member-join application channels removed 2026-10-11;
@@ -339,18 +287,13 @@ async function showApplicationModal(interaction, type, totalBracket) {
 }
 
 async function handleModalSubmit(interaction) {
-  // customId: apply:modal:<type>:<bracket|none> OR apply:fixmodal OR apply:denyreasonmodal:<userId>:<type>:<bracket>
+  // customId: apply:modal:<type>:<bracket|none> OR apply:denyreasonmodal:<userId>:<type>:<bracket>
   const parts = interaction.customId.split(':');
   if (parts[0] !== 'apply') return;
 
   // Deny-with-reason modal from staff
   if (parts[1] === 'denyreasonmodal') {
     return handleDenyReasonSubmit(interaction);
-  }
-
-  // RSN-only fix modal from the applicant
-  if (parts[1] === 'fixmodal') {
-    return handleFixModalSubmit(interaction);
   }
 
   if (parts[1] !== 'modal') return;
@@ -396,213 +339,68 @@ async function handleModalSubmit(interaction) {
     return;
   }
 
-  // Pre-link check: every name is looked up on Wise Old Man before the
-  // application goes anywhere. A typo is fixed here, by the applicant,
-  // and never reaches staff. When every name fails, the pending record
-  // is kept so the Fix name button can reopen an RSN-only modal with
-  // the nickname and how-heard answers still in hand.
+  // No Wise Old Man gate: the application goes out now with the names
+  // exactly as typed. The record keeps linkState 'typed'; approval
+  // looks the names up then. The name check runs after the send, off
+  // the applicant's path (checkNamesInBackground).
   const names = parseRsnList(answers.rsn);
-  const check = await checkApplicationRsns(names);
-  setPending(interaction.user.id, {
+  const p = {
     userId: interaction.user.id,
     guildId: interaction.guildId,
     type,
     bracket: bracket || 'none',
-    stage: 'confirm',
     answers,
-    typedRsn: answers.rsn,
     badge: pickedBadge,
     badgePicked,
     gameMode,
-    found: check.found,
-    dropped: check.dropped,
-    linkState: linkStateOf(check),
-  });
-  const pending = getPending(interaction.user.id);
-  if (!check.found.length) {
-    // An empty parse (the field held only separators) is not a
-    // failed match and never trips the fail safe.
-    const gate = names.length ? noteRsnCheck(interaction.user.id, 0) : 'stop';
-    if (gate === 'through') return await letThroughFailsafe(interaction, pending);
-    await interaction.editReply(notFoundPayload(answers.rsn, type, check.dropped)).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-    return;
-  }
-  noteRsnCheck(interaction.user.id, check.found.length);
-  await interaction.editReply(confirmPayload(pending)).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-  } finally {
-    submitLocks.delete(submitKey);
-  }
-}
-
-// The RSN-only fix modal submit: swap the RSN answer, keep the rest,
-// and re-run the Wise Old Man check back to the confirm screen.
-async function handleFixModalSubmit(interaction) {
-  const submitKey = `submit:${interaction.user.id}`;
-  if (submitLocks.has(submitKey)) {
-    await interaction.reply({ content: 'Your application is already being submitted.', ephemeral: true }).catch(() => {});
-    return;
-  }
-  submitLocks.add(submitKey);
-  try {
-  const p = getPending(interaction.user.id);
-  if (!p || p.stage !== 'confirm' || !p.answers) {
-    await interaction.reply({ content: 'That step timed out. Start again from the application panel.', ephemeral: true }).catch(() => {});
-    return;
-  }
-  const newRsn = interaction.fields.getTextInputValue('rsn');
-  p.answers = { ...p.answers, rsn: newRsn };
-  p.typedRsn = newRsn;
-
-  await interaction.deferReply({ ephemeral: true });
-
-  const rc = config.recruit;
-  const forum = interaction.guild.channels.cache.get(rc.applicationsChannelId);
-  if (!forum || forum.type !== ChannelType.GuildForum) {
-    await interaction.editReply('Applications forum is not set up. Tell staff.');
-    return;
-  }
-
-  const newNames = parseRsnList(newRsn);
-  const check = await checkApplicationRsns(newNames);
-  p.found = check.found;
-  p.dropped = check.dropped;
-  p.linkState = linkStateOf(check);
-  setPending(interaction.user.id, p);
-  if (!check.found.length) {
-    const gate = newNames.length ? noteRsnCheck(interaction.user.id, 0) : 'stop';
-    if (gate === 'through') return await letThroughFailsafe(interaction, p);
-    await interaction.editReply(notFoundPayload(newRsn, p.type, check.dropped)).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-    return;
-  }
-  noteRsnCheck(interaction.user.id, check.found.length);
-  await interaction.editReply(confirmPayload(p)).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-  } finally {
-    submitLocks.delete(submitKey);
-  }
-}
-
-// Every checked name failed: the application stops here. The Fix name
-// button opens the RSN-only modal; the rest of the form is kept. This
-// stop only shows on the first failed check - the second one trips
-// the fail safe (letThroughFailsafe) instead of looping.
-function notFoundPayload(rawTyped, type, dropped) {
-  const allInvalid = dropped.length > 0 && dropped.every((d) => d.reason === 'invalid');
-  const typed = String(rawTyped || '').trim();
-  const content = allInvalid
-    ? `RuneScape names cannot use those characters: **${typed}**\nNothing has been sent to staff.`
-    : `That name is not on Wise Old Man: **${typed}**\nCheck the spelling. Nothing has been sent to staff.`;
-  return {
-    content,
-    components: [
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('apply:fixname').setLabel('Fix name').setStyle(ButtonStyle.Danger).setEmoji('✏️')
-      ),
-    ],
+    found: names.map((name) => ({ typed: name, canonical: name, verified: false })),
+    dropped: [],
+    linkState: 'typed',
   };
-}
-
-// The double ask: the found names, spelled the way Wise Old Man
-// spells them, with Confirm and Fix name. Nothing is stored or sent
-// until Confirm. An unchecked application shows the names as typed
-// and carries no type pick.
-function confirmPayload(p) {
-  const lines = [];
-  if (p.linkState === 'unchecked') {
-    for (const f of p.found) lines.push(`**${f.canonical}**`);
-    lines.push('Wise Old Man did not answer, so your names go to staff as typed, marked unchecked.');
-  } else {
-    lines.push('Your name, as Wise Old Man spells it:');
-    for (const f of p.found) lines.push(`**${f.canonical}**`);
-    lines.push('If staff approve you, this name is linked to your Discord. Your account type is set from your pick.');
-    if (p.dropped.length) {
-      lines.push(`Not going forward: ${p.dropped.map((d) => d.typed).join(', ')}. You can add them later with Link RSN.`);
-    }
-  }
-  return {
-    content: lines.join('\n'),
-    components: [
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('apply:confirm').setLabel('Confirm').setStyle(ButtonStyle.Danger).setEmoji('✅'),
-        new ButtonBuilder().setCustomId('apply:fixname').setLabel('Fix name').setStyle(ButtonStyle.Secondary).setEmoji('✏️')
-      ),
-    ],
-  };
-}
-
-async function handleConfirm(interaction) {
-  const p = getPending(interaction.user.id);
-  if (!p || p.stage !== 'confirm') {
-    await interaction.reply({ content: 'That step timed out. Start again from the application panel.', ephemeral: true }).catch(() => {});
-    return;
-  }
-  // Answer the tap inside Discord's 3-second window; the thread and the
-  // card renders can take longer. finalizeApplication edits this reply.
-  await interaction.deferUpdate().catch((e) => console.error('[recruit.js] Non-fatal error:', e.message));
-  // Persist the staged record now: approval reads the names and the
-  // badge pick from the stored answers, not from this in-memory state.
-  // The one up-front pick covers every name; an unchecked application
-  // stores no badge (recordBadgeFor).
   const badge = recordBadgeFor(p);
   const record = {
-    ...p.answers,
-    gameMode: gameModeOf(p.type, p),
-    rsn: p.found.map((f) => f.canonical).join(', '),
+    ...answers,
+    gameMode,
+    rsn: names.join(', '),
     prelink: {
-      names: p.found.map((f) => ({ name: f.canonical, badge })),
-      linkState: p.linkState,
-      dropped: p.dropped.map((d) => d.typed),
-    },
-  };
-  p.record = record;
-  store.setApplicationAnswers(interaction.guildId, interaction.user.id, record);
-  pendingApps.delete(interaction.user.id);
-  return finalizeApplication(interaction, p);
-}
-
-// The fail safe (the agreed design): when the name check fails for the
-// second time, the application goes through anyway instead of
-// stopping at the Fix name screen again. The names ride as typed,
-// unverified, with no badge; approval retries the lookup per name,
-// and the owner is pinged in the application thread (finalize).
-async function letThroughFailsafe(interaction, p) {
-  const typed = parseRsnList(p.answers.rsn);
-  p.found = typed.map((name) => ({ typed: name, canonical: name, verified: false }));
-  p.dropped = [];
-  p.linkState = 'failsafe';
-  const record = {
-    ...p.answers,
-    gameMode: gameModeOf(p.type, p),
-    rsn: typed.join(', '),
-    prelink: {
-      names: p.found.map((f) => ({ name: f.canonical, badge: null })),
-      linkState: 'failsafe',
+      names: names.map((name) => ({ name, badge })),
+      linkState: 'typed',
       dropped: [],
     },
   };
   p.record = record;
   store.setApplicationAnswers(interaction.guildId, interaction.user.id, record);
   pendingApps.delete(interaction.user.id);
-  // The applicant is only told it went to staff once the thread
-  // exists; if finalize could not open it, they hear that instead.
   const sent = await finalizeApplication(interaction, p);
-  await interaction.editReply({
-    content: sent
-      ? `That name still is not on Wise Old Man, so your application has gone to staff with the name as typed: **${typed.join(', ')}**. They will sort the name with you.`
-      : 'Your application could not be sent. Tell staff.',
-    components: [],
-  }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-  return sent;
+  if (sent) {
+    checkNamesInBackground(interaction.client, interaction.user.id, answers.rsn, names).catch((e) =>
+      console.error('[recruit.js] Non-fatal error:', e.message)
+    );
+  }
+  } finally {
+    submitLocks.delete(submitKey);
+  }
 }
 
-// Fix name: reopen the RSN-only modal with the typed value in place.
-// The pending record (and its nickname / how-heard answers) survives.
-async function handleFixName(interaction) {
-  const p = getPending(interaction.user.id);
-  if (!p || p.stage !== 'confirm' || !p.answers) {
-    await interaction.reply({ content: 'That step timed out. Start again from the application panel.', ephemeral: true }).catch(() => {});
-    return;
+// Background name check, after the application is sent. Names dropped
+// as notFound or invalid become ONE WOM Sync panel case for the
+// applicant (the panel pings only the owner). lookupFailed names count
+// as nothing, and nothing dropped files nothing. Never throws.
+async function checkNamesInBackground(client, userId, typed, names, statsFn) {
+  try {
+    if (!names.length) return false;
+    const check = await checkApplicationRsns(names, statsFn);
+    if (!check.dropped.length) return false;
+    const { addApplicantNameCase } = require('./wom-sync-alerts');
+    return await addApplicantNameCase(client, {
+      userId,
+      typed: String(typed || ''),
+      names: check.dropped.map((d) => d.typed),
+    });
+  } catch (e) {
+    console.error('[recruit] background name check failed:', e.message);
+    return false;
   }
-  await interaction.showModal(buildFixModal(p.type, p.typedRsn || p.answers.rsn));
 }
 
 // Ironman / Main tap, before the form (both tracks). Ironman leads to
@@ -755,21 +553,6 @@ async function finalizeApplication(interaction, p) {
       }
     } catch (e) {
       console.log(`[recruit.js] PvM card skipped for ${interaction.user.id}: ${e.message}`);
-    }
-    // Fail safe: the owner asked to be told personally when an
-    // application comes through on the fail safe, with the issue.
-    // His user ID lives in the FAILSAFE_PING_USER_ID env var, never
-    // in code or config (same pattern as the audit canary).
-    const failsafeUserId = process.env.FAILSAFE_PING_USER_ID;
-    if (p.linkState === 'failsafe') {
-      if (failsafeUserId) {
-        await thread.send({
-          content: `<@${failsafeUserId}> Fail safe on this one: **${String(p.answers.rsn || '').slice(0, 100)}** is not on Wise Old Man after two tries, so the application came through unchecked. The name needs sorting with them.`,
-          allowedMentions: { users: [failsafeUserId] },
-        }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-      } else {
-        console.warn('[recruit] fail safe application finalized but FAILSAFE_PING_USER_ID is not set; the owner was not pinged');
-      }
     }
     await interaction.editReply({ content: 'Application sent. Staff will review it.', components: [] }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
   } else {
@@ -947,8 +730,8 @@ async function handleDenyReasonSubmit(interaction) {
 
 // Approval pre-link: link the application's confirmed names and set
 // their stated types. A name verified to another member is skipped,
-// never stolen. An application stored as unchecked (Wise Old Man was
-// unreachable at submit) gets a fresh lookup per name here. Failures
+// never stolen. An application stored as typed (current flow) or
+// unchecked / failsafe (older ones) gets a fresh lookup per name here. Failures
 // are collected, logged, and reported to staff in the thread; they
 // never fail the approval itself.
 async function runApprovalPrelink(client, target, appAnswers) {
@@ -964,7 +747,7 @@ async function runApprovalPrelink(client, target, appAnswers) {
   for (const item of pre.names) {
     const rsn = item.name;
     try {
-      if (pre.linkState === 'unchecked' || pre.linkState === 'failsafe') {
+      if (pre.linkState === 'typed' || pre.linkState === 'unchecked' || pre.linkState === 'failsafe') {
         const stats = await getStats(rsn).catch(() => null);
         if (!stats || stats.notFound) {
           fail(rsn, stats && stats.notFound ? 'not found on Wise Old Man' : 'Could not reach Wise Old Man');
@@ -1269,8 +1052,6 @@ async function handleApplyButton(interaction) {
     }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
     return;
   }
-  if (action === 'confirm') return handleConfirm(interaction);
-  if (action === 'fixname') return handleFixName(interaction);
   if (action === 'pickkind') return handleGuestKindPick(interaction, parts[2]);
   if (action === 'pick') return handleModePick(interaction, parts[2]);
   if (action === 'approve' || action === 'deny') return handleDecision(interaction);
@@ -1370,17 +1151,13 @@ module.exports = {
   // Exported for the smoke checks and the local flow sim.
   parseRsnList,
   checkApplicationRsns,
-  linkStateOf,
+  checkNamesInBackground,
   linkStateFieldText,
-  noteRsnCheck,
-  confirmPayload,
-  notFoundPayload,
   modePickPayload,
   guestKindPayload,
   recordBadgeFor,
   gameModeOf,
   buildFormModal,
-  buildFixModal,
   runApprovalPrelink,
   approvalDmText,
   youngAccountFlag,
