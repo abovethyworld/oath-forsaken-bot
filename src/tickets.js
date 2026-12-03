@@ -13,7 +13,7 @@ const {
 } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
-const { isStaff, buildInitiateWelcome, safeFetch, ZAMORAK_RED } = require('./utils');
+const { isStaff, buildPromotionWelcome, safeFetch, ZAMORAK_RED } = require('./utils');
 const { postOrEdit } = require('./panel-store');
 const { addEntry: addCcEntry } = require('./cc-checklist');
 
@@ -354,6 +354,21 @@ async function executePromotion(interaction, choice) {
   const member = interaction.member;
   const guild = interaction.guild;
 
+  // Record the promotion as membership (ruling Nov 20, 2026): an
+  // approval writes this record, and the seniority sync, the website
+  // roster, and the staff reports read it. Without it a promoted
+  // member still read as a guest everywhere outside Discord. No
+  // badge is recorded from the pick - the comp roster keeps typing
+  // them from Wise Old Man, same as before.
+  try {
+    store.setMembershipStanding(guild.id, member.id, 'member', 'promotion');
+  } catch (e) {
+    console.error('[tickets.js] Membership record failed:', e.message);
+  }
+  // Recorded BEFORE the first role add so role-watch's promotion path,
+  // which fires on the Member role landing, sees a member and posts no
+  // second welcome for this same promotion.
+
   // Member on, Guest off. Member is what makes them a member; the
   // Iron Sworn / Unbound label follows the pick (t.roleId) and the
   // other label comes off if they hold it, so nobody holds both.
@@ -373,27 +388,16 @@ async function executePromotion(interaction, choice) {
   // approval does, so staff set the in-game rank.
   await addCcEntry(guild, member.id, 'None', 'Initiate').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
 
-  // Record the promotion as membership (ruling Nov 20, 2026): an
-  // approval writes this record, and the seniority sync, the website
-  // roster, and the staff reports read it. Without it a promoted
-  // member still read as a guest everywhere outside Discord. No
-  // badge is recorded from the pick - the comp roster keeps typing
-  // them from Wise Old Man, same as before.
-  try {
-    store.setMembershipStanding(guild.id, member.id, 'member', 'promotion');
-  } catch (e) {
-    console.error('[tickets.js] Membership record failed:', e.message);
-  }
   try {
     require('./comp-roster').scheduleRefresh(guild);
   } catch (e) {
     console.error('[tickets.js] Comp roster refresh failed:', e.message);
   }
 
-  // Initiate welcome in #general, same as an approval
+  // Promotion welcome in #general (short, not the new-joiner welcome)
   const generalChan = guild.channels.cache.get(config.recruit?.generalChannelId || config.channels?.general);
   if (generalChan) {
-    const welcomeMsg = buildInitiateWelcome(member.id);
+    const welcomeMsg = buildPromotionWelcome(member.id);
     await generalChan.send({ content: welcomeMsg, allowedMentions: { parse: ['users'] } }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
   }
 
