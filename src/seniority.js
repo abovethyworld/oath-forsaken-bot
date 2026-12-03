@@ -29,7 +29,7 @@ const config = require('./config');
 const store = require('./store');
 const { addEntry: addCcEntry } = require('./cc-checklist');
 const { getMembers } = require('./guild-cache');
-const { MONTH_MS, buildInitiateWelcome, isStaff } = require('./utils');
+const { MONTH_MS, buildPromotionWelcome, isStaff } = require('./utils');
 const membership = require('./membership');
 const tenure = require('./tenure');
 
@@ -103,7 +103,7 @@ async function postRankUpStory(guild, member, rankName, isRecordedMemberFn) {
       const channel0 = guild.channels.cache.get(GENERAL_CHANNEL_ID);
       if (!channel0) return;
       if (!recordedMember(member.id)) return; // only recorded members get rank-up stories
-      await channel0.send({ content: buildInitiateWelcome(member.id), allowedMentions: { parse: ['users'] } }).catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
+      await channel0.send({ content: buildPromotionWelcome(member.id), allowedMentions: { parse: ['users'] } }).catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
       return;
     }
     const ann = RANK_ANNOUNCEMENTS[key];

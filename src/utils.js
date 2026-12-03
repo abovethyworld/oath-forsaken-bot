@@ -46,6 +46,21 @@ function getPingRole(guild) {
 // ─── Initiate welcome message ───────────────────────────────────────
 // Single source of truth. Was triple-duplicated in seniority.js,
 // recruit.js, and tickets.js.
+// Short welcome for a guest who has just become a member (already in
+// the server, so no "joined" line or intro bullets). Emoji comes from the
+// minMonths === 0 seniority entry; the label is the literal word Initiate.
+function buildPromotionWelcome(userId) {
+  const entry = config.seniorityRanks?.find((r) => r.minMonths === 0);
+  const emoji = entry?.emoji;
+  const emojiStr = emoji?.id ? `<:${emoji.name}:${emoji.id}>` : '';
+  return (
+    `${emojiStr} Initiate\n`.trimStart() +
+    `⛧ ━━━━━━━━━━ ⛧\n\n` +
+    `<@${userId}> has now become a member of Oath Forsaken.\n\n` +
+    `⛧ Welcome officially to the Forsaken ⛧`
+  );
+}
+
 function buildInitiateWelcome(userId, linkedNames) {
   const introduceId = config.channels?.introduceYourself;
   const introGuideId = config.channels?.introduceGuideMessage;
@@ -203,6 +218,7 @@ module.exports = {
   getRoleById,
   getPingRole,
   buildInitiateWelcome,
+  buildPromotionWelcome,
   buildGuestWelcome,
   safeRoleAdd,
   safeRoleRemove,
