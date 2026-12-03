@@ -239,9 +239,9 @@ function sec(name) {
 
   sec('R. application pre-link');
   // Application pre-link flow (Nov 5, 2026; reworked Nov 6, 2026):
-  // the account type pick before the form, the RSN check at submit,
-  // the confirm screen, the RSN-only fix modal, the approval
-  // pre-link, and the under-30 join flag. Pure and payload checks
+  // the account type pick before the form, the typed-name record and
+  // background check at submit (no Wise Old Man gate since Dec 3), the
+  // approval pre-link, and the under-30 join flag. Pure and payload checks
   // only: the live decision matrix (verified-other skip, unchecked
   // retry) writes link data, so it runs in an isolated data sandbox
   // pre-deploy, not against the live caches here.
@@ -276,45 +276,75 @@ function sec(name) {
     ok('prelink: found name carries WOM spelling', cAll.found.length === 1 && cAll.found[0].canonical === 'Found Name');
     const cNone = await R.checkApplicationRsns(['ghost name'], stub);
     ok('prelink: missing name drops as notFound', cNone.found.length === 0 && cNone.dropped[0].reason === 'notFound');
-    const nf = R.notFoundPayload('ghost name', 'iron', cNone.dropped);
-    ok('prelink: not-found stop uses the approved line', nf.content === 'That name is not on Wise Old Man: **ghost name**\nCheck the spelling. Nothing has been sent to staff.', nf.content);
-    ok('prelink: not-found stop carries the fix name button',
-      JSON.stringify(nf.components.map((r) => r.toJSON())).includes('apply:fixname'));
-    ok('prelink: fail safe link state reads for staff',
+    ok('prelink: fail safe link state reads for staff (stored states keep their text)',
       R.linkStateFieldText('failsafe', 0) === 'Fail safe: name not on Wise Old Man after two tries - let through unchecked');
     ok('prelink: fail safe stores no badge',
       R.recordBadgeFor({ linkState: 'failsafe', type: 'iron', badgePicked: true, badge: 'ironman' }) === null);
-    ok('prelink: fail safe gate stops the first failed check',
-      R.noteRsnCheck('smoke-gate-user', 0) === 'stop');
-    ok('prelink: fail safe gate lets the second failed check through',
-      R.noteRsnCheck('smoke-gate-user', 0) === 'through');
-    ok('prelink: fail safe gate restarts its count after tripping',
-      R.noteRsnCheck('smoke-gate-user', 0) === 'stop');
-    ok('prelink: a found name clears the fail count',
-      R.noteRsnCheck('smoke-gate-user', 3) === 'confirm' && R.noteRsnCheck('smoke-gate-user', 0) === 'stop');
     const cInv = await R.checkApplicationRsns(['bad!name'], stub);
     ok('prelink: shape-bad name drops as invalid', cInv.found.length === 0 && cInv.dropped[0].reason === 'invalid');
-    const nfInv = R.notFoundPayload('bad!name', 'iron', cInv.dropped);
-    ok('prelink: invalid stop uses the approved line', nfInv.content === 'RuneScape names cannot use those characters: **bad!name**\nNothing has been sent to staff.', nfInv.content);
     const cPart = await R.checkApplicationRsns(['found name', 'ghost name'], stub);
-    ok('prelink: partial drop state', R.linkStateOf(cPart) === 'partial' && R.linkStateFieldText('partial', 1) === 'Partial: 1 name(s) dropped at check');
+    ok('prelink: partial text still reads for stored applications', R.linkStateFieldText('partial', 1) === 'Partial: 1 name(s) dropped at check');
+    ok('prelink: unchecked text still reads for stored applications', R.linkStateFieldText('unchecked', 0) === 'Unchecked: Wise Old Man unreachable at submit');
     const cErr = await R.checkApplicationRsns(['err name'], stub);
-    ok('prelink: WOM error goes forward unchecked', cErr.found.length === 1 && cErr.found[0].verified === false && R.linkStateOf(cErr) === 'unchecked');
+    ok('prelink: lookup error is lookupFailed, nothing dropped', cErr.lookupFailed === true && cErr.dropped.length === 0 && cErr.found[0].verified === false);
 
-    // Confirm screen: the double ask carries its buttons and the
-    // approved copy, including the dropped and unchecked variants.
-    const cp = R.confirmPayload({ found: cAll.found, dropped: [], linkState: 'verified' });
-    const cpJson = JSON.stringify(cp.components.map((r) => r.toJSON()));
-    ok('prelink: confirm and fix buttons routed', cpJson.includes('apply:confirm') && cpJson.includes('apply:fixname'));
-    ok('prelink: confirm screen shows the name', cp.content.includes('**Found Name**'));
-    ok('prelink: confirm screen uses the approved copy', cp.content.includes('Your name, as Wise Old Man spells it:')
-      && cp.content.includes('If staff approve you, this name is linked to your Discord. Your account type is set from your pick.'), cp.content);
-    ok('prelink: confirm buttons carry emojis', cpJson.includes('✅') && cpJson.includes('✏️'));
-    const cpDrop = R.confirmPayload({ found: cAll.found, dropped: cPart.dropped, linkState: 'partial' });
-    ok('prelink: confirm screen names dropped names', cpDrop.content.includes('Not going forward: ghost name. You can add them later with Link RSN.'), cpDrop.content);
-    const cpUnchecked = R.confirmPayload({ found: cErr.found, dropped: [], linkState: 'unchecked' });
-    ok('prelink: unchecked confirm uses the approved line', cpUnchecked.content.includes('Wise Old Man did not answer, so your names go to staff as typed, marked unchecked.')
-      && !cpUnchecked.content.includes('Your account type is set from your pick.'), cpUnchecked.content);
+    // New flow (Dec 3, 2026): no Wise Old Man gate on apply.
+    ok('prelink: typed link state uses the existing default text', R.linkStateFieldText('typed', 0) === 'Links on approval');
+    ok('prelink: typed record keeps the badge pick', R.recordBadgeFor({ type: 'iron', linkState: 'typed', badgePicked: true, badge: 'hc' }) === 'hc'
+      && R.recordBadgeFor({ type: 'main', linkState: 'typed', badgePicked: false, badge: null }) === 'main'
+      && R.recordBadgeFor({ type: 'guest', linkState: 'typed', badgePicked: true, badge: null }) === null);
+    ok('prelink: gate code is gone from recruit', ['handleFixModalSubmit', 'notFoundPayload', 'confirmPayload', 'handleConfirm', 'letThroughFailsafe',
+      'handleFixName', 'buildFixModal', 'noteRsnCheck', 'rsnFailCounts', 'apply:fixname', 'apply:confirm', 'apply:fixmodal', 'FAILSAFE_PING_USER_ID']
+      .every((w) => !recruitSrc.includes(w)));
+    ok('prelink: gate exports are gone', ['noteRsnCheck', 'confirmPayload', 'notFoundPayload', 'buildFixModal', 'linkStateOf'].every((k) => R[k] === undefined)
+      && typeof R.checkApplicationRsns === 'function');
+    ok('prelink: submit stores linkState typed with no dropped names',
+      recruitSrc.includes("linkState: 'typed'") && recruitSrc.includes('dropped: [],') && recruitSrc.includes('const sent = await finalizeApplication(interaction, p);'));
+    ok('prelink: background check runs only after a sent application',
+      recruitSrc.indexOf('const sent = await finalizeApplication') > -1
+      && recruitSrc.indexOf('const sent = await finalizeApplication') < recruitSrc.indexOf('checkNamesInBackground(interaction.client'));
+    ok('prelink: approval re-looks up typed like unchecked',
+      recruitSrc.includes("pre.linkState === 'typed' || pre.linkState === 'unchecked' || pre.linkState === 'failsafe'"));
+
+    // Background check -> panel case, with the panel call stubbed.
+    {
+      const WSA = require(path.join(__dirname, '..', 'src', 'wom-sync-alerts.js'));
+      const realAdd = WSA.addApplicantNameCase;
+      const calls = [];
+      WSA.addApplicantNameCase = async (client, arg) => { calls.push({ client, arg }); return true; };
+      const cl = { id: 'client' };
+      try {
+        await R.checkNamesInBackground(cl, 'u1', 'Found Name, ghost name, bad!name', ['Found Name', 'ghost name', 'bad!name'], stub);
+        ok('applyflow: one case per applicant with the typed string and dropped names',
+          calls.length === 1 && calls[0].client === cl && calls[0].arg.userId === 'u1'
+          && calls[0].arg.typed === 'Found Name, ghost name, bad!name'
+          && JSON.stringify(calls[0].arg.names) === JSON.stringify(['ghost name', 'bad!name']), JSON.stringify(calls));
+        calls.length = 0;
+        await R.checkNamesInBackground(cl, 'u2', 'Found Name', ['Found Name'], stub);
+        ok('applyflow: nothing dropped files nothing', calls.length === 0);
+        await R.checkNamesInBackground(cl, 'u3', 'err name', ['err name'], stub);
+        ok('applyflow: lookupFailed names count as nothing', calls.length === 0);
+        await R.checkNamesInBackground(cl, 'u4', 'Found Name, err name', ['Found Name', 'err name'], stub);
+        ok('applyflow: found plus lookupFailed files nothing', calls.length === 0);
+        await R.checkNamesInBackground(cl, 'u5', 'err name, ghost name', ['err name', 'ghost name'], stub);
+        ok('applyflow: lookupFailed beside a dropped name is not listed',
+          calls.length === 1 && JSON.stringify(calls[0].arg.names) === JSON.stringify(['ghost name']));
+        calls.length = 0;
+        const thrower = async () => { throw new Error('boom'); };
+        const origErr = console.error; console.error = () => {};
+        let thrown = false;
+        try { await R.checkNamesInBackground(cl, 'u6', 'x', ['x'], thrower); } catch { thrown = true; } finally { console.error = origErr; }
+        ok('applyflow: a lookup error files nothing and never throws', !thrown && calls.length === 0);
+        WSA.addApplicantNameCase = async () => { throw new Error('panel down'); };
+        console.error = () => {};
+        let thrown2 = false; let res2;
+        try { res2 = await R.checkNamesInBackground(cl, 'u7', 'ghost name', ['ghost name'], stub); } catch { thrown2 = true; } finally { console.error = origErr; }
+        ok('applyflow: a panel failure never throws', !thrown2 && res2 === false);
+        ok('applyflow: empty parse skips the check', (await R.checkNamesInBackground(cl, 'u8', ',', [], stub)) === false);
+      } finally {
+        WSA.addApplicantNameCase = realAdd;
+      }
+    }
 
     // Account type pick (Nov 6, 2026): buttons before the form. Iron
     // applications get the kind-of-iron screen; guests get the game
@@ -341,12 +371,8 @@ function sec(name) {
       && recruitSrc.includes('That step timed out. Start again from the application panel.')
       && recruitSrc.includes('Application sent. Staff will review it.'));
 
-    // The fix modal is RSN-only and prefilled; the form modal keeps
-    // its three fields. The record badge honours the up-front pick
-    // and never applies one to an unchecked application.
-    const fixModal = R.buildFixModal('iron', 'ghost name').toJSON();
-    ok('prelink: fix modal is RSN-only', fixModal.components.length === 1 && fixModal.components[0].components.length === 1 && fixModal.components[0].components[0].custom_id === 'rsn', JSON.stringify(fixModal));
-    ok('prelink: fix modal prefills the typed name', fixModal.components[0].components[0].value === 'ghost name');
+    // The form modal keeps its three fields. The record badge honours
+    // the up-front pick and never applies one to an unchecked application.
     const formModal = R.buildFormModal('iron').toJSON();
     ok('prelink: form modal keeps rsn, nickname, heard', formModal.components.length === 3 && formModal.custom_id === 'apply:modal:iron:none', String(formModal.custom_id));
     // Nickname warning (Nov 8, 2026): the nickname box in every type's
@@ -3184,9 +3210,11 @@ function sec(name) {
     ok('B15: refresh callers skip on non-10008 errors', cc.includes('safeFetchResult') && sl.includes('safeFetchResult') && cc.includes('res.error && !res.gone') && sl.includes('res.error && !res.gone'));
     const wcB15 = fs.readFileSync(path.join(__dirname, '..', 'src', 'website-controls.js'), 'utf8');
     ok('B15: website-controls panel refresh skips on non-10008 errors', wcB15.includes('safeFetchResult(channel.messages.fetch') && wcB15.includes('res.error && !res.gone') && !wcB15.includes('safeFetch(channel'));
-    const hcStart = rc.indexOf('async function handleConfirm');
-    const hcBody = rc.slice(hcStart, rc.indexOf('async function letThroughFailsafe'));
-    ok('review1: handleConfirm defers the update right after the stage check', hcBody.indexOf('interaction.deferUpdate()') > hcBody.indexOf("p.stage !== 'confirm'") && hcBody.indexOf('interaction.deferUpdate()') < hcBody.indexOf('store.setApplicationAnswers'));
+    const hsStart = rc.indexOf('async function handleModalSubmit');
+    const hsBody = rc.slice(hsStart, rc.indexOf('async function checkNamesInBackground'));
+    ok('review1: submit defers, then stores the record before finalize', hsBody.indexOf('interaction.deferReply') > -1
+      && hsBody.indexOf('interaction.deferReply') < hsBody.indexOf('store.setApplicationAnswers')
+      && hsBody.indexOf('store.setApplicationAnswers') < hsBody.indexOf('finalizeApplication(interaction, p)'));
     const faBody = rc.slice(rc.indexOf('async function finalizeApplication'), rc.indexOf('// isStaff imported from utils.js'));
     ok('review1: finalize answers with editReply and marks submitted before the cards', !faBody.includes('interaction.update(') && faBody.includes('interaction.editReply(') && faBody.indexOf('store.setApplicationSubmitted') > faBody.indexOf('forum.threads') && faBody.indexOf('store.setApplicationSubmitted') < faBody.indexOf('skillsCardAttachment'));
     for (const [nm, fn] of [['handleDecision', 'async function handleDecision'], ['deny-with-reason', 'async function handleDenyReasonSubmit']]) {
