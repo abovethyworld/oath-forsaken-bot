@@ -3396,6 +3396,94 @@ function sec(name) {
   }
 
 
+  sec('Z. self-healing account gate + player autocomplete');
+  // Dec 3, 2026: the account-type gate looks the name up on WOM and
+  // states the badge itself when the type maps; /skills etc. suggest
+  // player names (own, linked, WOM group roster). WOM is stubbed, no
+  // live network. Fixture files are restored afterwards.
+  {
+    const womZ = require(path.join(__dirname, '..', 'src', 'wom.js'));
+    const files = ['rsn-links.json', 'badges.json', 'wom-group.json'];
+    const saved = {};
+    for (const f of files) { try { saved[f] = fs.readFileSync(path.join(DATA, f), 'utf8'); } catch { saved[f] = null; } }
+    const realGetStatsZ = womZ.getStats;
+    const realSearchZ = womZ.searchPlayers;
+    const UZ = '990000000000000901';
+    const UZ2 = '990000000000000902';
+    const GATE_TEXT = (n) => `Set the account type for **${n}** first. Press **Account Type**, pick its mode, then run the command again.`;
+    let calls = 0;
+    let answer = { accountType: 'regular' };
+    womZ.getStats = async () => { calls++; if (answer === 'throw') throw new Error('boom'); return answer; };
+    womZ.searchPlayers = async () => { throw new Error('search must not run'); };
+    const links = JSON.parse(saved['rsn-links.json'] || '{}');
+    links[UZ] = { rsns: ['Zgate Main', 'Zgate Group', 'Zgate Ghost', 'Zgate Down'], active: 'Zgate Main' };
+    links[UZ2] = { rsns: ['Zlinked Pal'] };
+    fs.writeFileSync(path.join(DATA, 'rsn-links.json'), JSON.stringify(links));
+    const gateOf = async (rsn) => {
+      let pl = null;
+      try { pl = await S.skillsPayload(rsn, UZ); } catch (e) { pl = { content: 'threw ' + e.message }; }
+      return pl;
+    };
+    try {
+      const a = await gateOf('Zgate Main');
+      ok('gate heal: WOM regular lets the card run, no gate prompt', !(a && a.content === GATE_TEXT('Zgate Main')) && !String((a && a.content) || '').startsWith('threw'), a && a.content);
+      ok('gate heal: the badge is stored as main', T.getStatedBadge(UZ, 'Zgate Main') === 'main');
+      const before = calls;
+      await gateOf('Zgate Main');
+      ok('gate heal: a stored badge needs no further WOM lookup', calls === before);
+
+      answer = { accountType: 'group_ironman' };
+      const g1 = await gateOf('Zgate Group');
+      ok('gate heal: a group-iron WOM type still gets the prompt word for word', g1 && g1.content === GATE_TEXT('Zgate Group') && !T.getStatedBadge(UZ, 'Zgate Group'));
+      ok('gate heal: the prompt keeps its Account Type button', flat(g1).some((c) => c.id === 'team:badge' && c.label === 'Account Type'));
+      const n1 = calls;
+      await gateOf('Zgate Group'); await gateOf('Zgate Group'); await gateOf('Zgate Group');
+      ok('gate heal: an unsettled name is memoised, repeat cards fire no new lookup', calls === n1);
+
+      answer = { notFound: true };
+      const g2 = await gateOf('Zgate Ghost');
+      ok('gate heal: a not-found WOM name still gets the prompt', g2 && g2.content === GATE_TEXT('Zgate Ghost') && !T.getStatedBadge(UZ, 'Zgate Ghost'));
+      answer = 'throw';
+      const g3 = await gateOf('Zgate Down');
+      ok('gate heal: a failed WOM lookup still gets the prompt', g3 && g3.content === GATE_TEXT('Zgate Down') && !T.getStatedBadge(UZ, 'Zgate Down'));
+
+      // Autocomplete for the /skills player box.
+      fs.writeFileSync(path.join(DATA, 'wom-group.json'), JSON.stringify(
+        ['Zgroup Only', ...Array.from({ length: 30 }, (_, i) => `Zfill ${String(i).padStart(2, '0')}`)].map((rsn) => ({ rsn }))));
+      const acIx = (name, value, uid) => {
+        const ix = { commandName: 'skills', user: { id: uid }, responded: null,
+          options: { getFocused: (full) => (full ? { name, value } : value), getString: () => null },
+          respond: async (c) => { ix.responded = c; } };
+        return ix;
+      };
+      const ac = acIx('player', 'zgate', UZ); await S.handleAutocomplete(ac);
+      ok('player autocomplete: the caller\'s own linked names come back', ['Zgate Main', 'Zgate Group'].every((n) => ac.responded.some((c) => c.value === n)), JSON.stringify(ac.responded));
+      const ac2 = acIx('player', 'zlinked', UZ); await S.handleAutocomplete(ac2);
+      ok('player autocomplete: another member\'s linked name is suggested', ac2.responded.some((c) => c.value === 'Zlinked Pal'));
+      const ac3 = acIx('player', 'zgroup', UZ); await S.handleAutocomplete(ac3);
+      ok('player autocomplete: a WOM-group-only name is suggested', ac3.responded.some((c) => c.value === 'Zgroup Only'));
+      const ac4 = acIx('player', 'zfill', UZ); await S.handleAutocomplete(ac4);
+      ok('player autocomplete: capped at 25 rows', ac4.responded.length === 25);
+      const ac5 = acIx('player', 'Z', UZ); await S.handleAutocomplete(ac5);
+      ok('player autocomplete: own names lead the list', ac5.responded[0].value === 'Zgate Main');
+      const ac6 = acIx('skill', 'att', UZ); await S.handleAutocomplete(ac6);
+      ok('player autocomplete: the skill box still returns skills', ac6.responded.length > 0 && !ac6.responded.some((c) => /^Z/.test(c.value)));
+      const cmds = S.commands.map((c) => c.data.toJSON());
+      const withAc = ['total', 'skills', 'profile', 'kc', 'gains', 'clog', 'pb', 'dry'].every((n) => {
+        const o = cmds.find((c) => c.name === n).options.find((x) => x.name === 'player');
+        return o && o.autocomplete === true;
+      });
+      ok('player autocomplete: enabled on total, skills, profile, kc, gains, clog, pb, dry', withAc);
+    } finally {
+      womZ.getStats = realGetStatsZ;
+      womZ.searchPlayers = realSearchZ;
+      for (const f of files) {
+        if (saved[f] === null) { try { fs.unlinkSync(path.join(DATA, f)); } catch {} } else fs.writeFileSync(path.join(DATA, f), saved[f]);
+      }
+    }
+  }
+
+
   sec(null);
   console.log(`SECTION-TIME total: ${secTimes.reduce((a, s) => a + s.ms, 0)}ms`);
   console.log(`\nRESULT: ${pass} pass, ${fail} fail`);

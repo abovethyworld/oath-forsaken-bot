@@ -300,12 +300,19 @@ function sec(name) {
   }
   ok('found an unstated linked account to test', !!unstated, 'none found');
   if (unstated) {
+    // The gate now heals from WOM's account type; these cases pin the
+    // prompt itself, so WOM cannot settle the name here (the healing
+    // path is covered in smoke-logic section Z).
+    const womE = require(path.join(__dirname, '..', 'src', 'wom.js'));
+    const realGetStatsE = womE.getStats;
+    womE.getStats = async () => ({ notFound: true });
     const g1 = await S.kcPayload('zulrah', unstated.rsn, unstated.uid);
     ok('gate fires for own unstated account',
       typeof g1.content === 'string' && g1.content.includes('Set the account type'));
     const g2 = await S.kcPayload('zulrah', unstated.rsn.toLowerCase(), unstated.uid);
     ok('gate fires case-insensitively',
       typeof g2.content === 'string' && g2.content.includes('Set the account type'));
+    womE.getStats = realGetStatsE;
     const g3 = await S.kcPayload('zulrah', PRIMARY, unstated.uid);
     ok('no gate on someone else\'s account',
       !(typeof g3.content === 'string' && g3.content.includes('Set the account type')));
