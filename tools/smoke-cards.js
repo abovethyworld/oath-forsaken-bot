@@ -160,6 +160,10 @@ if (process.env.SMOKE_OFFLINE === '1') {
   global.fetch = (url, opts) => {
     const u = String(url && url.url ? url.url : url);
     if (/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u)) return realFetch(url, opts);
+    // /profile has no old-style fallback, so the offline run serves the site card as a real PNG.
+    if (/\/members\/[^/]+-card\.png$/.test(u)) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13]).buffer });
+    }
     return Promise.reject(new TypeError('smoke offline: blocked ' + u.slice(0, 80)));
   };
 }
