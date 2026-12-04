@@ -3468,6 +3468,25 @@ function sec(name) {
     } finally {
       global.fetch = realFetch;
     }
+    {
+      const PNG_SIG = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+      const mk = (bytes, ok_ = true) => async () => ({ ok: ok_, status: ok_ ? 200 : 404, headers: { get: () => null }, arrayBuffer: async () => new Uint8Array(bytes).buffer });
+      const siteFetch = global.fetch;
+      try {
+        global.fetch = mk(Buffer.from('<!doctype html><html></html>'));
+        ok('site card: 200 text/html fallback falls through (null)', (await S.siteCardPayload('Test Player')) === null);
+        global.fetch = mk([137, 80, 78, 71]);
+        ok('site card: truncated PNG signature falls through (null)', (await S.siteCardPayload('Test Player')) === null);
+        global.fetch = mk([]);
+        ok('site card: empty body falls through (null)', (await S.siteCardPayload('Test Player')) === null);
+        global.fetch = mk(PNG_SIG.concat([0, 0, 0, 13]));
+        const hit = await S.siteCardPayload('Test Player');
+        ok('site card: real PNG is accepted as profile.png',
+          !!hit && hit.files.length === 1 && hit.files[0].name === 'profile.png' && /members\/test-player\.html/.test(hit.content));
+      } finally {
+        global.fetch = siteFetch;
+      }
+    }
     const recruitSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'recruit.js'), 'utf8');
     const hookAt = recruitSrc.indexOf('pvmCardAttachment');
     ok('pvm card: recruit.js references the helper exactly once',
