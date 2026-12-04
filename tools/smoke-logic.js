@@ -162,6 +162,10 @@ if (process.env.SMOKE_OFFLINE === '1') {
   global.fetch = (url, opts) => {
     const u = String(url && url.url ? url.url : url);
     if (/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u)) return realFetch(url, opts);
+    // /profile has no old-style fallback, so the offline run serves the site card as a real PNG.
+    if (/\/members\/[^/]+-card\.png$/.test(u)) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13]).buffer });
+    }
     return Promise.reject(new TypeError('smoke offline: blocked ' + u.slice(0, 80)));
   };
 }
@@ -3483,6 +3487,20 @@ function sec(name) {
         const hit = await S.siteCardPayload('Test Player');
         ok('site card: real PNG is accepted as profile.png',
           !!hit && hit.files.length === 1 && hit.files[0].name === 'profile.png' && /members\/test-player\.html/.test(hit.content));
+        // profilePayload: nice card or the not-ready line, never the old card.
+        const NOT_READY = "That player's card isn't ready yet. Cards are built automatically, so try again in a bit.";
+        ok('profile: not-ready wording is exact', S.PROFILE_NOT_READY === NOT_READY && !/\u2014/.test(NOT_READY));
+        global.fetch = mk(Buffer.from('<!doctype html><html></html>'));
+        const pMiss = await S.profilePayload('Test Player');
+        ok('profile: site card missing returns only the not-ready content',
+          !!pMiss && pMiss.content === NOT_READY && !pMiss.files && !pMiss.embeds && Object.keys(pMiss).length === 1);
+        global.fetch = mk([], false);
+        const pDown = await S.profilePayload('Test Player');
+        ok('profile: site 404 returns the not-ready content', !!pDown && pDown.content === NOT_READY && !pDown.files);
+        global.fetch = mk(PNG_SIG.concat([0, 0, 0, 13]));
+        const pHit = await S.profilePayload('Test Player');
+        ok('profile: site card present returns the card payload',
+          !!pHit && pHit.files && pHit.files.length === 1 && pHit.files[0].name === 'profile.png' && /members\/test-player\.html/.test(pHit.content));
       } finally {
         global.fetch = siteFetch;
       }
