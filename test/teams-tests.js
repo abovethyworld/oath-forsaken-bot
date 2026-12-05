@@ -1345,7 +1345,7 @@ test('/kc slash payload renders a card; slash commands register', async () => {
   const so = require('../src/showoff');
   assert.deepStrictEqual(so.commands.map((c) => c.data.name), ['kc', 'clog', 'profile', 'compare', 'skills', 'total', 'pb', 'gains', 'dry', 'leaderboard']);
   const { commands } = require('../src/commands');
-  assert.strictEqual(commands.length, 43, '33 existing + 10 showoff commands');
+  assert.strictEqual(commands.length, 44, '34 existing + 10 showoff commands');
   const skills = { attack: { level: 50 }, defence: { level: 45 }, strength: { level: 55 }, ranged: { level: 40 }, prayer: { level: 44 }, magic: { level: 52 }, hitpoints: { level: 48 } };
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => ({ status: 200, ok: true, json: async () => ({ username: 'kcpay', type: 'regular', latestSnapshot: { data: { skills, bosses: { yama: { kills: 438 } }, activities: {} } } }), arrayBuffer: async () => new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer });

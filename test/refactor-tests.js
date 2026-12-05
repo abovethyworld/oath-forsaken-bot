@@ -345,6 +345,60 @@ console.log('\nrun async tests...');
     assert.ok(msg.includes('Become a Member'), 'should have member CTA');
   });
 
+  // ─── Staff Controls panel ───
+  const staffControls = require('../src/staff-controls');
+
+  test('staff-controls: registers the setup-staff-controls command', () => {
+    assert.strictEqual(staffControls.commands.length, 1);
+    assert.strictEqual(staffControls.commands[0].data.name, 'setup-staff-controls');
+  });
+
+  test('staff-controls: embed carries the title and one line per button', () => {
+    const embed = staffControls.buildEmbed().toJSON();
+    assert.strictEqual(embed.title, staffControls.TEXT.title);
+    for (const label of Object.values(staffControls.TEXT.buttons)) {
+      assert.ok(embed.description.includes(label.replace(/^./, (c) => c)), `embed mentions ${label}`);
+    }
+    assert.ok(!embed.description.includes('calendar'), 'no calendar line (Event Calendar is frozen)');
+  });
+
+  test('staff-controls: six sctl buttons in two rows', () => {
+    const rows = staffControls.buildButtons().map((r) => r.toJSON());
+    assert.strictEqual(rows.length, 2);
+    const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
+    assert.deepStrictEqual(ids, ['sctl:seniority', 'sctl:status', 'sctl:perms', 'sctl:applystats', 'sctl:pool', 'sctl:panels']);
+  });
+
+  test('staff-controls: panelHome resolves the configured thread', () => {
+    const cfg = require('../src/config');
+    const thread = { id: cfg.staffControls.threadId };
+    const guild = { channels: { cache: { get: (id) => (id === thread.id ? thread : undefined) } } };
+    assert.strictEqual(staffControls.panelHome(guild), thread);
+    assert.strictEqual(staffControls.panelHome(guild, {}), null);
+  });
+
+  await atest('staff-controls: non-staff tap is refused ephemerally', async () => {
+    let captured = null;
+    const interaction = {
+      customId: 'sctl:status',
+      member: { roles: { cache: [] }, permissions: { has: () => false } },
+      reply: async (p) => { captured = p; },
+    };
+    await staffControls.handleStaffControlsButton(interaction);
+    assert.ok(captured && captured.ephemeral === true);
+    assert.strictEqual(captured.content, staffControls.TEXT.staffOnly);
+  });
+
+  test('staff-controls: commands.js exports buildBotStatusEmbed; recruit exports buildApplyStatsEmbed', () => {
+    assert.strictEqual(typeof require('../src/commands').buildBotStatusEmbed, 'function');
+    assert.strictEqual(typeof require('../src/recruit').buildApplyStatsEmbed, 'function');
+  });
+
+  test('staff-controls: apply stats embed is null when there are no decisions', () => {
+    const { buildApplyStatsEmbed } = require('../src/recruit');
+    assert.strictEqual(buildApplyStatsEmbed('no-such-guild', 30), null);
+  });
+
   // ─── Summary ───
   console.log(`\n${'='.repeat(50)}`);
   console.log(`Results: ${passed} passed, ${failed} failed`);
