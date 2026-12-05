@@ -31,6 +31,7 @@ const guide = require('./guide');
 const staffLink = require('./staff-link');
 const websiteControls = require('./website-controls');
 const roleSyncPanel = require('./role-sync-panel');
+const staffControls = require('./staff-controls');
 const { postOrEdit, postOrEditMany } = require('./panel-store');
 
 const STYLE_MAP = {
@@ -396,12 +397,8 @@ async function reachable(url) {
   }
 }
 
-async function botStatus(interaction) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: 'That command is for staff only.', ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
+// The /bot-status embed, shared with the Staff Controls panel button.
+async function buildBotStatusEmbed() {
   const fs = require('node:fs');
   const path = require('node:path');
   const now = Date.now();
@@ -440,7 +437,16 @@ async function botStatus(interaction) {
       { name: 'Services', value: checks.join('\n') },
       { name: 'Data files', value: dataLines.join('\n') },
     );
-  await interaction.editReply({ embeds: [embed] });
+  return embed;
+}
+
+async function botStatus(interaction) {
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: 'That command is for staff only.', ephemeral: true });
+    return;
+  }
+  await interaction.deferReply({ ephemeral: true });
+  await interaction.editReply({ embeds: [await buildBotStatusEmbed()] });
 }
 
 const commands = [
@@ -542,6 +548,7 @@ const commands = [
   ...staffLink.commands,
   ...websiteControls.commands,
   ...roleSyncPanel.commands,
+  ...staffControls.commands,
 ];
 
 async function handleCommand(interaction) {
@@ -550,4 +557,4 @@ async function handleCommand(interaction) {
   await cmd.run(interaction);
 }
 
-module.exports = { commands, handleCommand, handleStrikesButton };
+module.exports = { commands, handleCommand, handleStrikesButton, buildBotStatusEmbed };

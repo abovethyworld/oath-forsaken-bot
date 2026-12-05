@@ -1094,19 +1094,13 @@ const commands = [
   },
 ];
 
-async function applyStatsCommand(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles)) {
-    await interaction.reply({ content: 'Staff only.', ephemeral: true });
-    return;
-  }
-  const days = interaction.options.getInteger('days') || 30;
+// The /apply-stats embed, shared with the Staff Controls panel
+// button. Returns null when there were no decisions in the window.
+function buildApplyStatsEmbed(guildId, days) {
   const since = Date.now() - days * 24 * 3600 * 1000;
-  const stats = store.getApplicationStats(interaction.guildId, since);
+  const stats = store.getApplicationStats(guildId, since);
 
-  if (stats.length === 0) {
-    await interaction.reply({ content: `No application decisions in the last ${days} days.`, ephemeral: true });
-    return;
-  }
+  if (stats.length === 0) return null;
 
   const approved = stats.filter((s) => s.decision === 'approve').length;
   const denied = stats.filter((s) => s.decision === 'deny').length;
@@ -1141,6 +1135,20 @@ async function applyStatsCommand(interaction) {
     )
     .setColor(ZAMORAK_RED);
 
+  return embed;
+}
+
+async function applyStatsCommand(interaction) {
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles)) {
+    await interaction.reply({ content: 'Staff only.', ephemeral: true });
+    return;
+  }
+  const days = interaction.options.getInteger('days') || 30;
+  const embed = buildApplyStatsEmbed(interaction.guildId, days);
+  if (!embed) {
+    await interaction.reply({ content: `No application decisions in the last ${days} days.`, ephemeral: true });
+    return;
+  }
   await interaction.reply({ embeds: [embed], ephemeral: true });
 }
 
@@ -1148,6 +1156,7 @@ module.exports = {
   handleApplyButton,
   handleModalSubmit,
   commands,
+  buildApplyStatsEmbed,
   // Exported for the smoke checks and the local flow sim.
   parseRsnList,
   checkApplicationRsns,

@@ -51,6 +51,7 @@ const { handleStaffLinkSelect, handleStaffLinkModal, refreshStaffLinkPanel } = r
 const { handleWebsiteControlsSelect, refreshWebsiteControlsPanel } = require('./website-controls');
 const { refreshChecklist } = require('./cc-checklist');
 const { refresh: refreshRoleSyncPanel } = require('./role-sync-panel');
+const { refresh: refreshStaffControlsPanel } = require('./staff-controls');
 const { warmProfiles } = require('./profile-warm');
 const { syncChampions } = require('./champions');
 const { syncCompetitions } = require('./competitions');
@@ -294,6 +295,7 @@ client.once(Events.ClientReady, async (c) => {
       await step('panel:staff-link', () => refreshStaffLinkPanel(guild));
       await step('panel:website-controls', () => refreshWebsiteControlsPanel(guild));
       await step('panel:role-sync', () => refreshRoleSyncPanel(guild));
+      await step('panel:staff-controls', () => refreshStaffControlsPanel(guild));
       // About the Forsaken thread: un-archive it if it slept, so the
       // Apply-Here pointer's link keeps landing on a listed thread.
       await step('thread-keepawake', () => keepThreadAwake(client));
