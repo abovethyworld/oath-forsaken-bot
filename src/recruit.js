@@ -535,6 +535,9 @@ async function handleConfirm(interaction) {
     await interaction.reply({ content: 'That step timed out. Start again from the application panel.', ephemeral: true }).catch(() => {});
     return;
   }
+  // Answer the tap inside Discord's 3-second window; the thread and the
+  // card renders can take longer. finalizeApplication edits this reply.
+  await interaction.deferUpdate().catch((e) => console.error('[recruit.js] Non-fatal error:', e.message));
   // Persist the staged record now: approval reads the names and the
   // badge pick from the stored answers, not from this in-memory state.
   // The one up-front pick covers every name; an unchecked application
@@ -609,13 +612,19 @@ async function handleFixName(interaction) {
 // guest and keeps the tap as gameMode for the label at approval.
 async function handleGuestKindPick(interaction, pick) {
   const p = getPending(interaction.user.id);
-  if (!p || p.stage !== 'pick' || (p.type !== 'guest' && p.type !== 'member')) {
+  // A member-track tap rewrites p.type to iron / main before the modal
+  // opens, so the original track is kept in p.track. A re-tap after the
+  // applicant dismissed the form is the same step and must reopen it.
+  const track = p && p.track ? p.track : p && p.type;
+  const sameStep = !!p && (p.type === track || (track === 'member' && (p.type === 'iron' || p.type === 'main')));
+  if (!p || p.stage !== 'pick' || (track !== 'guest' && track !== 'member') || !sameStep) {
     await interaction.reply({ content: 'That step timed out. Start again from the application panel.', ephemeral: true }).catch(() => {});
     return;
   }
   if (pick !== 'ironman' && pick !== 'main') return;
+  p.track = track;
   p.gameMode = pick === 'ironman' ? 'iron' : 'main';
-  if (p.type === 'member') p.type = p.gameMode;
+  if (track === 'member') p.type = p.gameMode;
   if (pick === 'ironman') {
     p.pickStage = 'flavour';
     setPending(interaction.user.id, p);
@@ -654,7 +663,7 @@ async function finalizeApplication(interaction, p) {
   const rc = config.recruit;
   const forum = guild.channels.cache.get(rc.applicationsChannelId);
   if (!forum || forum.type !== ChannelType.GuildForum) {
-    await interaction.update({ content: 'Applications forum is not set up. Tell staff.', components: [] }).catch(() => {});
+    await interaction.editReply({ content: 'Applications forum is not set up. Tell staff.', components: [] }).catch(() => {});
     return false;
   }
 
@@ -703,6 +712,10 @@ async function finalizeApplication(interaction, p) {
     .catch(() => null);
 
   if (thread) {
+    // Mark this application as submitted as soon as the thread exists,
+    // before the card renders, so a second Confirm tap or a fresh panel
+    // start during the render cannot open a duplicate thread.
+    store.setApplicationSubmitted(interaction.guildId, interaction.user.id);
     // Staff ping on new applications: the Doorman role mention
     // notifies whoever holds door duty (the first staff role is
     // the fallback when no ping role is configured).
@@ -758,11 +771,9 @@ async function finalizeApplication(interaction, p) {
         console.warn('[recruit] fail safe application finalized but FAILSAFE_PING_USER_ID is not set; the owner was not pinged');
       }
     }
-    await interaction.update({ content: 'Application sent. Staff will review it.', components: [] }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-    // Mark this application as submitted so it isn't reused
-    store.setApplicationSubmitted(interaction.guildId, interaction.user.id);
+    await interaction.editReply({ content: 'Application sent. Staff will review it.', components: [] }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
   } else {
-    await interaction.update({ content: 'Could not open your application thread. Tell staff.', components: [] }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+    await interaction.editReply({ content: 'Could not open your application thread. Tell staff.', components: [] }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
   }
   return !!thread;
 }
@@ -807,6 +818,29 @@ function markThreadDecided(guildId, thread, decision, byId) {
   } catch (err) {
     console.error('[recruit] could not record the decision:', err.message);
   }
+}
+
+// Undo markThreadDecided when the decision work threw, so staff can
+// retry from the buttons.
+function clearThreadDecided(guildId, thread) {
+  if (!thread || !thread.isThread()) return;
+  try {
+    const data = readAppsData();
+    if (data[guildId] && data[guildId].__decided && data[guildId].__decided[thread.id]) {
+      delete data[guildId].__decided[thread.id];
+      store.atomicWrite(APPS_DATA_FILE, data);
+    }
+  } catch (err) {
+    console.error('[recruit] could not clear the decision mark:', err.message);
+  }
+}
+
+// Clears the mark and tells staff in the thread reply that the
+// decision failed, after a throw that came after the mark.
+async function reportDecisionFailure(interaction, thread, err) {
+  console.error('[recruit] decision failed, mark cleared:', err && err.message);
+  clearThreadDecided(interaction.guildId, thread);
+  await interaction.editReply('That decision failed before it finished, so it has not been recorded. Use the buttons to try again.').catch((e) => console.error('[recruit.js] Non-fatal error:', e.message));
 }
 
 async function handleDenyReasonPrompt(interaction) {
@@ -863,11 +897,13 @@ async function handleDenyReasonSubmit(interaction) {
     return;
   }
   decisionLocks.add(lockKey);
-  markThreadDecided(interaction.guildId, thread, 'deny', interaction.user.id);
+  let marked = false;
   try {
   const reason = interaction.fields.getTextInputValue('reason');
   // Reuse handleDecision by faking a deny interaction customId, then add reason
   await interaction.deferReply({ ephemeral: true });
+  markThreadDecided(interaction.guildId, thread, 'deny', interaction.user.id);
+  marked = true;
   const guild = interaction.guild;
   const target = await guild.members.fetch(userId).catch(() => null);
   const types = appTypes();
@@ -901,6 +937,9 @@ async function handleDenyReasonSubmit(interaction) {
   store.removeApplication(guild.id, userId);
 
   await interaction.editReply(`Denied <@${userId}> with reason.`);
+  } catch (err) {
+    if (!marked) throw err;
+    await reportDecisionFailure(interaction, thread, err);
   } finally {
     decisionLocks.delete(lockKey);
   }
@@ -989,14 +1028,15 @@ async function handleDecision(interaction) {
     return;
   }
   decisionLocks.add(lockKey);
-  markThreadDecided(interaction.guildId, thread, decision === 'approve' ? 'approve' : 'deny', interaction.user.id);
+  let marked = false;
   try {
+  await interaction.deferReply({ ephemeral: true });
+  markThreadDecided(interaction.guildId, thread, decision === 'approve' ? 'approve' : 'deny', interaction.user.id);
+  marked = true;
   const types = appTypes();
   const t = types[type] || {};
   const guild = interaction.guild;
   const target = await guild.members.fetch(userId).catch(() => null);
-
-  await interaction.deferReply({ ephemeral: true });
 
   // If the applicant left the server, warn staff instead of silently doing nothing
   if (decision === 'approve' && !target) {
@@ -1166,6 +1206,9 @@ async function handleDecision(interaction) {
   if (decision === 'deny') {
     store.removeApplication(guild.id, userId);
   }
+  } catch (err) {
+    if (!marked) throw err;
+    await reportDecisionFailure(interaction, thread, err);
   } finally {
     decisionLocks.delete(lockKey);
   }

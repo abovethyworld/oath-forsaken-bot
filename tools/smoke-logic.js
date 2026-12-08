@@ -1231,7 +1231,7 @@ function sec(name) {
   // runs the reversible removal steps (record marked left, link
   // parked in the case, checklist closed plus a Remove CC rank
   // entry, departed snapshot), and a staff Restore from the case
-  // puts it all back. The flows run against fixture data files
+  // reverses it. The flows run against fixture data files
   // with a fake guild and thread; every touched file is restored
   // byte for byte afterwards.
   {
@@ -1783,11 +1783,11 @@ function sec(name) {
       payloadW.content === `<@&${ws.PING_ROLE_ID}>`
       && JSON.stringify(payloadW.allowedMentions) === JSON.stringify({ roles: [ws.PING_ROLE_ID] })
       && payloadW.embeds[0].color === 0xA31621
-      && payloadW.embeds[0].footer.text.includes('Settled cases stay quiet')
+      && payloadW.embeds[0].footer.text.includes("Fixed cases aren't posted again")
       && descW.indexOf('**Left, still in the group**') < descW.indexOf('**Missing from the group**')
       && descW.indexOf('**Missing from the group**') < descW.indexOf('**Looks renamed**')
       && descW.indexOf('**Looks renamed**') < descW.indexOf('**In the group, not a member**')
-      && descW.includes('Ren — link says Old Name, the group says New Name.'),
+      && descW.includes('Ren: link says Old Name, group says New Name.'),
       JSON.stringify(payloadW));
 
     // Wrappers against fixture files, a stubbed fetch, a fake thread.
@@ -1842,7 +1842,7 @@ function sec(name) {
         && sentW[0].content === `<@&${ws.PING_ROLE_ID}>`
         && JSON.stringify(sentW[0].allowedMentions) === JSON.stringify({ roles: [ws.PING_ROLE_ID] })
         && sentW[0].embeds[0].title === '⛧ WOM Sync Check ⛧'
-        && sentW[0].embeds[0].description.includes('Leaver — left the server. Still in the group: Leaver Rsn.'),
+        && sentW[0].embeds[0].description.includes('Leaver (Leaver Rsn). Remove from the group by hand.'),
         JSON.stringify(sentW));
       const postedLeaveAgain = await ws.onMemberLeave(fakeClientW, leaverMember);
       ok('womsync: the same leave never alerts twice', postedLeaveAgain === false && sentW.length === 1);
@@ -1861,7 +1861,7 @@ function sec(name) {
       const sweptOnce = await ws.runSweep(fakeClientW);
       ok('womsync: sweep posts fresh drift as one message and does not repeat the leave alert',
         sweptOnce === true && sentW.length === 2
-        && sentW[1].embeds[0].description.includes("Mystery Name — in the group but isn't a member here.")
+        && sentW[1].embeds[0].description.includes('Mystery Name. No member is linked to these; some may be renames.')
         && sentW[1].embeds[0].description.includes('**In the group, not a member**'),
         JSON.stringify(sentW.map((s) => s.content)));
 
@@ -1870,7 +1870,7 @@ function sec(name) {
       const sweptTwice = await ws.runSweep(fakeClientW);
       ok('womsync: sweep flags a member who fell out of the group',
         sweptTwice === true && sentW.length === 3
-        && sentW[2].embeds[0].description.includes('Stayer — a member, but not in the group yet: Stayer Rsn.')
+        && sentW[2].embeds[0].description.includes('Stayer: add Stayer Rsn to the group.')
         && sentW[2].embeds[0].description.includes('**Missing from the group**'),
         JSON.stringify(sentW.map((s) => s.content)));
       const sweptThrice = await ws.runSweep(fakeClientW);
@@ -2873,21 +2873,36 @@ function sec(name) {
     const sg = rd('suggestions.js'); const tm = rd('teams.js'); const ixs = rd('index.js');
     const cc = rd('cc-checklist.js'); const tk = rd('tickets.js'); const ut = rd('utils.js');
     const sl = rd('staff-link.js'); const rc = rd('recruit.js'); const wp = rd('wipe.js'); const bt = rd('bump-tool.js');
-    ok('B1: anon gate names the audience and the denial text', sg.includes('Only members and Friends of the Clan can suggest anonymously.') && sg.includes('if (anon) {') && sg.includes('config.roles.member') && sg.includes('isStaff(interaction)'));
+    ok('B1: anon gate names the audience and the denial text', sg.includes('Anonymous suggestions are members and Friends of the Clan only. You can still post one with your name on it.') && sg.includes('if (anon) {') && sg.includes('config.roles.member') && sg.includes('isStaff(interaction)'));
     ok('B1: anon post sends one mod-log line with no mentions', sg.includes('config.channels.modLog') && sg.includes('Anonymous suggestion posted in <#${channel.id}> by <@${interaction.user.id}>') && /allowedMentions: \{ parse: \[\] \}/.test(sg));
     ok('B2: suggestion title + details escaped at render', sg.includes('.setTitle(escapeMarkdown(title))') && sg.includes('.setDescription(escapeMarkdown(details))'));
     ok('B2: team hub, FC and note escaped at render', tm.includes('escapeMarkdown(String(team.hub))') && tm.includes('escapeMarkdown(String(team.fc))') && tm.includes('escapeMarkdown(String(team.note))'));
     ok('B3: young-account flag carries parse: []', /log\.send\(\{ content: flag\.text, allowedMentions: \{ parse: \[\] \} \}\)/.test(ixs));
     ok('B4: CC pings name the one role, no parse roles', !cc.includes("parse: ['roles']") && cc.split('allowedMentions: { roles: [CC_UPDATER_ROLE_ID] }').length === 3);
-    ok('B6: bump tap within 10 min is not counted', bt.includes('BUMP_DEDUPE_MS = 10 * 60 * 1000') && bt.includes('Already logged <t:'));
+    ok('B6: bump tap within 10 min is not counted', bt.includes('BUMP_DEDUPE_MS = 10 * 60 * 1000') && bt.includes('That bump is already logged <t:'));
     ok('B8: team post pings only its activity role', tm.includes('allowedMentions: roleId ? { roles: [roleId] } : { parse: [] }'));
-    ok('B8: team create cooldown, 2 minutes, ephemeral denial', tm.includes('TEAM_CREATE_COOLDOWN_MS = 2 * 60 * 1000') && tm.includes('Slow down. One team post every couple of minutes.') && tm.indexOf('teamCreateCooldowns.set(cdUser') < tm.indexOf('Posting your team...'));
+    ok('B8: team create cooldown, 2 minutes, ephemeral denial', tm.includes('TEAM_CREATE_COOLDOWN_MS = 2 * 60 * 1000') && tm.includes('Slow down. One team post every 2 minutes.') && tm.indexOf('teamCreateCooldowns.set(cdUser') < tm.indexOf('Posting your team...'));
     ok('B14: archived or locked ticket thread is stale', tk.includes('!existing.archived && !existing.locked'));
     ok('B16: decision recorded and checked in applications.json', rc.includes('__decided') && rc.split('isThreadDecided(interaction.guildId, thread)').length === 4 && rc.includes('markThreadDecided('));
     ok('B17: suggestion cooldown claimed before the first await', sg.indexOf('cooldowns.set(cooldownKey, Date.now())') > 0 && sg.indexOf('cooldowns.set(cooldownKey, Date.now())') < sg.indexOf('await interaction.client.channels.fetch(channelId)'));
-    ok('B18: missing wipe channel has its own reply', wp.includes('Wipe channel not found. Tell staff.') && wp.includes('A wipe is already running here.'));
+    ok('B18: missing wipe channel has its own reply', wp.includes('Wipe channel not found. It is not set up.') && wp.includes('A wipe is already running here.'));
     ok('B33: deferred interaction gets an editReply error', ixs.includes('interaction.deferred && !interaction.replied') && ixs.includes('interaction.editReply({ content: \'Something went wrong. Try again.\''));
     ok('B15: refresh callers skip on non-10008 errors', cc.includes('safeFetchResult') && sl.includes('safeFetchResult') && cc.includes('res.error && !res.gone') && sl.includes('res.error && !res.gone'));
+    const wcB15 = fs.readFileSync(path.join(__dirname, '..', 'src', 'website-controls.js'), 'utf8');
+    ok('B15: website-controls panel refresh skips on non-10008 errors', wcB15.includes('safeFetchResult(channel.messages.fetch') && wcB15.includes('res.error && !res.gone') && !wcB15.includes('safeFetch(channel'));
+    const hcStart = rc.indexOf('async function handleConfirm');
+    const hcBody = rc.slice(hcStart, rc.indexOf('async function letThroughFailsafe'));
+    ok('review1: handleConfirm defers the update right after the stage check', hcBody.indexOf('interaction.deferUpdate()') > hcBody.indexOf("p.stage !== 'confirm'") && hcBody.indexOf('interaction.deferUpdate()') < hcBody.indexOf('store.setApplicationAnswers'));
+    const faBody = rc.slice(rc.indexOf('async function finalizeApplication'), rc.indexOf('// isStaff imported from utils.js'));
+    ok('review1: finalize answers with editReply and marks submitted before the cards', !faBody.includes('interaction.update(') && faBody.includes('interaction.editReply(') && faBody.indexOf('store.setApplicationSubmitted') > faBody.indexOf('forum.threads') && faBody.indexOf('store.setApplicationSubmitted') < faBody.indexOf('skillsCardAttachment'));
+    for (const [nm, fn] of [['handleDecision', 'async function handleDecision'], ['deny-with-reason', 'async function handleDenyReasonSubmit']]) {
+      const b = rc.slice(rc.indexOf(fn), rc.indexOf(fn) + 1200);
+      ok(`review4: ${nm} defers before it marks the thread decided`, b.indexOf('interaction.deferReply') > 0 && b.indexOf('interaction.deferReply') < b.indexOf('markThreadDecided('));
+    }
+    ok('review4: a throw after the mark clears it and tells staff', rc.includes('function clearThreadDecided') && rc.split('await reportDecisionFailure(interaction, thread, err)').length === 3);
+    const lcB = fs.readFileSync(path.join(__dirname, '..', 'src', 'leaver-cleanup.js'), 'utf8');
+    ok('review5b: restore snapshot covers label and mode roles from config', lcB.includes('config.roles.iron') === false && lcB.includes('roles.iron') && lcB.includes('roles.main') && lcB.includes('config.teams.modeRoles') && lcB.includes('...labelAndModeRoleIds()'));
+    ok('review6: a Main / Ironman re-tap after the modal closes is the same step', rc.includes('p.track = track') && rc.includes("track === 'member' && (p.type === 'iron' || p.type === 'main')"));
     const U = require(path.join(__dirname, '..', 'src', 'utils.js'));
     const origErr = console.error; console.error = () => {};
     const gone = await U.safeFetchResult(Promise.reject(Object.assign(new Error('x'), { code: 10008 })), 't');

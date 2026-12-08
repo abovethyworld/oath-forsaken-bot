@@ -1834,7 +1834,7 @@ const pendingCreations = new Map();
 // Per-organizer create cooldown (in-memory), same pattern as suggestions.
 const TEAM_CREATE_COOLDOWN_MS = 2 * 60 * 1000;
 const teamCreateCooldowns = new Map(); // userId -> timestamp
-const TEAM_COOLDOWN_NOTE = 'Slow down. One team post every couple of minutes.';
+const TEAM_COOLDOWN_NOTE = 'Slow down. One team post every 2 minutes.';
 function teamCreateOnCooldown(userId) {
   const nowMs = Date.now();
   if (teamCreateCooldowns.size >= 1000) {
