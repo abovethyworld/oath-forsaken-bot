@@ -221,16 +221,14 @@ function buildFormModal(type, totalBracket) {
     .setCustomId(`apply:modal:${type}:${totalBracket || 'none'}`)
     .setTitle(`${t.label} Application`);
   for (const q of t.questions || []) {
-    modal.addComponents(
-      new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId(q.id)
-          .setLabel(q.label)
-          .setStyle(q.style === 'paragraph' ? TextInputStyle.Paragraph : TextInputStyle.Short)
-          .setRequired(!!q.required)
-          .setMaxLength(q.style === 'paragraph' ? 500 : 100)
-      )
-    );
+    const input = new TextInputBuilder()
+      .setCustomId(q.id)
+      .setLabel(q.label)
+      .setStyle(q.style === 'paragraph' ? TextInputStyle.Paragraph : TextInputStyle.Short)
+      .setRequired(!!q.required)
+      .setMaxLength(q.style === 'paragraph' ? 500 : 100);
+    if (q.placeholder) input.setPlaceholder(q.placeholder);
+    modal.addComponents(new ActionRowBuilder().addComponents(input));
   }
   return modal;
 }
@@ -616,11 +614,10 @@ async function finalizeApplication(interaction, p) {
     .catch(() => null);
 
   if (thread) {
-    // Staff ping on new applications — quiet until launch.
-    // The mention renders but doesn't notify; flip allowedMentions to ping for real at launch.
+    // Staff ping on new applications: the role mention notifies for real (live since launch).
     await thread.send({
       content: `<@&${config.tickets.staffRoleIds[0]}> New ${t.label} application from ${interaction.user}.`,
-      allowedMentions: { users: [interaction.user.id] },
+      allowedMentions: { users: [interaction.user.id], roles: [config.tickets.staffRoleIds[0]] },
     }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
     await interaction.update({ content: 'Application sent. Staff will review it.', components: [] }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
     // Mark this application as submitted so it isn't reused
@@ -778,7 +775,7 @@ function approvalDmText(prelink) {
   const tail = 'One thing left: run /connect if you use the clan plugin. One code covers every account you play.';
   if (!prelink.attempted) return head;
   if (!prelink.failed.length) {
-    return `${head}\n\nYour names are already linked and their types are set: ${prelink.linked.join(', ')}.\n${tail}`;
+    return `${head}\n\n**Your RSN is already linked and your types are set:** **${prelink.linked.join(', ')}**.\n${tail}`;
   }
   const linkedLine = prelink.linked.length ? `Linked and set: ${prelink.linked.join(', ')}.\n` : '';
   return `${head}\n\n${linkedLine}Your link needs a hand for: ${prelink.failed.map((f) => f.rsn).join(', ')}. Staff have been told and will sort it with you.\n${tail}`;
@@ -887,9 +884,17 @@ async function handleDecision(interaction) {
         await thread.send(`Link failed for <@${userId}>. Name given: ${f.rsn}. Reason: ${f.reason}. Approval still went through.`).catch((e) => console.error('[recruit-prelink] staff notice failed:', e.message));
       }
     }
+    // Comp roster follows membership (ruling Nov 20, 2026): a new
+    // member's names belong on it as soon as they are approved.
+    try {
+      require('./comp-roster').scheduleRefresh(interaction.guild);
+    } catch (e) {
+      console.error('[recruit.js] Comp roster refresh failed:', e.message);
+    }
 
-    // Welcome DM on approval
-    await target.send(approvalDmText(prelink)).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+    // No approval DM (2026-11-20): the welcome in #general is the
+    // greeting members get. approvalDmText stays for the smoke suite
+    // but is not sent.
 
     // Public welcome in #general - plain text (finalized 2026-10-13)
     // Guest gets the guest welcome; iron/main get the Initiate announcement.

@@ -3,7 +3,7 @@
   "channels": {
     "roles": "1558399101454786670",
     "rules": "1558393177726259241",
-    "modLog": "1558425855859097611",
+    "modLog": "1558605266294018078",
     "joinsLeaves": "1558460761074962434",
     "clanRanks": "1558481986706870445",
     "clanChat": "1558534964608245850",
@@ -475,7 +475,7 @@
   "tickets": {
     "panelChannelId": "1558399103757717518",
     "categoryId": "1558399100263604258",
-    "logChannelId": "1558425855859097611",
+    "logChannelId": "1558460761074962434",
     "staffRoleIds": [
       "1558578603359207555",
       "1558578608233119765"
@@ -515,6 +515,7 @@
           {
             "id": "nickname",
             "label": "What should we call you?",
+            "placeholder": "This becomes your server nickname: Name [RSN]. Example: Mike [Durial321]",
             "style": "short",
             "required": true
           },
@@ -541,6 +542,7 @@
           {
             "id": "nickname",
             "label": "What should we call you?",
+            "placeholder": "This becomes your server nickname: Name [RSN]. Example: Mike [Durial321]",
             "style": "short",
             "required": true
           },
@@ -567,6 +569,7 @@
           {
             "id": "nickname",
             "label": "What should we call you?",
+            "placeholder": "This becomes your server nickname: Name [RSN]. Example: Mike [Durial321]",
             "style": "short",
             "required": true
           },
@@ -819,6 +822,12 @@
   "categories": {
     "staff": "1558456075248996454"
   },
+  "botIds": {
+    "wipeChannelId": "1561979844470775839",
+    "countdownViewRoleIds": ["1558621489283211316", "1558540434652008569", "1558540424048803860", "1558540445611728997"],
+    "countdownStaffRoleIds": ["1558578603359207555", "1558578608233119765"],
+    "auditCanaryUserId": "261537945943539712"
+  },
   "winnerRoles": [
     {
       "name": "SOTW Winner",
@@ -879,7 +888,9 @@
         "id": "1566335159697932480"
       }
     },
-    "notifyRoleId": "1566342297082269787"
+    "notifyRoleId": "1566342297082269787",
+    "sheetId": "1CM-m5YH2jvWdMaLAPHBHp6iRGqRxi3EUsYYf87OIAJg",
+    "masterGid": "1294213183"
   },
   "roles": {
     "oathForsakersId": "1559575596407857182",

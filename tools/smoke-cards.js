@@ -30,6 +30,7 @@ const DATA = path.join(__dirname, '..', 'data');
 // contains a space.
 const T = require(path.join(__dirname, '..', 'src', 'teams.js'));
 const LORE = require(path.join(__dirname, '..', 'src', 'lore.js'));
+const GD = require(path.join(__dirname, '..', 'src', 'guide.js'));
 function readDataJson(name) {
   try { return JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); } catch { return null; }
 }
@@ -1118,6 +1119,16 @@ async function t(name, fn, needFile = true) {
     ok('prelink: fix modal prefills the typed name', fixModal.components[0].components[0].value === 'ghost name');
     const formModal = R.buildFormModal('iron').toJSON();
     ok('prelink: form modal keeps rsn, nickname, heard', formModal.components.length === 3 && formModal.custom_id === 'apply:modal:iron:none', String(formModal.custom_id));
+    // Nickname warning (Nov 8, 2026): the nickname box in every type's
+    // form carries the locked placeholder; the other boxes carry none.
+    const nickText = 'This becomes your server nickname: Name [RSN]. Example: Mike [Durial321]';
+    const nickOk = ['iron', 'main', 'guest'].every((tp) => {
+      const m = R.buildFormModal(tp).toJSON();
+      const byId = {};
+      for (const row of m.components) for (const c of row.components) byId[c.custom_id] = c;
+      return byId.nickname && byId.nickname.placeholder === nickText && !byId.rsn.placeholder && !byId.heard.placeholder;
+    });
+    ok('nickname warning: placeholder on the nickname box, all types', nickOk);
     ok('prelink: main records main without a pick', R.recordBadgeFor({ type: 'main', linkState: 'verified', badgePicked: false, badge: null }) === 'main');
     ok('prelink: the up-front pick applies to the record', R.recordBadgeFor({ type: 'iron', linkState: 'verified', badgePicked: true, badge: 'hc' }) === 'hc');
     ok('prelink: Not sure stores no badge', R.recordBadgeFor({ type: 'guest', linkState: 'partial', badgePicked: true, badge: null }) === null);
@@ -1140,14 +1151,14 @@ async function t(name, fn, needFile = true) {
     ok('prelink: first listed name set active after linking', preSrc.includes('setActiveRsn(userId, pre.names[0].name)'));
 
     // Approval DM variants.
-    ok('prelink: DM says linked when all link', R.approvalDmText({ attempted: true, linked: ['Found Name'], failed: [] }).includes('Your names are already linked and their types are set: Found Name.'));
+    ok('prelink: DM says linked when all link', R.approvalDmText({ attempted: true, linked: ['Found Name'], failed: [] }).includes('**Your RSN is already linked and your types are set:** **Found Name**.'));
     ok('prelink: DM is honest on failure', R.approvalDmText({ attempted: true, linked: [], failed: [{ rsn: 'Found Name', reason: 'x' }] }).includes('Your link needs a hand for: Found Name.'));
     ok('prelink: legacy DM unchanged without a record', R.approvalDmText({ attempted: false, linked: [], failed: [] }) === '⛧ Welcome to Oath Forsaken ⛧\n\nYour application was approved.');
 
     // Welcome posts: linked members are not told to link.
-    ok('prelink: initiate welcome swaps the link bullet', U.buildInitiateWelcome('111', ['Found Name']).includes('Your names are already linked: Found Name')
+    ok('prelink: initiate welcome swaps the link bullet', U.buildInitiateWelcome('111', ['Found Name']).includes('**Your RSN is already linked:** **Found Name**')
       && U.buildInitiateWelcome('111').includes('Hit **Link RSN**'));
-    ok('prelink: guest welcome only adds the line when linked', U.buildGuestWelcome('111', ['Found Name']).includes('Your names are already linked: Found Name')
+    ok('prelink: guest welcome only adds the line when linked', U.buildGuestWelcome('111', ['Found Name']).includes('**Your RSN is already linked:** **Found Name**')
       && !U.buildGuestWelcome('111').includes('already linked'));
 
     // Join flag age math: 29 days flags, 30 does not.
@@ -1209,12 +1220,14 @@ async function t(name, fn, needFile = true) {
       recruitSrc4.indexOf('setMembershipStanding(') > recruitSrc4.indexOf("'New member tenure rank'"));
     ok('standing: sync strip path and grace window are gone',
       !senioritySrc4.includes('strip seniority') && !senioritySrc4.includes('GRACE_MS'));
+    ok('standing: sync keeps an assigned record and honors staff removals',
+      senioritySrc4.includes('getSeniorityAssigned') && senioritySrc4.includes('assignedRecords[m.id]'));
     const seedAt = indexSrc4.indexOf('await seedMembership(client)');
     const firstSyncAt = indexSrc4.indexOf('await syncSeniority(client)');
     ok('standing: startup seeds standing before the first sync', seedAt >= 0 && firstSyncAt > seedAt);
 
     // Snapshot every data file the fixtures touch.
-    const touched = ['wom-group.json', 'rsn-links.json', 'tenure.json', 'membership.json', 'seniority-holds.json'];
+    const touched = ['wom-group.json', 'rsn-links.json', 'tenure.json', 'membership.json', 'seniority-holds.json', 'seniority-assigned.json', 'seniority.json'];
     const saved = {};
     for (const name of touched) {
       const p = path.join(DATA, name);
@@ -1240,6 +1253,8 @@ async function t(name, fn, needFile = true) {
       memberFirst: '990000000000000108',
       recordMember: '990000000000000109',
       recordGuest: '990000000000000110',
+      memberRemoved: '990000000000000111',
+      memberSeeded: '990000000000000112',
     };
     try {
       writeFixture('wom-group.json', [
@@ -1301,7 +1316,16 @@ async function t(name, fn, needFile = true) {
         [GID]: {
           [U.recordMember]: { standing: 'member', at: 1, via: 'approval' },
           [U.recordGuest]: { standing: 'guest', at: 1, via: 'approval' },
+          [U.memberRemoved]: { standing: 'member', at: 1, via: 'approval' },
+          [U.memberSeeded]: { standing: 'member', at: 1, via: 'approval' },
         },
+      });
+      writeFixture('seniority-assigned.json', {
+        [GID]: { [U.memberRemoved]: { rank: 'Initiate', at: 1 } },
+      });
+      writeFixture('seniority.json', {
+        generatedAt: 'fixture',
+        ranks: { [U.memberSeeded]: { rank: 'Initiate', months: 0.1, stretchStart: null, bankedMs: 0 } },
       });
       writeFixture('tenure.json', {
         users: {
@@ -1335,6 +1359,8 @@ async function t(name, fn, needFile = true) {
         mkMember(U.memberFirst, []),
         mkMember(U.recordMember, [RIDS.initiate]),
         mkMember(U.recordGuest, [RIDS.acolyte]),
+        mkMember(U.memberRemoved, []),
+        mkMember(U.memberSeeded, []),
       ];
       const fakeGuild = {
         id: GID,
@@ -1365,6 +1391,10 @@ async function t(name, fn, needFile = true) {
         !entryFor(U.recordGuest), joined);
       ok('standing: a member with no rank gets the first assignment',
         entryFor(U.memberFirst) === `fake${U.memberFirst.slice(-3)}: None → Initiate (initial)`, joined);
+      ok('standing: a member whose rank staff removed is never re-assigned',
+        !entryFor(U.memberRemoved), joined);
+      ok('standing: a removal from before the assigned record is honored via the last publish',
+        !entryFor(U.memberSeeded), joined);
       // Reset the module caches so later checks bind to the real data.
       delete require.cache[tenurePath];
       delete require.cache[seniorityPath];
@@ -1900,6 +1930,120 @@ async function t(name, fn, needFile = true) {
       else fs.writeFileSync(memPath, memSaved);
     }
   }
+
+  // ── Help menu + setup card + staff help ──
+  // /help mimics the DropTracker menu: plain "Help Menu" title, logo
+  // thumbnail, every member command as a slash mention pill plus one
+  // plain sentence, a Bot Guide link row, and one red setup button.
+  // /staff-help is the same shape for staff commands, gated on
+  // Moderate Members. The setup card answers with the Getting
+  // started page plus the scam line.
+  GD.setCommandIds(new Map([
+    ['connect', '101'], ['unlink', '102'], ['kc', '103'], ['clog', '104'],
+    ['dry', '105'], ['skills', '106'], ['gains', '107'], ['profile', '108'],
+    ['pb', '109'], ['leaderboard', '110'], ['compare', '111'], ['events', '112'],
+    ['poll', '113'], ['poll-close', '114'], ['lore', '115'], ['help', '116'],
+    ['warn', '117'], ['strikes', '118'], ['clear-strikes', '119'],
+    ['seniority-hold', '120'], ['sync-seniority', '121'], ['apply-stats', '122'],
+    ['reset-application', '123'], ['force-unlink', '124'], ['link-rsn-panel', '125'],
+    ['event-create', '126'], ['event-cancel', '127'], ['roster', '128'],
+    ['calendar-sync', '129'], ['bounty', '130'], ['setup-roles', '131'],
+    ['setup-rules', '132'], ['setup-ranks', '133'], ['setup-strikes', '134'],
+    ['setup-tickets', '135'], ['setup-cc-checklist', '136'], ['setup-applications', '137'],
+    ['setup-team-panel', '138'], ['website-controls-panel', '139'], ['check-permissions', '140'],
+  ]));
+  const helpIx = fakeIx(null);
+  helpIx.deleteReply = async () => {};
+  await GD.commands.find((c) => c.data.name === 'help').run(helpIx);
+  const menuPayload = helpIx.replied;
+  const menuEmbedData = menuPayload && menuPayload.embeds && menuPayload.embeds[0]
+    && menuPayload.embeds[0].data;
+  const menuDesc = menuEmbedData && menuEmbedData.description;
+  ok('help: menu is the plain index with mention pills',
+    !!menuDesc && menuPayload.ephemeral === true
+      && menuEmbedData.title === 'Help Menu'
+      && menuEmbedData.thumbnail && menuEmbedData.thumbnail.url === 'https://oathforsaken.cc/assets/server-icon-helm.gif'
+      && menuDesc.startsWith('Guides for everything are in the [Bot Guide](https://oathforsaken.cc/guide/).')
+      && menuDesc.includes('**Your account**') && menuDesc.includes('**Cards**') && menuDesc.includes('**Clan**')
+      && menuDesc.includes('</kc:103> - Posts the kill count and collection log card for a boss.')
+      && menuDesc.includes('</compare:111> - Compares two players on one card.')
+      && menuDesc.includes('</help:116> - Opens this help menu.'),
+    menuDesc ? menuDesc.slice(0, 120) : 'no reply');
+  const menuRows = menuPayload ? compsOf(menuPayload) : [];
+  const menuBtns = menuRows.flat();
+  const menuLinkUrl = menuPayload && menuPayload.components && menuPayload.components[0]
+    && menuPayload.components[0].toJSON().components[0].url;
+  ok('help: menu buttons are the guide link row + one gray setup button',
+    menuRows.length === 2
+      && menuRows[0].length === 1 && menuRows[0][0].label === 'Bot Guide ↗' && menuRows[0][0].style === 5
+      && menuLinkUrl === 'https://oathforsaken.cc/guide/'
+      && menuRows[1].length === 1 && menuRows[1][0].id === 'help:setup'
+      && menuRows[1][0].label === '🙋 View Setup Guide' && menuRows[1][0].style === 2
+      && !menuBtns.some((b) => /github|ko-fi/i.test(b.label)),
+    JSON.stringify(menuBtns));
+
+  const setupIx = fakeIx('help:setup');
+  setupIx.deleteReply = async () => {};
+  await GD.handleHelpButton(setupIx);
+  const setupPayload = setupIx.replied;
+  const setupDesc = setupPayload && setupPayload.embeds && setupPayload.embeds[0]
+    && setupPayload.embeds[0].data.description;
+  ok('help: setup card renders the getting-started steps + scam line',
+    !!setupDesc && setupPayload.ephemeral === true
+      && setupDesc.includes('1. Link your RSN.')
+      && setupDesc.includes('3. Sync your collection log.')
+      && setupDesc.includes('We never ask for a Jagex login anywhere. Anything that does is a scam.'),
+    setupDesc ? setupDesc.slice(0, 120) : 'no reply');
+  const setupBtns = setupPayload ? flat(setupPayload) : [];
+  ok('help: setup card links guide + safety page',
+    setupBtns.filter((b) => b.label === 'Bot Guide' || b.label === 'Safety').length === 2,
+    JSON.stringify(setupBtns));
+  ok('help: setup card links the DropTracker setup page',
+    setupBtns.some((b) => b.label === 'Set up DropTracker' && b.style === 5),
+    JSON.stringify(setupBtns));
+  ok('help: setup card carries the DropTracker steps from the guide page',
+    !!setupDesc
+      && setupDesc.includes('DropTracker is a separate RuneLite plugin.')
+      && setupDesc.includes('Install the plugin:')
+      && setupDesc.includes('5. In the DropTracker settings, open the Advanced section and turn on Use API.')
+      && setupDesc.includes('Run `/claim-rsn` with your in-game name.')
+      && setupDesc.includes('Drops post only for names on the clan\'s Wise Old Man group.'),
+    setupDesc ? setupDesc.slice(-220) : 'no reply');
+  // The Link button reuses the #bot-guide post flow: buttons.js
+  // routes the team: kind to handleTeamButton, so the team:rsn id
+  // on the button IS the wiring.
+  ok('help: setup card carries the Link RSN action on the shared team flow',
+    setupBtns.some((b) => b.id === 'team:rsn' && b.label === 'Link your RSN' && b.style === 2),
+    JSON.stringify(setupBtns));
+
+  const staffCmd = GD.commands.find((c) => c.data.name === 'staff-help');
+  ok('staff-help: registered with the Moderate Members default',
+    !!staffCmd && staffCmd.data.toJSON().default_member_permissions === '1099511627776');
+  const staffIx = fakeIx(null);
+  staffIx.deleteReply = async () => {};
+  staffIx.memberPermissions = { has: () => true };
+  await staffCmd.run(staffIx);
+  const staffPayload = staffIx.replied;
+  const staffEmbedData = staffPayload && staffPayload.embeds && staffPayload.embeds[0]
+    && staffPayload.embeds[0].data;
+  const staffDesc = staffEmbedData && staffEmbedData.description;
+  ok('staff-help: renders staff commands as pills for a permitted member',
+    !!staffDesc && staffPayload.ephemeral === true
+      && staffEmbedData.title === 'Staff Help'
+      && staffDesc.includes('</warn:117> - Gives a member a strike and logs the reason.')
+      && staffDesc.includes('</seniority-hold:120>')
+      && staffDesc.includes('</check-permissions:140>')
+      && !(staffPayload.components || []).length,
+    staffDesc ? staffDesc.slice(0, 120) : 'no reply');
+  const deniedIx = fakeIx(null);
+  deniedIx.deleteReply = async () => {};
+  deniedIx.memberPermissions = { has: () => false };
+  await staffCmd.run(deniedIx);
+  ok('staff-help: refuses a member without Moderate Members',
+    !!deniedIx.replied && deniedIx.replied.ephemeral === true
+      && deniedIx.replied.content === 'You do not have permission to use this command.'
+      && !deniedIx.replied.embeds,
+    JSON.stringify(deniedIx.replied));
 
   // Timing guard (Nov 2, 2026): a payload builder that burns
   // seconds of CPU starves Discord's 3-second interaction
