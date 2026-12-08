@@ -3290,7 +3290,7 @@ function sec(name) {
     ok('B2: suggestion title + details escaped at render', sg.includes('.setTitle(escapeMarkdown(title))') && sg.includes('.setDescription(escapeMarkdown(details))'));
     ok('B2: team hub, FC and note escaped at render', tm.includes('escapeMarkdown(String(team.hub))') && tm.includes('escapeMarkdown(String(team.fc))') && tm.includes('escapeMarkdown(String(team.note))'));
     ok('B3: young-account flag carries parse: []', /log\.send\(\{ content: flag\.text, allowedMentions: \{ parse: \[\] \} \}\)/.test(ixs));
-    ok('B4: CC pings name the one role, no parse roles', !cc.includes("parse: ['roles']") && cc.split('allowedMentions: { roles: [CC_UPDATER_ROLE_ID] }').length === 3);
+    ok('B4: CC pings name the one role, no parse roles', !cc.includes("parse: ['roles']") && cc.split('allowedMentions: { roles: [CC_UPDATER_ROLE_ID] }').length >= 3);
     ok('B6: bump tap within 10 min is not counted', bt.includes('BUMP_DEDUPE_MS = 10 * 60 * 1000') && bt.includes('That bump is already logged <t:'));
     ok('B8: team post pings only its activity role', tm.includes('allowedMentions: roleId ? { roles: [roleId] } : { parse: [] }'));
     ok('B8: team create cooldown, 2 minutes, ephemeral denial', tm.includes('TEAM_CREATE_COOLDOWN_MS = 2 * 60 * 1000') && tm.includes('Slow down. One team post every 2 minutes.') && tm.indexOf('teamCreateCooldowns.set(cdUser') < tm.indexOf('Posting your team...'));

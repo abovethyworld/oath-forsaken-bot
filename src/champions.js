@@ -233,15 +233,45 @@ async function postStaffNotice(client, content, deps) {
   }
 }
 
-// Winner roles: for each kind in config.winnerRoles the role is held by
-// EXACTLY the winner set (union of per-metric podiums) of the latest
-// finished comp of that kind. Grants to set members lacking it, removes
-// from holders outside it, and acts only on differences, so a repeat run
-// with the same data changes and posts nothing. One plain staff notice
-// per kind goes to the checklist thread when roles changed or a winner
-// RSN has no linked account (that last one once per RSN, remembered on
-// the entry as unmatchedNotified). Needs the client; without it, or
-// without config, this skips quietly. Never throws. `deps` is a test seam.
+const DAY = 24 * 60 * 60 * 1000;
+const ROLE_DAYS = 42; // winner role window, from the comp's end
+const TITLE_DAYS = 14; // clan chat title window, from the comp's end
+
+function nowOf(deps) {
+  const n = deps && deps.now;
+  const v = typeof n === 'function' ? n() : n;
+  return typeof v === 'number' && Number.isFinite(v) ? v : Date.now();
+}
+
+function endMs(entry) {
+  const t = new Date(entry && entry.endsAt).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
+const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+// Recorded entries of one kind that carry winners and a readable end.
+function entriesOfKind(recorded, wk) {
+  return recorded.filter((c) => c && wk.re.test(c.title || '') && (c.perMetric || (c.winners && c.winners[0])) && endMs(c) != null);
+}
+
+// Winner roles: a win holds the role for 6 weeks, the window
+// [comp.endsAt, comp.endsAt + 42 days). For each kind in config.winnerRoles
+// the desired holders are the matched winners (union of per-metric
+// podiums) of EVERY recorded comp of that kind whose window is open, so a
+// newer comp never strips an earlier winner still inside their 6 weeks, and
+// someone with several wins stays in until their LATEST win lapses. Grants
+// to desired holders lacking the role, removes from holders not desired
+// (window lapsed, or never a recorded winner), and acts only on
+// differences, so a repeat run with the same data changes and posts
+// nothing. One plain staff notice per kind goes to the checklist thread
+// when roles were granted or removed (lapse removals included) or a winner
+// RSN has no linked account (that last one once per RSN per comp, kept on
+// the entry as unmatchedNotified). A winner with no link simply waits: the
+// holders are derived fresh each sweep, so the grant happens once the link
+// exists and the window is still open. Time comes from deps.now (default
+// Date.now()). Needs the client; without it, or without config, this skips
+// quietly. Never throws. `deps` is a test seam.
 async function syncWinnerRoles(client, recorded, deps = {}) {
   try {
     if (!client || !Array.isArray(config.winnerRoles) || !config.winnerRoles.length) return;
@@ -252,42 +282,70 @@ async function syncWinnerRoles(client, recorded, deps = {}) {
     if (!members) return;
     const owners = ownersMap(deps);
     const norm = normOf(deps);
+    const now = nowOf(deps);
     const save = deps.save || (() => atomicWrite(CHAMPIONS_FILE, recorded));
     for (const wk of winnerKinds()) {
       const role = wk.roleId && guild.roles.cache.get(wk.roleId);
       if (!role) continue;
-      const latest = recorded
-        .filter((c) => wk.re.test(c.title || '') && (c.perMetric || (c.winners && c.winners[0])))
-        .sort((a, b) => new Date(b.endsAt) - new Date(a.endsAt))[0];
-      if (!latest) continue;
-      const { matched, unmatched: unlinked } = matchWinners(latest, owners, norm);
-      const unmatched = [...unlinked];
+      const entries = entriesOfKind(recorded, wk);
+      if (!entries.length) continue;
+      const wins = new Map(); // userId -> [{ entry, end }] over every recorded win
+      const open = new Map(); // userId -> latest open-window win
+      const unmatchedByEntry = new Map(); // entry -> RSNs to report
+      for (const entry of entries) {
+        const end = endMs(entry);
+        const isOpen = now >= end && now < end + ROLE_DAYS * DAY;
+        const { matched, unmatched } = matchWinners(entry, owners, norm);
+        for (const userId of matched.keys()) {
+          if (!wins.has(userId)) wins.set(userId, []);
+          wins.get(userId).push({ entry, end });
+          if (isOpen && (!open.has(userId) || end > open.get(userId).end)) open.set(userId, { entry, end });
+        }
+        if (!isOpen) continue;
+        const list = [...unmatched];
+        for (const [userId, rsn] of matched) {
+          if (!members.has(userId)) list.push(`${rsn} (linked, not in the server)`);
+        }
+        if (list.length) unmatchedByEntry.set(entry, list);
+      }
       const given = [];
       const removed = [];
-      for (const [userId, rsn] of matched) {
-        if (!members.has(userId)) unmatched.push(`${rsn} (linked, not in the server)`);
-      }
       for (const m of members.values()) {
         const has = m.roles.cache.has(role.id);
-        const want = matched.has(m.id);
+        const want = open.has(m.id);
         if (has === want) continue;
         try {
-          if (want) await m.roles.add(role.id, 'Competition winner');
-          else await m.roles.remove(role.id, 'No longer a winner of the latest comp');
+          if (want) await m.roles.add(role.id, 'Competition winner (6 week window)');
+          else await m.roles.remove(role.id, 'Winner window (6 weeks) ended');
           (want ? given : removed).push(m.id);
           console.log(`Champions: ${role.name} ${want ? 'given to' : 'removed from'} ${m.id}.`);
         } catch (err) {
           console.error(`Champions: winner role change failed for ${m.id}:`, err.message);
         }
       }
-      const seen = new Set(latest.unmatchedNotified || []);
-      const fresh = unmatched.filter((u) => !seen.has(u));
+      const fresh = []; // [entry, [rsns]]
+      for (const [entry, list] of unmatchedByEntry) {
+        const seen = new Set(entry.unmatchedNotified || []);
+        const add = list.filter((u) => !seen.has(u));
+        if (add.length) fresh.push([entry, add]);
+      }
       if (!given.length && !removed.length && !fresh.length) continue;
-      const mention = (ids) => (ids.length ? ids.map((i) => `<@${i}>`).join(', ') : 'nobody');
-      const lines = [`${role.name} update for "${latest.title}".`, `Given to: ${mention(given)}.`, `Removed from: ${mention(removed)}.`];
-      if (fresh.length) lines.push(`No linked Discord account for: ${fresh.join(', ')}. Please chase the RSN link.`);
+      const lines = [`${role.name} update.`];
+      for (const id of given) {
+        const w = open.get(id);
+        lines.push(`Given to <@${id}> for "${w.entry.title}". Held for 6 weeks, until ${isoDay(w.end + ROLE_DAYS * DAY)}.`);
+      }
+      for (const id of removed) {
+        const last = (wins.get(id) || []).sort((a, b) => b.end - a.end)[0];
+        lines.push(last
+          ? `Removed from <@${id}>: the 6 weeks ended (last win: "${last.entry.title}", ${isoDay(last.end + ROLE_DAYS * DAY)}).`
+          : `Removed from <@${id}>: not a recorded winner.`);
+      }
+      for (const [entry, add] of fresh) {
+        lines.push(`No linked Discord account for: ${add.join(', ')} ("${entry.title}"). Please chase the RSN link.`);
+      }
       if (await postStaffNotice(client, lines.join('\n'), deps) && fresh.length) {
-        latest.unmatchedNotified = [...seen, ...fresh];
+        for (const [entry, add] of fresh) entry.unmatchedNotified = [...(entry.unmatchedNotified || []), ...add];
         try { save(); } catch (err) { console.error('Champions: could not save notice state:', err.message); }
       }
     }
@@ -296,41 +354,160 @@ async function syncWinnerRoles(client, recorded, deps = {}) {
   }
 }
 
-// File one CC Rank Checklist entry per matched winner of an entry that
-// has no ccFiled record for them yet. ccFiled is written only for
-// filings that really happened, so a run without a client or guild
-// leaves the entry open for a later sweep. Returns true when the
-// entry gained ccFiled ids. Never throws.
-async function fileWinnerChecklist(client, entry, deps = {}) {
+// Winners of an entry the title push covers: matched ones as userId
+// targets, unlinked ones as RSN targets. A winner counts as title-filed
+// when they are in EITHER guard (ccFiled by userId, ccFiledRsns by
+// normalised RSN), so an RSN that got linked after its RSN entry never
+// gets a second title entry.
+function titleTargets(entry, owners, norm) {
+  const { matched, unmatched } = matchWinners(entry, owners, norm);
+  const filedIds = new Set(entry.ccFiled || []);
+  const filedRsns = new Set((entry.ccFiledRsns || []).map(norm));
+  const out = [];
+  for (const [userId, rsn] of matched) {
+    out.push({ userId, rsn, filed: filedIds.has(userId) || filedRsns.has(norm(rsn)) });
+  }
+  for (const rsn of unmatched) out.push({ userId: null, rsn, filed: filedRsns.has(norm(rsn)) });
+  return out;
+}
+
+function pushBatch(guild, items, deps) {
+  const fn = deps.addBatch || require('./cc-checklist').addEntriesBatch;
+  return fn(guild, items);
+}
+
+// Title-set push: one CC Rank Checklist entry per winner (matched: by
+// userId; unlinked: by RSN, "no Discord account linked") of every entry
+// that has no filing guard for them yet. All entries of the push go to the
+// checklist in ONE batch: individual panel entries, one panel refresh and
+// ONE thread message with the single CC Updater ping. The guards
+// (ccFiled / ccFiledRsns) are written only for filings that really
+// happened, so a run without a client or guild leaves the entries open
+// for a later sweep. Returns true when any entry gained guard ids.
+// Never throws.
+async function fileTitleSets(client, entries, deps = {}) {
   try {
     const guild = guildOf(client);
-    if (!guild || !entry || !entry.perMetric) return false;
-    const wk = winnerKinds().find((k) => k.re.test(entry.title || ''));
-    if (!wk) return false;
-    const { matched } = matchWinners(entry, ownersMap(deps), normOf(deps));
-    const done = new Set(entry.ccFiled || []);
-    const todo = [...matched.keys()].filter((id) => !done.has(id));
-    if (!todo.length) return false;
-    const addEntry = deps.addEntry || require('./cc-checklist').addEntry;
-    const filed = [];
-    for (const userId of todo) {
-      try {
-        await addEntry(guild, userId, 'None', wk.name);
-        filed.push(userId);
-      } catch (err) {
-        console.error(`Champions: checklist filing failed for ${userId}:`, err.message);
+    if (!guild) return false;
+    const owners = ownersMap(deps);
+    const norm = normOf(deps);
+    const items = [];
+    for (const entry of entries) {
+      if (!entry || !entry.perMetric) continue;
+      const wk = winnerKinds().find((k) => k.re.test(entry.title || ''));
+      if (!wk) continue;
+      for (const t of titleTargets(entry, owners, norm)) {
+        if (t.filed) continue;
+        items.push({ entry, userId: t.userId, rsn: t.rsn, oldRank: 'None', newRank: wk.name, what: `title set (${wk.name})` });
       }
     }
-    if (!filed.length) return false;
-    entry.ccFiled = [...done, ...filed];
-    return true;
+    if (!items.length) return false;
+    let handled;
+    try {
+      handled = await pushBatch(guild, items, deps);
+    } catch (err) {
+      console.error('Champions: checklist filing failed:', err.message);
+      return false;
+    }
+    const okSet = new Set(handled || []); // the batch returns the item objects it put on the panel
+    let wrote = false;
+    for (const it of items) {
+      if (!okSet.has(it)) continue;
+      if (it.userId) it.entry.ccFiled = [...new Set([...(it.entry.ccFiled || []), it.userId])];
+      else it.entry.ccFiledRsns = [...new Set([...(it.entry.ccFiledRsns || []), norm(it.rsn)])];
+      wrote = true;
+    }
+    return wrote;
   } catch (err) {
     console.error('Champions: checklist filing skipped:', err.message);
     return false;
   }
 }
 
-async function syncChampions(client) {
+// Single-entry form of the title-set push (kept for callers and tests).
+async function fileWinnerChecklist(client, entry, deps = {}) {
+  return fileTitleSets(client, [entry], deps);
+}
+
+// Title-off push: a winner's clan chat title lasts 2 weeks from their
+// comp's end. At now >= endsAt + 14d each winner who was title-filed (in
+// ccFiled or ccFiledRsns) and has no removal yet gets ONE removal entry
+// ("<KIND> Winner" -> Remove, rendered "Remove CC rank"), by userId when
+// linked (now or then) else by RSN. One batch, one message, one ping.
+// Guards ccTitleOff (userIds) / ccTitleOffRsns (normalised RSNs) are
+// written only for removals that really happened. A winner whose title
+// was renewed by a newer win of the same kind (that comp's 14 days still
+// open) is deferred, and one removal covers all of that person's lapsed
+// wins of the kind. Returns true when any entry gained guard ids.
+async function fileTitleOffs(client, recorded, deps = {}) {
+  try {
+    const guild = guildOf(client);
+    if (!guild) return false;
+    const owners = ownersMap(deps);
+    const norm = normOf(deps);
+    const now = nowOf(deps);
+    const keyOf = (userId, rsn) => (userId ? `u:${userId}` : owners.get(norm(rsn)) ? `u:${owners.get(norm(rsn))}` : `r:${norm(rsn)}`);
+    const items = [];
+    for (const wk of winnerKinds()) {
+      // person key -> title-filed wins of this kind
+      const filedWins = new Map();
+      const addWin = (k, w) => { if (!filedWins.has(k)) filedWins.set(k, []); filedWins.get(k).push(w); };
+      for (const entry of entriesOfKind(recorded, wk)) {
+        const ids = new Set(entry.ccFiled || []);
+        const rsns = new Set((entry.ccFiledRsns || []).map(norm));
+        const seen = new Set();
+        for (const t of titleTargets(entry, owners, norm)) {
+          if (!(ids.has(t.userId) || rsns.has(norm(t.rsn)))) continue;
+          const k = keyOf(t.userId, t.rsn);
+          seen.add(k);
+          addWin(k, { entry, end: endMs(entry), userId: t.userId, rsn: t.rsn });
+        }
+        // userIds in ccFiled that no longer resolve as winners still count
+        for (const id of ids) if (!seen.has(`u:${id}`)) addWin(`u:${id}`, { entry, end: endMs(entry), userId: id, rsn: null });
+      }
+      for (const [k, wins] of filedWins) {
+        if (wins.some((w) => now < w.end + TITLE_DAYS * DAY)) continue; // renewed by a newer win, or not lapsed yet
+        const userId = k.startsWith('u:') ? k.slice(2) : null;
+        const pending = wins.filter((w) => {
+          const e = w.entry;
+          const offIds = new Set(e.ccTitleOff || []);
+          const offRsns = new Set((e.ccTitleOffRsns || []).map(norm));
+          return !((userId && offIds.has(userId)) || (w.rsn && offRsns.has(norm(w.rsn))));
+        });
+        if (!pending.length) continue;
+        const rsn = (wins.find((w) => w.rsn) || {}).rsn;
+        if (!userId && !rsn) continue;
+        items.push({ wins, userId, rsn, oldRank: wk.name, newRank: 'Remove', what: `title off (${wk.name}: remove CC rank)` });
+      }
+    }
+    if (!items.length) return false;
+    let handled;
+    try {
+      handled = await pushBatch(guild, items, deps);
+    } catch (err) {
+      console.error('Champions: title-off filing failed:', err.message);
+      return false;
+    }
+    const okSet = new Set(handled || []);
+    let wrote = false;
+    for (const it of items) {
+      if (!okSet.has(it)) continue;
+      for (const w of it.wins) {
+        const e = w.entry;
+        if (it.userId) e.ccTitleOff = [...new Set([...(e.ccTitleOff || []), it.userId])];
+        const r = w.rsn || it.rsn;
+        if (r) e.ccTitleOffRsns = [...new Set([...(e.ccTitleOffRsns || []), norm(r)])];
+      }
+      wrote = true;
+    }
+    return wrote;
+  } catch (err) {
+    console.error('Champions: title-off filing skipped:', err.message);
+    return false;
+  }
+}
+
+async function syncChampions(client, deps = {}) {
   require('./store').setHealthClient(client); // B20: flush queued corrupt-file alerts
   try {
     const recorded = loadChampions();
@@ -345,7 +522,7 @@ async function syncChampions(client) {
     if (!comps) return 0;
     const known = new Set(recorded.map((c) => c.id));
     const knownResults = new Set(results.map((c) => c.id));
-    const now = Date.now();
+    const now = nowOf(deps);
     let added = 0;
     let resultsAdded = 0;
     for (const comp of comps) {
@@ -412,9 +589,8 @@ async function syncChampions(client) {
     // matched winners (new, repaired, or one a client-less sweep missed).
     // Only the ccFiled guard decides, and it is written only after a real filing.
     let filed = 0;
-    for (const entry of recorded) {
-      if (await fileWinnerChecklist(client, entry)) filed++;
-    }
+    if (await fileTitleSets(client, recorded, deps)) filed++;
+    if (await fileTitleOffs(client, recorded, deps)) filed++;
     if (added || repaired || filed) {
       recorded.sort((a, b) => new Date(b.endsAt) - new Date(a.endsAt));
       atomicWrite(CHAMPIONS_FILE, recorded);
@@ -423,7 +599,7 @@ async function syncChampions(client) {
       results.sort((a, b) => new Date(b.endsAt) - new Date(a.endsAt));
       atomicWrite(RESULTS_FILE, results);
     }
-    await syncWinnerRoles(client, recorded);
+    await syncWinnerRoles(client, recorded, deps);
     return added;
   } catch (err) {
     console.error('Champions sync failed:', err.message);
@@ -433,5 +609,5 @@ async function syncChampions(client) {
 
 module.exports = {
   loadChampions, loadResults, syncChampions, winnersOf, resultsOf,
-  perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist,
+  perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist, fileTitleSets, fileTitleOffs,
 };

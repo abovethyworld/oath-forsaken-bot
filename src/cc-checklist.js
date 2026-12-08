@@ -53,6 +53,19 @@ function newRankDisplay(newRank) {
   if (newRank === 'Remove') return 'Remove CC rank';
   return rankDisplay(newRank || '');
 }
+
+// Who an entry is about. userId entries render as a mention, exactly as
+// before. An RSN entry (a winner with no linked Discord account) renders
+// the RSN text and says so.
+function whoOf(e) {
+  if (e.userId) return `<@${e.userId}>`;
+  return `**${e.rsn}** (no Discord account linked)`;
+}
+
+// RSN key for RSN-entry dedupe; same folding as membership.normName.
+function rsnKey(rsn) {
+  return String(rsn || '').toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+}
 const DATA_FILE = path.join(__dirname, '..', 'data', 'cc-checklist.json');
 
 // Last cleared entries, kept in memory for the Undo button on the
@@ -97,7 +110,7 @@ function buildEmbed(entries, page) {
   const lines = pageEntries.map((e, i) => {
     const num = start + i + 1;
     const holdTag = e.held ? ' \u23f8\ufe0f **HELD**' : '';
-    return `**${num}.** <@${e.userId}> - ${oldRankDisplay(e.oldRank)} \u2192 **${newRankDisplay(e.newRank)}**${holdTag}\n\u26e7 <t:${e.at}:R>`;
+    return `**${num}.** ${whoOf(e)} - ${oldRankDisplay(e.oldRank)} \u2192 **${newRankDisplay(e.newRank)}**${holdTag}\n\u26e7 <t:${e.at}:R>`;
   });
 
   let desc = lines.join('\n\n');
@@ -246,6 +259,98 @@ async function addEntry(guild, userId, oldRank, newRank) {
       }
     }
   } catch {}
+}
+
+// RSN entry: the same job for a winner with no linked Discord account
+// (the in-game title is set by RSN). Stores the RSN instead of a userId;
+// buttons, done and hold work off the entry id like any other entry.
+// Dedupe is on RSN + newRank. Sibling of addEntry; addEntry is unchanged.
+async function addRsEntry(guild, rsn, oldRank, newRank) {
+  const normalizedOld = oldRank || 'None';
+  const key = rsnKey(rsn);
+  if (!key) return;
+  const data = load();
+  if (data.entries.some((e) => !e.userId && e.rsnKey === key && e.newRank === newRank)) return;
+  const at = Math.floor(Date.now() / 1000);
+  const entry = { id: `rsn:${key}:${newRank}:${at}`, rsn: String(rsn), rsnKey: key, oldRank: normalizedOld, newRank, at, held: false };
+  data.entries.push(entry);
+  save(data);
+  await refreshChecklist(guild);
+  try {
+    const channel = await getChecklistThread(guild);
+    if (channel) {
+      const pingMsg = await channel.send({
+        content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: ${whoOf(entry)} - ${oldRankDisplay(normalizedOld)} → **${newRankDisplay(newRank)}**`,
+        allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
+      }).catch((e) => { console.error('[cc-checklist] Ping send failed:', e.message); return null; });
+      if (pingMsg) {
+        const d2 = load();
+        const e2 = d2.entries.find((e) => e.id === entry.id);
+        if (e2) { e2.pingMsgId = pingMsg.id; save(d2); }
+      }
+    }
+  } catch {}
+}
+
+// Batched filing for pushes (champions title-set / title-off). Each item
+// is { userId | rsn, oldRank, newRank, what? }. Every entry goes onto the
+// panel data individually (so each stays clearable with its own button),
+// the panel is refreshed ONCE, and the thread gets ONE message listing
+// the whole push with ONE CC Updater ping. Same dedupe as addEntry /
+// addRsEntry (an item already open on the panel counts as handled but is
+// not listed as new). The batch message carries no per-entry pingMsgId:
+// it is a plain notification, so clearing an entry deletes nothing.
+// Returns the item objects that are on the panel after the call (added or
+// already present); throws, with nothing saved, if the save fails, so
+// the caller records no guard. A ping failure never fails the filing.
+async function addEntriesBatch(guild, items) {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) return [];
+  const data = load();
+  const at = Math.floor(Date.now() / 1000);
+  const handled = [];
+  const added = [];
+  for (const it of list) {
+    const newRank = it.newRank;
+    const oldRank = it.oldRank || 'None';
+    if (it.userId) {
+      if (!data.entries.some((e) => e.userId === it.userId && e.newRank === newRank)) {
+        data.entries.push({ id: `${it.userId}:${newRank}:${at}`, userId: it.userId, oldRank, newRank, at, held: false });
+        added.push(it);
+      }
+      handled.push(it);
+    } else {
+      const key = rsnKey(it.rsn);
+      if (!key) continue;
+      if (!data.entries.some((e) => !e.userId && e.rsnKey === key && e.newRank === newRank)) {
+        data.entries.push({ id: `rsn:${key}:${newRank}:${at}`, rsn: String(it.rsn), rsnKey: key, oldRank, newRank, at, held: false });
+        added.push(it);
+      }
+      handled.push(it);
+    }
+  }
+  if (!added.length) return handled;
+  save(data);
+  await refreshChecklist(guild);
+  try {
+    const channel = await getChecklistThread(guild);
+    if (channel) {
+      const rows = added.map((it) => `- ${whoOf(it)} - ${it.what || newRankDisplay(it.newRank)}`);
+      const head = `<@&${CC_UPDATER_ROLE_ID}> ${added.length} new CC update${added.length === 1 ? '' : 's'} needed:\n`;
+      let body = rows.join('\n');
+      if (head.length + body.length > 1900) {
+        const kept = [];
+        let len = head.length + 60;
+        for (const r of rows) { if (len + r.length + 1 > 1900) break; kept.push(r); len += r.length + 1; }
+        body = `${kept.join('\n')}\n...and ${rows.length - kept.length} more (see the checklist).`;
+      }
+      await channel.send({
+        content: head + body,
+        allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
+      }).catch((e) => console.error('[cc-checklist] Batch ping send failed:', e.message));
+    }
+  } catch {}
+  return handled;
 }
 
 // Close every open entry for one member and delete their ping
@@ -400,7 +505,7 @@ async function handleCcButton(interaction) {
         const channel = await getChecklistThread(interaction.guild);
         if (channel) {
           const pingMsg = await channel.send({
-            content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: <@${stash.entry.userId}> - ${oldRankDisplay(stash.entry.oldRank)} → **${newRankDisplay(stash.entry.newRank)}**`,
+            content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: ${whoOf(stash.entry)} - ${oldRankDisplay(stash.entry.oldRank)} → **${newRankDisplay(stash.entry.newRank)}**`,
             allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
           }).catch(() => null);
           if (pingMsg) {
@@ -414,7 +519,7 @@ async function handleCcButton(interaction) {
         }
       } catch {}
     }
-    await interaction.update({ content: `Restored <@${stash.entry.userId}> to the list.`, components: [] });
+    await interaction.update({ content: `Restored ${whoOf(stash.entry)} to the list.`, components: [] });
     return true;
   }
 
@@ -451,7 +556,7 @@ async function handleCcButton(interaction) {
         .setLabel('Undo')
         .setStyle(ButtonStyle.Secondary)
     );
-    await interaction.reply({ content: `Cleared <@${removed.userId}>.`, components: [undoRow], ephemeral: true });
+    await interaction.reply({ content: `Cleared ${whoOf(removed)}.`, components: [undoRow], ephemeral: true });
   } else if (action === 'hold') {
     data.entries[idx].held = !data.entries[idx].held;
     save(data);
@@ -485,4 +590,4 @@ const commands = [
   },
 ];
 
-module.exports = { load, commands, handleCcButton, addEntry, dropWomEntries, refreshChecklist, removeEntriesForUser, newRankDisplay };
+module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, removeEntriesForUser, newRankDisplay };
