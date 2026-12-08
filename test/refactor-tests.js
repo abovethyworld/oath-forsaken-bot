@@ -362,11 +362,11 @@ console.log('\nrun async tests...');
     assert.ok(!embed.description.includes('calendar'), 'no calendar line (Event Calendar is frozen)');
   });
 
-  test('staff-controls: six sctl buttons in two rows', () => {
+  test('staff-controls: two buttons in one row (pool sync, Link an RSN); the owner jobs moved out', () => {
     const rows = staffControls.buildButtons().map((r) => r.toJSON());
-    assert.strictEqual(rows.length, 2);
+    assert.strictEqual(rows.length, 1);
     const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
-    assert.deepStrictEqual(ids, ['sctl:seniority', 'sctl:status', 'sctl:perms', 'sctl:applystats', 'sctl:pool', 'sctl:panels']);
+    assert.deepStrictEqual(ids, ['sctl:pool', 'stafflink:open']);
   });
 
   test('staff-controls: panelHome resolves the configured thread', () => {

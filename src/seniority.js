@@ -17,7 +17,7 @@
 // is the sync's memory of everyone it has ranked or seen ranked.
 // After each run the assigned ranks are published to
 // data/seniority.json for the website, so site and bot cannot disagree.
-// Brackets come from config.seniorityRanks. /sync-seniority runs it on demand.
+// Brackets come from config.seniorityRanks. The Owner Controls panel's Sync seniority button runs it on demand.
 // On rank-up, the bot pings the member in #general with their story.
 // Stories finalized 2026-10-13: unified single arc (no iron/main split).
 // Format is PLAIN TEXT (not embeds) because Discord doesn't render role
@@ -330,34 +330,7 @@ async function seedMembership(client) {
   }
 }
 
-async function syncCommand(interaction) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: 'Staff only.', ephemeral: true }).catch(() => {});
-    return;
-  }
-  const dryRun = interaction.options.getBoolean('dryrun') || false;
-  await interaction.deferReply({ ephemeral: true });
-  const changes = await syncSeniority(interaction.client, { dryRun });
-  if (dryRun) {
-    if (changes.length === 0) {
-      await interaction.editReply('Dry run: no changes would be made.');
-    } else {
-      await interaction.editReply(`Dry run: ${changes.length} change(s) would be made:\n${changes.slice(0, 20).join('\n')}${changes.length > 20 ? `\n…(${changes.length - 20} more)` : ''}`);
-    }
-  } else {
-    await interaction.editReply('Seniority ranks synced.');
-  }
-}
-
 const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('sync-seniority')
-      .setDescription('Re-check tenure ranks now (Manage Roles only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
-      .addBooleanOption((o) => o.setName('dryrun').setDescription('Show what would change without changing anything')),
-    run: syncCommand,
-  },
   {
     data: new SlashCommandBuilder()
       .setName('seniority-hold')

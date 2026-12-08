@@ -28,10 +28,8 @@ const teams = require('./teams');
 const showoff = require('./showoff');
 const pluginConnect = require('./plugin-connect');
 const guide = require('./guide');
-const staffLink = require('./staff-link');
-const websiteControls = require('./website-controls');
-const roleSyncPanel = require('./role-sync-panel');
 const staffControls = require('./staff-controls');
+const ownerControls = require('./owner-controls');
 const { postOrEdit, postOrEditMany } = require('./panel-store');
 
 const STYLE_MAP = {
@@ -371,7 +369,7 @@ async function panelTextCommand(interaction) {
   }
 }
 
-// ─── /bot-status (staff) ────────────────────────────────────────────
+// ─── Bot status embed (Owner Controls button) ────────────────────────────────────────────
 function ago(ms) {
   const m = Math.max(0, Math.floor(ms / 60000));
   if (m < 1) return 'just now';
@@ -397,7 +395,7 @@ async function reachable(url) {
   }
 }
 
-// The /bot-status embed, shared with the Staff Controls panel button.
+// The bot status embed, used by the Owner Controls panel button.
 async function buildBotStatusEmbed() {
   const fs = require('node:fs');
   const path = require('node:path');
@@ -438,15 +436,6 @@ async function buildBotStatusEmbed() {
       { name: 'Data files', value: dataLines.join('\n') },
     );
   return embed;
-}
-
-async function botStatus(interaction) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: 'That command is for staff only.', ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  await interaction.editReply({ embeds: [await buildBotStatusEmbed()] });
 }
 
 const commands = [
@@ -505,13 +494,6 @@ const commands = [
   },
   {
     data: new SlashCommandBuilder()
-      .setName('bot-status')
-      .setDescription('Show how the bot is doing (Staff only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
-    run: botStatus,
-  },
-  {
-    data: new SlashCommandBuilder()
       .setName('panel-text')
       .setDescription('Change panel and guide wording (Staff only)')
       .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
@@ -537,7 +519,6 @@ const commands = [
   ...seniority.commands,
   ...ccChecklist.commands,
   ...recruit.commands,
-  ...permissions.commands,
   ...bounty.commands,
   ...teams.commands,
   ...showoff.commands,
@@ -545,10 +526,8 @@ const commands = [
   ...lore.commands,
   ...pluginConnect.commands,
   ...guide.commands,
-  ...staffLink.commands,
-  ...websiteControls.commands,
-  ...roleSyncPanel.commands,
   ...staffControls.commands,
+  ...ownerControls.commands,
 ];
 
 async function handleCommand(interaction) {

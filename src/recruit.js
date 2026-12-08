@@ -972,7 +972,7 @@ async function handleDecision(interaction) {
     await log.send(`Application **${decision}d** (${t.label || type}): <@${userId}> by ${interaction.user.tag}`).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
   }
 
-  // Record for /apply-stats
+  // Record for the Apply stats button
   const appData = store.getApplicationFull(interaction.guildId, userId);
   store.recordApplicationDecision(interaction.guildId, {
     userId,
@@ -1084,18 +1084,9 @@ const commands = [
       await interaction.reply({ content: `Cleared application for ${target.tag}. They can apply again.`, ephemeral: true });
     },
   },
-  {
-    data: new SlashCommandBuilder()
-      .setName('apply-stats')
-      .setDescription('Application funnel stats (Manage Roles only)')
-      .setDefaultMemberPermissions(PFB.ManageRoles)
-      .addIntegerOption((o) => o.setName('days').setDescription('Look back N days (default 30)')),
-    run: applyStatsCommand,
-  },
 ];
 
-// The /apply-stats embed, shared with the Staff Controls panel
-// button. Returns null when there were no decisions in the window.
+// The application stats embed, used by the Owner Controls panel button. Returns null when there were no decisions in the window.
 function buildApplyStatsEmbed(guildId, days) {
   const since = Date.now() - days * 24 * 3600 * 1000;
   const stats = store.getApplicationStats(guildId, since);
@@ -1136,20 +1127,6 @@ function buildApplyStatsEmbed(guildId, days) {
     .setColor(ZAMORAK_RED);
 
   return embed;
-}
-
-async function applyStatsCommand(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageRoles)) {
-    await interaction.reply({ content: 'Staff only.', ephemeral: true });
-    return;
-  }
-  const days = interaction.options.getInteger('days') || 30;
-  const embed = buildApplyStatsEmbed(interaction.guildId, days);
-  if (!embed) {
-    await interaction.reply({ content: `No application decisions in the last ${days} days.`, ephemeral: true });
-    return;
-  }
-  await interaction.reply({ embeds: [embed], ephemeral: true });
 }
 
 module.exports = {

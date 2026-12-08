@@ -47,11 +47,11 @@ const { syncFriends, syncWomGroup } = require('./friends');
 const { syncTotalRoles } = require('./total-roles');
 const { refreshCompRoster } = require('./comp-roster');
 const { mergeSiteLinkRequests } = require('./link-requests');
-const { handleStaffLinkSelect, handleStaffLinkModal, refreshStaffLinkPanel } = require('./staff-link');
-const { handleWebsiteControlsSelect, refreshWebsiteControlsPanel } = require('./website-controls');
+const { handleStaffLinkSelect, handleStaffLinkModal } = require('./staff-link');
+const { handleWebsiteControlsSelect } = require('./website-controls');
 const { refreshChecklist } = require('./cc-checklist');
-const { refresh: refreshRoleSyncPanel } = require('./role-sync-panel');
 const { refresh: refreshStaffControlsPanel } = require('./staff-controls');
+const { refresh: refreshOwnerControlsPanel } = require('./owner-controls');
 const { warmProfiles } = require('./profile-warm');
 const { syncChampions } = require('./champions');
 const { syncCompetitions } = require('./competitions');
@@ -294,10 +294,8 @@ client.once(Events.ClientReady, async (c) => {
       // on the next restart instead of waiting for its next use.
       await step('panel:cc-checklist', () => refreshChecklist(guild));
       await step('panel:rsn-lookup', () => ensureLookupThread(client));
-      await step('panel:staff-link', () => refreshStaffLinkPanel(guild));
-      await step('panel:website-controls', () => refreshWebsiteControlsPanel(guild));
-      await step('panel:role-sync', () => refreshRoleSyncPanel(guild));
       await step('panel:staff-controls', () => refreshStaffControlsPanel(guild));
+      await step('panel:owner-controls', () => refreshOwnerControlsPanel(guild));
       // About the Forsaken thread: un-archive it if it slept, so the
       // Apply-Here pointer's link keeps landing on a listed thread.
       await step('thread-keepawake', () => keepThreadAwake(client));

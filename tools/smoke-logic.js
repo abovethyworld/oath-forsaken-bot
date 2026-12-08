@@ -698,36 +698,26 @@ function sec(name) {
     const indexSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
     const buttonsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'buttons.js'), 'utf8');
 
-    // Panel: one Danger button with the exact label, house red.
-    const panel = SL.panelPayload();
-    const panelJson = JSON.stringify(panel.components.map((r) => r.toJSON()));
-    ok('stafflink: panel button is labelled Link an RSN', panelJson.includes('"label":"Link an RSN"') && panelJson.includes('stafflink:open'), panelJson);
-    ok('stafflink: panel button is Danger', panelJson.includes('"style":4'), panelJson);
-    ok('stafflink: panel embed is house red', panel.embeds[0].data.color === 0x6b0e0e);
+    // The Link an RSN button now lives on the Staff Controls panel:
+    // Danger, the exact label and customId, routed to this module.
+    const SC = require(path.join(__dirname, '..', 'src', 'staff-controls.js'));
+    const panelJson = JSON.stringify(SC.buildButtons().map((r) => r.toJSON()));
+    ok('stafflink: Staff Controls button is labelled Link an RSN', panelJson.includes('"label":"Link an RSN"') && panelJson.includes('stafflink:open'), panelJson);
+    ok('stafflink: Staff Controls button is Danger', panelJson.includes('"style":4'), panelJson);
     ok('stafflink: button routed in buttons.js', buttonsSrc.includes("kind === 'stafflink'"));
     ok('stafflink: user select and modal routed in index.js',
       indexSrc2.includes('stafflink:member') && indexSrc2.includes("modalKind === 'stafflink'"));
-    ok('stafflink: command registered', SL.commands.some((c) => c.data.name === 'link-rsn-panel'));
+    ok('stafflink: standing panel surface is gone',
+      !('commands' in SL) && !('panelPayload' in SL) && !('refreshStaffLinkPanel' in SL) && !('panelHome' in SL)
+      && !slSrc.includes('refreshStaffLinkPanel') && !slSrc.includes('link-rsn-panel'));
 
     // Wiring rules in source: the gate is the shared staff helper
     // on every surface, and the only link writer named is the
     // quiet one (addRsn must never appear in the module).
-    ok('stafflink: staff gate on command, button, select, modal',
-      (slSrc.match(/isStaff\(interaction\)/g) || []).length >= 4);
+    ok('stafflink: staff gate on button, select, modal',
+      (slSrc.match(/isStaff\(interaction\)/g) || []).length >= 3);
     ok('stafflink: writes only through linkRsnQuiet', slSrc.includes('linkRsnQuiet(targetId, check.rsn)') && !slSrc.includes('addRsn('));
     ok('stafflink: audit line posts to the joins/leaves log', slSrc.includes('config.channels.joinsLeaves') && slSrc.includes('Staff link:'));
-
-    // Panel home: the configured thread wins; with no thread
-    // configured the panel falls back to the staff chat channel.
-    const homeChannels = {
-      '333333333': { id: '333333333' },
-      '444444444': { id: '444444444' },
-    };
-    const homeGuild = { channels: { cache: { get: (id) => homeChannels[id] || null } } };
-    ok('stafflink: panel home is the thread when one is configured',
-      SL.panelHome(homeGuild, { staffLink: { threadId: '444444444' }, ccChecklist: { staffChatId: '333333333' } })?.id === '444444444');
-    ok('stafflink: panel home falls back to staff chat with no thread configured',
-      SL.panelHome(homeGuild, { ccChecklist: { staffChatId: '333333333' } })?.id === '333333333');
 
     // Check pipeline with fixtures, in the ruled order.
     const fxLinks = {
@@ -1132,32 +1122,19 @@ function sec(name) {
     const wcSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'website-controls.js'), 'utf8');
     const wcIndexSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
 
-    // Panel: one Danger button with the exact label, house red.
-    const wcPanel = WC.panelPayload();
-    const wcPanelJson = JSON.stringify(wcPanel.components.map((r) => r.toJSON()));
-    const wcPanelFlat = wcPanel.components.flatMap((r) => r.components);
-    ok('webctl: panel button is labelled Set standing', wcPanelJson.includes('"label":"Set standing"') && wcPanelJson.includes('webctl:open'), wcPanelJson);
-    ok('webctl: panel carries exactly one button', wcPanelFlat.length === 1, wcPanelJson);
-    ok('webctl: panel button is Danger', wcPanelJson.includes('"style":4'), wcPanelJson);
-    ok('webctl: panel embed is house red and titled Website controls',
-      wcPanel.embeds[0].data.color === 0x6b0e0e && wcPanel.embeds[0].data.title === 'Website controls');
+    // The Set standing button now lives on the Owner Controls panel
+    // (webctl:open, Primary); this module has no standing panel left.
+    const OC = require(path.join(__dirname, '..', 'src', 'owner-controls.js'));
+    const wcPanelJson = JSON.stringify(OC.buildButtons().map((r) => r.toJSON()));
+    ok('webctl: Owner Controls carries the Set standing button on webctl:open',
+      wcPanelJson.includes('"label":"Set standing"') && wcPanelJson.includes('webctl:open'), wcPanelJson);
     ok('webctl: user select routed in index.js', wcIndexSrc.includes("interaction.customId === 'webctl:member'"));
-    ok('webctl: command registered', WC.commands.some((c) => c.data.name === 'website-controls-panel'));
-    ok('webctl: staff gate on command, button, select, and set buttons',
-      (wcSrc.match(/isStaff\(interaction\)/g) || []).length >= 4);
+    ok('webctl: standing panel surface is gone',
+      !('commands' in WC) && !('panelPayload' in WC) && !('panelHome' in WC) && !('refreshWebsiteControlsPanel' in WC)
+      && !wcSrc.includes('website-controls-panel') && !wcSrc.includes('refreshRoleSyncRow'));
+    ok('webctl: owner gate on every button path and the select, no staff gate left',
+      (wcSrc.match(/isOwner\(interaction\)/g) || []).length >= 4 && !wcSrc.includes('isStaff'));
     ok('webctl: audit line posts to the mod-log', wcSrc.includes('config.channels.modLog') && wcSrc.includes('Website controls:'));
-
-    // Panel home: the configured thread wins; with no thread
-    // configured the panel falls back to the staff chat channel.
-    const wcHomeChannels = {
-      '777777777': { id: '777777777' },
-      '888888888': { id: '888888888' },
-    };
-    const wcHomeGuild = { channels: { cache: { get: (id) => wcHomeChannels[id] || null } } };
-    ok('webctl: panel home is the thread when one is configured',
-      WC.panelHome(wcHomeGuild, { websiteControls: { threadId: '888888888' }, ccChecklist: { staffChatId: '777777777' } })?.id === '888888888');
-    ok('webctl: panel home falls back to staff chat with no thread configured',
-      WC.panelHome(wcHomeGuild, { ccChecklist: { staffChatId: '777777777' } })?.id === '777777777');
 
     // Writes against a fixture record file.
     const memPath = path.join(DATA, 'membership.json');
@@ -1167,10 +1144,13 @@ function sec(name) {
     const WU1 = '990000000000000201';
     const WU2 = '990000000000000202';
     const WU3 = '990000000000000203';
-    const STAFF_ROLE = cfgW.roles.staff[0];
-    const fakeIx = ({ staff, customId, guildId = WG }) => {
+    // staff[0] is the owner role itself; a staff-only tap needs another staff role.
+    const STAFF_ROLE = cfgW.roles.staff.find((r) => r !== cfgW.roles.owner);
+    const OWNER_ROLE = cfgW.roles.owner;
+    const fakeIx = ({ staff, owner, customId, guildId = WG }) => {
       const cache = new Collection();
       if (staff && STAFF_ROLE) cache.set(STAFF_ROLE, { id: STAFF_ROLE });
+      if (owner) cache.set(OWNER_ROLE, { id: OWNER_ROLE });
       const replies = [];
       return {
         customId,
@@ -1191,16 +1171,16 @@ function sec(name) {
         [WG2]: { [WU3]: { standing: 'member', at: 1, via: 'backfill' } },
       }));
 
-      // The gate refuses a non-staff id on the panel button and
+      // The gate refuses a staff (non-owner) id on the open button and
       // on a standing button, and writes nothing.
-      const denied = fakeIx({ staff: false, customId: 'webctl:open' });
+      const denied = fakeIx({ staff: true, customId: 'webctl:open' });
       await WC.handleWebsiteControlsButton(denied);
-      ok('webctl: gate rejects a non-staff user on the panel button',
-        denied.replies.length === 1 && denied.replies[0].content === 'That button is for staff only.', JSON.stringify(denied.replies));
-      const deniedSet = fakeIx({ staff: false, customId: `webctl:set:guest:${WU1}` });
+      ok('webctl: gate rejects a staff-only user on the open button',
+        denied.replies.length === 1 && denied.replies[0].content === 'Owner only.', JSON.stringify(denied.replies));
+      const deniedSet = fakeIx({ staff: true, customId: `webctl:set:guest:${WU1}` });
       await WC.handleWebsiteControlsButton(deniedSet);
-      ok('webctl: gate rejects a non-staff user on a standing button',
-        deniedSet.replies.length === 1 && storeW.getMembership(WG)[WU1].standing === 'member');
+      ok('webctl: gate rejects a staff-only user on a standing button',
+        deniedSet.replies.length === 1 && deniedSet.replies[0].content === 'Owner only.' && storeW.getMembership(WG)[WU1].standing === 'member');
 
       // Current standing reads truthfully for all three states,
       // and the picker step carries the three write buttons.
@@ -1218,7 +1198,7 @@ function sec(name) {
         && !spJson.includes('webctl:set:clear'), spJson);
 
       // Set guest overwrites a member record, via the panel.
-      const setGuest = fakeIx({ staff: true, customId: `webctl:set:guest:${WU1}` });
+      const setGuest = fakeIx({ owner: true, customId: `webctl:set:guest:${WU1}` });
       await WC.handleWebsiteControlsButton(setGuest);
       const afterGuest = storeW.getMembership(WG);
       ok('webctl: set guest overwrites the record via the panel',
@@ -1226,7 +1206,7 @@ function sec(name) {
         && setGuest.replies[0].content === `Standing for <@${WU1}> is now guest.`, JSON.stringify(afterGuest[WU1]));
 
       // Set member writes a guest record up to member.
-      const setMember = fakeIx({ staff: true, customId: `webctl:set:member:${WU2}` });
+      const setMember = fakeIx({ owner: true, customId: `webctl:set:member:${WU2}` });
       await WC.handleWebsiteControlsButton(setMember);
       ok('webctl: set member writes the record',
         storeW.getMembership(WG)[WU2].standing === 'member'
@@ -1234,7 +1214,7 @@ function sec(name) {
 
       // Move to Friend deletes only that entry: the other member
       // in the guild and the other guild's record both survive.
-      const friend = fakeIx({ staff: true, customId: `webctl:friend:${WU1}` });
+      const friend = fakeIx({ owner: true, customId: `webctl:friend:${WU1}` });
       await WC.handleWebsiteControlsButton(friend);
       const afterFriend = JSON.parse(fs.readFileSync(memPath, 'utf8'));
       ok('webctl: Move to Friend deletes only that entry',
@@ -1245,7 +1225,7 @@ function sec(name) {
 
       // Moving a member with no record changes nothing and
       // says so.
-      const friendNone = fakeIx({ staff: true, customId: `webctl:friend:${WU1}` });
+      const friendNone = fakeIx({ owner: true, customId: `webctl:friend:${WU1}` });
       await WC.handleWebsiteControlsButton(friendNone);
       ok('webctl: Move to Friend with no record is a truthful no-op',
         friendNone.replies[0].content === `There is no record for <@${WU1}>. Nothing changed.`, JSON.stringify(friendNone.replies));
@@ -1498,13 +1478,13 @@ function sec(name) {
     ['pb', '109'], ['leaderboard', '110'], ['compare', '111'], ['events', '112'],
     ['poll', '113'], ['poll-close', '114'], ['lore', '115'], ['help', '116'],
     ['warn', '117'], ['strikes', '118'], ['clear-strikes', '119'],
-    ['seniority-hold', '120'], ['sync-seniority', '121'], ['apply-stats', '122'],
-    ['reset-application', '123'], ['force-unlink', '124'], ['link-rsn-panel', '125'],
+    ['seniority-hold', '120'],
+    ['reset-application', '123'], ['force-unlink', '124'],
     ['event-create', '126'], ['event-cancel', '127'], ['roster', '128'],
     ['calendar-sync', '129'], ['bounty', '130'], ['setup-roles', '131'],
     ['setup-rules', '132'], ['setup-ranks', '133'], ['setup-strikes', '134'],
     ['setup-tickets', '135'], ['setup-cc-checklist', '136'], ['setup-applications', '137'],
-    ['setup-team-panel', '138'], ['website-controls-panel', '139'], ['check-permissions', '140'],
+    ['setup-team-panel', '138'], ['setup-staff-controls', '139'], ['setup-owner-controls', '140'],
   ]));
   const helpIx = fakeIx(null);
   helpIx.deleteReply = async () => {};
@@ -1596,7 +1576,8 @@ function sec(name) {
       && staffEmbedData.title === 'Staff Help'
       && staffDesc.includes('</warn:117> - Gives a member a strike and logs the reason.')
       && staffDesc.includes('</seniority-hold:120>')
-      && staffDesc.includes('</check-permissions:140>')
+      && staffDesc.includes('</setup-owner-controls:140>')
+      && !/sync-seniority|apply-stats|check-permissions|link-rsn-panel|website-controls-panel|bot-status/.test(staffDesc)
       && !(staffPayload.components || []).length,
     staffDesc ? staffDesc.slice(0, 120) : 'no reply');
   const deniedIx = fakeIx(null);
@@ -2515,11 +2496,10 @@ function sec(name) {
       channels: { fetch: async () => fakePanelThread },
       guilds: { cache: new Map([[GIDR, guild]]) },
     });
-    const panelDesc = () => {
-      const st = panelM.loadState();
-      const m = st.messageId && panelMsgs.get(st.messageId);
-      return m ? m.payload.embeds[0].data.description || '' : null;
-    };
+    // There is no standing panel message any more: the status text is the
+    // role-sync render of the saved state, exactly what the Owner
+    // Controls Sync seniority answer shows.
+    const panelDesc = () => panelM.buildEmbed(panelM.loadState()).data.description || '';
     const openKeys = () => Object.keys(panelM.loadState().open).sort();
     const err10007 = () => { const e = new Error('Unknown Member'); e.code = 10007; return e; };
 
@@ -2588,14 +2568,13 @@ function sec(name) {
       const d1 = panelM.buildEmbed(pg1).data.description;
       const b0 = panelM.buildButtons(pg0);
       const b1 = panelM.buildButtons(pg1);
-      ok('rolesync: flags are numbered and paged at 5',
+      ok('rolesync: flags are numbered and paged at 5; the buttons carry page 0 only (no paging row; Owner Controls answer)',
         d0.includes('**5.** <@305>') && !d0.includes('**6.**')
         && d1.includes('**6.** <@306>') && d1.includes('**7.** <@307>') && !d1.includes('**5.**')
-        && b0.length === 2 && b0[0].components.length === 5
+        && b0.length === 1 && b0[0].components.length === 5
         && b0[0].components[0].data.custom_id === 'rsync:fix:301'
         && b0[0].components[0].data.label === 'Fix 1'
-        && b0[1].components.map((c) => c.data.custom_id).join() === 'rsync:prev,rsync:next'
-        && b1[0].components.length === 2 && b1[0].components[0].data.label === 'Fix 6',
+        && b1.length === 1 && b1[0].components.length === 5 && b1[0].components[0].data.label === 'Fix 1',
         JSON.stringify({ d0, d1 }));
       ok('rolesync: one page of flags has no paging row',
         panelM.buildButtons(stFlagsOnly).length === 1);
@@ -2617,12 +2596,8 @@ function sec(name) {
       resetStateR();
 
       // ---- Refresh ----------------------------------------------------
-      const homeGuild = { channels: { cache: new Map([['111', 'ccthread'], ['222', 'ownthread']]) } };
-      ok('rolesync: the panel home is its own thread, else the CC checklist thread',
-        panelM.panelHome(homeGuild, { roleSync: { threadId: '222' }, ccChecklist: { threadId: '111' } }) === 'ownthread'
-        && panelM.panelHome(homeGuild, { roleSync: { threadId: null }, ccChecklist: { threadId: '111' } }) === 'ccthread'
-        && panelM.panelHome(homeGuild, { ccChecklist: { threadId: '111' } }) === 'ccthread'
-        && panelM.panelHome(homeGuild, { roleSync: { threadId: null } }) === null);
+      ok('rolesync: the standing-panel surface is gone from the module',
+        !('refresh' in panelM) && !('panelHome' in panelM) && !('commands' in panelM) && typeof panelM.currentState === 'function');
       const GROUP = {
         resolved: '990000000000000401', settledU: '990000000000000402', left: '990000000000000403',
         errU: '990000000000000404', valid: '990000000000000405',
@@ -2650,41 +2625,8 @@ function sec(name) {
           },
         },
       };
-      // Posts when messageId is null.
-      resetStateR();
-      const sendsBefore = sentR.length;
-      await panelM.refresh(refGuild);
-      const afterPost = panelM.loadState();
-      ok('rolesync: refresh posts a new panel when messageId is null',
-        sentR.length === sendsBefore + 1 && !!afterPost.messageId && afterPost.channelId === panelThreadId
-        && panelDesc() === 'All caught up. Roles and records match.'
-        && JSON.stringify(sentR[sentR.length - 1].allowedMentions) === JSON.stringify({ parse: [] }));
-      // Edits in place when it exists.
-      const editsBefore = panelEdits;
-      const idBefore = afterPost.messageId;
-      await panelM.refresh(refGuild);
-      ok('rolesync: refresh edits in place when the message exists',
-        panelEdits === editsBefore + 1 && sentR.length === sendsBefore + 1
-        && panelM.loadState().messageId === idBefore
-        && JSON.stringify(panelMsgs.get(idBefore).payload.allowedMentions) === JSON.stringify({ parse: [] }));
-      // Reposts when the message is gone.
-      panelMsgs.clear();
-      await panelM.refresh(refGuild);
-      ok('rolesync: refresh posts again when the message is gone',
-        sentR.length === sendsBefore + 2 && panelM.loadState().messageId !== idBefore
-        && panelMsgs.has(panelM.loadState().messageId));
-      // Two refreshes at once post once (chained ordering).
-      panelMsgs.clear();
-      const sendsRace = sentR.length;
-      await Promise.all([panelM.refresh(refGuild), panelM.refresh(refGuild)]);
-      ok('rolesync: concurrent refreshes post only once',
-        sentR.length === sendsRace + 1);
-      // A thread that slept is woken first.
-      fakePanelThread.archived = true;
-      await panelM.refresh(refGuild);
-      ok('rolesync: refresh un-archives the thread', fakePanelThread.archived === false);
-
       // Flag re-check.
+      resetStateR();
       const base = panelM.loadState();
       base.open = {
         [`demotion:${GROUP.resolved}`]: { action: 'demotion', userId: GROUP.resolved, since: nowSec - 500 },
@@ -2694,12 +2636,12 @@ function sec(name) {
         [`demotion:${GROUP.valid}`]: { action: 'demotion', userId: GROUP.valid, since: nowSec - 500 },
       };
       panelM.saveState(base);
-      await panelM.refresh(refGuild);
+      await panelM.currentState(refGuild);
       const keysAfter = openKeys();
-      ok('rolesync: refresh drops resolved, settled and departed flags and keeps the rest',
+      ok('rolesync: the re-check drops resolved, settled and departed flags and keeps the rest',
         keysAfter.join() === [`demotion:${GROUP.valid}`, `norecord:${GROUP.errU}`].sort().join(),
         JSON.stringify(keysAfter));
-      ok('rolesync: a flag dropped on refresh is also gone from the panel text',
+      ok('rolesync: a flag dropped by the re-check is also gone from the rendered text',
         !panelDesc().includes(`<@${GROUP.resolved}>`) && panelDesc().includes(`<@${GROUP.valid}>`)
         && panelDesc().includes(`<@${GROUP.errU}>`));
       const errKept = keysAfter.includes(`norecord:${GROUP.errU}`);
@@ -2768,9 +2710,8 @@ function sec(name) {
         && stPromo.recent.length === 1 && stPromo.recent[0].action === 'promote' && stPromo.recent[0].userId === UR.promo
         && panelDesc().includes(`<@${UR.promo}> set to member. Checklist entry added.`),
         JSON.stringify(stPromo));
-      ok('rolewatch: a live promotion posts no thread line, only the panel',
-        sentR.length === sendsStart + 1
-        && sentR.every((p) => p.content === undefined && Array.isArray(p.embeds)),
+      ok('rolewatch: a live promotion posts nothing to any panel thread (no standing panel)',
+        sentR.length === sendsStart && panelEdits === 0,
         JSON.stringify({ n: sentR.length, start: sendsStart }));
       const promotedAgain = await rw.onMemberUpdate(liveClientR(promoGuild), promoOld, promoNew, { settleMs: 0 });
       ok('rolewatch: a repeat promotion event does nothing twice',
@@ -2797,7 +2738,7 @@ function sec(name) {
       const demotedOnce = await rw.onMemberUpdate(liveClientR(demGuild), demOld, demNew, { settleMs: 0 });
       ok('rolewatch: losing the last member role opens a panel row and changes nothing',
         demotedOnce === true && openKeys().join() === `demotion:${UR.demoted}`
-        && panelEdits === editsPre + 1 && sentR.length === sendsStart + 1
+        && panelEdits === editsPre && sentR.length === sendsStart
         && panelDesc().includes(`<@${UR.demoted}>: member on record, no member role.`)
         && readMembershipR()[UR.demoted].standing === 'member',
         JSON.stringify({ k: openKeys(), e: panelEdits - editsPre, n: sentR.length - sendsStart, d: panelDesc() }));
@@ -2900,22 +2841,21 @@ function sec(name) {
         && repairMember.roles.cache.has(INITIATE)
         && readCcR().entries.some((e) => e.userId === UR.repair && e.newRank === 'Initiate')
         && generalSentR.length === 1
-        && panelEdits > editsPreSweep
+        && panelEdits === editsPreSweep
         && panelDesc().includes(`<@${UR.stray2}>: member role, no record.`)
         && panelDesc().includes(`<@${UR.repair}> record fixed to member.`),
         JSON.stringify(stSweep));
       const recentLen = stSweep.recent.length;
       const editsPre2 = panelEdits;
       const sweptTwice = await rw.runSweep(sweepClientR);
-      ok('rolewatch: a repeat sweep adds nothing new but still refreshes the panel',
+      ok('rolewatch: a repeat sweep adds nothing new and posts nothing',
         sweptTwice === true && panelM.loadState().recent.length === recentLen
-        && panelEdits === editsPre2 + 1
+        && panelEdits === editsPre2
         && Object.keys(panelM.loadState().open).join() === `norecord:${UR.stray2}`);
-      // A deleted panel comes back on the next sweep.
-      panelMsgs.clear();
+      // The sweep no longer posts or re-posts any panel.
       const sendsBeforeSweep3 = sentR.length;
       await rw.runSweep(sweepClientR);
-      ok('rolewatch: the sweep re-posts a deleted panel', sentR.length === sendsBeforeSweep3 + 1);
+      ok('rolewatch: the sweep posts no panel', sentR.length === sendsBeforeSweep3 && panelEdits === editsPre2);
 
       // Settled cases: a settled member's drift is not flagged
       // live, and the sweep drops an existing row for them.
@@ -3299,9 +3239,9 @@ function sec(name) {
     ok('B17: suggestion cooldown claimed before the first await', sg.indexOf('cooldowns.set(cooldownKey, Date.now())') > 0 && sg.indexOf('cooldowns.set(cooldownKey, Date.now())') < sg.indexOf('await interaction.client.channels.fetch(channelId)'));
     ok('B18: missing wipe channel has its own reply', wp.includes('Wipe channel not found. It is not set up.') && wp.includes('A wipe is already running here.'));
     ok('B33: deferred interaction gets an editReply error', ixs.includes('interaction.deferred && !interaction.replied') && ixs.includes('interaction.editReply({ content: \'Something went wrong. Try again.\''));
-    ok('B15: refresh callers skip on non-10008 errors', cc.includes('safeFetchResult') && sl.includes('safeFetchResult') && cc.includes('res.error && !res.gone') && sl.includes('res.error && !res.gone'));
+    ok('B15: refresh callers skip on non-10008 errors', cc.includes('safeFetchResult') && cc.includes('res.error && !res.gone'));
     const wcB15 = fs.readFileSync(path.join(__dirname, '..', 'src', 'website-controls.js'), 'utf8');
-    ok('B15: website-controls panel refresh skips on non-10008 errors', wcB15.includes('safeFetchResult(channel.messages.fetch') && wcB15.includes('res.error && !res.gone') && !wcB15.includes('safeFetch(channel'));
+    ok('B15: staff-link and website-controls no longer post panels (nothing to skip)', !sl.includes('channel.messages.fetch') && !wcB15.includes('channel.messages.fetch'));
     const hsStart = rc.indexOf('async function handleModalSubmit');
     const hsBody = rc.slice(hsStart, rc.indexOf('async function checkNamesInBackground'));
     ok('review1: submit defers, then stores the record before finalize', hsBody.indexOf('interaction.deferReply') > -1

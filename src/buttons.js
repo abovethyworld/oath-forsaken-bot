@@ -19,6 +19,7 @@ const { handleWebsiteControlsButton } = require('./website-controls');
 const { handleCleanupButton } = require('./leaver-cleanup');
 const { handleRoleSyncButton } = require('./role-sync-panel');
 const { handleStaffControlsButton } = require('./staff-controls');
+const { handleOwnerControlsButton } = require('./owner-controls');
 const config = require('./config');
 
 function panelRoleIds() {
@@ -42,6 +43,7 @@ async function routeButton(interaction) {
   if (kind === 'cleanup') return handleCleanupButton(interaction);
   if (kind === 'rsync') return handleRoleSyncButton(interaction);
   if (kind === 'sctl') return handleStaffControlsButton(interaction);
+  if (kind === 'octl') return handleOwnerControlsButton(interaction);
   if (kind === 'apply') return handleApplyButton(interaction);
   if (kind === 'poll') return handlePollButton(interaction);
   if (kind === 'cc') return handleCcButton(interaction);

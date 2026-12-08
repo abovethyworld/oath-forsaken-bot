@@ -105,11 +105,8 @@ const STAFF_GROUPS = [
   ]],
   ['Members', [
     ['seniority-hold', "Puts a hold on a member's seniority rank, or releases it."],
-    ['sync-seniority', 'Runs the seniority rank check now.'],
-    ['apply-stats', 'Shows the application funnel counts.'],
     ['reset-application', "Clears a member's application so they can apply again."],
     ['force-unlink', 'Clears an RSN link for a member.'],
-    ['link-rsn-panel', 'Posts the staff Link an RSN panel in its thread.'],
   ]],
   ['Events', [
     ['roster', 'Posts a signup roster for an event.'],
@@ -127,8 +124,8 @@ const STAFF_GROUPS = [
     ['setup-cc-checklist', 'Posts the CC rank checklist in the staff chat.'],
     ['setup-applications', 'Posts the application panel in this channel.'],
     ['setup-team-panel', 'Posts the team finder panel.'],
-    ['website-controls-panel', 'Posts the staff website controls panel in its thread.'],
-    ['check-permissions', 'Checks the server for permission drift.'],
+    ['setup-staff-controls', 'Posts the Staff Controls panel: Bounty pool sync and Link an RSN.'],
+    ['setup-owner-controls', 'Posts the Owner Controls panel (owner only).'],
   ]],
 ];
 

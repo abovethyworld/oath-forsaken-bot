@@ -1,17 +1,14 @@
-// Staff Controls panel: one standing embed in its own
-// Bot-Commands-Staff thread holding the one-tap staff jobs that
-// otherwise need slash commands. Every button runs the same code
-// as its slash command twin and answers with an ephemeral reply,
-// so the panel adds no new write path of its own:
+// Staff Controls panel: one standing message in the Bot-Commands-Staff
+// channel (config.staffControls.threadId holds that channel id; refresh
+// edits the same message in place) holding the one-tap staff jobs:
 //
-//  - Sync seniority: seniority.syncSeniority (same as /sync-seniority)
-//  - Bot status: the /bot-status embed (commands.buildBotStatusEmbed)
-//  - Check permissions: permissions.syncDrift (same as /check-permissions)
-//  - Apply stats: recruit.buildApplyStatsEmbed (same as /apply-stats, 30 days)
-//  - Bounty pool sync: bounty-sync.syncBountyPool (same as /bounty pool-sync)
-//  - Repost panels: the standing refresh of the other staff panels
-//    (Role Sync, CC Rank Checklist, Website Controls, Link an RSN)
-//    plus this one.
+//  - Bounty pool sync: bounty-sync.syncBountyPool
+//  - Link an RSN: opens the staff-link flow (stafflink:open, routed to
+//    src/staff-link.js; this module adds only the button)
+//
+// The owner jobs (seniority, bot status, permissions, apply stats,
+// repost panels) live on the Owner Controls panel (src/owner-controls.js).
+// There are no slash twins for these jobs: the buttons are the only door.
 //
 // No calendar button: Gavin froze the Event Calendar panel on
 // Dec 4, 2026, so nothing here touches it.
@@ -41,35 +38,19 @@ const STATE_FILE = path.join(__dirname, '..', 'data', 'staff-controls-panel.json
 // =====================================================================
 const TEXT = {
   title: '⛧ Staff Controls ⛧',
-  intro: 'One-tap staff jobs. The slash commands still work; these buttons run the same jobs and answer only to you.',
+  intro: 'One-tap staff jobs. These buttons run the jobs and answer only to you.',
   lines: [
-    '**Sync seniority** - Assign rank roles from join dates.',
-    '**Bot status** - Jobs, services and data files.',
-    '**Check permissions** - Look for channels new members can see that they should not.',
-    '**Apply stats** - Application decisions for the last 30 days.',
     '**Bounty pool sync** - Re-read the bounty sheet into the pool.',
-    '**Repost panels** - Refresh the staff panels: Role Sync, CC Rank Checklist, Website Controls, Link an RSN, and this one.',
+    '**Link an RSN** - Link a RuneScape name to a member\'s Discord for them. Their active RSN does not change.',
   ],
   footer: 'Staff only. Every answer is private to the person who tapped.',
   buttons: {
-    seniority: 'Sync seniority',
-    status: 'Bot status',
-    perms: 'Check permissions',
-    applystats: 'Apply stats',
     pool: 'Bounty pool sync',
-    panels: 'Repost panels',
+    link: 'Link an RSN',
   },
   staffOnly: 'That button is for staff only.',
-  seniorityDone: 'Seniority ranks synced.',
-  permsFailed: 'Could not run the check. Try again.',
-  permsClear: 'All clear. New members can only see the expected channels.',
-  permsDrift: (names) => `**Drift found:** ${names.length} channel(s) visible to new members that should not be:\n${names.map((n) => `• #${n}`).join('\n')}`,
-  applyStatsEmpty: 'No application decisions in the last 30 days.',
   poolDone: 'Bounty pool synced from the sheet.',
   poolFailed: (err) => `Bounty pool sync failed: ${err || 'unknown error'}. The current pool is unchanged.`,
-  panelsDone: (lines) => `Panel reposts:\n${lines.join('\n')}`,
-  panelOk: (name) => `• ${name}: refreshed`,
-  panelFailed: (name) => `• ${name}: FAILED, check the bot log`,
 };
 
 // ---- State ------------------------------------------------------------
@@ -102,14 +83,8 @@ function buildButtons() {
     .setCustomId(id).setLabel(label).setStyle(style);
   return [
     new ActionRowBuilder().addComponents(
-      btn('sctl:seniority', TEXT.buttons.seniority, ButtonStyle.Primary),
-      btn('sctl:status', TEXT.buttons.status, ButtonStyle.Primary),
-      btn('sctl:perms', TEXT.buttons.perms, ButtonStyle.Primary),
-    ),
-    new ActionRowBuilder().addComponents(
-      btn('sctl:applystats', TEXT.buttons.applystats, ButtonStyle.Primary),
       btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Primary),
-      btn('sctl:panels', TEXT.buttons.panels, ButtonStyle.Secondary),
+      btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Danger),
     ),
   ];
 }
@@ -172,50 +147,12 @@ function refresh(guild) {
 }
 
 // ---- Buttons ----------------------------------------------------------------
-// Sibling modules are required lazily inside the handlers: commands.js
-// aggregates this module, so a top-level require of it (or of the
-// panels this one refreshes) would close a require cycle.
+// bounty-sync is required lazily inside the handler: commands.js
+// aggregates this module, so a top-level require could close a cycle.
 async function handleStaffControlsButton(interaction) {
   const [, action] = interaction.customId.split(':');
   if (!isStaff(interaction)) {
     await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
-    return;
-  }
-  const guild = interaction.guild;
-
-  if (action === 'status') {
-    await interaction.deferReply({ ephemeral: true });
-    const { buildBotStatusEmbed } = require('./commands');
-    await interaction.editReply({ embeds: [await buildBotStatusEmbed()] });
-    return;
-  }
-
-  if (action === 'seniority') {
-    await interaction.deferReply({ ephemeral: true });
-    const { syncSeniority } = require('./seniority');
-    await syncSeniority(interaction.client, {});
-    await interaction.editReply(TEXT.seniorityDone);
-    return;
-  }
-
-  if (action === 'perms') {
-    await interaction.deferReply({ ephemeral: true });
-    const { syncDrift } = require('./permissions');
-    const drifted = await syncDrift(interaction.client, { silent: true });
-    if (drifted === null) await interaction.editReply(TEXT.permsFailed);
-    else if (drifted.length === 0) await interaction.editReply(TEXT.permsClear);
-    else await interaction.editReply(TEXT.permsDrift(drifted));
-    return;
-  }
-
-  if (action === 'applystats') {
-    const { buildApplyStatsEmbed } = require('./recruit');
-    const embed = buildApplyStatsEmbed(interaction.guildId, 30);
-    if (!embed) {
-      await interaction.reply({ content: TEXT.applyStatsEmpty, ephemeral: true });
-    } else {
-      await interaction.reply({ embeds: [embed], ephemeral: true });
-    }
     return;
   }
 
@@ -224,25 +161,6 @@ async function handleStaffControlsButton(interaction) {
     const { syncBountyPool } = require('./bounty-sync');
     const res = await syncBountyPool(interaction.client);
     await interaction.editReply(res && res.ok ? TEXT.poolDone : TEXT.poolFailed(res && res.error));
-    return;
-  }
-
-  if (action === 'panels') {
-    await interaction.deferReply({ ephemeral: true });
-    const jobs = [
-      ['Role Sync', () => require('./role-sync-panel').refresh(guild)],
-      ['CC Rank Checklist', () => require('./cc-checklist').refreshChecklist(guild)],
-      ['Website Controls', () => require('./website-controls').refreshWebsiteControlsPanel(guild)],
-      ['Link an RSN', () => require('./staff-link').refreshStaffLinkPanel(guild)],
-      ['Staff Controls', () => refresh(guild)],
-    ];
-    const lines = [];
-    for (const [name, fn] of jobs) {
-      let ok = false;
-      try { ok = await fn(); } catch { ok = false; }
-      lines.push(ok === false ? TEXT.panelFailed(name) : TEXT.panelOk(name));
-    }
-    await interaction.editReply(TEXT.panelsDone(lines));
   }
 }
 

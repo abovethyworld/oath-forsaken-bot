@@ -1,0 +1,488 @@
+// Tests for the Staff/Owner controls split (src/owner-controls.js,
+// src/staff-controls.js, the webctl and stafflink flows, isOwner).
+// Run with: node test/owner-controls-tests.js
+// Stubs only: no Discord, no WOM, no writes to data/ beyond a backed-up,
+// restored role-watch.json fixture.
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { Collection } = require('discord.js');
+const config = require('../src/config');
+
+// ---- Stubs that must be in place before the modules load ------------
+const writes = [];
+const storePath = require.resolve('../src/store');
+const realStore = require('../src/store');
+let membershipFixture = {};
+const standingWrites = [];
+require.cache[storePath].exports = {
+  ...realStore,
+  atomicWrite: (f, data) => { writes.push([f, JSON.parse(JSON.stringify(data))]); },
+  getMembership: () => membershipFixture,
+  setMembershipStanding: (...a) => { standingWrites.push(['set', ...a]); },
+  clearMembershipStanding: (...a) => { standingWrites.push(['clear', ...a]); },
+  setHealthClient: () => {},
+};
+const womPath = require.resolve('../src/wom');
+const realWom = require('../src/wom');
+require.cache[womPath].exports = {
+  ...realWom,
+  getStats: async (name) => ({ displayName: String(name).replace(/\b\w/g, (c) => c.toUpperCase()), username: String(name).toLowerCase() }),
+};
+// The link write path: teams.linkRsnQuiet is a spy, set before staff-link loads.
+const teams = require('../src/teams');
+const linkCalls = [];
+teams.linkRsnQuiet = (id, rsn) => { linkCalls.push([id, rsn]); return true; };
+
+const { isOwner, isStaff } = require('../src/utils');
+const ownerControls = require('../src/owner-controls');
+const staffControls = require('../src/staff-controls');
+const staffLink = require('../src/staff-link');
+const websiteControls = require('../src/website-controls');
+const roleSync = require('../src/role-sync-panel');
+const { routeButton } = require('../src/buttons');
+
+let passed = 0; let failed = 0; const queue = [];
+const test = (n, f) => queue.push(async () => {
+  try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.stack || e.message}`); }
+});
+
+// ---- Fakes ------------------------------------------------------------
+const OWNER = config.roles.owner;
+const STAFF_ONLY = config.roles.staff.find((r) => r !== OWNER); // an Inquisitor-style staff role
+const NOBODY = '990000000000000001';
+const memberOf = (roleIds, admin = false) => ({
+  roles: { cache: new Collection(roleIds.map((r) => [r, { id: r }])) },
+  permissions: { has: () => admin },
+});
+const ixOf = (customId, roleIds, extra = {}) => {
+  const log = { replies: [], defers: 0, edits: [], modals: [] };
+  const joinsLeaves = { send: async (p) => { log.sent = p; } };
+  return {
+    log,
+    customId,
+    guildId: 'G1',
+    member: memberOf(roleIds, extra.admin),
+    user: { id: 'U1', tag: 'tester' },
+    client: {},
+    guild: extra.guild || {
+      id: 'G1',
+      channels: { cache: { get: (id) => (id === config.channels.joinsLeaves ? joinsLeaves : undefined) } },
+    },
+    values: extra.values,
+    fields: extra.fields,
+    reply: async (p) => { log.replies.push(p); },
+    deferReply: async () => { log.defers++; },
+    editReply: async (p) => { log.edits.push(p); },
+    showModal: async (m) => { log.modals.push(m); },
+  };
+};
+const owner = (id, extra) => ixOf(id, [OWNER], extra);
+const staff = (id, extra) => ixOf(id, [STAFF_ONLY], extra);
+const nobody = (id, extra) => ixOf(id, [NOBODY], extra);
+
+// Job spies, patched onto the real modules (handlers require lazily).
+const calls = {};
+const spy = (name, fn) => (...a) => { calls[name] = (calls[name] || 0) + 1; return fn(...a); };
+const seniority = require('../src/seniority');
+const permissions = require('../src/permissions');
+const recruit = require('../src/recruit');
+const commandsMod = require('../src/commands');
+const cc = require('../src/cc-checklist');
+const bountySync = require('../src/bounty-sync');
+const { EmbedBuilder } = require('discord.js');
+seniority.syncSeniority = spy('seniority', async () => []);
+permissions.syncDrift = spy('perms', async () => []);
+recruit.buildApplyStatsEmbed = spy('applystats', () => new EmbedBuilder().setTitle('stats'));
+commandsMod.buildBotStatusEmbed = spy('status', async () => new EmbedBuilder().setTitle('status'));
+cc.refreshChecklist = spy('cc', async () => true);
+staffControls.refresh = spy('staffrefresh', async () => true);
+bountySync.syncBountyPool = spy('pool', async () => ({ ok: true, count: 3 }));
+const reset = () => { for (const k of Object.keys(calls)) delete calls[k]; };
+
+// A fake guild the owner panel can post into: parent channel with a thread API.
+const fakeGuild = () => {
+  const made = [];
+  const thread = {
+    id: 'TH1', archived: false, isThread: () => true, setArchived: async () => {},
+    messages: { fetch: async () => { throw Object.assign(new Error('Unknown Message'), { code: 10008 }); } },
+    send: async () => ({ id: 'MSG1' }),
+  };
+  const parent = {
+    id: config.ownerControls.parentChannelId,
+    threads: {
+      fetchActive: async () => ({ threads: new Map() }),
+      fetchArchived: async () => ({ threads: new Map() }),
+      create: async (opts) => { made.push(opts); return thread; },
+    },
+  };
+  const guild = {
+    id: 'G1',
+    channels: {
+      cache: { get: (id) => (id === parent.id ? parent : undefined) },
+      fetch: async () => null,
+    },
+  };
+  return { guild, made };
+};
+
+const OWNER_JOBS = [
+  ['seniority', 'octl:seniority', 'seniority'],
+  ['bot status', 'octl:status', 'status'],
+  ['check permissions', 'octl:perms', 'perms'],
+  ['apply stats', 'octl:applystats', 'applystats'],
+  ['repost panels', 'octl:panels', 'cc'],
+];
+
+// 4. isOwner ----------------------------------------------------------
+test('isOwner: the owner role holder passes (member or interaction)', () => {
+  assert.strictEqual(isOwner(memberOf([OWNER])), true);
+  assert.strictEqual(isOwner({ member: memberOf([OWNER]) }), true);
+});
+test('isOwner: Administrator WITHOUT the owner role does not pass (isStaff does)', () => {
+  const admin = memberOf([NOBODY], true);
+  assert.strictEqual(isOwner(admin), false);
+  assert.strictEqual(isStaff(admin), true);
+});
+test('isOwner: a staff role without the owner role does not pass', () => {
+  assert.strictEqual(isOwner(memberOf([STAFF_ONLY])), false);
+});
+
+// 1. Owner taps run each job -----------------------------------------
+for (const [label, customId, spyName] of OWNER_JOBS) {
+  test(`owner tap runs ${label}`, async () => {
+    reset();
+    const { guild } = fakeGuild();
+    const ix = owner(customId, { guild });
+    await routeButton(ix);
+    assert.ok(calls[spyName] >= 1, `${spyName} job spy was called`);
+    assert.ok(!ix.log.replies.some((r) => r.content === 'Owner only.'));
+  });
+}
+
+// 2. Staff tap refused, job not called ------------------------------
+for (const [label, customId, spyName] of OWNER_JOBS) {
+  test(`staff tap on ${label} is refused with Owner only. and nothing runs`, async () => {
+    reset();
+    const ix = staff(customId);
+    await routeButton(ix);
+    assert.deepStrictEqual(ix.log.replies, [{ content: 'Owner only.', ephemeral: true }]);
+    assert.strictEqual(ix.log.defers, 0, 'refused before any deferReply');
+    assert.deepStrictEqual(calls, {}, 'no job spy ran');
+    assert.ok(!calls[spyName]);
+  });
+}
+test('an Administrator without the owner role is refused on every owner button', async () => {
+  for (const [, customId] of OWNER_JOBS) {
+    reset();
+    const ix = ixOf(customId, [NOBODY], { admin: true });
+    await routeButton(ix);
+    assert.deepStrictEqual(ix.log.replies, [{ content: 'Owner only.', ephemeral: true }]);
+    assert.deepStrictEqual(calls, {});
+  }
+});
+
+// 3. Removed commands: absent from registration and dispatch ----------
+test('the covered slash commands are absent from the registration list and dispatch', async () => {
+  const { commands, handleCommand } = commandsMod;
+  const names = commands.map((c) => c.data.name);
+  for (const gone of ['sync-seniority', 'bot-status', 'check-permissions', 'apply-stats', 'link-rsn-panel', 'website-controls-panel', 'setup-role-sync']) {
+    assert.ok(!names.includes(gone), `${gone} must not be registered`);
+    let ran = false;
+    // dispatch: an unregistered name falls through without running anything
+    await handleCommand({ commandName: gone, reply: async () => { ran = true; }, deferReply: async () => { ran = true; } });
+    assert.ok(!ran, `${gone} must not dispatch`);
+  }
+  // what the bot sends to Discord is exactly these toJSON payloads
+  const sent = commands.map((c) => c.data.toJSON());
+  const bounty = sent.find((c) => c.name === 'bounty');
+  assert.deepStrictEqual(bounty.options.map((o) => o.name), ['post'], 'bounty pool-sync subcommand is gone');
+  assert.ok(names.includes('setup-staff-controls') && names.includes('setup-owner-controls'), 'setup commands stay');
+  for (const kept of ['seniority-hold', 'force-unlink', 'reset-application', 'calendar-sync', 'bounty', 'panel-text']) {
+    assert.ok(names.includes(kept), `${kept} is untouched`);
+  }
+  const owner = commands.find((c) => c.data.name === 'setup-owner-controls').data.toJSON();
+  assert.strictEqual(owner.default_member_permissions, '8', 'Administrator default perms');
+});
+test('removed slash run functions are gone from source; guide names no removed command', () => {
+  const rd = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
+  assert.ok(!/syncCommand|sync-seniority/.test(rd('seniority.js')));
+  assert.ok(!/checkCommand|check-permissions/.test(rd('permissions.js')));
+  assert.ok(!/applyStatsCommand|apply-stats'/.test(rd('recruit.js')));
+  assert.ok(!/async function botStatus|bot-status/.test(rd('commands.js')));
+  assert.ok(!/poolSyncCommand|pool-sync/.test(rd('bounty.js')));
+  const guide = rd('guide.js');
+  for (const gone of ['sync-seniority', 'apply-stats', 'check-permissions', 'link-rsn-panel', 'website-controls-panel', 'bot-status', 'setup-role-sync']) {
+    assert.ok(!guide.includes(`'${gone}'`), `guide.js still names ${gone}`);
+  }
+});
+
+// 5. Bounty pool sync stays staff-gated ---------------------------------
+test('staff tap on Bounty pool sync runs it; the Staff Controls panel is pool + link only', async () => {
+  reset();
+  const ix = staff('sctl:pool');
+  await routeButton(ix);
+  assert.strictEqual(calls.pool, 1);
+  assert.strictEqual(ix.log.edits[0], staffControls.TEXT.poolDone);
+});
+test('a non-staff tap on Bounty pool sync is still refused as today', async () => {
+  reset();
+  const ix = nobody('sctl:pool');
+  await routeButton(ix);
+  assert.deepStrictEqual(ix.log.replies, [{ content: staffControls.TEXT.staffOnly, ephemeral: true }]);
+  assert.deepStrictEqual(calls, {});
+});
+test('an owner (who is also on the staff list) can still run the pool sync', async () => {
+  reset();
+  await routeButton(owner('sctl:pool'));
+  assert.strictEqual(calls.pool, 1);
+});
+
+// Panel copy ------------------------------------------------------------
+test('Staff Controls panel: exact copy, buttons and styles', () => {
+  const embed = staffControls.buildEmbed().toJSON();
+  assert.strictEqual(embed.title, '⛧ Staff Controls ⛧');
+  assert.strictEqual(embed.description, [
+    'One-tap staff jobs. These buttons run the jobs and answer only to you.',
+    '',
+    '**Bounty pool sync** - Re-read the bounty sheet into the pool.',
+    "**Link an RSN** - Link a RuneScape name to a member's Discord for them. Their active RSN does not change.",
+  ].join('\n'));
+  assert.strictEqual(embed.footer.text, 'Staff only. Every answer is private to the person who tapped.');
+  const rows = staffControls.buildButtons().map((r) => r.toJSON());
+  assert.strictEqual(rows.length, 1);
+  assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
+    [['sctl:pool', 'Bounty pool sync', 1], ['stafflink:open', 'Link an RSN', 4]]);
+});
+test('Owner Controls panel: exact copy, buttons and styles', () => {
+  const embed = ownerControls.buildEmbed().toJSON();
+  assert.strictEqual(embed.title, '⛧ Owner Controls ⛧');
+  assert.strictEqual(embed.description, [
+    'One-tap owner jobs. These buttons run the jobs and answer only to you.',
+    '',
+    '**Sync seniority** - Assign rank roles from join dates.',
+    '**Bot status** - Jobs, services and data files.',
+    '**Check permissions** - Look for channels new members can see that they should not.',
+    '**Apply stats** - Application decisions for the last 30 days.',
+    "**Set standing** - Fix a member's recorded standing by hand: member, guest, Friend of the Clan, or remove them.",
+    '**Repost panels** - Refresh the panels: CC Rank Checklist, Staff Controls, Owner Controls, and this one.',
+  ].join('\n'));
+  assert.strictEqual(embed.footer.text, 'Owner only. Every answer is private.');
+  const rows = ownerControls.buildButtons().map((r) => r.toJSON());
+  assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
+    [['octl:seniority', 'Sync seniority', 1], ['octl:status', 'Bot status', 1], ['octl:perms', 'Check permissions', 1]],
+    [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:panels', 'Repost panels', 2]],
+  ]);
+});
+test('config: ownerControls parent and the Staff Controls slot are the verified ids', () => {
+  assert.strictEqual(config.ownerControls.parentChannelId, '1573498380510826567');
+  assert.strictEqual(config.staffControls.threadId, '1573498380510826567');
+});
+
+// 10. Repost panels order ------------------------------------------------
+test('Repost panels refreshes exactly CC Rank Checklist, Staff Controls, Owner Controls, in order', async () => {
+  reset();
+  const order = [];
+  const ccBefore = cc.refreshChecklist; const scBefore = staffControls.refresh;
+  cc.refreshChecklist = async () => { order.push('cc'); return true; };
+  staffControls.refresh = async () => { order.push('staff'); return true; };
+  try {
+    const { guild } = fakeGuild();
+    const ix = owner('octl:panels', { guild });
+    await routeButton(ix);
+    assert.deepStrictEqual(order, ['cc', 'staff']);
+    assert.strictEqual(ix.log.edits[0], [
+      'Panel reposts:',
+      '• CC Rank Checklist: refreshed',
+      '• Staff Controls: refreshed',
+      '• Owner Controls: refreshed',
+    ].join('\n'));
+  } finally { cc.refreshChecklist = ccBefore; staffControls.refresh = scBefore; }
+});
+test('Repost panels reports a failed refresh by name', async () => {
+  const ccBefore = cc.refreshChecklist;
+  cc.refreshChecklist = async () => false;
+  try {
+    const { guild } = fakeGuild();
+    const ix = owner('octl:panels', { guild });
+    await routeButton(ix);
+    assert.ok(ix.log.edits[0].includes('• CC Rank Checklist: FAILED, check the bot log'));
+  } finally { cc.refreshChecklist = ccBefore; }
+});
+
+// Owner panel home: creates its thread when none is stored ---------------
+test('Owner Controls refresh creates a public thread named Owner Controls when none is stored', async () => {
+  const { guild, made } = fakeGuild();
+  const res = await ownerControls.refreshDetailed(guild);
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.created, true);
+  assert.strictEqual(made.length, 1);
+  assert.strictEqual(made[0].name, 'Owner Controls');
+  assert.strictEqual(made[0].type, 11); // PublicThread
+  const last = writes.filter(([f]) => f.endsWith('owner-controls-panel.json')).pop();
+  assert.deepStrictEqual(last[1], { threadId: 'TH1', messageId: 'MSG1', channelId: 'TH1' });
+});
+test('/setup-owner-controls is owner-gated and says when the thread was created', async () => {
+  const cmd = ownerControls.commands[0];
+  const denied = staff('x');
+  await cmd.run(denied);
+  assert.deepStrictEqual(denied.log.replies, [{ content: 'Owner only.', ephemeral: true }]);
+  const { guild } = fakeGuild();
+  const ok = owner('x', { guild });
+  await cmd.run(ok);
+  assert.ok(/created/.test(ok.log.edits[0]), ok.log.edits[0]);
+});
+
+// 8. Sync seniority carries the Role Sync status ----------------------------
+const RW_FILE = path.join(__dirname, '..', 'data', 'role-watch.json');
+const withRoleWatch = async (obj, fn) => {
+  const had = fs.existsSync(RW_FILE) ? fs.readFileSync(RW_FILE) : null;
+  fs.mkdirSync(path.dirname(RW_FILE), { recursive: true });
+  fs.writeFileSync(RW_FILE, JSON.stringify(obj));
+  try { await fn(); } finally {
+    if (had === null) { try { fs.unlinkSync(RW_FILE); } catch { /* none */ } } else fs.writeFileSync(RW_FILE, had);
+  }
+};
+test('Sync seniority answer: an open flag shows its line and a working rsync:fix button', async () => {
+  const U = '990000000000000777';
+  membershipFixture = { [U]: { standing: 'member', at: 1, via: 'approval' } };
+  const since = Math.floor(Date.now() / 1000) - 60;
+  await withRoleWatch({
+    version: 2, messageId: null, channelId: null, page: 0,
+    open: { [`demotion:${U}`]: { action: 'demotion', userId: U, since } }, recent: [],
+  }, async () => {
+    reset();
+    const m = { id: U, roles: { cache: new Collection() }, user: { bot: false } }; // member record, no member role
+    const { guild } = fakeGuild();
+    guild.members = { cache: new Map([[U, m]]), fetch: async () => m };
+    const ix = owner('octl:seniority', { guild });
+    await routeButton(ix);
+    assert.strictEqual(calls.seniority, 1);
+    assert.strictEqual(ix.log.defers, 1);
+    const ans = ix.log.edits[0];
+    assert.strictEqual(ans.content, 'Seniority ranks synced.');
+    const desc = ans.embeds[0].toJSON().description;
+    assert.ok(desc.includes(roleSync.TEXT.flag.demotion(1, U, since)), desc);
+    const btn = ans.components[0].toJSON().components[0];
+    assert.strictEqual(btn.custom_id, `rsync:fix:${U}`);
+    // the Fix button routes through buttons.js to the unchanged handler: standing payload, private
+    const fix = ixOf(btn.custom_id, [OWNER]);
+    await routeButton(fix);
+    assert.strictEqual(fix.log.replies[0].ephemeral, true);
+    assert.strictEqual(fix.log.replies[0].content, `<@${U}> is recorded as a member.`);
+    assert.ok(JSON.stringify(fix.log.replies[0].components).includes(`webctl:set:guest:${U}`));
+  });
+});
+test('Sync seniority answer: with no flags the all-clear status line appears', async () => {
+  membershipFixture = {};
+  await withRoleWatch({ version: 2, messageId: null, channelId: null, page: 0, open: {}, recent: [] }, async () => {
+    const { guild } = fakeGuild();
+    guild.members = { cache: new Map(), fetch: async () => null };
+    const ix = owner('octl:seniority', { guild });
+    await routeButton(ix);
+    const ans = ix.log.edits[0];
+    assert.strictEqual(ans.embeds[0].toJSON().description, 'All caught up. Roles and records match.');
+    assert.ok(!ans.components || ans.components.length === 0);
+  });
+});
+
+// 6. Link an RSN flow end to end ----------------------------------------------
+test('Link an RSN: staff tap opens the picker; picker + modal write through linkRsnQuiet, privately', async () => {
+  linkCalls.length = 0;
+  const open = staff('stafflink:open');
+  await routeButton(open);
+  assert.strictEqual(open.log.replies[0].ephemeral, true);
+  assert.strictEqual(open.log.replies[0].components[0].toJSON().components[0].custom_id, 'stafflink:member');
+
+  const pick = staff('stafflink:member', { values: ['990000000000000555'] });
+  await staffLink.handleStaffLinkSelect(pick);
+  assert.strictEqual(pick.log.modals.length, 1);
+  assert.strictEqual(pick.log.modals[0].toJSON().custom_id, 'stafflink:rsn:990000000000000555');
+
+  const submit = staff('stafflink:rsn:990000000000000555', {
+    fields: { getTextInputValue: () => 'fake name' },
+  });
+  await staffLink.handleStaffLinkModal(submit);
+  assert.deepStrictEqual(linkCalls, [['990000000000000555', 'Fake Name']]);
+  assert.strictEqual(submit.log.defers, 1);
+  assert.ok(submit.log.edits[0].includes('Linked **Fake Name** to <@990000000000000555>'));
+  assert.ok(submit.log.sent && submit.log.sent.content.startsWith('Staff link:'), 'mod-log line posted');
+});
+test('Link an RSN: a non-staff tap is refused and nothing is linked', async () => {
+  linkCalls.length = 0;
+  const open = nobody('stafflink:open');
+  await routeButton(open);
+  assert.strictEqual(open.log.replies[0].content, 'That button is for staff only.');
+  const submit = nobody('stafflink:rsn:990000000000000555', { fields: { getTextInputValue: () => 'fake name' } });
+  await staffLink.handleStaffLinkModal(submit);
+  assert.deepStrictEqual(linkCalls, []);
+});
+
+// 7. Set standing flow is owner-only -----------------------------------------------
+test('Set standing: owner tap on webctl:open opens the member picker (private)', async () => {
+  const ix = owner('webctl:open');
+  await routeButton(ix);
+  assert.strictEqual(ix.log.replies[0].ephemeral, true);
+  assert.strictEqual(ix.log.replies[0].components[0].toJSON().components[0].custom_id, 'webctl:member');
+});
+test('Set standing: owner picks a member and gets the standing buttons', async () => {
+  membershipFixture = { U9: { standing: 'guest', at: 1, via: 'approval' } };
+  const ix = owner('webctl:member', { values: ['U9'] });
+  await websiteControls.handleWebsiteControlsSelect(ix);
+  assert.strictEqual(ix.log.replies[0].content, '<@U9> is recorded as a guest.');
+});
+test('Set standing: a staff tap anywhere in the webctl flow is refused Owner only. and nothing is written', async () => {
+  standingWrites.length = 0;
+  membershipFixture = { U9: { standing: 'guest', at: 1, via: 'approval' } };
+  const taps = ['webctl:open', 'webctl:set:member:U9', 'webctl:set:guest:U9', 'webctl:remove:U9', 'webctl:friend:U9'];
+  for (const id of taps) {
+    const ix = staff(id);
+    await routeButton(ix);
+    assert.deepStrictEqual(ix.log.replies, [{ content: 'Owner only.', ephemeral: true }], id);
+  }
+  const pick = staff('webctl:member', { values: ['U9'] });
+  await websiteControls.handleWebsiteControlsSelect(pick);
+  assert.deepStrictEqual(pick.log.replies, [{ content: 'Owner only.', ephemeral: true }]);
+  assert.deepStrictEqual(standingWrites, []);
+});
+test('Set standing: an owner standing button still writes through the existing path', async () => {
+  standingWrites.length = 0;
+  const ix = owner('webctl:set:member:U9');
+  ix.guild.channels.cache.get = () => undefined;
+  await routeButton(ix);
+  assert.deepStrictEqual(standingWrites, [['set', 'G1', 'U9', 'member', 'panel']]);
+  assert.strictEqual(ix.log.replies[0].content, 'Standing for <@U9> is now member.');
+});
+
+// 9. Startup wiring ---------------------------------------------------------------------
+test('index.js startup: the three folded panels are gone, owner-controls is refreshed', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
+  for (const gone of ['panel:role-sync', 'panel:website-controls', 'panel:staff-link', 'refreshRoleSyncPanel', 'refreshWebsiteControlsPanel', 'refreshStaffLinkPanel']) {
+    assert.ok(!src.includes(gone), `${gone} must be gone from index.js`);
+  }
+  assert.ok(src.includes("step('panel:owner-controls'"));
+  assert.ok(src.includes("step('panel:staff-controls'"));
+  assert.ok(src.includes("require('./owner-controls')"));
+});
+test('buttons.js routes octl, and the folded flows keep their routes', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'buttons.js'), 'utf8');
+  for (const kind of ['octl', 'rsync', 'webctl', 'stafflink', 'sctl']) assert.ok(src.includes(`kind === '${kind}'`), kind);
+});
+test('no source references the removed panel surfaces', () => {
+  const dir = path.join(__dirname, '..', 'src');
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    for (const gone of ['refreshRoleSyncPanel', 'refreshWebsiteControlsPanel', 'refreshStaffLinkPanel', 'setup-role-sync', 'website-controls-panel', 'link-rsn-panel']) {
+      assert.ok(!src.includes(gone), `${f} still mentions ${gone}`);
+    }
+  }
+  assert.strictEqual(roleSync.refresh, undefined);
+  assert.strictEqual(websiteControls.refreshWebsiteControlsPanel, undefined);
+  assert.strictEqual(staffLink.refreshStaffLinkPanel, undefined);
+});
+
+(async () => {
+  for (const t of queue) await t();
+  console.log(`\nResults: ${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})();

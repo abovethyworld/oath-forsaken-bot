@@ -1,11 +1,11 @@
-// Staff RSN link: a persistent panel in its own thread in
-// #staff-chat that lets staff link a RuneScape name to a member's
-// Discord for them. It is the repair path for a member who cannot
+// Staff RSN link: the Link an RSN button on the Staff Controls panel
+// (stafflink:open) opens a flow that lets staff link a RuneScape name
+// to a member's Discord for them. It is the repair path for a member who cannot
 // or will not use Link RSN themselves (ruled Nov 6, 2026).
 //
 // Rules baked in:
 // - Staff only. The gate is the isStaff helper (config.tickets.
-//   staffRoleIds), checked on the panel command, the button, the
+//   staffRoleIds), checked on the button, the
 //   member picker, and the modal, so a forwarded component id
 //   gains a non-staff member nothing.
 // - The write is always linkRsnQuiet: the name is appended and the
@@ -19,107 +19,19 @@
 //   tag, never swallowed.
 const {
   ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  EmbedBuilder,
   ModalBuilder,
-  PermissionFlagsBits,
-  SlashCommandBuilder,
   TextInputBuilder,
   TextInputStyle,
   UserSelectMenuBuilder,
 } = require('discord.js');
-const fs = require('node:fs');
-const path = require('node:path');
 const config = require('./config');
-const { ZAMORAK_RED, isStaff, safeFetchResult } = require('./utils');
-const { atomicWrite } = require('./store');
+const { isStaff } = require('./utils');
 const { linkRsnQuiet, verifiedOwnerOf } = require('./teams');
 const { computeOwnerMap, entryRsns, loadLinks, normName } = require('./membership');
 const { getStats } = require('./wom');
 
 const TAG = '[staff-link]';
-const STATE_FILE = path.join(__dirname, '..', 'data', 'staff-link-panel.json');
 const RSN_SHAPE = /^[A-Za-z0-9 ]{1,12}$/;
-
-function loadState() {
-  try {
-    return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) || {};
-  } catch {
-    return {};
-  }
-}
-
-function saveState(state) {
-  atomicWrite(STATE_FILE, state);
-}
-
-function panelPayload() {
-  const embed = new EmbedBuilder()
-    .setTitle('Link an RSN')
-    .setDescription("Staff only. Link a RuneScape name to a member's Discord for them. Their active RSN does not change.")
-    .setColor(ZAMORAK_RED);
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId('stafflink:open')
-      .setLabel('Link an RSN')
-      .setStyle(ButtonStyle.Danger),
-  );
-  return { embeds: [embed], components: [row] };
-}
-
-// Resolve the panel's home: its own thread in staff chat when
-// config.staffLink.threadId is set (resolved the way the CC
-// checklist resolves its thread), else the staff chat channel
-// itself, which is where the panel lived before it got a thread.
-// Exported for the smoke test.
-function panelHome(guild, cfg = config) {
-  const threadId = cfg.staffLink?.threadId;
-  if (threadId) return guild.channels.cache.get(threadId) || null;
-  const chatId = cfg.ccChecklist?.staffChatId;
-  return chatId ? guild.channels.cache.get(chatId) || null : null;
-}
-
-// Post the panel in its home, or edit the stored message back to
-// the current payload when it still exists there (the CC checklist
-// panel's refresh shape). A stored message from the panel's old
-// home is not edited: the panel posts fresh into the new home.
-// Returns false when the panel home is gone.
-async function refreshStaffLinkPanel(guild) {
-  const channel = panelHome(guild);
-  if (!channel) {
-    console.error(`${TAG} panel home not found (config.staffLink.threadId, config.ccChecklist.staffChatId)`);
-    return false;
-  }
-  const payload = panelPayload();
-  try {
-    // Threads auto-archive; wake the panel's thread before touching
-    // it. On a locked thread this throws into the catch below and
-    // logs, like any other refresh failure.
-    if (channel.isThread?.() && channel.archived) {
-      await channel.setArchived(false);
-    }
-    const state = loadState();
-    if (state.messageId && (!state.channelId || state.channelId === channel.id)) {
-      const res = await safeFetchResult(channel.messages.fetch(state.messageId), 'staff-link panel refresh');
-      if (res.error && !res.gone) {
-        // Temporary Discord error (not 10008): skip this refresh rather than post a duplicate panel.
-        console.warn(`${TAG} panel refresh skipped (fetch failed, not Unknown Message).`);
-        return false;
-      }
-      if (res.value) {
-        await res.value.edit(payload);
-        return true;
-      }
-    }
-    const msg = await channel.send(payload);
-    saveState({ ...loadState(), messageId: msg.id, channelId: channel.id });
-    return true;
-  } catch (err) {
-    console.error(`${TAG} panel refresh failed:`, err.message);
-    return false;
-  }
-}
 
 // The checks, in the ruled order. Pure apart from the two injected
 // lookups, so the smoke test can drive it with fixtures. statsFn
@@ -243,33 +155,7 @@ async function handleStaffLinkModal(interaction) {
   await interaction.editReply(`Linked **${check.rsn}** to <@${targetId}>. Their active name was not changed.`);
 }
 
-async function postPanelCommand(interaction) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: 'That command is for staff only.', ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  const posted = await refreshStaffLinkPanel(interaction.guild);
-  await interaction.editReply(
-    posted ? 'Panel is up in the Link an RSN thread.' : 'The panel thread was not found. The panel was not posted.',
-  );
-}
-
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('link-rsn-panel')
-      .setDescription('Post the staff Link an RSN panel in its thread (Staff only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
-    run: postPanelCommand,
-  },
-];
-
 module.exports = {
-  commands,
-  panelPayload,
-  panelHome,
-  refreshStaffLinkPanel,
   checkStaffLink,
   handleStaffLinkButton,
   handleStaffLinkSelect,

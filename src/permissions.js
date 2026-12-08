@@ -7,7 +7,7 @@
 // The 2026-10-15 false positive happened because the old detector checked
 // guild-level role permissions instead of per-channel resolved permissions.
 // This module always resolves per-channel. Never check base role perms alone.
-const { PermissionFlagsBits, SlashCommandBuilder, ChannelType } = require('discord.js');
+const { PermissionFlagsBits, ChannelType } = require('discord.js');
 const config = require('./config');
 const { isStaff, needChannel } = require('./utils');
 const { alertHealth } = require('./bot-health');
@@ -109,33 +109,4 @@ async function syncDrift(client, { silent = false } = {}) {
   }
 }
 
-async function checkCommand(interaction) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: 'Staff only.', ephemeral: true }).catch(() => {});
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  const drifted = await syncDrift(interaction.client, { silent: true });
-  if (drifted === null) {
-    await interaction.editReply('Could not run the check. Try again.');
-  } else if (drifted.length === 0) {
-    await interaction.editReply('All clear. New members can only see the expected channels.');
-  } else {
-    await interaction.editReply(
-      `**Drift found:** ${drifted.length} channel(s) visible to new members that should not be:\n` +
-      drifted.map((n) => `• #${n}`).join('\n')
-    );
-  }
-}
-
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('check-permissions')
-      .setDescription('Check for permission drift (Manage Roles only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles),
-    run: checkCommand,
-  },
-];
-
-module.exports = { commands, everyoneCanView, findDrift, syncDrift };
+module.exports = { everyoneCanView, findDrift, syncDrift };
