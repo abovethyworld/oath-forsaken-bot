@@ -117,6 +117,7 @@ function setup(holders, ids) {
     normName: (n) => String(n).toLowerCase(),
     getThread: async () => ({ send: async (m) => { sent.push(m); } }),
     save: () => {},
+    now: Date.parse('2026-01-10T00:00:00Z'),
   };
   return { members, client, deps, sent, guild };
 }
@@ -177,7 +178,7 @@ test('backfill repairs perMetric from payload, files once, never refetches', wit
   ] } };
   const origConfigGuild = config.guildId;
   const filedCalls = [];
-  const fileDeps = { ...deps, addEntry: async (g, id, o, n) => { filedCalls.push([id, o, n]); assert.strictEqual(g, rawGuild); } };
+  const fileDeps = { ...deps, addBatch: async (g, items) => { assert.strictEqual(g, rawGuild); for (const i of items) filedCalls.push([i.userId, i.oldRank, i.newRank]); return items; } };
   // Stage 1: repair in the sweep path (via syncChampions with a stub client).
   compsList = [];
   writes.length = 0; fetched.length = 0;
@@ -219,16 +220,16 @@ test('syncChampions sweep: repairs once, files once, second sweep refetches noth
   require.cache[membershipPath].exports = { ...realMembership, loadLinks: () => ({ 1: { rsn: 'Foo' }, 2: { rsn: 'Bar' } }), entryRsns: (e) => [e.rsn], normName: (n) => String(n).toLowerCase() };
   const ccPath = require.resolve('../src/cc-checklist');
   const filed = [];
-  require.cache[ccPath] = { id: ccPath, filename: ccPath, loaded: true, exports: { addEntry: async (g, id, o, n) => { filed.push([id, n]); } } };
+  require.cache[ccPath] = { id: ccPath, filename: ccPath, loaded: true, exports: { addEntriesBatch: async (g, items) => { for (const i of items) filed.push([i.userId, i.newRank]); return items; } } };
   compsList = [{ id: 5, title: 'Launch: SOTW', endsAt: '2026-01-02T00:00:00Z', metric: 'fishing' }];
   details = { 5: { participations: [part('Foo', { fishing: 3 }), part('Bar', { fishing: 2 })] } };
   fetched.length = 0;
   try {
-    await fresh.syncChampions(client);
+    await fresh.syncChampions(client, { ...deps, owners: undefined });
     assert.deepStrictEqual(flat(stored[0].perMetric), { fishing: ['Foo:3', 'Bar:2'] });
     assert.deepStrictEqual(filed.map((f) => f[0]).sort(), ['1', '2']);
     const firstFetches = fetched.length;
-    await fresh.syncChampions(client);
+    await fresh.syncChampions(client, { ...deps, owners: undefined });
     assert.strictEqual(filed.length, 2, 'no duplicate filings on second sweep');
     assert.strictEqual(fetched.filter((i) => i === 5).length, firstFetches, 'repaired comp not refetched');
   } finally {
@@ -253,6 +254,160 @@ test('metricKeysOf reads WOM object-shaped metrics (the real API shape)', () => 
   const r = perMetricWinnersOf(ps, champions.metricKeysOf(detail));
   assert.deepStrictEqual(flat(r), { woodcutting: ['A:100', 'B:50'], fishing: ['B:90', 'A:5'] });
 });
+
+// ---- windows: 6-week roles, 2-week titles ----
+const D = 24 * 60 * 60 * 1000;
+const END = Date.parse('2026-12-08T15:00:00Z');
+const iso = (ms) => new Date(ms).toISOString();
+const mk = (id, end, rsns, extra = {}) => ({
+  id, title: `Week ${id} SOTW`, endsAt: iso(end),
+  winners: rsns.map((r) => ({ rsn: r, gained: 5 })),
+  perMetric: { a: rsns.map((r) => ({ rsn: r, gained: 5 })) },
+  ...extra,
+});
+const roleOf = (members, id) => members.get(id).roles.cache.has(ROLE_ID);
+
+test('window keep: older winner keeps the role after a newer comp (other winners) lands', withConfig(async () => {
+  const { members, client, deps } = setup(['1'], ['1', '2']);
+  const rec = [mk(1, END, ['Foo']), mk(2, END + 7 * D, ['Bar'])];
+  await syncWinnerRoles(client, rec, { ...deps, now: END + 8 * D });
+  assert.ok(roleOf(members, '1'), 'Foo kept');
+  assert.ok(roleOf(members, '2'), 'Bar granted');
+  assert.deepStrictEqual(members.get('1').calls, []);
+}));
+
+test('lapse: removed at endsAt+42d with a notice, kept 1ms before', withConfig(async () => {
+  const { members, client, deps, sent } = setup(['1'], ['1']);
+  const rec = [mk(1, END, ['Foo'])];
+  await syncWinnerRoles(client, rec, { ...deps, now: END + 42 * D - 1 });
+  assert.ok(roleOf(members, '1'));
+  assert.strictEqual(sent.length, 0);
+  await syncWinnerRoles(client, rec, { ...deps, now: END + 42 * D });
+  assert.ok(!roleOf(members, '1'));
+  assert.strictEqual(sent.length, 1, 'a lapse-only sweep still posts');
+  assert.ok(sent[0].content.includes('<@1>') && sent[0].content.includes('6 weeks ended') && sent[0].content.includes('Week 1 SOTW'));
+  await syncWinnerRoles(client, rec, { ...deps, now: END + 43 * D });
+  assert.strictEqual(sent.length, 1, 'idempotent');
+}));
+
+test('grant notice names the comp and the lapse date', withConfig(async () => {
+  const { client, deps, sent } = setup([], ['1']);
+  await syncWinnerRoles(client, [mk(1, END, ['Foo'])], { ...deps, now: END + D });
+  assert.ok(sent[0].content.includes('Week 1 SOTW') && sent[0].content.includes('6 weeks') && sent[0].content.includes('2027-01-19'));
+}));
+
+test('refresh: two wins by one person expire with the LATER win', withConfig(async () => {
+  const { members, client, deps } = setup(['1'], ['1']);
+  const rec = [mk(1, END, ['Foo']), mk(2, END + 21 * D, ['Foo'])];
+  await syncWinnerRoles(client, rec, { ...deps, now: END + 50 * D }); // first lapsed, second open
+  assert.ok(roleOf(members, '1'));
+  await syncWinnerRoles(client, rec, { ...deps, now: END + 63 * D - 1 });
+  assert.ok(roleOf(members, '1'));
+  await syncWinnerRoles(client, rec, { ...deps, now: END + 63 * D });
+  assert.ok(!roleOf(members, '1'));
+}));
+
+test('union: winners of two overlapping comps hold the role together', withConfig(async () => {
+  const { members, client, deps } = setup([], ['1', '2', '3']);
+  const rec = [mk(1, END, ['Foo', 'Baz']), mk(2, END + 14 * D, ['Bar'])];
+  await syncWinnerRoles(client, rec, { ...deps, now: END + 15 * D });
+  assert.ok(roleOf(members, '1') && roleOf(members, '2') && roleOf(members, '3'));
+}));
+
+const batchStub = () => {
+  const log = [];
+  return { log, addBatch: async (g, items) => { log.push(items.map((i) => ({ userId: i.userId, rsn: i.rsn, o: i.oldRank, n: i.newRank }))); return items; } };
+};
+
+test('title-off: not before +14d, once at/after, guarded, never for the never-filed', withConfig(async () => {
+  const { client, deps } = setup([], ['1', '2', '3']);
+  const e = mk(1, END, ['Foo', 'Bar', 'Baz'], { ccFiled: ['1', '2'] }); // Baz never got a title entry
+  const b = batchStub();
+  const d = (now) => ({ ...deps, ...b, now });
+  assert.strictEqual(await champions.fileTitleOffs(client, [e], d(END + 14 * D - 1)), false);
+  assert.strictEqual(b.log.length, 0, 'not before the window lapses');
+  assert.strictEqual(await champions.fileTitleOffs(client, [e], d(END + 14 * D)), true);
+  assert.strictEqual(b.log.length, 1, 'one push');
+  assert.deepStrictEqual(b.log[0].map((x) => x.userId).sort(), ['1', '2']);
+  assert.ok(b.log[0].every((x) => x.o === 'SOTW Winner' && x.n === 'Remove'));
+  assert.deepStrictEqual(e.ccTitleOff.sort(), ['1', '2']);
+  assert.strictEqual(await champions.fileTitleOffs(client, [e], d(END + 20 * D)), false);
+  assert.strictEqual(b.log.length, 1, 'guard stops a second filing');
+  // client-less run writes no guard
+  const e2 = mk(2, END, ['Foo'], { ccFiled: ['1'] });
+  assert.strictEqual(await champions.fileTitleOffs(null, [e2], d(END + 20 * D)), false);
+  assert.strictEqual(e2.ccTitleOff, undefined);
+}));
+
+test('title-off defers while a newer win of the same kind keeps the title open', withConfig(async () => {
+  const { client, deps } = setup([], ['1']);
+  const e1 = mk(1, END, ['Foo'], { ccFiled: ['1'] });
+  const e2 = mk(2, END + 10 * D, ['Foo'], { ccFiled: ['1'] });
+  const b = batchStub();
+  await champions.fileTitleOffs(client, [e1, e2], { ...deps, ...b, now: END + 15 * D });
+  assert.strictEqual(b.log.length, 0);
+  await champions.fileTitleOffs(client, [e1, e2], { ...deps, ...b, now: END + 24 * D });
+  assert.strictEqual(b.log.length, 1);
+  assert.strictEqual(b.log[0].length, 1, 'one removal for the person');
+  assert.deepStrictEqual([e1.ccTitleOff, e2.ccTitleOff], [['1'], ['1']]);
+}));
+
+test('regression: launch-shaped state at end+1d changes nothing', withConfig(async () => {
+  const { members, client, deps, sent } = setup(['1', '2'], ['1', '2', '3']);
+  const e = mk(1, END, ['Foo', 'Bar'], { ccFiled: ['1', '2'] });
+  const before = JSON.stringify(e);
+  const b = batchStub();
+  const d = { ...deps, ...b, now: END + D };
+  assert.strictEqual(await champions.fileTitleSets(client, [e], d), false);
+  assert.strictEqual(await champions.fileTitleOffs(client, [e], d), false);
+  await syncWinnerRoles(client, [e], d);
+  assert.strictEqual(b.log.length, 0);
+  assert.strictEqual(sent.length, 0);
+  assert.ok([...members.values()].every((m) => m.calls.length === 0));
+  assert.strictEqual(JSON.stringify(e), before);
+}));
+
+test('unlinked winner: RSN entry (no userId entry), guarded, no refiling', withConfig(async () => {
+  const { client, deps } = setup([], ['1']);
+  const e = mk(1, END, ['Foo', 'Nobody']);
+  const b = batchStub();
+  const d = { ...deps, ...b, now: END + D };
+  assert.strictEqual(await champions.fileTitleSets(client, [e], d), true);
+  assert.deepStrictEqual(b.log[0].map((x) => [x.userId || null, x.rsn]).sort(), [[null, 'Nobody'], ['1', 'Foo']]);
+  assert.deepStrictEqual(e.ccFiled, ['1']);
+  assert.deepStrictEqual(e.ccFiledRsns, ['nobody']);
+  assert.strictEqual(await champions.fileTitleSets(client, [e], d), false);
+  assert.strictEqual(b.log.length, 1);
+}));
+
+test('still-unlinked at +14d files the RSN title-off entry', withConfig(async () => {
+  const { client, deps } = setup([], ['1']);
+  const e = mk(1, END, ['Nobody'], { ccFiledRsns: ['nobody'] });
+  const b = batchStub();
+  await champions.fileTitleOffs(client, [e], { ...deps, ...b, now: END + 14 * D });
+  assert.deepStrictEqual(b.log[0], [{ userId: null, rsn: 'Nobody', o: 'SOTW Winner', n: 'Remove' }]);
+  assert.deepStrictEqual(e.ccTitleOffRsns, ['nobody']);
+  await champions.fileTitleOffs(client, [e], { ...deps, ...b, now: END + 30 * D });
+  assert.strictEqual(b.log.length, 1);
+}));
+
+test('RSN linked later: no second title entry, role granted next sweep, title-off by userId', withConfig(async () => {
+  const { members, client, deps, sent } = setup([], ['1', '9']);
+  const e = mk(1, END, ['Newbie'], { ccFiledRsns: ['newbie'], unmatchedNotified: ['Newbie'] });
+  const b = batchStub();
+  const linked = { ...deps, ...b, owners: new Map([...deps.owners, ['newbie', '9']]), now: END + 3 * D };
+  assert.strictEqual(await champions.fileTitleSets(client, [e], linked), false);
+  assert.strictEqual(b.log.length, 0, 'no duplicate title entry');
+  await syncWinnerRoles(client, [e], linked);
+  assert.ok(roleOf(members, '9'));
+  assert.ok(sent[0].content.includes('<@9>'));
+  await champions.fileTitleOffs(client, [e], { ...linked, now: END + 14 * D });
+  assert.deepStrictEqual(b.log[0].map((x) => [x.userId, x.n]), [['9', 'Remove']]);
+  assert.deepStrictEqual(e.ccTitleOff, ['9']);
+  await champions.fileTitleOffs(client, [e], { ...linked, now: END + 15 * D });
+  assert.strictEqual(b.log.length, 1);
+}));
+
 
 (async () => {
   for (const t of queue) await t();
