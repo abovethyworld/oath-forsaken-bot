@@ -1,5 +1,7 @@
-// Role sync panel: one standing embed, edited in place, that is the
-// only reporting surface for the role watcher (src/role-watch.js).
+// Role sync status: the state and render code behind the role watcher
+// (src/role-watch.js). It no longer owns a standing panel; the Owner
+// Controls Sync seniority answer (src/owner-controls.js) shows it
+// privately, built from currentState() + buildEmbed + buildButtons.
 //
 // Two parts:
 //  - Open flags: the cases a person has to decide (a recorded
@@ -17,23 +19,20 @@
 // write path of its own. Every write still goes through the
 // existing Website controls handlers.
 //
-// State lives in data/role-watch.json (version 2): the panel
-// message ids, the open flags and the recent actions. A version 1
+// State lives in data/role-watch.json (version 2): the old panel
+// message ids (inert), the open flags and the recent actions. A version 1
 // file ({ sent: {...} }) migrates on first load.
 const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
-  PermissionFlagsBits,
-  SlashCommandBuilder,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
-const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
-const { ZAMORAK_RED, isStaff, safeFetch } = require('./utils');
+const { ZAMORAK_RED, isStaff } = require('./utils');
 const { loadSettled, isUserSettled } = require('./sync-settled');
 
 const TAG = '[role-sync-panel]';
@@ -223,9 +222,8 @@ function buildEmbed(state, now = nowS()) {
 function buildButtons(state) {
   const flags = sortedFlags(state);
   if (!flags.length) return [];
-  const totalPages = Math.ceil(flags.length / PER_PAGE);
-  const page = clampPage(state.page, flags.length);
-  const start = page * PER_PAGE;
+  // Page 0 only: the Owner Controls answer has no paging.
+  const start = 0;
   const fixRow = new ActionRowBuilder();
   flags.slice(start, start + PER_PAGE).forEach((f, i) => {
     fixRow.addComponents(
@@ -236,38 +234,7 @@ function buildButtons(state) {
         .setEmoji('🔧'),
     );
   });
-  const rows = [fixRow];
-  if (totalPages > 1) {
-    rows.push(new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId('rsync:prev')
-        .setLabel('Prev')
-        .setEmoji('◀')
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(page === 0),
-      new ButtonBuilder()
-        .setCustomId('rsync:next')
-        .setLabel('Next')
-        .setEmoji('▶')
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(page >= totalPages - 1),
-    ));
-  }
-  return rows;
-}
-
-// ---- Home ---------------------------------------------------------------
-let warnedFallback = false;
-function panelHome(guild, cfg = config) {
-  const own = cfg.roleSync && cfg.roleSync.threadId;
-  if (own) return guild.channels.cache.get(own) || null;
-  const fallback = cfg.ccChecklist && cfg.ccChecklist.threadId;
-  if (!fallback) return null;
-  if (!warnedFallback) {
-    warnedFallback = true;
-    console.warn(`${TAG} config.roleSync.threadId is not set; using the CC checklist thread.`);
-  }
-  return guild.channels.cache.get(fallback) || null;
+  return [fixRow];
 }
 
 // ---- Flag re-check ----------------------------------------------------------
@@ -306,12 +273,12 @@ async function staleFlagKeys(guild, state) {
   return stale;
 }
 
-// ---- Refresh ----------------------------------------------------------------
-// Re-check flags against now, then apply the drops to a fresh read
-// so changes made during the fetches are not clobbered. Also trims
-// recent, resets the message id when the home moved, and clamps the
-// page. Returns the saved state.
-async function settleState(guild, channel) {
+// ---- Current state for the Owner Controls answer ---------------------------
+// Re-check flags against now (resolved, settled, or the person left),
+// drop what no longer holds, trim recent, and render page 0. There is
+// no standing panel any more, so this is read on demand: the Sync
+// seniority answer in src/owner-controls.js.
+async function currentState(guild) {
   const stale = await staleFlagKeys(guild, loadState());
   const state = loadState();
   let changed = false;
@@ -320,60 +287,9 @@ async function settleState(guild, channel) {
   }
   const trimmed = trimRecent(state.recent);
   if (trimmed.length !== state.recent.length) { state.recent = trimmed; changed = true; }
-  if (state.channelId && state.channelId !== channel.id) { state.messageId = null; changed = true; }
-  state.page = clampPage(state.page, Object.keys(state.open).length);
+  if (state.page) { state.page = 0; changed = true; }
   if (changed) saveState(state);
   return state;
-}
-
-// Edit the stored panel message, or post a new one when it is gone.
-async function editOrPost(channel, state, payload) {
-  if (state.messageId) {
-    const msg = await safeFetch(channel.messages.fetch(state.messageId), 'role-sync-panel refresh');
-    if (msg) {
-      await msg.edit(payload);
-      return;
-    }
-  }
-  const msg = await channel.send(payload);
-  // Reload before saving so flag changes made during the send are not clobbered.
-  const fresh = loadState();
-  fresh.messageId = msg.id;
-  fresh.channelId = channel.id;
-  saveState(fresh);
-}
-
-async function doRefresh(guild) {
-  const channel = panelHome(guild);
-  if (!channel) {
-    console.error(`${TAG} panel home not found (config.roleSync.threadId, config.ccChecklist.threadId)`);
-    return false;
-  }
-  try {
-    const state = await settleState(guild, channel);
-    const payload = {
-      embeds: [buildEmbed(state)],
-      components: buildButtons(state),
-      allowedMentions: { parse: [] },
-    };
-    if (channel.isThread && channel.isThread() && channel.archived) {
-      await channel.setArchived(false);
-    }
-    await editOrPost(channel, state, payload);
-    return true;
-  } catch (err) {
-    console.error(`${TAG} refresh failed:`, err.message);
-    return false;
-  }
-}
-
-// Refreshes run one at a time on a module-level chain, so a live
-// event and the sweep cannot both find no message and post twice.
-let chain = Promise.resolve();
-function refresh(guild) {
-  const run = chain.then(() => doRefresh(guild));
-  chain = run.catch(() => false);
-  return run.catch(() => false);
 }
 
 // ---- Buttons ----------------------------------------------------------------
@@ -395,41 +311,9 @@ async function handleRoleSyncButton(interaction) {
     await interaction.reply({ ...standingPayload(interaction.guildId, userId), ephemeral: true });
     return;
   }
-  if (action === 'prev' || action === 'next') {
-    const state = loadState();
-    const count = Object.keys(state.open).length;
-    state.page = clampPage(clampPage(state.page, count) + (action === 'next' ? 1 : -1), count);
-    saveState(state);
-    await interaction.deferUpdate();
-    await refresh(interaction.guild);
-  }
 }
-
-// ---- Command ----------------------------------------------------------------
-async function setupCommand(interaction) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: 'That command is for staff only.', ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  const posted = await refresh(interaction.guild);
-  await interaction.editReply(
-    posted ? 'Role sync panel posted/refreshed.' : 'The panel thread was not found. The panel was not posted.',
-  );
-}
-
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('setup-role-sync')
-      .setDescription('Post the role sync panel in its thread (Admin only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-    run: setupCommand,
-  },
-];
 
 module.exports = {
-  commands,
   TEXT,
   PER_PAGE,
   MAX_RECENT,
@@ -442,7 +326,6 @@ module.exports = {
   pruneOpen,
   buildEmbed,
   buildButtons,
-  panelHome,
-  refresh,
+  currentState,
   handleRoleSyncButton,
 };

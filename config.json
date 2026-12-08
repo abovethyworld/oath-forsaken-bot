@@ -785,6 +785,9 @@
   "staffControls": {
     "threadId": "1573498380510826567"
   },
+  "ownerControls": {
+    "parentChannelId": "1573498380510826567"
+  },
   "eventCalendar": {
     "thumbnailMsgId": "",
     "bannerMsgId": "1573493681787506770",

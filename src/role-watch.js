@@ -45,11 +45,11 @@
 // is re-read, so approvals pass through untouched and only hand
 // moves (which never write a record) are acted on.
 //
-// Reporting goes to the role sync panel (src/role-sync-panel.js),
-// one standing embed edited in place: open flags for the two
-// staff-call cases, and the bot's recent actions. The watcher
-// posts no lines of its own. Panel state lives in
-// data/role-watch.json; a flag clears when the issue is gone.
+// Reporting goes to the role sync state (src/role-sync-panel.js):
+// open flags for the staff-call cases, and the bot's recent
+// actions. The Owner Controls Sync seniority answer shows them
+// privately. The watcher posts no lines of its own. State lives
+// in data/role-watch.json; a flag clears when the issue is gone.
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
@@ -270,10 +270,7 @@ async function onMemberUpdate(client, oldMember, newMember, opts = {}) {
         // Nothing to do for this person now. If an access change
         // just resolved an open flag, clear it so the panel row
         // goes straight away instead of at the next sweep.
-        if (panel.clearFlagsFor(newMember.id)) {
-          await panel.refresh(guild);
-          return true;
-        }
+        if (panel.clearFlagsFor(newMember.id)) return true;
         return false;
       }
       if (action !== 'promote' && isUserSettled(loadSettled(), newMember.id)) return false;
@@ -281,17 +278,14 @@ async function onMemberUpdate(client, oldMember, newMember, opts = {}) {
       if (action === 'promote') {
         await applyPromotion(client, guild, newMember.id, fresh, { welcome: true });
         panel.recordAction('promote', newMember.id);
-        await panel.refresh(guild);
         return true;
       }
       if (action === 'demote') {
         const rankRemoved = await applyDemotion(client, guild, newMember.id, fresh);
         panel.recordAction('demote', newMember.id, { rankRemoved });
-        await panel.refresh(guild);
         return true;
       }
       if (!panel.openFlag(action, newMember.id)) return false;
-      await panel.refresh(guild);
       return true;
     } finally {
       pending.delete(newMember.id);
@@ -384,11 +378,8 @@ async function runSweep(client, { rethrow = false } = {}) {
       panel.openFlag(action, person.id);
     }
 
-    // Flags the sweep no longer sees are resolved. Then refresh
-    // always, even when nothing changed: the daily pass wakes the
-    // thread and re-posts a deleted panel.
+    // Flags the sweep no longer sees are resolved.
     panel.pruneOpen(currentKeys);
-    await panel.refresh(guild);
     if (repaired || demoted || currentKeys.size) {
       console.log(`Role watch sweep: ${repaired} repaired, ${demoted} moved to guest, ${currentKeys.size} open flag(s).`);
     }

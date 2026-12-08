@@ -21,6 +21,15 @@ function isStaff(interactionOrMember) {
   );
 }
 
+// Owner only: the role config.roles.owner and nothing else. No
+// Administrator bypass (isStaff has one on purpose; this does not).
+function isOwner(interactionOrMember) {
+  const member = interactionOrMember.member || interactionOrMember;
+  const ownerId = config.roles?.owner;
+  if (!ownerId || !member || !member.roles || !member.roles.cache) return false;
+  return member.roles.cache.some((r) => r.id === ownerId);
+}
+
 // ─── Role lookup ────────────────────────────────────────────────────
 // Find a role by ID from config. Falls back to name lookup with a warning
 // (name lookups break silently on rename — prefer IDs).
@@ -215,6 +224,7 @@ module.exports = {
   DAY_MS,
   MONTH_MS,
   isStaff,
+  isOwner,
   getRoleById,
   getPingRole,
   buildInitiateWelcome,

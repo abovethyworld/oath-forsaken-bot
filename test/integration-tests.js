@@ -251,7 +251,7 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     const dupes = names.filter((n, i) => names.indexOf(n) !== i);
     assert.strictEqual(dupes.length, 0, `duplicate command names: ${dupes.join(',')}`);
     // Key commands present
-    for (const expected of ['setup-applications', 'poll', 'check-permissions', 'calendar-sync']) {
+    for (const expected of ['setup-applications', 'poll', 'setup-owner-controls', 'calendar-sync']) {
       assert.ok(names.includes(expected), `missing command: ${expected}`);
     }
   });
