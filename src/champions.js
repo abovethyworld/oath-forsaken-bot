@@ -12,7 +12,7 @@ const path = require('path');
 const config = require('./config');
 const { atomicWrite, loadJsonSafe } = require('./store');
 const { getGroupCompetitions, getCompetition } = require('./wom');
-const { totalGainedOf } = require('./competitions');
+const { totalGainedOf, perMetricOf } = require('./competitions');
 
 const CHAMPIONS_FILE = path.join(__dirname, '..', 'data', 'champions.json');
 const RESULTS_FILE = path.join(__dirname, '..', 'data', 'comp-results.json');
@@ -111,57 +111,215 @@ function resultsOf(full) {
   }));
 }
 
-// Winner roles: config.winnerRoles (SOTW/BOTW/ROTW) are granted to the
-// first place finisher of the latest finished comp of that kind, and
-// removed from anyone else holding them. Needs the client; without it,
-// or without config, this skips quietly. Never throws.
+// Per-metric podium. Gavin's comps are judged per category: a
+// multi-metric comp crowns the top 3 in EACH metric, a single-metric
+// comp the top 3 in its one metric. Rules: the synthetic "total" entry
+// is never a metric; gained must be > 0 (a zero never wins, even with
+// fewer than 3 gainers); ties at the cut all count (everyone whose
+// gained equals the 3rd place gained is in; WOM list order is not a
+// tiebreaker). Per-metric gained comes from perMetricOf; a comp with
+// exactly ONE metric falls back to totalGainedOf for a participation
+// with no delta for that metric, so old payload shapes behave as today.
+function perMetricWinnersOf(participations, metricKeys) {
+  const keys = [...new Set((Array.isArray(metricKeys) ? metricKeys : []).filter((k) => k && k !== 'total'))];
+  const out = {};
+  for (const key of keys) {
+    const rows = [];
+    for (const p of participations || []) {
+      const rsn = nameOf(p);
+      if (!rsn) continue;
+      const per = perMetricOf(p);
+      const gained = typeof per[key] === 'number' ? per[key] : keys.length === 1 ? totalGainedOf(p) : 0;
+      if (gained > 0) rows.push({ rsn, gained });
+    }
+    rows.sort((a, b) => b.gained - a.gained);
+    const cut = rows.length >= 3 ? rows[2].gained : 0;
+    out[key] = rows.filter((r) => r.gained >= cut);
+  }
+  return out;
+}
+
+// Metric keys of a comp: its metrics list, else its single metric.
+function metricKeysOf(...sources) {
+  for (const src of sources) {
+    if (src && Array.isArray(src.metrics) && src.metrics.length) return src.metrics.filter((k) => typeof k === 'string');
+  }
+  for (const src of sources) if (src && src.metric) return [src.metric];
+  return [];
+}
+
+// The winner set of a recorded entry: the union of every per-metric
+// podium, deduped by RSN. An entry with no perMetric falls back to its
+// recorded winners list.
+function winnerRsnsOf(entry, normalize = (n) => String(n).toLowerCase()) {
+  const lists = entry && entry.perMetric && typeof entry.perMetric === 'object'
+    ? Object.values(entry.perMetric)
+    : [(entry && entry.winners) || []];
+  const seen = new Map();
+  for (const list of lists) {
+    for (const w of Array.isArray(list) ? list : []) {
+      if (w && w.rsn && !seen.has(normalize(w.rsn))) seen.set(normalize(w.rsn), w.rsn);
+    }
+  }
+  return [...seen.values()];
+}
+
 const WINNER_KINDS = {
   SOTW: /sotw|skill of the week/i,
   BOTW: /botw|boss of the week/i,
   ROTW: /rotw|raid of the week/i,
 };
 
-async function syncWinnerRoles(client, recorded) {
+// The configured winner roles with their kind regex, role name and id.
+function winnerKinds() {
+  const out = [];
+  for (const wr of Array.isArray(config.winnerRoles) ? config.winnerRoles : []) {
+    const kind = String(wr.name || '').split(' ')[0].toUpperCase();
+    if (WINNER_KINDS[kind]) out.push({ kind, re: WINNER_KINDS[kind], name: wr.name, roleId: wr.roleId });
+  }
+  return out;
+}
+
+function ownersMap(deps) {
+  if (deps && deps.owners) return deps.owners;
+  const { loadLinks, entryRsns, normName } = require('./membership');
+  const owners = new Map();
+  for (const [userId, entry] of Object.entries(loadLinks())) {
+    for (const rsn of entryRsns(entry)) if (!owners.has(normName(rsn))) owners.set(normName(rsn), userId);
+  }
+  return owners;
+}
+
+function normOf(deps) {
+  return deps && deps.normName ? deps.normName : require('./membership').normName;
+}
+
+function guildOf(client) {
+  return client && client.guilds && client.guilds.cache ? client.guilds.cache.get(config.guildId) : null;
+}
+
+// Winners of an entry split into matched Discord ids and RSNs with no
+// linked account.
+function matchWinners(entry, owners, norm) {
+  const matched = new Map(); // userId -> rsn
+  const unmatched = [];
+  for (const rsn of winnerRsnsOf(entry, norm)) {
+    const id = owners.get(norm(rsn));
+    if (id) { if (!matched.has(id)) matched.set(id, rsn); } else unmatched.push(rsn);
+  }
+  return { matched, unmatched };
+}
+
+// Staff notice in the CC Rank Checklist thread (never Staff-Chat, never a
+// public announcement). Failure to reach the thread logs and carries on.
+async function postStaffNotice(client, content, deps) {
+  try {
+    const thread = deps && deps.getThread
+      ? await deps.getThread()
+      : await require('./utils').needChannel(client, config.ccChecklist && config.ccChecklist.threadId, 'cc-checklist thread');
+    if (!thread) { console.log(`Champions: staff notice not posted (thread unavailable): ${content}`); return false; }
+    await thread.send({ content, allowedMentions: { parse: [] } });
+    return true;
+  } catch (err) {
+    console.error('Champions: staff notice failed:', err.message);
+    return false;
+  }
+}
+
+// Winner roles: for each kind in config.winnerRoles the role is held by
+// EXACTLY the winner set (union of per-metric podiums) of the latest
+// finished comp of that kind. Grants to set members lacking it, removes
+// from holders outside it, and acts only on differences, so a repeat run
+// with the same data changes and posts nothing. One plain staff notice
+// per kind goes to the checklist thread when roles changed or a winner
+// RSN has no linked account (that last one once per RSN, remembered on
+// the entry as unmatchedNotified). Needs the client; without it, or
+// without config, this skips quietly. Never throws. `deps` is a test seam.
+async function syncWinnerRoles(client, recorded, deps = {}) {
   try {
     if (!client || !Array.isArray(config.winnerRoles) || !config.winnerRoles.length) return;
-    const guild = client.guilds.cache.get(config.guildId);
+    const guild = guildOf(client);
     if (!guild) return;
-    const { getMembers } = require('./guild-cache');
-    const { loadLinks, entryRsns, normName } = require('./membership');
-    const { alertHealth } = require('./bot-health');
+    const getMembers = deps.getMembers || require('./guild-cache').getMembers;
     const members = await getMembers(guild);
     if (!members) return;
-    const owners = new Map();
-    for (const [userId, entry] of Object.entries(loadLinks())) {
-      for (const rsn of entryRsns(entry)) if (!owners.has(normName(rsn))) owners.set(normName(rsn), userId);
-    }
-    for (const wr of config.winnerRoles) {
-      const kind = String(wr.name || '').split(' ')[0].toUpperCase();
-      const re = WINNER_KINDS[kind];
-      const role = wr.roleId && guild.roles.cache.get(wr.roleId);
-      if (!re || !role) continue;
+    const owners = ownersMap(deps);
+    const norm = normOf(deps);
+    const save = deps.save || (() => atomicWrite(CHAMPIONS_FILE, recorded));
+    for (const wk of winnerKinds()) {
+      const role = wk.roleId && guild.roles.cache.get(wk.roleId);
+      if (!role) continue;
       const latest = recorded
-        .filter((c) => re.test(c.title || '') && c.winners && c.winners[0])
+        .filter((c) => wk.re.test(c.title || '') && (c.perMetric || (c.winners && c.winners[0])))
         .sort((a, b) => new Date(b.endsAt) - new Date(a.endsAt))[0];
       if (!latest) continue;
-      const winnerId = owners.get(normName(latest.winners[0].rsn));
+      const { matched, unmatched: unlinked } = matchWinners(latest, owners, norm);
+      const unmatched = [...unlinked];
+      const given = [];
+      const removed = [];
+      for (const [userId, rsn] of matched) {
+        if (!members.has(userId)) unmatched.push(`${rsn} (linked, not in the server)`);
+      }
       for (const m of members.values()) {
         const has = m.roles.cache.has(role.id);
-        const want = m.id === winnerId;
+        const want = matched.has(m.id);
         if (has === want) continue;
         try {
           if (want) await m.roles.add(role.id, 'Competition winner');
-          else await m.roles.remove(role.id, 'No longer the latest winner');
-          const line = want ? `${role.name} given to <@${m.id}>.` : `${role.name} removed from <@${m.id}>.`;
-          console.log(`Champions: ${line}`);
-          await alertHealth(client, `winner-role-${kind}`, line);
+          else await m.roles.remove(role.id, 'No longer a winner of the latest comp');
+          (want ? given : removed).push(m.id);
+          console.log(`Champions: ${role.name} ${want ? 'given to' : 'removed from'} ${m.id}.`);
         } catch (err) {
           console.error(`Champions: winner role change failed for ${m.id}:`, err.message);
         }
       }
+      const seen = new Set(latest.unmatchedNotified || []);
+      const fresh = unmatched.filter((u) => !seen.has(u));
+      if (!given.length && !removed.length && !fresh.length) continue;
+      const mention = (ids) => (ids.length ? ids.map((i) => `<@${i}>`).join(', ') : 'nobody');
+      const lines = [`${role.name} update for "${latest.title}".`, `Given to: ${mention(given)}.`, `Removed from: ${mention(removed)}.`];
+      if (fresh.length) lines.push(`No linked Discord account for: ${fresh.join(', ')}. Please chase the RSN link.`);
+      if (await postStaffNotice(client, lines.join('\n'), deps) && fresh.length) {
+        latest.unmatchedNotified = [...seen, ...fresh];
+        try { save(); } catch (err) { console.error('Champions: could not save notice state:', err.message); }
+      }
     }
   } catch (err) {
     console.error('Champions: winner roles skipped:', err.message);
+  }
+}
+
+// File one CC Rank Checklist entry per matched winner of an entry that
+// has no ccFiled record for them yet. ccFiled is written only for
+// filings that really happened, so a run without a client or guild
+// leaves the entry open for a later sweep. Returns true when the
+// entry gained ccFiled ids. Never throws.
+async function fileWinnerChecklist(client, entry, deps = {}) {
+  try {
+    const guild = guildOf(client);
+    if (!guild || !entry || !entry.perMetric) return false;
+    const wk = winnerKinds().find((k) => k.re.test(entry.title || ''));
+    if (!wk) return false;
+    const { matched } = matchWinners(entry, ownersMap(deps), normOf(deps));
+    const done = new Set(entry.ccFiled || []);
+    const todo = [...matched.keys()].filter((id) => !done.has(id));
+    if (!todo.length) return false;
+    const addEntry = deps.addEntry || require('./cc-checklist').addEntry;
+    const filed = [];
+    for (const userId of todo) {
+      try {
+        await addEntry(guild, userId, 'None', wk.name);
+        filed.push(userId);
+      } catch (err) {
+        console.error(`Champions: checklist filing failed for ${userId}:`, err.message);
+      }
+    }
+    if (!filed.length) return false;
+    entry.ccFiled = [...done, ...filed];
+    return true;
+  } catch (err) {
+    console.error('Champions: checklist filing skipped:', err.message);
+    return false;
   }
 }
 
@@ -215,6 +373,7 @@ async function syncChampions(client) {
             startsAt: base.startsAt,
             endsAt: base.endsAt,
             winners,
+            perMetric: perMetricWinnersOf(full.participations, metricKeysOf(base, comp, full)),
           });
           known.add(comp.id);
           added++;
@@ -229,7 +388,27 @@ async function syncChampions(client) {
         }
       }
     }
-    if (added) {
+    // Repair: entries recorded before per-metric winners existed get
+    // perMetric (and metrics if absent) ADDED in place; no existing field
+    // changes. Once perMetric is present the comp is never refetched. A
+    // failed fetch leaves it for the next sweep.
+    let repaired = 0;
+    for (const entry of recorded) {
+      if (!entry || entry.perMetric) continue;
+      const full = await getCompetition(entry.id);
+      if (!full) continue;
+      if (!entry.metrics && Array.isArray(full.metrics) && full.metrics.length) entry.metrics = full.metrics;
+      entry.perMetric = perMetricWinnersOf(full.participations, metricKeysOf(entry, full));
+      repaired++;
+    }
+    // Checklist filing: every entry with perMetric not yet filed for its
+    // matched winners (new, repaired, or one a client-less sweep missed).
+    // Only the ccFiled guard decides, and it is written only after a real filing.
+    let filed = 0;
+    for (const entry of recorded) {
+      if (await fileWinnerChecklist(client, entry)) filed++;
+    }
+    if (added || repaired || filed) {
       recorded.sort((a, b) => new Date(b.endsAt) - new Date(a.endsAt));
       atomicWrite(CHAMPIONS_FILE, recorded);
     }
@@ -245,4 +424,7 @@ async function syncChampions(client) {
   }
 }
 
-module.exports = { loadChampions, loadResults, syncChampions, winnersOf, resultsOf };
+module.exports = {
+  loadChampions, loadResults, syncChampions, winnersOf, resultsOf,
+  perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist,
+};

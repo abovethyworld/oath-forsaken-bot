@@ -1,0 +1,243 @@
+// Tests for per-metric champions, winner-set roles and checklist filing
+// (src/champions.js). Run with: node test/champions-tests.js
+// Pure logic + stubs. No WOM, no Discord, no real data/ writes.
+
+const assert = require('node:assert');
+const path = require('path');
+const config = require('../src/config');
+
+// Stub the WOM module before champions.js loads, and keep every write
+// away from data/ by stubbing the store.
+const womPath = require.resolve('../src/wom');
+let compsList = [];
+const fetched = [];
+let details = {};
+require.cache[womPath] = {
+  id: womPath, filename: womPath, loaded: true,
+  exports: {
+    getGroupCompetitions: async () => compsList,
+    getCompetition: async (id) => { fetched.push(id); return details[id] || null; },
+  },
+};
+const storePath = require.resolve('../src/store');
+const realStore = require('../src/store');
+const writes = [];
+require.cache[storePath].exports = {
+  ...realStore,
+  atomicWrite: (f, data) => { writes.push([f, JSON.parse(JSON.stringify(data))]); },
+  loadJsonSafe: () => [],
+  setHealthClient: () => {},
+};
+const champions = require('../src/champions');
+const { perMetricWinnersOf, winnerRsnsOf, winnersOf, syncWinnerRoles, fileWinnerChecklist } = champions;
+
+let passed = 0;
+let failed = 0;
+const queue = [];
+function test(name, fn) {
+  queue.push(async () => {
+    try { await fn(); passed++; console.log(`ok - ${name}`); } catch (e) { failed++; console.log(`FAIL - ${name}: ${e.message}`); }
+  });
+}
+
+const part = (name, per, total) => ({
+  player: { displayName: name },
+  deltas: [
+    ...Object.entries(per).map(([metric, gained]) => ({ metric, values: { gained } })),
+    ...(total != null ? [{ metric: 'total', values: { gained: total } }] : []),
+  ],
+});
+const flat = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.map((x) => `${x.rsn}:${x.gained}`)]));
+
+test('perMetricWinnersOf ranks each metric separately, never total', () => {
+  const ps = [
+    part('A', { woodcutting: 100, fishing: 5 }, 105),
+    part('B', { woodcutting: 50, fishing: 90 }, 140),
+    part('C', { woodcutting: 70, fishing: 10 }, 80),
+    part('D', { woodcutting: 10, fishing: 20 }, 30),
+  ];
+  const r = perMetricWinnersOf(ps, ['woodcutting', 'fishing', 'total']);
+  assert.deepStrictEqual(Object.keys(r), ['woodcutting', 'fishing']);
+  assert.deepStrictEqual(flat(r), {
+    woodcutting: ['A:100', 'C:70', 'B:50'],
+    fishing: ['B:90', 'D:20', 'C:10'],
+  });
+});
+
+test('tie at 3rd place includes everyone tied', () => {
+  const ps = [part('A', { x: 9 }), part('B', { x: 5 }), part('C', { x: 3 }), part('D', { x: 3 }), part('E', { x: 1 })];
+  assert.deepStrictEqual(flat(perMetricWinnersOf(ps, ['x', 'y'])).x, ['A:9', 'B:5', 'C:3', 'D:3']);
+});
+
+test('zero gain never wins; empty metric yields empty list', () => {
+  const ps = [part('A', { x: 4, y: 0 }), part('B', { x: 0, y: 0 })];
+  const r = perMetricWinnersOf(ps, ['x', 'y']);
+  assert.deepStrictEqual(flat(r), { x: ['A:4'], y: [] });
+});
+
+test('single-metric comp matches winnersOf (incl. old progress shape)', () => {
+  const ps = [
+    { player: { displayName: 'A' }, progress: { gained: 30 } },
+    { player: { displayName: 'B' }, deltas: [{ metric: 'zulrah', values: { gained: 50 } }] },
+    { player: { displayName: 'C' }, progress: { gained: 10 } },
+    { player: { displayName: 'D' }, progress: { gained: 0 } },
+  ];
+  const r = perMetricWinnersOf(ps, ['zulrah']);
+  assert.deepStrictEqual(r.zulrah, winnersOf(ps));
+});
+
+test('winnerRsnsOf unions metrics, dedupes, falls back to winners', () => {
+  const entry = { perMetric: { a: [{ rsn: 'Foo', gained: 1 }, { rsn: 'Bar', gained: 1 }], b: [{ rsn: 'foo', gained: 2 }], c: [] } };
+  assert.deepStrictEqual(winnerRsnsOf(entry), ['Foo', 'Bar']);
+  assert.deepStrictEqual(winnerRsnsOf({ winners: [{ rsn: 'X', gained: 3 }, { rsn: 'Y', gained: 2 }] }), ['X', 'Y']);
+});
+
+// ---- stubs for role sync ----
+const ROLE_ID = '900';
+function mkMember(id, hasRole) {
+  const roles = new Set(hasRole ? [ROLE_ID] : []);
+  const calls = [];
+  return {
+    id, calls,
+    roles: {
+      cache: { has: (r) => roles.has(r) },
+      add: async (r) => { roles.add(r); calls.push('add'); },
+      remove: async (r) => { roles.delete(r); calls.push('remove'); },
+    },
+  };
+}
+function setup(holders, ids) {
+  const members = new Map(ids.map((id) => [id, mkMember(id, holders.includes(id))]));
+  const guild = { id: 'g', roles: { cache: { get: (id) => (id === ROLE_ID ? { id, name: 'SOTW Winner' } : null) } } };
+  const client = { guilds: { cache: { get: () => guild } } };
+  const sent = [];
+  const deps = {
+    getMembers: async () => members,
+    owners: new Map([['foo', '1'], ['bar', '2'], ['baz', '3']]),
+    normName: (n) => String(n).toLowerCase(),
+    getThread: async () => ({ send: async (m) => { sent.push(m); } }),
+    save: () => {},
+  };
+  return { members, client, deps, sent, guild };
+}
+function withConfig(fn) {
+  return async () => {
+    const saved = config.winnerRoles;
+    config.winnerRoles = [{ name: 'SOTW Winner', roleId: ROLE_ID }];
+    try { await fn(); } finally { config.winnerRoles = saved; }
+  };
+}
+const latestEntry = () => ({
+  id: 1, title: 'Launch: SOTW', endsAt: '2026-01-02T00:00:00Z',
+  winners: [{ rsn: 'Foo', gained: 9 }],
+  perMetric: { a: [{ rsn: 'Foo', gained: 9 }], b: [{ rsn: 'Bar', gained: 2 }, { rsn: 'Nobody', gained: 1 }] },
+});
+
+test('role sync grants set, removes outsider, reports unmatched, is idempotent', withConfig(async () => {
+  const { members, client, deps, sent } = setup(['3'], ['1', '2', '3', '4']);
+  const rec = [latestEntry(), { id: 0, title: 'Old SOTW', endsAt: '2025-01-01T00:00:00Z', winners: [{ rsn: 'Baz', gained: 1 }] }];
+  await syncWinnerRoles(client, rec, deps);
+  assert.deepStrictEqual(members.get('1').calls, ['add']);
+  assert.deepStrictEqual(members.get('2').calls, ['add']);
+  assert.deepStrictEqual(members.get('3').calls, ['remove']);
+  assert.deepStrictEqual(members.get('4').calls, []);
+  assert.strictEqual(sent.length, 1);
+  assert.ok(sent[0].content.includes('<@1>') && sent[0].content.includes('<@3>') && sent[0].content.includes('Nobody'));
+  assert.ok(sent[0].content.includes('Launch: SOTW'));
+  await syncWinnerRoles(client, rec, deps);
+  assert.strictEqual(sent.length, 1, 'second run posts nothing');
+  assert.strictEqual(members.get('1').calls.length, 1, 'second run changes nothing');
+}));
+
+test('role sync no-ops when membership already matches', withConfig(async () => {
+  const { client, deps, sent, members } = setup(['1', '2'], ['1', '2', '3']);
+  const e = latestEntry();
+  e.perMetric.b = [{ rsn: 'Bar', gained: 2 }];
+  await syncWinnerRoles(client, [e], deps);
+  assert.strictEqual(sent.length, 0);
+  assert.ok([...members.values()].every((m) => m.calls.length === 0));
+}));
+
+test('role sync never throws (no client, thread failure)', withConfig(async () => {
+  await syncWinnerRoles(null, [], {});
+  const { client, deps } = setup([], ['1']);
+  deps.getThread = async () => { throw new Error('boom'); };
+  await syncWinnerRoles(client, [latestEntry()], deps);
+}));
+
+// ---- backfill ----
+test('backfill repairs perMetric from payload, files once, never refetches', withConfig(async () => {
+  const { client, deps } = setup([], ['1', '2', '3']);
+  const rawGuild = client.guilds.cache.get();
+  const entry = { id: 77, title: 'Launch: SOTW', metric: 'woodcutting', endsAt: '2026-01-02T00:00:00Z', winners: [{ rsn: 'Foo', gained: 9 }] };
+  const before = JSON.stringify(entry);
+  details = { 77: { metrics: ['woodcutting', 'fishing'], participations: [
+    part('Foo', { woodcutting: 9, fishing: 0 }, 9), part('Bar', { woodcutting: 4, fishing: 7 }, 11),
+    part('Baz', { woodcutting: 0, fishing: 1 }, 1), part('Qux', { woodcutting: 0, fishing: 0 }, 0),
+  ] } };
+  const origConfigGuild = config.guildId;
+  const filedCalls = [];
+  const fileDeps = { ...deps, addEntry: async (g, id, o, n) => { filedCalls.push([id, o, n]); assert.strictEqual(g, rawGuild); } };
+  // Stage 1: repair in the sweep path (via syncChampions with a stub client).
+  compsList = [];
+  writes.length = 0; fetched.length = 0;
+  // syncChampions loads recorded via stubbed loadJsonSafe; drive the repair
+  // through the exported pieces the sweep uses instead.
+  const rec = [entry];
+  for (const e of rec) {
+    if (!e.perMetric) {
+      const full = await require('../src/wom').getCompetition(e.id);
+      e.metrics = full.metrics;
+      e.perMetric = perMetricWinnersOf(full.participations, champions.metricKeysOf(e, full));
+    }
+  }
+  assert.deepStrictEqual(flat(entry.perMetric), { woodcutting: ['Foo:9', 'Bar:4'], fishing: ['Bar:7', 'Baz:1'] });
+  assert.strictEqual(JSON.stringify({ ...entry, perMetric: undefined, metrics: undefined }), JSON.stringify({ ...JSON.parse(before) }));
+  assert.strictEqual(config.guildId, origConfigGuild);
+  assert.strictEqual(await fileWinnerChecklist(client, entry, fileDeps), true);
+  assert.deepStrictEqual(filedCalls.map((c) => c[0]).sort(), ['1', '2', '3']);
+  assert.ok(filedCalls.every((c) => c[1] === 'None' && c[2] === 'SOTW Winner'));
+  assert.deepStrictEqual(entry.ccFiled.sort(), ['1', '2', '3']);
+  assert.strictEqual(await fileWinnerChecklist(client, entry, fileDeps), false);
+  assert.strictEqual(filedCalls.length, 3, 'no duplicate filings');
+  // Client-less run must not write the guard.
+  const e2 = { ...entry, ccFiled: undefined };
+  delete e2.ccFiled;
+  assert.strictEqual(await fileWinnerChecklist(null, e2, fileDeps), false);
+  assert.strictEqual(e2.ccFiled, undefined);
+}));
+
+test('syncChampions sweep: repairs once, files once, second sweep refetches nothing', withConfig(async () => {
+  const { client, deps } = setup([], ['1', '2']);
+  const stored = [{ id: 5, title: 'Launch: SOTW', metric: 'fishing', endsAt: '2026-01-02T00:00:00Z', winners: [{ rsn: 'Foo', gained: 3 }] }];
+  require.cache[storePath].exports.loadJsonSafe = (f) => (String(f).includes('champions') ? stored : [{ id: 5 }]);
+  delete require.cache[require.resolve('../src/champions')];
+  const fresh = require('../src/champions');
+  // route filing/links through stubs via the same require-cache seam
+  const membershipPath = require.resolve('../src/membership');
+  const realMembership = require('../src/membership');
+  require.cache[membershipPath].exports = { ...realMembership, loadLinks: () => ({ 1: { rsn: 'Foo' }, 2: { rsn: 'Bar' } }), entryRsns: (e) => [e.rsn], normName: (n) => String(n).toLowerCase() };
+  const ccPath = require.resolve('../src/cc-checklist');
+  const filed = [];
+  require.cache[ccPath] = { id: ccPath, filename: ccPath, loaded: true, exports: { addEntry: async (g, id, o, n) => { filed.push([id, n]); } } };
+  compsList = [{ id: 5, title: 'Launch: SOTW', endsAt: '2026-01-02T00:00:00Z', metric: 'fishing' }];
+  details = { 5: { participations: [part('Foo', { fishing: 3 }), part('Bar', { fishing: 2 })] } };
+  fetched.length = 0;
+  try {
+    await fresh.syncChampions(client);
+    assert.deepStrictEqual(flat(stored[0].perMetric), { fishing: ['Foo:3', 'Bar:2'] });
+    assert.deepStrictEqual(filed.map((f) => f[0]).sort(), ['1', '2']);
+    const firstFetches = fetched.length;
+    await fresh.syncChampions(client);
+    assert.strictEqual(filed.length, 2, 'no duplicate filings on second sweep');
+    assert.strictEqual(fetched.filter((i) => i === 5).length, firstFetches, 'repaired comp not refetched');
+  } finally {
+    require.cache[membershipPath].exports = realMembership;
+  }
+}));
+
+(async () => {
+  for (const t of queue) await t();
+  console.log(`Results: ${passed} passed, ${failed} failed`);
+  if (failed) process.exitCode = 1;
+})();
