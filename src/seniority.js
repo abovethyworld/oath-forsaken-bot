@@ -3,15 +3,19 @@
 // accrued time in the clan chat: Initiate (<1 mo) -> Acolyte (1-2) ->
 // Devout (3-5) -> Zealot (6-8) -> Heretic (9-11) -> Godslayer (1 yr+).
 // Membership and tenure follow the clan rules: standing is recorded
-// at approval (data/membership.json, ruling Nov 6, 2026) and the WOM
-// group list (src/membership.js) counts too; either one makes a
-// member. Accrued time comes from the tenure ledger
+// at approval (data/membership.json, ruling Nov 6, 2026). Approval
+// records are the membership source; the WOM group list is not a
+// membership gate. Accrued time comes from the tenure ledger
 // (src/tenure.js), which banks time across leaves, so time away never
 // counts. This sync only assigns and advances ranks. It never
 // removes a rank: a member holding a rank at or above what their
 // tenure earns is left exactly as they are, and non-members are
 // skipped with no role changes. Removing a rank is a staff decision,
-// never the sync's. Ascendant is hand-picked and is not in
+// never the sync's. The mirror rule holds too (Nov 8, 2026): once a
+// member has been ranked, holding no rank is read as a staff removal
+// and the sync never re-assigns over it. data/seniority-assigned.json
+// is the sync's memory of everyone it has ranked or seen ranked.
+// Ascendant is hand-picked and is not in
 // config.seniorityRanks, so this sync never assigns it either.
 // After each run the assigned ranks are published to
 // data/seniority.json for the website, so site and bot cannot disagree.
@@ -20,6 +24,7 @@
 // Stories finalized 2026-10-13: unified single arc (no iron/main split).
 // Format is PLAIN TEXT (not embeds) because Discord doesn't render role
 // mentions in embed titles.
+const fs = require('fs');
 const path = require('path');
 const { PermissionFlagsBits, SlashCommandBuilder } = require('discord.js');
 const config = require('./config');
@@ -91,19 +96,28 @@ function storyKey(name) {
   return (name || '').toLowerCase().split(' ')[0]; // "Initiate (Under 1 month)" -> "initiate"
 }
 
-async function postRankUpStory(guild, member, rankName) {
+async function postRankUpStory(guild, member, rankName, isRecordedMemberFn) {
   try {
     const key = storyKey(rankName);
+    // Story gate: recorded member standing from an approval only
+    // (data/membership.json), the same source the ranked set uses.
+    // The sync passes its run predicate; standalone calls read the
+    // records directly.
+    const recordedMember = (id) => {
+      if (typeof isRecordedMemberFn === 'function') return isRecordedMemberFn(id);
+      const rec = store.getMembership(guild.id)[id];
+      return !!rec && rec.standing === 'member';
+    };
     if (key === 'initiate') {
       const channel0 = guild.channels.cache.get(GENERAL_CHANNEL_ID);
       if (!channel0) return;
-      if (!membership.isMember(member.id)) return; // only clan members get rank-up stories
+      if (!recordedMember(member.id)) return; // only recorded members get rank-up stories
       await channel0.send({ content: buildInitiateWelcome(member.id), allowedMentions: { parse: ['users'] } }).catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
       return;
     }
     const ann = RANK_ANNOUNCEMENTS[key];
     if (!ann) return;
-    if (!membership.isMember(member.id)) return; // only clan members get rank-up stories
+    if (!recordedMember(member.id)) return; // only recorded members get rank-up stories
     const channel = guild.channels.cache.get(GENERAL_CHANNEL_ID);
     if (!channel) return;
     const message = `${ann.header}\n${ann.divider}\n${ann.tagline(member.id)}\n\n${ann.story}`;
@@ -134,16 +148,6 @@ async function syncSeniority(client, { dryRun = false } = {}) {
     const members = await getMembers(guild);
     if (!members) return changes;
 
-    // Fail closed: the WOM group list (the clan chat mirror) is one
-    // leg of the membership union. If it cannot be read there is no
-    // safe way to tell members from non-members, so abort before any
-    // role changes.
-    const memberIds = membership.memberIds();
-    if (memberIds === null) {
-      console.error('[seniority] WOM group list (data/wom-group.json) is unreadable. Aborting seniority sync.');
-      return changes;
-    }
-
     const now = Date.now();
     const rankUps = []; // stories to send after all role changes (batched, not interleaved)
     const firstRanks = []; // first-ever assignments: CC checklist entry only, no story
@@ -156,6 +160,23 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       const rec = standingRecords[id];
       return !!rec && rec.standing === 'member';
     };
+    // Assigned record: everyone the sync has ranked before. Seeded
+    // from the last published ranks, so a staff removal made before
+    // this record existed is honored too. Marks collected during the
+    // run are written back once, at the end.
+    const assignedRecords = store.getSeniorityAssigned(guild.id);
+    const assignedMarks = {}; // userId -> rank short name
+    try {
+      const prev = JSON.parse(fs.readFileSync(SENIORITY_FILE, 'utf8'));
+      for (const [id, rec] of Object.entries(prev.ranks || {})) {
+        if (rec && rec.rank && !assignedRecords[id]) {
+          assignedRecords[id] = { rank: rec.rank, at: 0 };
+          assignedMarks[id] = rec.rank;
+        }
+      }
+    } catch (e) {
+      if (e.code !== 'ENOENT') console.error('[seniority] assigned-record seed read failed:', e.message);
+    }
     // Ladder order for held-vs-wanted comparisons: the tenure brackets
     // ascending by minMonths, with the hand-picked Ascendant above all.
     const ladderIds = [...ranks].sort((a, b) => a.minMonths - b.minMonths).map((r) => r.roleId);
@@ -169,11 +190,11 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       // Only members get seniority roles. Everyone else is skipped,
       // with no role changes either way.
       // The permission-audit canary account must stay @everyone-only.
-      const skipUsers = ['261537945943539712']; // audit canary
+      const skipUsers = [require('./config').botIds?.auditCanaryUserId || '261537945943539712']; // audit canary
       if (skipUsers.includes(m.id)) continue;
-      // Membership is a union: the WOM group list (clan chat mirror)
-      // or a recorded member standing from an approval.
-      const isMember = memberIds.has(m.id) || isRecordedMember(m.id);
+      // Membership is recorded member standing from an approval only
+      // (data/membership.json). The WOM group list is not consulted.
+      const isMember = isRecordedMember(m.id);
       if (!isMember) continue;
       // Accrued time in the clan chat, from the tenure ledger. A member
       // with no ledger record yet has no accrued time.
@@ -187,7 +208,18 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       for (const id of ladderIds) {
         if (m.roles.cache.has(id)) heldId = id;
       }
-      if (heldId !== null && rankOrder.get(heldId) >= rankOrder.get(want.roleId)) continue;
+      if (heldId !== null) {
+        // Remember every rank holder the sync sees. If staff later
+        // remove the rank, this record is how the sync knows the
+        // empty slot is a staff decision, not a first assignment.
+        const heldNow = ranks.find((r) => r.roleId === heldId);
+        assignedMarks[m.id] = heldNow ? heldNow.name.split(' ')[0] : 'Ascendant';
+        if (rankOrder.get(heldId) >= rankOrder.get(want.roleId)) continue;
+      } else if (assignedRecords[m.id]) {
+        // Ranked before, holding nothing now: staff removed it.
+        // The sync never re-assigns over a manual removal.
+        continue;
+      }
       const has = m.roles.cache.has(want.roleId);
       const isRankUp = heldId !== null;
       const heldRank = heldId ? ranks.find((r) => r.roleId === heldId) : null;
@@ -203,6 +235,7 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       if (remove.length) await m.roles.remove(remove, 'Seniority sync').catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
       if (!has) await m.roles.add(want.roleId, 'Seniority sync').catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
       updatedCount++;
+      assignedMarks[m.id] = newRankName;
       // Queue the story — sent after all role changes to avoid interleaved rate limits
       if (isRankUp) rankUps.push({ member: m, rankName: want.name, oldRankName, newRankName });
       // First-ever assignment: no story, but staff still need the in-game CC
@@ -210,6 +243,16 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       // on purpose for now (2026-11-06), while the onboarding flow is being
       // settled.
       else firstRanks.push({ member: m, newRankName });
+    }
+
+    // Persist the assigned record once per run: the publish seed,
+    // every rank holder observed, and this run's assignments.
+    if (!dryRun && Object.keys(assignedMarks).length) {
+      try {
+        store.markSeniorityAssigned(guild.id, assignedMarks);
+      } catch (e) {
+        console.error('[seniority] assigned-record write failed:', e.message);
+      }
     }
 
     // Publish the result for the website, so its roster ranks are the
@@ -221,7 +264,7 @@ async function syncSeniority(client, { dryRun = false } = {}) {
         const ladder = ['ascendant', 'godslayer', 'heretic', 'zealot', 'devout', 'acolyte', 'initiate'];
         const published = {};
         for (const m of members.values()) {
-          if (m.user.bot || (!memberIds.has(m.id) && !isRecordedMember(m.id))) continue;
+          if (m.user.bot || !isRecordedMember(m.id)) continue;
           let rank = null;
           for (const key of ladder) {
             if (RANK_IDS[key] && m.roles.cache.has(RANK_IDS[key])) {
@@ -245,7 +288,7 @@ async function syncSeniority(client, { dryRun = false } = {}) {
 
     // Second pass: stories + CC checklist entries, paced
     for (const { member, rankName, oldRankName, newRankName } of rankUps) {
-      await postRankUpStory(guild, member, rankName);
+      await postRankUpStory(guild, member, rankName, isRecordedMember);
       await addCcEntry(guild, member.id, oldRankName, newRankName).catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
       await new Promise((r) => setTimeout(r, 2000));
     }

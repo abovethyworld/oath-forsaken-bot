@@ -1,16 +1,19 @@
 // All slash commands: definitions + handlers.
-// Setup commands need Administrator. Warn/strike commands need Manage Messages.
+// Setup commands need Administrator. Warn/strike commands need Moderate Members.
 const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  ModalBuilder,
   PermissionFlagsBits,
+  TextInputBuilder,
+  TextInputStyle,
   SlashCommandBuilder,
 } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
-const { ZAMORAK_RED } = require('./utils');
+const { ZAMORAK_RED, isStaff } = require('./utils');
 const tickets = require('./tickets');
 const calendar = require('./calendar');
 const polls = require('./polls');
@@ -165,7 +168,7 @@ async function postRanks(interaction) {
 }
 
 async function warnUser(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages)) {
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
     await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
     return;
   }
@@ -198,7 +201,7 @@ async function warnUser(interaction) {
 }
 
 async function showStrikes(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages)) {
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
     await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
     return;
   }
@@ -220,13 +223,147 @@ async function showStrikes(interaction) {
 }
 
 async function clearStrikesCmd(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages)) {
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
     await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
     return;
   }
   const user = interaction.options.getUser('user');
   store.clearStrikes(interaction.guildId, user.id);
   await interaction.reply({ content: `Cleared all strikes for ${user}.`, ephemeral: true });
+}
+
+// ─── /panel-text (staff) ────────────────────────────────────────────
+const panelText = require('./panel-text').createPanelText();
+const { compRosterCommand } = require('./comp-roster');
+
+async function panelTextCommand(interaction) {
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: 'This command is for staff.', ephemeral: true });
+    return;
+  }
+  const sub = interaction.options.getSubcommand();
+  if (sub === 'list') {
+    const r = panelText.registry();
+    const text = `**Panels**\n${r.panels.map((k) => `\`${k}\``).join(', ')}\n\n**Guide**\n${r.guide.map((k) => `\`${k}\``).join(', ')}`;
+    await interaction.reply({ content: text.slice(0, 1990), ephemeral: true });
+    return;
+  }
+  const key = interaction.options.getString('key', true).trim();
+  const known = panelText.registry();
+  if (!known.panels.includes(key) && !known.guide.includes(key)) {
+    await interaction.reply({ content: panelText.validate(key, 'x'), ephemeral: true });
+    return;
+  }
+  if (sub === 'get') {
+    const cur = panelText.get(key, config);
+    const tag = panelText.isOverridden(key) ? 'Changed text' : 'Original text';
+    await interaction.reply({ content: `**${key}** (${tag})\n${cur}`.slice(0, 1990), ephemeral: true });
+    return;
+  }
+  if (sub === 'clear') {
+    const res = panelText.clear(key, config);
+    await interaction.reply({ content: res.ok ? `Cleared. ${key} is back to the original text.` : res.message, ephemeral: true });
+    return;
+  }
+  if (sub === 'set') {
+    const modalId = `paneltext:${interaction.id}`;
+    const input = new TextInputBuilder()
+      .setCustomId('text')
+      .setLabel('New text')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(true)
+      .setMaxLength(panelText.MAX_LEN)
+      .setValue(panelText.get(key, config).slice(0, panelText.MAX_LEN));
+    const modal = new ModalBuilder()
+      .setCustomId(modalId)
+      .setTitle('Change text')
+      .addComponents(new ActionRowBuilder().addComponents(input));
+    await interaction.showModal(modal);
+    const sub2 = await interaction
+      .awaitModalSubmit({ time: 10 * 60 * 1000, filter: (i) => i.customId === modalId && i.user.id === interaction.user.id })
+      .catch(() => null);
+    if (!sub2) return;
+    const res = panelText.set(key, sub2.fields.getTextInputValue('text'), config);
+    const msg = res.ok
+      ? (key.startsWith('guide.')
+        ? 'Saved. The new wording shows on the next /help.'
+        : 'Saved. Panels pick it up on their next post or re-post with the /setup commands.')
+      : res.message;
+    await sub2.reply({ content: msg, ephemeral: true });
+  }
+}
+
+// ─── /bot-status (staff) ────────────────────────────────────────────
+function ago(ms) {
+  const m = Math.max(0, Math.floor(ms / 60000));
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+function span(ms) {
+  const m = Math.floor(ms / 60000);
+  const d = Math.floor(m / 1440);
+  const h = Math.floor((m % 1440) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
+}
+
+async function reachable(url) {
+  try {
+    await fetch(url, { signal: AbortSignal.timeout(3000) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function botStatus(interaction) {
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: 'That command is for staff only.', ephemeral: true });
+    return;
+  }
+  await interaction.deferReply({ ephemeral: true });
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const now = Date.now();
+  const version = require('../package.json').version;
+
+  const jobs = require('./job-status').readStatus();
+  const jobLines = Object.entries(jobs).map(([name, j]) => {
+    const ok = j.lastOk ? new Date(j.lastOk).getTime() : 0;
+    const fail = j.lastFail ? new Date(j.lastFail).getTime() : 0;
+    if (fail > ok) return `${name}: FAILED ${ago(now - fail)}: ${j.lastError || 'unknown error'}`;
+    return `${name}: ok ${ago(now - ok)}`;
+  });
+
+  const checks = await Promise.all([
+    ['Card API', 'https://oathforsaken.cc/api/cards'],
+    ['Wise Old Man', 'https://api.wiseoldman.net/v2'],
+    ['RuneProfile', 'https://api.runeprofile.com/v1'],
+  ].map(async ([label, url]) => `${label}: ${(await reachable(url)) ? 'reachable' : 'NOT reachable'}`));
+
+  const dataLines = ['membership.json', 'bounties.json', 'job-status.json'].map((f) => {
+    try {
+      const st = fs.statSync(path.join(__dirname, '..', 'data', f));
+      return `${f}: updated ${ago(now - st.mtimeMs)}`;
+    } catch {
+      return `${f}: no file yet`;
+    }
+  });
+
+  const jobText = jobLines.length ? jobLines.join('\n') : 'Jobs have not run yet since boot.';
+  const embed = new EmbedBuilder()
+    .setColor(ZAMORAK_RED)
+    .setTitle('Bot status')
+    .addFields(
+      { name: 'Running', value: `Up for ${span(process.uptime() * 1000)}\nVersion ${version}` },
+      { name: 'Jobs', value: jobText.length > 1000 ? `${jobText.slice(0, 997)}...` : jobText },
+      { name: 'Services', value: checks.join('\n') },
+      { name: 'Data files', value: dataLines.join('\n') },
+    );
+  await interaction.editReply({ embeds: [embed] });
 }
 
 const commands = [
@@ -261,8 +398,8 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('warn')
-      .setDescription('Give a user a strike (Manage Messages only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+      .setDescription('Give a user a strike (Timeout Members only)')
+      .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
       .addUserOption((o) => o.setName('user').setDescription('Who to warn').setRequired(true))
       .addStringOption((o) => o.setName('reason').setDescription('Why').setRequired(true).setMaxLength(1000)),
     run: warnUser,
@@ -270,18 +407,46 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('strikes')
-      .setDescription("Show a user's strikes (Manage Messages only)")
-      .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+      .setDescription("Show a user's strikes (Timeout Members only)")
+      .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
       .addUserOption((o) => o.setName('user').setDescription('Who to check').setRequired(true)),
     run: showStrikes,
   },
   {
     data: new SlashCommandBuilder()
       .setName('clear-strikes')
-      .setDescription("Clear a user's strikes (Manage Messages only)")
-      .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+      .setDescription("Clear a user's strikes (Timeout Members only)")
+      .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
       .addUserOption((o) => o.setName('user').setDescription('Who to clear').setRequired(true)),
     run: clearStrikesCmd,
+  },
+  {
+    data: new SlashCommandBuilder()
+      .setName('bot-status')
+      .setDescription('Show how the bot is doing (Staff only)')
+      .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
+    run: botStatus,
+  },
+  {
+    data: new SlashCommandBuilder()
+      .setName('panel-text')
+      .setDescription('Change panel and guide wording (Staff only)')
+      .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
+      .addSubcommand((c) => c.setName('list').setDescription('Show the texts you can change'))
+      .addSubcommand((c) => c.setName('get').setDescription('Show the current text')
+        .addStringOption((o) => o.setName('key').setDescription('Which text').setRequired(true)))
+      .addSubcommand((c) => c.setName('set').setDescription('Change a text')
+        .addStringOption((o) => o.setName('key').setDescription('Which text').setRequired(true)))
+      .addSubcommand((c) => c.setName('clear').setDescription('Go back to the original text')
+        .addStringOption((o) => o.setName('key').setDescription('Which text').setRequired(true))),
+    run: panelTextCommand,
+  },
+  {
+    data: new SlashCommandBuilder()
+      .setName('comp-roster')
+      .setDescription('Get the competition roster file (Staff only)')
+      .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
+    run: compRosterCommand,
   },
   ...tickets.commands,
   ...calendar.commands,

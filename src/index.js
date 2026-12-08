@@ -21,7 +21,6 @@ const { Client, Events, GatewayIntentBits, REST, Routes } = require('discord.js'
 const config = require('./config'); // validates config.json on load
 const { commands, handleCommand } = require('./commands');
 const { routeButton } = require('./buttons');
-const { handleWelcome } = require('./welcome');
 const { syncReminders } = require('./calendar');
 const { syncSeniority, seedMembership } = require('./seniority');
 const { syncCalendar } = require('./event-calendar');
@@ -33,21 +32,22 @@ const store = require('./store');
 const { handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handlePbCommand, handleSkillsCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleAutocomplete, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapModal, handleLeaderboardSelect, handleDryPickSelect, handleHubSelect, handleHubModal, handleLbProfileSelect, kcEntry, refreshProfileLuck, syncWomGains } = require('./showoff');
 const { snapshotToday } = require('./gains');
 const { handleModalSubmit, youngAccountFlag } = require('./recruit');
-const { handleHelpSelect } = require('./guide');
 const { handleSuggestModal } = require('./suggestions');
 const { sweepExpiredBounties } = require('./bounty');
 const { handleTeamModal, handleTeamSelect, handleTeamStepSelect, sweepExpiredTeams, sweepPendingButtons } = require('./teams');
 const { reconcileVerifiedLinks, surfaceHeldPosts } = require('./plugin-connect');
 const { watchRenames } = require('./rename-watch');
 const { syncFriends, syncWomGroup } = require('./friends');
+const { refreshCompRoster } = require('./comp-roster');
 const { mergeSiteLinkRequests } = require('./link-requests');
 const { handleStaffLinkSelect, handleStaffLinkModal } = require('./staff-link');
 const { handleWebsiteControlsSelect } = require('./website-controls');
 const { warmProfiles } = require('./profile-warm');
 const { syncChampions } = require('./champions');
 const { syncCompetitions } = require('./competitions');
-const { warmMemberStats } = require('./wom-warm');
+const { warmMemberStats, reportUncoveredMembers } = require('./wom-warm');
 const { ensureLaunchCountdown, refreshLaunchCountdown } = require('./launch-countdown');
+const { keepThreadAwake } = require('./thread-keepawake');
 
 // Command cooldowns: userId:commandName -> timestamp
 const cooldowns = new Map();
@@ -67,6 +67,24 @@ const client = new Client({
     GatewayIntentBits.MessageContent, // !-commands (portal toggle enabled 2026-10-19)
   ],
 });
+
+// Freeze watchdog: if the gateway has been logged in but not ready for 10
+// continuous minutes, exit so systemd restarts the bot. The first ready gets
+// 10 minutes from process start; every ready/resume resets the clock.
+const NOT_READY_LIMIT_MS = 10 * 60 * 1000;
+let lastReadyAt = Date.now();
+const markReady = () => { lastReadyAt = Date.now(); };
+client.on(Events.ClientReady, markReady);
+client.on(Events.ShardReady, markReady);
+client.on(Events.ShardResume, markReady);
+setInterval(() => {
+  if (client.isReady()) { markReady(); return; }
+  const down = Date.now() - lastReadyAt;
+  if (down >= NOT_READY_LIMIT_MS) {
+    console.error(`[watchdog] gateway not ready for ${Math.round(down / 60000)} min; exiting for restart`);
+    process.exit(1);
+  }
+}, 30 * 1000).unref();
 
 client.once(Events.ClientReady, async (c) => {
   console.log(`Logged in as ${c.user.tag}`);
@@ -88,12 +106,35 @@ client.once(Events.ClientReady, async (c) => {
 
   // Register guild slash commands (instant, no 1-hour global wait).
   const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
-  await rest.put(
+  const registered = await rest.put(
     Routes.applicationGuildCommands(process.env.CLIENT_ID, config.guildId),
     { body: commands.map((cmd) => cmd.data.toJSON()) }
   );
+  // /help renders slash mention pills, which need the registered
+  // command ids; hand them to the guide module.
+  if (Array.isArray(registered)) {
+    require('./guide').setCommandIds(new Map(registered.map((c) => [c.name, c.id])));
+  }
   console.log(`Registered ${commands.length} slash commands for guild ${config.guildId}.`);
   console.log('Bot is running. Leave this process on 24/7 (see README for hosting).');
+
+  // Job tracking: records last success/failure per job and tells staff
+  // about failures in the health channel.
+  const jobStatus = require('./job-status');
+  const { ensureHealthChannel, alertHealth } = require('./bot-health');
+  const failOpts = (name, label) => ({
+    label,
+    onFail: (msg) => alertHealth(client, `job:${name}`, `Job "${name}" failed: ${msg}`),
+  });
+  const run = (name, fn, label) => jobStatus.track(name, fn, failOpts(name, label));
+  const runSync = (name, fn, label) => jobStatus.trackSync(name, fn, failOpts(name, label));
+  (async () => {
+    const ch = await ensureHealthChannel(client);
+    if (ch) {
+      const when = new Date().toISOString().replace('T', ' ').slice(0, 16);
+      await alertHealth(client, 'boot', `The bot is up. Started ${when} UTC.`);
+    }
+  })().catch((e) => console.error('Health start-up note failed:', e.message));
 
   // Startup sweep: single shared guild fetch, then run all one-time jobs.
   // Previously 5 staggered jobs each fetched guild data independently.
@@ -111,6 +152,10 @@ client.once(Events.ClientReady, async (c) => {
       // Publish the WOM group membership first: the tenure ledger
       // reconciles against it, and the seniority sync reads both.
       await syncWomGroup();
+
+      // Comp roster: rebuild once at boot so the files on disk match
+      // current membership; approvals keep it fresh from here.
+      await refreshCompRoster(guild).catch(() => {});
 
       // Merge any RSN link requests the website dropped while the
       // bot was down (the minute loop below takes it from here).
@@ -143,7 +188,7 @@ client.once(Events.ClientReady, async (c) => {
       await syncFriends(client);
 
       // Archive any finished WOM competitions for the hall of champions.
-      const newChamps = await syncChampions();
+      const newChamps = await syncChampions(client);
       if (newChamps) console.log(`Champions: archived ${newChamps} finished competition(s).`);
 
       // Publish running and upcoming WOM competitions for the website.
@@ -162,35 +207,47 @@ client.once(Events.ClientReady, async (c) => {
       // top up any missed daily banner refresh.
       await ensureLaunchCountdown(client);
 
+      // About the Forsaken thread: un-archive it if it slept, so the
+      // Apply-Here pointer's link keeps landing on a listed thread.
+      await keepThreadAwake(client);
+
       // Daily gains baseline for !gains (cache-only, no API calls).
       if (snapshotToday()) console.log('Gains: recorded the daily snapshot.');
+      jobStatus.recordOk('startup-sweep');
     } catch (err) {
       console.error('[startup] Sweep failed:', err.message);
+      jobStatus.recordFail('startup-sweep', err);
+      alertHealth(client, 'job:startup-sweep', `Job "startup-sweep" failed: ${err.message}`.slice(0, 300)).catch(() => {});
     }
   }, 30 * 1000);
 
   // Recurring loops (use cached data where possible)
-  setInterval(() => { try { mergeSiteLinkRequests(); } catch (e) { console.error('Link request merge failed:', e.message); } }, 60 * 1000);
-  setInterval(() => syncReminders(client), 5 * 60 * 1000);
-  setInterval(() => syncSeniority(client), 24 * 3600 * 1000);
-  setInterval(() => syncFriends(client), 24 * 3600 * 1000);
-  setInterval(() => syncWomGroup(), 24 * 3600 * 1000);
-  setInterval(() => syncChampions(), 24 * 3600 * 1000);
-  setInterval(() => syncCompetitions(), 24 * 3600 * 1000);
-  setInterval(() => { warmMemberStats().catch((e) => console.error('WOM member warm failed:', e.message)); }, 24 * 3600 * 1000);
-  setInterval(() => warmProfiles(), 24 * 3600 * 1000);
-  setInterval(() => { try { snapshotToday(); } catch { /* gains baseline is best-effort */ } }, 6 * 3600 * 1000);
-  setInterval(() => syncDrift(client), 24 * 3600 * 1000);
-  setInterval(() => syncCalendar(client), 24 * 3600 * 1000);
-  setInterval(() => { refreshLaunchCountdown(client); }, 30 * 60 * 1000);
-  setInterval(() => sweepExpiredBounties(client), 6 * 3600 * 1000);
-  setInterval(() => { refreshProfileLuck().catch((e) => console.error('Profile luck refresh failed:', e.message)); }, 6 * 3600 * 1000);
-  refreshProfileLuck().catch((e) => console.error('Profile luck refresh failed:', e.message));
+  setInterval(() => runSync('site-link-merge', () => mergeSiteLinkRequests(), 'Link request merge failed'), 60 * 1000);
+  setInterval(() => run('reminders', () => syncReminders(client)), 5 * 60 * 1000);
+  setInterval(() => run('seniority', () => syncSeniority(client)), 24 * 3600 * 1000);
+  setInterval(() => run('friends', () => syncFriends(client)), 24 * 3600 * 1000);
+  setInterval(() => run('wom-group', () => syncWomGroup()), 24 * 3600 * 1000);
+  setInterval(() => run('comp-roster', () => refreshCompRoster(client.guilds.cache.get(config.guildId))), 24 * 3600 * 1000);
+  setInterval(() => run('champions', () => syncChampions(client)), 24 * 3600 * 1000);
+  setInterval(() => run('competitions', () => syncCompetitions()), 24 * 3600 * 1000);
+  setInterval(() => run('wom-warm', () => warmMemberStats(), 'WOM member warm failed'), 24 * 3600 * 1000);
+  setInterval(() => run('wom-report', () => reportUncoveredMembers(client), 'WOM group staff report failed'), 7 * 24 * 3600 * 1000);
+  setInterval(() => run('profiles', () => warmProfiles()), 24 * 3600 * 1000);
+  setInterval(() => runSync('gains-snapshot', () => snapshotToday(), 'Gains snapshot failed'), 6 * 3600 * 1000);
+  setInterval(() => run('drift', () => syncDrift(client)), 24 * 3600 * 1000);
+  setInterval(() => run('calendar', () => syncCalendar(client)), 24 * 3600 * 1000);
+  setInterval(() => run('countdown', () => refreshLaunchCountdown(client)), 30 * 60 * 1000);
+  setInterval(() => run('thread-keepawake', () => keepThreadAwake(client)), 24 * 3600 * 1000);
+  setInterval(() => run('bounties-sweep', () => sweepExpiredBounties(client)), 6 * 3600 * 1000);
+  setTimeout(() => { run('bounty-sync', () => require('./bounty-sync').syncBountyPool(client)); }, 5 * 60 * 1000);
+  setInterval(() => run('bounty-sync', () => require('./bounty-sync').syncBountyPool(client)), 24 * 3600 * 1000);
+  setInterval(() => run('luck-refresh', () => refreshProfileLuck(), 'Profile luck refresh failed'), 6 * 3600 * 1000);
+  run('luck-refresh', () => refreshProfileLuck(), 'Profile luck refresh failed');
   // Daily WOM update + gains warm-up: first run a few minutes
   // after boot (also covers the post-restart empty cache), then
   // every 24h. One paced pass over the ranked players only.
-  setTimeout(() => { syncWomGains().catch((e) => console.error('WOM gains sync failed:', e.message)); }, 180 * 1000);
-  setInterval(() => { syncWomGains().catch((e) => console.error('WOM gains sync failed:', e.message)); }, 24 * 3600 * 1000);
+  setTimeout(() => { run('wom-gains', () => syncWomGains(), 'WOM gains sync failed'); }, 180 * 1000);
+  setInterval(() => run('wom-gains', () => syncWomGains(), 'WOM gains sync failed'), 24 * 3600 * 1000);
   // Event-loop watchdog: a starved loop misses Discord's
   // 3-second interaction window (the /dry failure, Nov 2,
   // 2026). Log lag loudly so a slow builder is visible in
@@ -202,10 +259,10 @@ client.once(Events.ClientReady, async (c) => {
     if (lag > 3000) console.error(`[watchdog] Event loop lagged ${(lag / 1000).toFixed(1)}s`);
     lastTick = now;
   }, 30 * 1000);
-  setInterval(() => sweepExpiredTeams(client), 3600 * 1000);
-  setInterval(() => { reconcileVerifiedLinks().then(() => surfaceHeldPosts(client)).catch(() => {}); }, 3600 * 1000);
-  setInterval(() => { watchRenames(client).catch((e) => console.error('Rename watch failed:', e.message)); }, 24 * 3600 * 1000);
-  setInterval(() => { try { store.prunePolls(); store.pruneStrikes(); } catch (e) { console.error('Housekeeping prune failed:', e.message); } }, 24 * 3600 * 1000);
+  setInterval(() => run('teams-sweep', () => sweepExpiredTeams(client)), 3600 * 1000);
+  setInterval(() => run('links-reconcile', () => reconcileVerifiedLinks().then(() => surfaceHeldPosts(client))), 3600 * 1000);
+  setInterval(() => run('rename-watch', () => watchRenames(client), 'Rename watch failed'), 24 * 3600 * 1000);
+  setInterval(() => runSync('housekeeping', () => { store.prunePolls(); store.pruneStrikes(); }, 'Housekeeping prune failed'), 24 * 3600 * 1000);
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
@@ -272,8 +329,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleCompareSkillSelect(interaction);
       } else if (interaction.customId.startsWith('cmpclog:')) {
         await handleCompareClogSelect(interaction);
-      } else if (interaction.customId === 'help:topic') {
-        await handleHelpSelect(interaction);
       } else if (interaction.customId === 'member:select') {
         await handleMemberSelect(interaction);
       } else if (interaction.customId === 'team:pick') {
@@ -402,7 +457,6 @@ client.on(Events.GuildMemberAdd, async (member) => {
   } catch (e) {
     console.error('Under-30 join flag failed:', e.message);
   }
-  await handleWelcome(member);
 });
 
 // Member leave logging handled by Sapphire (2026-10-11)
