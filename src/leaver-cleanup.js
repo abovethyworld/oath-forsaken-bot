@@ -55,18 +55,17 @@ const CLOSE_AFTER_MS = 7 * 24 * 3600 * 1000;
 const TAG = '[leaver-cleanup]';
 
 // =====================================================================
-// STAFF TEXT - DRAFT, NOT YET APPROVED.
-// These strings were drafted for this feature and have NOT been
-// ruled on yet. They live here, in this one block, so the approved
-// wording can be swapped in with a single edit. Posts go to the CC
+// STAFF TEXT - approved Nov 29, 2026 (wording pass item 3).
+// These strings were ruled on by the clan owner. They live here, in
+// this one block, so wording changes land with a single edit. Posts go to the CC
 // checklist thread with mentions parsing disabled - no pings.
 // =====================================================================
 const TEXT = {
-  openedLeave: (name, rsns) => `Cleanup: ${name} left the server. Case opened - record marked left, link parked, comp roster rebuilding, and a Remove CC rank entry is on the checklist.${rsns.length ? ` RSNs: ${rsns.join(', ')}.` : ''} If they rejoin, the Restore button below puts it all back.`,
-  openedPanel: (name, rsns) => `Cleanup: ${name} was removed from the clan by staff. Case opened - record marked left, link parked, comp roster rebuilding, and a Remove CC rank entry is on the checklist.${rsns.length ? ` RSNs: ${rsns.join(', ')}.` : ''} The Restore button below puts it all back.`,
-  rejoin: (name) => `Cleanup: ${name} is back in the server and their cleanup case is still open. Restore puts back their record, link, roles and rank.`,
+  openedLeave: (name, rsns) => `Cleanup: ${name} left the server. Their record is marked left, their RSN link is on hold, and the comp roster has been updated. Remove CC rank is on the checklist.${rsns.length ? ` RSNs: ${rsns.join(', ')}.` : ''} If they rejoin, Restore below gives back their record, link, roles and rank eligibility.`,
+  openedPanel: (name, rsns) => `Cleanup: staff removed ${name} from the clan. Their record is marked left, their RSN link is on hold, and the comp roster has been updated. Remove CC rank is on the checklist.${rsns.length ? ` RSNs: ${rsns.join(', ')}.` : ''} Restore below undoes this if it was a mistake.`,
+  rejoin: (name) => `Cleanup: ${name} is back in the server and their case is still open. Restore gives back their record, link, roles and rank eligibility.`,
   restored: (name) => `Cleanup: ${name} was restored - record, link, roles and rank eligibility are back. The case is closed.`,
-  closed: (name, rsns) => `Cleanup: ${name}'s case has closed after 7 days - the parked link is deleted and their plugin data is archived.${rsns.length ? ` RSNs: ${rsns.join(', ')}.` : ''}`,
+  closed: (name, rsns) => `Cleanup: ${name}'s case closed after 7 days. Their RSN link is deleted and their plugin data is archived.${rsns.length ? ` RSNs: ${rsns.join(', ')}.` : ''}`,
 };
 
 // ---- Case store -------------------------------------------------------
@@ -132,13 +131,21 @@ function heldRankName(userId, member) {
   return null;
 }
 
-// The roles worth restoring: access roles (Iron Sworn / Unbound /
-// Guest) plus seniority rank roles. Everything else a member wore
-// is theirs to re-earn or staff's to re-grant by hand.
+// The label roles (Iron Sworn / Unbound) and the type-of-iron mode
+// roles the application flow grants, all read from config.
+function labelAndModeRoleIds() {
+  const roles = config.roles || {};
+  const modeRoles = (config.teams && config.teams.modeRoles) || {};
+  return [roles.iron, roles.main, ...Object.values(modeRoles)].filter(Boolean).map(String);
+}
+
+// The roles worth restoring: access roles (Member / Guest), the label
+// and mode roles, plus seniority rank roles. Everything else a member
+// wore is theirs to re-earn or staff's to re-grant by hand.
 function restorableRoleIds(member) {
   if (!member) return [];
   const held = roleIdsOf(member);
-  const wanted = new Set([...(ACCESS_ROLE_IDS || []), ...rankRoleIds()]);
+  const wanted = new Set([...(ACCESS_ROLE_IDS || []), ...labelAndModeRoleIds(), ...rankRoleIds()]);
   return [...held].filter((id) => wanted.has(id));
 }
 

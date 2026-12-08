@@ -49,18 +49,17 @@ const APPROVAL_AGE_MS = 24 * 3600 * 1000;
 const SWEEP_HOUR_UTC = 14;
 
 // =====================================================================
-// ALERT TEXT - DRAFT, NOT YET APPROVED.
-// These strings were drafted for this feature and have NOT been ruled
-// on yet. They live here, in this one block, so the approved wording
-// can be swapped in with a single edit. TEXT is the canonical line
+// ALERT TEXT - approved Nov 29, 2026 (wording pass items 1, 2, 4).
+// These strings were ruled on by the clan owner. They live here, in
+// this one block, so wording changes land with a single edit. TEXT is the canonical line
 // for each issue; LINES is the same content in the shorter form the
 // embed shows (the embed title carries the "WOM sync" lead). Posts
 // go out as one embed that pings only the owner role below.
 // =====================================================================
 const TEXT = {
   leave: (name, rsns) => `WOM sync: ${name} left the server. Still in the Wise Old Man group: ${rsns}. Needs removing by hand.`,
-  missing: (name, rsns) => `WOM sync: ${name} is a member but not in the Wise Old Man group yet: ${rsns}.`,
-  rename: (name, rsns, newName) => `WOM sync: ${name} looks renamed - link says ${rsns}, the group says ${newName}. Update the link to settle it.`,
+  missing: (name, rsns) => `WOM sync: ${name} is a member, but ${rsns} isn't in the Wise Old Man group. Add by hand.`,
+  rename: (name, rsns, newName) => `WOM sync: ${name} may have changed RSN. Their link says ${rsns}, the group says ${newName}. Update the link to match.`,
   unknown: (names) => `WOM sync: names in the Wise Old Man group that match no member: ${names}. Could be renames.`,
 };
 
@@ -69,10 +68,10 @@ const TEXT = {
 const PING_ROLE_ID = (config.roles && config.roles.owner) || null;
 
 const LINES = {
-  leave: (name, rsns) => `${name} — left the server. Still in the group: ${rsns}. Needs removing by hand.`,
-  missing: (name, rsns) => `${name} — a member, but not in the group yet: ${rsns}.`,
-  rename: (name, rsns, newName) => `${name} — link says ${rsns}, the group says ${newName}. Update the link to settle it.`,
-  unknown: (names) => `${names} — in the group but isn't a member here.`,
+  leave: (name, rsns) => `${name} (${rsns}). Remove from the group by hand.`,
+  missing: (name, rsns) => `${name}: add ${rsns} to the group.`,
+  rename: (name, rsns, newName) => `${name}: link says ${rsns}, group says ${newName}. Update the link to match.`,
+  unknown: (names) => `${names}. No member is linked to these; some may be renames.`,
 };
 
 // Embed sections, in display order: [issue kind, heading].
@@ -84,7 +83,7 @@ const HEADINGS = [
 ];
 
 const EMBED_COLOR = 0xA31621;
-const EMBED_FOOTER = 'Settled cases stay quiet. Nothing here changes on its own - adding people to the group is still by hand.';
+const EMBED_FOOTER = "Fixed cases aren't posted again. The bot changes nothing in the group; adds, removals and renames are done by hand.";
 
 // One message payload for a set of issues: an owner-role ping plus
 // a single embed with the issues grouped under their headings. The
