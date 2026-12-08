@@ -57,9 +57,36 @@ function newRankDisplay(newRank) {
 // Who an entry is about. userId entries render as a mention, exactly as
 // before. An RSN entry (a winner with no linked Discord account) renders
 // the RSN text and says so.
-function whoOf(e) {
-  if (e.userId) return `<@${e.userId}>`;
+// A userId entry with an RSN link prints the active RSN in brackets after
+// the mention. `links` is the loaded link map; whoOf loads it when not given.
+function whoOf(e, links) {
+  if (e.userId) {
+    const rsn = activeRsnOf(e.userId, links || loadLinks());
+    return rsn ? `<@${e.userId}> [${rsn}]` : `<@${e.userId}>`;
+  }
   return `**${e.rsn}** (no Discord account linked)`;
+}
+
+const LINKS_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
+
+function loadLinks() {
+  try {
+    const d = require('./store').loadJsonSafe(LINKS_FILE, () => ({}));
+    return d && typeof d === 'object' ? d : {};
+  } catch { return {}; }
+}
+
+// Active RSN: entry.active when it is one of entry.rsns, else rsns[0], else legacy entry.rsn.
+function activeRsnOf(userId, links) {
+  const entry = links && links[userId];
+  if (!entry || typeof entry !== 'object') return null;
+  const rsns = Array.isArray(entry.rsns) ? entry.rsns.filter((r) => typeof r === 'string' && r.trim()) : [];
+  let rsn = null;
+  if (entry.active && rsns.includes(entry.active)) rsn = entry.active;
+  else if (rsns.length) rsn = rsns[0];
+  else if (typeof entry.rsn === 'string') rsn = entry.rsn;
+  rsn = rsn ? rsn.trim() : '';
+  return rsn || null;
 }
 
 // RSN key for RSN-entry dedupe; same folding as membership.normName.
@@ -107,10 +134,11 @@ function buildEmbed(entries, page) {
   const start = page * PER_PAGE;
   const pageEntries = entries.slice(start, start + PER_PAGE);
 
+  const links = loadLinks();
   const lines = pageEntries.map((e, i) => {
     const num = start + i + 1;
     const holdTag = e.held ? ' \u23f8\ufe0f **HELD**' : '';
-    return `**${num}.** ${whoOf(e)} - ${oldRankDisplay(e.oldRank)} \u2192 **${newRankDisplay(e.newRank)}**${holdTag}\n\u26e7 <t:${e.at}:R>`;
+    return `**${num}.** ${whoOf(e, links)} - ${oldRankDisplay(e.oldRank)} \u2192 **${newRankDisplay(e.newRank)}**${holdTag}\n\u26e7 <t:${e.at}:R>`;
   });
 
   let desc = lines.join('\n\n');
@@ -335,7 +363,8 @@ async function addEntriesBatch(guild, items) {
   try {
     const channel = await getChecklistThread(guild);
     if (channel) {
-      const rows = added.map((it) => `- ${whoOf(it)} - ${it.what || newRankDisplay(it.newRank)}`);
+      const links = loadLinks();
+      const rows = added.map((it) => `- ${whoOf(it, links)} - ${it.what || newRankDisplay(it.newRank)}`);
       const head = `<@&${CC_UPDATER_ROLE_ID}> ${added.length} new CC update${added.length === 1 ? '' : 's'} needed:\n`;
       let body = rows.join('\n');
       if (head.length + body.length > 1900) {
