@@ -1,6 +1,7 @@
 // RSN Lookup: a staff thread under Bot-Commands-Staff. Staff type a Discord
-// name or an RSN and the bot answers whose it is. Answers are plain text,
-// never a reply, never a member mention.
+// name or an RSN and the bot answers whose it is. The thread is a one-message
+// search box: the user's message is deleted and the answer is written into the
+// one standing embed (state.messageId). Never a reply, never a member mention.
 const { EmbedBuilder, ChannelType } = require('discord.js');
 const path = require('node:path');
 const config = require('./config');
@@ -133,6 +134,16 @@ function buildPanelEmbed() {
     .setDescription('Type a Discord name **or** an RSN and the bot answers here.\nCovers every linked member. If someone isn\'t linked yet, the bot says so.');
 }
 
+// Result state of the standing message: same title and colour as the resting
+// panel, so only the description changes. replyFor is mention-free.
+function buildResultEmbed(query, matches) {
+  const text = replyFor(query, matches).slice(0, 1900);
+  return new EmbedBuilder()
+    .setTitle('⛧ RSN Lookup ⛧')
+    .setColor(ZAMORAK_RED)
+    .setDescription(`${text}\n\nType another name to search again.`);
+}
+
 async function refreshPanel(thread, state) {
   const embed = buildPanelEmbed();
   let msg = null;
@@ -212,11 +223,46 @@ async function handleLookupMessage(message) {
         byId[id] = { username: m.user ? m.user.username : m.username, displayName: m.displayName };
       }
     }
-    const content = replyFor(query, findMatches(query, links, byId)).slice(0, 1900);
-    await message.channel.send({ content, allowedMentions: { parse: [] } });
+    // Compute first: a failure here must not cost staff their typed message.
+    const embed = buildResultEmbed(query, findMatches(query, links, byId));
+    // Best effort: a missing Manage Messages permission must not stop the lookup.
+    try { await message.delete(); } catch (err) { console.error('[rsn-lookup] could not delete the lookup message:', err.message); }
+    // Second layer behind handleThreadUpdate: using the thread keeps it in the sidebar.
+    if (message.channel.archived) {
+      try { await message.channel.setArchived(false); } catch (err) { console.error('[rsn-lookup] unarchive on use failed:', err.message); }
+    }
+    let standing = null;
+    if (state.messageId) {
+      try { standing = await message.channel.messages.fetch(state.messageId); } catch { standing = null; }
+    }
+    if (standing) {
+      await standing.edit({ embeds: [embed] });
+      return;
+    }
+    // Heal: the standing message is gone. This is the only send the handler ever does.
+    const sent = await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+    try { await sent.pin(); } catch { /* best effort */ }
+    // Reload before saving, same pattern as refreshPanel's state handling.
+    const fresh = loadState();
+    fresh.messageId = sent.id;
+    saveState(fresh);
   } catch (err) {
     console.error('[rsn-lookup] handler failed:', err.message);
   }
 }
 
-module.exports = { ensureLookupThread, handleLookupMessage, findMatches, replyFor, buildPanelEmbed };
+// Threads cannot be set to never archive (10080 minutes is Discord's cap), so
+// when the lookup thread archives itself after a quiet week, reopen it here
+// instead of waiting for the next restart.
+async function handleThreadUpdate(oldThread, newThread) {
+  try {
+    if (!newThread || !newThread.archived) return;
+    const state = loadState();
+    if (!state.threadId || newThread.id !== state.threadId) return;
+    await newThread.setArchived(false);
+  } catch (err) {
+    console.error('[rsn-lookup] unarchive on threadUpdate failed:', err.message);
+  }
+}
+
+module.exports = { ensureLookupThread, handleLookupMessage, handleThreadUpdate, findMatches, replyFor, buildPanelEmbed, buildResultEmbed };
