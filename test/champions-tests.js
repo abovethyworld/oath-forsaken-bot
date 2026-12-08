@@ -236,6 +236,24 @@ test('syncChampions sweep: repairs once, files once, second sweep refetches noth
   }
 }));
 
+
+test('metricKeysOf reads WOM object-shaped metrics (the real API shape)', () => {
+  const detail = {
+    metric: 'woodcutting',
+    metrics: [
+      { weight: 1, metric: 'woodcutting', createdAt: '2026-11-09T19:42:56.356Z' },
+      { weight: 1, metric: 'fishing', createdAt: '2026-11-09T19:42:56.356Z' },
+    ],
+  };
+  assert.deepStrictEqual(champions.metricKeysOf(detail), ['woodcutting', 'fishing']);
+  const ps = [
+    part('A', { woodcutting: 100, fishing: 5 }, 105),
+    part('B', { woodcutting: 50, fishing: 90 }, 140),
+  ];
+  const r = perMetricWinnersOf(ps, champions.metricKeysOf(detail));
+  assert.deepStrictEqual(flat(r), { woodcutting: ['A:100', 'B:50'], fishing: ['B:90', 'A:5'] });
+});
+
 (async () => {
   for (const t of queue) await t();
   console.log(`Results: ${passed} passed, ${failed} failed`);

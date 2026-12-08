@@ -140,9 +140,16 @@ function perMetricWinnersOf(participations, metricKeys) {
 }
 
 // Metric keys of a comp: its metrics list, else its single metric.
+// WOM sends metrics as { metric: 'woodcutting', ... } objects; stored
+// entries may carry plain strings. Both shapes read the same.
 function metricKeysOf(...sources) {
   for (const src of sources) {
-    if (src && Array.isArray(src.metrics) && src.metrics.length) return src.metrics.filter((k) => typeof k === 'string');
+    if (src && Array.isArray(src.metrics) && src.metrics.length) {
+      const keys = src.metrics
+        .map((m) => (typeof m === 'string' ? m : m && m.metric))
+        .filter((k) => typeof k === 'string' && k);
+      if (keys.length) return keys;
+    }
   }
   for (const src of sources) if (src && src.metric) return [src.metric];
   return [];
