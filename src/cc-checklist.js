@@ -326,8 +326,11 @@ async function addRsEntry(guild, rsn, oldRank, newRank) {
 // the panel is refreshed ONCE, and the thread gets ONE message listing
 // the whole push with ONE CC Updater ping. Same dedupe as addEntry /
 // addRsEntry (an item already open on the panel counts as handled but is
-// not listed as new). The batch message carries no per-entry pingMsgId:
-// it is a plain notification, so clearing an entry deletes nothing.
+// not listed as new). The batch message is tracked, like pingMsgId: the
+// entries THIS call created are stamped with batchMsgId, and
+// cleanupBatchPosts deletes the post once the last entry carrying that id
+// is removed (partial clears leave it). Deduped items are not stamped:
+// this message did not announce them.
 // Returns the item objects that are on the panel after the call (added or
 // already present); throws, with nothing saved, if the save fails, so
 // the caller records no guard. A ping failure never fails the filing.
@@ -338,12 +341,15 @@ async function addEntriesBatch(guild, items) {
   const at = Math.floor(Date.now() / 1000);
   const handled = [];
   const added = [];
+  const createdIds = [];
   for (const it of list) {
     const newRank = it.newRank;
     const oldRank = it.oldRank || 'None';
     if (it.userId) {
       if (!data.entries.some((e) => e.userId === it.userId && e.newRank === newRank)) {
-        data.entries.push({ id: `${it.userId}:${newRank}:${at}`, userId: it.userId, oldRank, newRank, at, held: false });
+        const id = `${it.userId}:${newRank}:${at}`;
+        data.entries.push({ id, userId: it.userId, oldRank, newRank, at, held: false });
+        createdIds.push(id);
         added.push(it);
       }
       handled.push(it);
@@ -351,7 +357,9 @@ async function addEntriesBatch(guild, items) {
       const key = rsnKey(it.rsn);
       if (!key) continue;
       if (!data.entries.some((e) => !e.userId && e.rsnKey === key && e.newRank === newRank)) {
-        data.entries.push({ id: `rsn:${key}:${newRank}:${at}`, rsn: String(it.rsn), rsnKey: key, oldRank, newRank, at, held: false });
+        const id = `rsn:${key}:${newRank}:${at}`;
+        data.entries.push({ id, rsn: String(it.rsn), rsnKey: key, oldRank, newRank, at, held: false });
+        createdIds.push(id);
         added.push(it);
       }
       handled.push(it);
@@ -373,13 +381,42 @@ async function addEntriesBatch(guild, items) {
         for (const r of rows) { if (len + r.length + 1 > 1900) break; kept.push(r); len += r.length + 1; }
         body = `${kept.join('\n')}\n...and ${rows.length - kept.length} more (see the checklist).`;
       }
-      await channel.send({
+      const batchMsg = await channel.send({
         content: head + body,
         allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
-      }).catch((e) => console.error('[cc-checklist] Batch ping send failed:', e.message));
+      }).catch((e) => { console.error('[cc-checklist] Batch ping send failed:', e.message); return null; });
+      if (batchMsg && batchMsg.id) {
+        // Reload before saving so removals made during the send are not clobbered.
+        const d2 = load();
+        let stamped = false;
+        for (const e of d2.entries) {
+          if (createdIds.includes(e.id)) { e.batchMsgId = batchMsg.id; stamped = true; }
+        }
+        if (stamped) save(d2);
+      }
     }
   } catch {}
   return handled;
+}
+
+// Delete batch posts whose last entry just went. `removed` are the entries
+// taken off the panel, `remaining` the entries still on it AFTER the removal.
+// A post stays while any remaining entry carries its batchMsgId. Never throws:
+// a post that is already gone (safeFetch returns null) is simply skipped.
+async function cleanupBatchPosts(guild, removed, remaining) {
+  try {
+    const stillUsed = new Set((remaining || []).map((e) => e.batchMsgId).filter(Boolean));
+    const ids = [...new Set((removed || []).map((e) => e.batchMsgId).filter(Boolean))].filter((id) => !stillUsed.has(id));
+    if (!ids.length) return;
+    const thread = await getChecklistThread(guild);
+    if (!thread) return;
+    for (const id of ids) {
+      const post = await safeFetch(thread.messages.fetch(id), 'cc-checklist batch cleanup');
+      if (post) await post.delete().catch((e) => console.error('[cc-checklist.js] Non-fatal error:', e.message));
+    }
+  } catch (e) {
+    console.error('[cc-checklist] batch cleanup failed:', e.message);
+  }
 }
 
 // Close every open entry for one member and delete their ping
@@ -408,6 +445,7 @@ async function removeEntriesForUser(guild, userId) {
       }
     } catch {}
   }
+  await cleanupBatchPosts(guild, removed, data.entries);
   return removed.length;
 }
 
@@ -436,6 +474,7 @@ async function dropWomEntries(guild) {
       }
     } catch {}
   }
+  await cleanupBatchPosts(guild, removed, data.entries);
   return removed.length;
 }
 
@@ -483,6 +522,7 @@ async function handleCcButton(interaction) {
   if (action === 'confirmclear') {
     const count = data.entries.length;
     const pingIds = data.entries.map(e => e.pingMsgId).filter(Boolean);
+    const clearedEntries = data.entries;
     data.entries = [];
     data.page = 0;
     save(data);
@@ -497,6 +537,7 @@ async function handleCcButton(interaction) {
         }
       }
     } catch {}
+    await cleanupBatchPosts(interaction.guild, clearedEntries, data.entries);
     await interaction.update({ content: `Cleared ${count} entries.`, components: [] });
     return true;
   }
@@ -576,6 +617,7 @@ async function handleCcButton(interaction) {
         }
       } catch {}
     }
+    await cleanupBatchPosts(interaction.guild, [removed], data.entries);
     // Stash for Undo; keep only the newest few.
     lastCleared.set(removed.id, { entry: removed, index: idx });
     while (lastCleared.size > 10) lastCleared.delete(lastCleared.keys().next().value);
@@ -619,4 +661,4 @@ const commands = [
   },
 ];
 
-module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, removeEntriesForUser, newRankDisplay };
+module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, removeEntriesForUser, cleanupBatchPosts, newRankDisplay };

@@ -60,7 +60,7 @@ const { onMemberLeave: onWomSyncLeave, onMemberRejoin: onWomSyncRejoin, startWom
 const { onMemberLeave: onCleanupLeave, onMemberRejoin: onCleanupRejoin } = require('./leaver-cleanup');
 const { ensureLaunchCountdown, refreshLaunchCountdown } = require('./launch-countdown');
 const { handleBoostMessage } = require('./boost-thanks');
-const { ensureLookupThread, handleLookupMessage } = require('./rsn-lookup');
+const { ensureLookupThread, handleLookupMessage, handleThreadUpdate: handleLookupThreadUpdate } = require('./rsn-lookup');
 const { ensureBumpTool, checkBumpTool } = require('./bump-tool');
 const { keepThreadAwake } = require('./thread-keepawake');
 
@@ -520,6 +520,10 @@ client.on(Events.MessageCreate, async (message) => {
 // RSN Lookup thread: staff type a name, the bot answers (rsn-lookup.js).
 client.on(Events.MessageCreate, async (message) => {
   await handleLookupMessage(message);
+});
+// The lookup thread auto-archives after a quiet week (10080 is Discord's cap): reopen it.
+client.on(Events.ThreadUpdate, async (oldThread, newThread) => {
+  await handleLookupThreadUpdate(oldThread, newThread);
 });
 
 // !-prefixed show-off commands (!kc / !clog / !profile / !leaderboard). Everything else ignores

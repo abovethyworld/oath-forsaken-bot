@@ -9,12 +9,13 @@ const LINKS = {
   '9': { rsns: ['Ghost Walker'], active: 'Ghost Walker' },
   '5': { rsns: ['Typed One'], type: 'Ironman' },
 };
+let STATE = { threadId: 'T1', messageId: null };
 const storePath = require.resolve('../src/store');
 const realStore = require('../src/store');
 require.cache[storePath].exports = {
   ...realStore,
-  loadJsonSafe: (f) => (String(f).includes('rsn-links') ? JSON.parse(JSON.stringify(LINKS)) : { threadId: 'T1', messageId: null }),
-  atomicWrite: () => {},
+  loadJsonSafe: (f) => (String(f).includes('rsn-links') ? JSON.parse(JSON.stringify(LINKS)) : { ...STATE }),
+  atomicWrite: (f, d) => { if (String(f).includes('rsn-lookup')) STATE = { ...d }; },
   setHealthClient: () => {},
 };
 const gcPath = require.resolve('../src/guild-cache');
@@ -26,7 +27,7 @@ const MEMBERS = new Map([
 ]);
 require.cache[gcPath] = { id: gcPath, filename: gcPath, loaded: true, exports: { getMembers: async () => MEMBERS } };
 
-const { findMatches, replyFor, handleLookupMessage } = require('../src/rsn-lookup');
+const { findMatches, replyFor, handleLookupMessage, handleThreadUpdate, buildResultEmbed } = require('../src/rsn-lookup');
 const byId = {};
 for (const [id, m] of MEMBERS) byId[id] = { username: m.user.username, displayName: m.displayName };
 
@@ -92,11 +93,13 @@ const fake = (over) => {
   return { msg, sent };
 };
 test('handler answers in the lookup thread with no mentions allowed', async () => {
+  // No standing message in the stub state, so this is the heal-send: one embed, no content.
   const { msg, sent } = fake();
   await handleLookupMessage(msg);
   assert.strictEqual(sent.length, 1);
   assert.deepStrictEqual(sent[0].allowedMentions, { parse: [] });
-  assert.ok(!sent[0].content.includes('<@'));
+  assert.strictEqual(sent[0].content, undefined);
+  assert.ok(!sent[0].embeds[0].data.description.includes('<@'));
 });
 test('handler ignores bot author', async () => {
   const { msg, sent } = fake({ author: { bot: true } });
@@ -109,6 +112,70 @@ test('handler ignores wrong channel', async () => {
 test('handler ignores 1-char query', async () => {
   const { msg, sent } = fake({ content: ' a ' });
   await handleLookupMessage(msg); assert.strictEqual(sent.length, 0);
+});
+
+// --- one-message search box ---
+const mkChannel = (over = {}) => {
+  const log = { sent: [], edits: [], deletes: 0, archived: [], pins: 0 };
+  const standing = { id: 'S1', edit: async (p) => { log.edits.push(p); } };
+  const channel = {
+    id: 'T1',
+    send: async (p) => { log.sent.push(p); return { id: 'NEW1', pin: async () => { log.pins++; } }; },
+    messages: { fetch: async (id) => { if (id === 'S1') return standing; throw new Error('Unknown Message'); } },
+    setArchived: async (v) => { log.archived.push(v); },
+    ...over,
+  };
+  const msg = { author: { bot: false }, guild: { id: 'g' }, content: 'hollow', channel, delete: async () => { log.deletes++; } };
+  return { msg, log };
+};
+
+test('lookup deletes the user message and edits the standing message; never sends', async () => {
+  STATE = { threadId: 'T1', messageId: 'S1' };
+  const { msg, log } = mkChannel();
+  await handleLookupMessage(msg);
+  assert.strictEqual(log.deletes, 1);
+  assert.strictEqual(log.edits.length, 1);
+  assert.strictEqual(log.sent.length, 0);
+});
+test('standing message missing: exactly one heal-send, id saved into state', async () => {
+  STATE = { threadId: 'T1', messageId: 'GONE' };
+  const { msg, log } = mkChannel();
+  await handleLookupMessage(msg);
+  assert.strictEqual(log.sent.length, 1);
+  assert.ok(log.sent[0].embeds && log.sent[0].embeds.length === 1);
+  assert.strictEqual(log.edits.length, 0);
+  assert.strictEqual(log.pins, 1);
+  assert.strictEqual(STATE.messageId, 'NEW1');
+  assert.strictEqual(STATE.threadId, 'T1');
+});
+test('result embed: reply text, search-again line, same title/colour as panel, no mentions', () => {
+  const matches = findMatches('hollowguy', LINKS, byId);
+  const e = buildResultEmbed('hollowguy', matches).data;
+  assert.ok(e.description.includes(replyFor('hollowguy', matches)));
+  assert.ok(e.description.endsWith('\n\nType another name to search again.'));
+  assert.ok(!e.description.includes('<@'));
+  const panel = require('../src/rsn-lookup').buildPanelEmbed().data;
+  assert.strictEqual(e.title, panel.title); assert.strictEqual(e.color, panel.color);
+});
+test('delete failure is logged and the lookup still completes; archived thread is reopened', async () => {
+  STATE = { threadId: 'T1', messageId: 'S1' };
+  const { msg, log } = mkChannel({ archived: true });
+  msg.delete = async () => { throw new Error('Missing Permissions'); };
+  const orig = console.error; const errs = []; console.error = (...a) => errs.push(a.join(' '));
+  try { await handleLookupMessage(msg); } finally { console.error = orig; }
+  assert.ok(errs.some((x) => x.includes('[rsn-lookup]')));
+  assert.strictEqual(log.edits.length, 1);
+  assert.deepStrictEqual(log.archived, [false]);
+});
+test('handleThreadUpdate unarchives the stored thread and ignores others', async () => {
+  STATE = { threadId: 'T1', messageId: 'S1' };
+  const calls = [];
+  const th = (id, archived) => ({ id, archived, setArchived: async (v) => { calls.push([id, v]); } });
+  await handleThreadUpdate(th('T1', false), th('T1', true));
+  await handleThreadUpdate(th('X', false), th('X', true));
+  await handleThreadUpdate(th('T1', true), th('T1', false));
+  assert.deepStrictEqual(calls, [['T1', false]]);
+  await handleThreadUpdate(null, { id: 'T1', archived: true, setArchived: async () => { throw new Error('boom'); } }); // never throws
 });
 
 (async () => {

@@ -15,9 +15,25 @@ require.cache[storePath].exports = {
 };
 const sends = [];
 const edits = [];
+// Sent messages are remembered by id so messages.fetch can hand back the same fake
+// (with a delete spy); ids in `gone` fetch like an Unknown Message. Unknown ids keep
+// the original behaviour (an editable panel stand-in).
+const posted = new Map();
+const deleted = [];
+const gone = new Set();
 const thread = {
-  send: async (m) => { sends.push(m); return { id: `m${sends.length}`, edit: async (x) => { edits.push(x); } }; },
-  messages: { fetch: async () => ({ edit: async (x) => { edits.push(x); } }) },
+  send: async (m) => {
+    const id = `m${sends.push(m)}`;
+    const msg = { id, edit: async (x) => { edits.push(x); }, delete: async () => { deleted.push(id); } };
+    posted.set(id, msg);
+    return msg;
+  },
+  messages: {
+    fetch: async (id) => {
+      if (gone.has(id)) { const e = new Error('Unknown Message'); e.code = 10008; throw e; }
+      return posted.get(id) || { edit: async (x) => { edits.push(x); } };
+    },
+  },
 };
 const utilsPath = require.resolve('../src/utils');
 const realUtils = require('../src/utils');
@@ -32,7 +48,7 @@ const guild = { id: 'g', client: {} };
 
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
-const reset = () => { disk = { entries: [], messageId: null, page: 0 }; sends.length = 0; edits.length = 0; };
+const reset = () => { disk = { entries: [], messageId: null, page: 0 }; sends.length = 0; edits.length = 0; posted.clear(); deleted.length = 0; gone.clear(); };
 const roleMentions = (m) => (m.content.match(/<@&/g) || []).length;
 const panelText = () => edits.length ? edits[edits.length - 1].embeds[0].data.description : (sends.find((s) => s.embeds) || { embeds: [{ data: {} }] }).embeds[0].data.description;
 
@@ -112,6 +128,89 @@ test('sweep push: title-set = exactly 1 ping; title-set + title-off = exactly 2;
     assert.ok(disk.entries.some((e) => e.newRank === 'Remove' && e.userId === '3'));
     assert.ok(disk.entries.some((e) => !e.userId && e.rsn === 'Nobody'));
   } finally { config.winnerRoles = saved; }
+});
+
+// --- batch post cleanup ---
+const batchItems = (...ids) => ids.map((u) => ({ userId: u, oldRank: 'None', newRank: 'SOTW Winner', what: 'title set' }));
+const batchMsgOf = () => sends.findIndex((s) => !s.embeds) + 1 && `m${sends.findIndex((s) => !s.embeds) + 1}`;
+
+test('batch stamps both created entries with the batch message id; deduped item is not stamped', async () => {
+  reset();
+  await cc.addEntry(guild, '5', 'None', 'SOTW Winner'); // already on the panel (and its own ping message)
+  const sendsBefore = sends.length;
+  await cc.addEntriesBatch(guild, batchItems('5', '1', '2'));
+  const batchSends = sends.slice(sendsBefore).filter((s) => !s.embeds);
+  assert.strictEqual(batchSends.length, 1, 'exactly one batch message');
+  const id = `m${sends.indexOf(batchSends[0]) + 1}`;
+  const byUser = (u) => disk.entries.find((e) => e.userId === u);
+  assert.strictEqual(byUser('1').batchMsgId, id);
+  assert.strictEqual(byUser('2').batchMsgId, id);
+  assert.strictEqual(byUser('5').batchMsgId, undefined, 'dedupe hit not stamped');
+});
+
+test('RSN-form entries are stamped too', async () => {
+  reset();
+  await cc.addEntriesBatch(guild, [{ rsn: 'Nobody', oldRank: 'None', newRank: 'SOTW Winner' }, ...batchItems('1')]);
+  const id = batchMsgOf();
+  assert.ok(disk.entries.every((e) => e.batchMsgId === id));
+  assert.strictEqual(disk.entries.length, 2);
+});
+
+test('partial clear leaves the batch post; removing the last carrier deletes it', async () => {
+  reset();
+  await cc.addEntriesBatch(guild, batchItems('1', '2'));
+  const id = batchMsgOf();
+  assert.strictEqual(await cc.removeEntriesForUser(guild, '1'), 1);
+  assert.deepStrictEqual(deleted, [], 'one member still carries the batch id');
+  assert.strictEqual(await cc.removeEntriesForUser(guild, '2'), 1);
+  assert.deepStrictEqual(deleted, [id]);
+});
+
+test('batch post already gone: removal still completes and does not throw', async () => {
+  reset();
+  await cc.addEntriesBatch(guild, batchItems('1'));
+  gone.add(batchMsgOf());
+  assert.strictEqual(await cc.removeEntriesForUser(guild, '1'), 1);
+  assert.strictEqual(disk.entries.length, 0);
+  assert.deepStrictEqual(deleted, []);
+});
+
+test('a delete failure on the batch post is swallowed', async () => {
+  reset();
+  await cc.addEntriesBatch(guild, batchItems('1'));
+  posted.get(batchMsgOf()).delete = async () => { throw new Error('boom'); };
+  const orig = console.error; console.error = () => {};
+  try { assert.strictEqual(await cc.removeEntriesForUser(guild, '1'), 1); } finally { console.error = orig; }
+});
+
+test('Done on the last batch entry (real button handler) deletes the post; earlier Done does not', async () => {
+  reset();
+  await cc.addEntriesBatch(guild, batchItems('1', '2'));
+  const id = batchMsgOf();
+  const press = async (customId) => {
+    const replies = [];
+    const interaction = { customId, guild, member: { roles: { cache: { has: () => true, some: () => true } } }, reply: async (r) => { replies.push(r); }, update: async (r) => { replies.push(r); }, deferUpdate: async () => {} };
+    assert.strictEqual(await cc.handleCcButton(interaction), true);
+    return replies;
+  };
+  await press(`cc:done:${disk.entries[0].id}`);
+  assert.deepStrictEqual(deleted, []);
+  await press(`cc:done:${disk.entries[0].id}`);
+  assert.deepStrictEqual(deleted, [id]);
+});
+
+test('Clear All (real confirmclear handler) deletes every live batch post', async () => {
+  reset();
+  await cc.addEntriesBatch(guild, batchItems('1', '2'));
+  const first = batchMsgOf();
+  await cc.addEntriesBatch(guild, batchItems('3'));
+  const second = `m${sends.map((s, i) => (!s.embeds ? i + 1 : 0)).filter(Boolean).pop()}`;
+  assert.notStrictEqual(first, second);
+  const replies = [];
+  const interaction = { customId: 'cc:confirmclear', guild, member: { roles: { cache: { has: () => true, some: () => true } } }, update: async (r) => { replies.push(r); } };
+  assert.strictEqual(await cc.handleCcButton(interaction), true);
+  assert.strictEqual(disk.entries.length, 0);
+  assert.deepStrictEqual([...deleted].sort(), [first, second].sort());
 });
 
 (async () => {
