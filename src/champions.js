@@ -371,6 +371,29 @@ function titleTargets(entry, owners, norm) {
   return out;
 }
 
+// Owner and staff never get a CC Rank Checklist entry for a comp win (they
+// hold their staff/owner rank in game); they still get the Discord winner
+// roles. Staff = the repo's isStaff (a config.roles.staff role, or
+// Administrator), decided at filing time and never recorded as guard state.
+// Resolves the guild members like role sync does. A userId with no guild
+// member is not staff. Returns the Set of staff userIds, or null when the
+// members cannot be read (the caller then files no userId entries this
+// sweep; nothing is guarded, so a later sweep retries).
+async function staffUserIds(guild, deps) {
+  try {
+    const getMembers = deps.getMembers || require('./guild-cache').getMembers;
+    const members = await getMembers(guild);
+    if (!members) return null;
+    const isStaff = deps.isStaff || require('./utils').isStaff;
+    const out = new Set();
+    for (const m of members.values()) if (isStaff(m)) out.add(m.id);
+    return out;
+  } catch (err) {
+    console.error('Champions: staff check failed:', err.message);
+    return null;
+  }
+}
+
 function pushBatch(guild, items, deps) {
   const fn = deps.addBatch || require('./cc-checklist').addEntriesBatch;
   return fn(guild, items);
@@ -391,6 +414,7 @@ async function fileTitleSets(client, entries, deps = {}) {
     if (!guild) return false;
     const owners = ownersMap(deps);
     const norm = normOf(deps);
+    const staff = await staffUserIds(guild, deps);
     const items = [];
     for (const entry of entries) {
       if (!entry || !entry.perMetric) continue;
@@ -398,6 +422,7 @@ async function fileTitleSets(client, entries, deps = {}) {
       if (!wk) continue;
       for (const t of titleTargets(entry, owners, norm)) {
         if (t.filed) continue;
+        if (t.userId && (!staff || staff.has(t.userId))) continue; // staff/owner: no entry, no guard
         items.push({ entry, userId: t.userId, rsn: t.rsn, oldRank: 'None', newRank: wk.name, what: `title set (${wk.name})` });
       }
     }
@@ -446,6 +471,7 @@ async function fileTitleOffs(client, recorded, deps = {}) {
     const owners = ownersMap(deps);
     const norm = normOf(deps);
     const now = nowOf(deps);
+    const staff = await staffUserIds(guild, deps);
     const keyOf = (userId, rsn) => (userId ? `u:${userId}` : owners.get(norm(rsn)) ? `u:${owners.get(norm(rsn))}` : `r:${norm(rsn)}`);
     const items = [];
     for (const wk of winnerKinds()) {
@@ -477,6 +503,7 @@ async function fileTitleOffs(client, recorded, deps = {}) {
         if (!pending.length) continue;
         const rsn = (wins.find((w) => w.rsn) || {}).rsn;
         if (!userId && !rsn) continue;
+        if (userId && (!staff || staff.has(userId))) continue; // staff/owner: checked now, guard or not
         items.push({ wins, userId, rsn, oldRank: wk.name, newRank: 'Remove', what: `title off (${wk.name}: remove CC rank)` });
       }
     }

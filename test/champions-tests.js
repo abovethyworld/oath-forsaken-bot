@@ -98,9 +98,9 @@ function mkMember(id, hasRole) {
   const roles = new Set(hasRole ? [ROLE_ID] : []);
   const calls = [];
   return {
-    id, calls,
+    id, calls, permissions: { has: () => false }, grant: (r) => roles.add(r),
     roles: {
-      cache: { has: (r) => roles.has(r) },
+      cache: { has: (r) => roles.has(r), some: (f) => [...roles].some((r) => f({ id: r })) },
       add: async (r) => { roles.add(r); calls.push('add'); },
       remove: async (r) => { roles.delete(r); calls.push('remove'); },
     },
@@ -408,6 +408,81 @@ test('RSN linked later: no second title entry, role granted next sweep, title-of
   assert.strictEqual(b.log.length, 1);
 }));
 
+// ---- staff / owner exclusion from checklist entries ----
+const STAFF_ROLE = '777';
+const staffCfg = (fn) => withConfig(async () => {
+  const saved = config.roles;
+  config.roles = { ...(saved || {}), staff: [STAFF_ROLE] };
+  try { await fn(); } finally { config.roles = saved; }
+});
+
+test('staff winner: no title-set entry, no guard, still gets the Discord role', staffCfg(async () => {
+  const { members, client, deps } = setup([], ['1', '2']);
+  members.get('1').grant(STAFF_ROLE);
+  const e = mk(1, END, ['Foo']);
+  const b = batchStub();
+  const d = { ...deps, ...b, now: END + D };
+  assert.strictEqual(await champions.fileTitleSets(client, [e], d), false);
+  assert.strictEqual(b.log.length, 0, 'no batch, no ping');
+  assert.strictEqual(e.ccFiled, undefined);
+  assert.strictEqual(e.ccFiledRsns, undefined);
+  await syncWinnerRoles(client, [e], d);
+  assert.deepStrictEqual(members.get('1').calls, ['add'], 'role sync unchanged for staff');
+  assert.strictEqual(await champions.fileTitleSets(client, [e], d), false, 'skip is re-evaluated, not recorded');
+}));
+
+test('staff winner in ccFiled at title-off time: no removal; non-staff gets theirs', staffCfg(async () => {
+  const { members, client, deps } = setup([], ['1', '2']);
+  members.get('1').grant(STAFF_ROLE);
+  const e = mk(1, END, ['Foo', 'Bar'], { ccFiled: ['1', '2'] });
+  const b = batchStub();
+  assert.strictEqual(await champions.fileTitleOffs(client, [e], { ...deps, ...b, now: END + 15 * D }), true);
+  assert.strictEqual(b.log.length, 1);
+  assert.deepStrictEqual(b.log[0].map((x) => x.userId), ['2']);
+  assert.deepStrictEqual(e.ccTitleOff, ['2'], 'no guard for the staff skip');
+}));
+
+test('staff id in ccFiled that no longer resolves as a winner is still skipped at title-off', staffCfg(async () => {
+  const { members, client, deps } = setup([], ['1', '2']);
+  members.get('2').grant(STAFF_ROLE);
+  const e = mk(1, END, ['Foo'], { ccFiled: ['1', '2'] }); // 2 is not a current winner
+  const b = batchStub();
+  await champions.fileTitleOffs(client, [e], { ...deps, ...b, now: END + 15 * D });
+  assert.deepStrictEqual(b.log[0].map((x) => x.userId), ['1']);
+}));
+
+test('non-staff beside staff: only the non-staff entry is batched (one batch)', staffCfg(async () => {
+  const { members, client, deps } = setup([], ['1', '2']);
+  members.get('1').grant(STAFF_ROLE);
+  const e = mk(1, END, ['Foo', 'Bar', 'Nobody']);
+  const b = batchStub();
+  assert.strictEqual(await champions.fileTitleSets(client, [e], { ...deps, ...b, now: END + D }), true);
+  assert.strictEqual(b.log.length, 1);
+  assert.deepStrictEqual(b.log[0].map((x) => [x.userId || null, x.rsn]).sort(), [[null, 'Nobody'], ['2', 'Bar']]);
+  assert.deepStrictEqual(e.ccFiled, ['2']);
+  assert.deepStrictEqual(e.ccFiledRsns, ['nobody'], 'unlinked RSN still filed');
+}));
+
+test('Administrator-permission member is excluded too', staffCfg(async () => {
+  const { members, client, deps } = setup([], ['1', '2']);
+  members.get('1').permissions = { has: () => true };
+  const e = mk(1, END, ['Foo', 'Bar']);
+  const b = batchStub();
+  await champions.fileTitleSets(client, [e], { ...deps, ...b, now: END + D });
+  assert.deepStrictEqual(b.log[0].map((x) => x.userId), ['2']);
+  const e2 = mk(2, END, ['Foo', 'Bar'], { ccFiled: ['1', '2'] });
+  const b2 = batchStub();
+  await champions.fileTitleOffs(client, [e2], { ...deps, ...b2, now: END + 15 * D });
+  assert.deepStrictEqual(b2.log[0].map((x) => x.userId), ['2']);
+}));
+
+test('winner not in the server is not staff: filed as today', staffCfg(async () => {
+  const { client, deps } = setup([], ['2']); // Foo (1) has no member
+  const e = mk(1, END, ['Foo']);
+  const b = batchStub();
+  await champions.fileTitleSets(client, [e], { ...deps, ...b, now: END + D });
+  assert.deepStrictEqual(b.log[0].map((x) => x.userId), ['1']);
+}));
 
 (async () => {
   for (const t of queue) await t();
