@@ -94,7 +94,7 @@ test('sweep push: title-set = exactly 1 ping; title-set + title-off = exactly 2;
   const saved = config.winnerRoles;
   config.winnerRoles = [{ name: 'SOTW Winner', roleId: '900' }];
   try {
-    const deps = { owners, normName: (n) => String(n).toLowerCase(), now: END + D };
+    const deps = { getMembers: async () => new Map(), owners, normName: (n) => String(n).toLowerCase(), now: END + D };
     const fresh = mkE(1, ['Foo', 'Bar', 'Nobody']);
     const old = mkE(2, ['Baz'], { ccFiled: ['3'], endsAt: new Date(END - 20 * D).toISOString() });
     const rec = [fresh, old];
