@@ -60,6 +60,7 @@ const { onMemberLeave: onWomSyncLeave, onMemberRejoin: onWomSyncRejoin, startWom
 const { onMemberLeave: onCleanupLeave, onMemberRejoin: onCleanupRejoin } = require('./leaver-cleanup');
 const { ensureLaunchCountdown, refreshLaunchCountdown } = require('./launch-countdown');
 const { handleBoostMessage } = require('./boost-thanks');
+const { ensureLookupThread, handleLookupMessage } = require('./rsn-lookup');
 const { ensureBumpTool, checkBumpTool } = require('./bump-tool');
 const { keepThreadAwake } = require('./thread-keepawake');
 
@@ -292,6 +293,7 @@ client.once(Events.ClientReady, async (c) => {
       // boot, so a panel whose thread moved lands in its new home
       // on the next restart instead of waiting for its next use.
       await step('panel:cc-checklist', () => refreshChecklist(guild));
+      await step('panel:rsn-lookup', () => ensureLookupThread(client));
       await step('panel:staff-link', () => refreshStaffLinkPanel(guild));
       await step('panel:website-controls', () => refreshWebsiteControlsPanel(guild));
       await step('panel:role-sync', () => refreshRoleSyncPanel(guild));
@@ -513,6 +515,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
 // routing below never sees them.
 client.on(Events.MessageCreate, async (message) => {
   await handleBoostMessage(message);
+});
+
+// RSN Lookup thread: staff type a name, the bot answers (rsn-lookup.js).
+client.on(Events.MessageCreate, async (message) => {
+  await handleLookupMessage(message);
 });
 
 // !-prefixed show-off commands (!kc / !clog / !profile / !leaderboard). Everything else ignores
