@@ -715,6 +715,16 @@ async function handleDenyReasonSubmit(interaction) {
     await target.send(`Your **${t.label || type}** application to **${guild.name}** was denied.\n\nReason: ${reason}`).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
   }
 
+  // Record for the Apply stats button (same as handleDecision)
+  const appData = store.getApplicationFull(interaction.guildId, userId);
+  store.recordApplicationDecision(interaction.guildId, {
+    userId,
+    type: type || 'unknown',
+    decision: 'deny',
+    decidedBy: interaction.user.id,
+    submittedAt: appData?.submittedAt || null,
+  });
+
   // Same reapply rule as a plain deny (ruling 2026-11-21): clear the
   // application record so the submitted flag does not strand them.
   store.removeApplication(guild.id, userId);
