@@ -96,22 +96,36 @@ permissions.syncDrift = spy('perms', async () => []);
 recruit.buildApplyStatsEmbed = spy('applystats', () => new EmbedBuilder().setTitle('stats'));
 commandsMod.buildBotStatusEmbed = spy('status', async () => new EmbedBuilder().setTitle('status'));
 cc.refreshChecklist = spy('cc', async () => true);
+const realStaffRefresh = staffControls.refresh;
 staffControls.refresh = spy('staffrefresh', async () => true);
 bountySync.syncBountyPool = spy('pool', async () => ({ ok: true, count: 3 }));
 const reset = () => { for (const k of Object.keys(calls)) delete calls[k]; };
 
-// A fake guild the owner panel can post into: the Owner-Notes channel.
+// A fake guild the owner panel can post into: the Owner-Notes channel,
+// whose threads manager creates the "Owner Controls" thread on demand.
 const fakeGuild = () => {
   const made = [];
-  const channel = {
-    id: config.ownerControls.channelId,
+  const thread = {
+    id: 'T1',
+    name: 'Owner Controls',
+    archived: false,
+    isThread: () => true,
+    setArchived: async () => {},
     messages: { fetch: async () => { throw Object.assign(new Error('Unknown Message'), { code: 10008 }); } },
     send: async (payload) => { made.push(payload); return { id: 'MSG1' }; },
+  };
+  const channel = {
+    id: config.ownerControls.parentChannelId,
+    threads: {
+      fetchActive: async () => ({ threads: new Map() }),
+      fetchArchived: async () => ({ threads: new Map() }),
+      create: async () => thread,
+    },
   };
   const guild = {
     id: 'G1',
     channels: {
-      cache: { get: (id) => (id === channel.id ? channel : undefined) },
+      cache: { get: (id) => (id === channel.id ? channel : id === thread.id ? thread : undefined) },
       fetch: async () => null,
     },
   };
@@ -266,10 +280,11 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
     [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:panels', 'Repost panels', 2]],
   ]);
 });
-test('config: ownerControls home is Owner-Notes and the Staff Controls slot is the verified id', () => {
-  assert.strictEqual(config.ownerControls.channelId, '1558458301627506788');
-  assert.strictEqual(config.ownerControls.parentChannelId, undefined);
-  assert.strictEqual(config.staffControls.threadId, '1573498380510826567');
+test('config: both panels are threaded under their verified parent channels', () => {
+  assert.strictEqual(config.ownerControls.parentChannelId, '1558458301627506788');
+  assert.strictEqual(config.ownerControls.channelId, undefined);
+  assert.strictEqual(config.staffControls.parentChannelId, '1573498380510826567');
+  assert.strictEqual(config.staffControls.threadId, undefined);
 });
 
 // 10. Repost panels order ------------------------------------------------
@@ -303,8 +318,8 @@ test('Repost panels reports a failed refresh by name', async () => {
   } finally { cc.refreshChecklist = ccBefore; }
 });
 
-// Owner panel home: posts its standing message in Owner-Notes ------------
-test('Owner Controls refresh posts a standing message in Owner-Notes when none is stored', async () => {
+// Owner panel home: posts its standing message in the Owner-Notes thread --
+test('Owner Controls refresh creates its thread under Owner-Notes and posts there', async () => {
   const { guild, made } = fakeGuild();
   const res = await ownerControls.refreshDetailed(guild);
   assert.strictEqual(res.ok, true);
@@ -312,7 +327,40 @@ test('Owner Controls refresh posts a standing message in Owner-Notes when none i
   assert.strictEqual(made.length, 1);
   assert.strictEqual(made[0].embeds[0].toJSON().title, '⛧ Owner Controls ⛧');
   const last = writes.filter(([f]) => f.endsWith('owner-controls-panel.json')).pop();
-  assert.deepStrictEqual(last[1], { messageId: 'MSG1', channelId: '1558458301627506788' });
+  assert.deepStrictEqual(last[1], { threadId: 'T1', messageId: 'MSG1', channelId: 'T1' });
+});
+test('Staff Controls refresh creates its thread under Bot-Commands-Staff and posts there', async () => {
+  const made = [];
+  const thread = {
+    id: 'ST1',
+    name: 'Staff Controls',
+    archived: false,
+    isThread: () => true,
+    setArchived: async () => {},
+    messages: { fetch: async () => { throw Object.assign(new Error('Unknown Message'), { code: 10008 }); } },
+    send: async (payload) => { made.push(payload); return { id: 'SMSG1' }; },
+  };
+  const channel = {
+    id: config.staffControls.parentChannelId,
+    threads: {
+      fetchActive: async () => ({ threads: new Map() }),
+      fetchArchived: async () => ({ threads: new Map() }),
+      create: async () => thread,
+    },
+  };
+  const guild = {
+    id: 'G1',
+    channels: {
+      cache: { get: (id) => (id === channel.id ? channel : id === thread.id ? thread : undefined) },
+      fetch: async () => null,
+    },
+  };
+  const ok = await realStaffRefresh(guild);
+  assert.strictEqual(ok, true);
+  assert.strictEqual(made.length, 1);
+  assert.strictEqual(made[0].embeds[0].toJSON().title, '⛧ Staff Controls ⛧');
+  const last = writes.filter(([f]) => f.endsWith('staff-controls-panel.json')).pop();
+  assert.deepStrictEqual(last[1], { threadId: 'ST1', messageId: 'SMSG1', channelId: 'ST1' });
 });
 test('/setup-owner-controls is owner-gated and says when the panel was posted', async () => {
   const cmd = ownerControls.commands[0];

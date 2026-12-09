@@ -783,10 +783,10 @@
     "threadId": "1574503720874418278"
   },
   "staffControls": {
-    "threadId": "1573498380510826567"
+    "parentChannelId": "1573498380510826567"
   },
   "ownerControls": {
-    "channelId": "1558458301627506788"
+    "parentChannelId": "1558458301627506788"
   },
   "eventCalendar": {
     "thumbnailMsgId": "",

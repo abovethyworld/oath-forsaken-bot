@@ -1,6 +1,8 @@
-// Staff Controls panel: one standing message in the Bot-Commands-Staff
-// channel (config.staffControls.threadId holds that channel id; refresh
-// edits the same message in place) holding the one-tap staff jobs:
+// Staff Controls panel: one standing message in a thread named
+// "Staff Controls" under the Bot-Commands-Staff channel
+// (config.staffControls.parentChannelId; refresh edits the same
+// message in place, and a deleted message or thread is recreated
+// there) holding the one-tap staff jobs:
 //
 //  - Bounty pool sync: bounty-sync.syncBountyPool
 //  - Link an RSN: opens the staff-link flow (stafflink:open, routed to
@@ -13,12 +15,14 @@
 // No calendar button: Gavin froze the Event Calendar panel on
 // Dec 4, 2026, so nothing here touches it.
 //
-// State lives in data/staff-controls-panel.json: just the panel
-// message id and channel id, like the other standing panels.
+// State lives in data/staff-controls-panel.json: the thread id, the
+// panel message id and channel id (mirroring the thread id), like
+// the other standing panels.
 const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ChannelType,
   EmbedBuilder,
   PermissionFlagsBits,
   SlashCommandBuilder,
@@ -30,6 +34,7 @@ const { atomicWrite } = require('./store');
 const { ZAMORAK_RED, isStaff, safeFetch } = require('./utils');
 
 const TAG = '[staff-controls]';
+const THREAD_NAME = 'Staff Controls';
 const STATE_FILE = path.join(__dirname, '..', 'data', 'staff-controls-panel.json');
 
 // =====================================================================
@@ -58,15 +63,23 @@ function loadState() {
   try {
     const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
     if (raw && typeof raw === 'object') {
-      return { messageId: raw.messageId || null, channelId: raw.channelId || null };
+      return {
+        threadId: raw.threadId || null,
+        messageId: raw.messageId || null,
+        channelId: raw.channelId || null,
+      };
     }
   } catch { /* first run or unreadable: start empty */ }
-  return { messageId: null, channelId: null };
+  return { threadId: null, messageId: null, channelId: null };
 }
 
 function saveState(state) {
   fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-  atomicWrite(STATE_FILE, { messageId: state.messageId || null, channelId: state.channelId || null });
+  atomicWrite(STATE_FILE, {
+    threadId: state.threadId || null,
+    messageId: state.messageId || null,
+    channelId: state.channelId || null,
+  });
 }
 
 // ---- Rendering ----------------------------------------------------------
@@ -90,46 +103,87 @@ function buildButtons() {
 }
 
 // ---- Home ---------------------------------------------------------------
-function panelHome(guild, cfg = config) {
-  const id = cfg.staffControls && cfg.staffControls.threadId;
-  if (!id) return null;
-  return guild.channels.cache.get(id) || null;
+async function fetchChannel(guild, id) {
+  const cached = guild.channels.cache.get(id);
+  if (cached) return cached;
+  try { return await guild.channels.fetch(id); } catch { return null; }
+}
+
+// Resolve the panel's thread: the stored one, else find a thread of
+// the panel's name under Bot-Commands-Staff (active, then archived),
+// else create a public thread there (the rsn-lookup pattern). Persists
+// the thread id. Returns the thread, or null when no home is found.
+async function resolveThread(guild, state, cfg = config) {
+  if (state.threadId) {
+    const thread = await fetchChannel(guild, state.threadId);
+    if (thread) return thread;
+  }
+  const parentId = cfg.staffControls && cfg.staffControls.parentChannelId;
+  const parent = parentId ? await fetchChannel(guild, parentId) : null;
+  if (!parent || !parent.threads) {
+    console.error(`${TAG} parent channel not found (config.staffControls.parentChannelId)`);
+    return null;
+  }
+  let found = null;
+  try {
+    const active = await parent.threads.fetchActive();
+    found = [...active.threads.values()].find((t) => t.name === THREAD_NAME) || null;
+  } catch { /* fall through to archived */ }
+  if (!found) {
+    try {
+      const archived = await parent.threads.fetchArchived({ limit: 100 });
+      found = [...archived.threads.values()].find((t) => t.name === THREAD_NAME) || null;
+    } catch { /* fall through to create */ }
+  }
+  if (!found) {
+    found = await parent.threads.create({
+      name: THREAD_NAME,
+      autoArchiveDuration: 10080,
+      type: ChannelType.PublicThread,
+      reason: 'Staff Controls panel',
+    });
+  }
+  state.threadId = found.id;
+  state.messageId = null;
+  saveState(state);
+  return found;
 }
 
 // ---- Refresh ----------------------------------------------------------------
-async function editOrPost(channel, state, payload) {
+async function editOrPost(thread, state, payload) {
   if (state.messageId) {
-    const msg = await safeFetch(channel.messages.fetch(state.messageId), 'staff-controls refresh');
+    const msg = await safeFetch(thread.messages.fetch(state.messageId), 'staff-controls refresh');
     if (msg) {
       await msg.edit(payload);
       return;
     }
   }
-  const msg = await channel.send(payload);
+  const msg = await thread.send(payload);
   const fresh = loadState();
+  fresh.threadId = thread.id;
   fresh.messageId = msg.id;
-  fresh.channelId = channel.id;
+  fresh.channelId = thread.id;
   saveState(fresh);
 }
 
 async function doRefresh(guild) {
-  const channel = panelHome(guild);
-  if (!channel) {
-    console.error(`${TAG} panel home not found (config.staffControls.threadId)`);
-    return false;
-  }
   try {
     const state = loadState();
-    if (state.channelId && state.channelId !== channel.id) state.messageId = null;
+    const thread = await resolveThread(guild, state);
+    if (!thread) return false;
+    // State from the panel's old channel home names Bot-Commands-Staff
+    // itself as the channel: its message id means nothing in the
+    // thread, so the first refresh here posts fresh.
+    if (state.channelId && state.channelId !== thread.id) state.messageId = null;
     const payload = {
       embeds: [buildEmbed()],
       components: buildButtons(),
       allowedMentions: { parse: [] },
     };
-    if (channel.isThread && channel.isThread() && channel.archived) {
-      await channel.setArchived(false);
+    if (thread.isThread && thread.isThread() && thread.archived) {
+      await thread.setArchived(false);
     }
-    await editOrPost(channel, state, payload);
+    await editOrPost(thread, state, payload);
     return true;
   } catch (err) {
     console.error(`${TAG} refresh failed:`, err.message);
@@ -194,7 +248,7 @@ module.exports = {
   saveState,
   buildEmbed,
   buildButtons,
-  panelHome,
+  resolveThread,
   refresh,
   handleStaffControlsButton,
 };

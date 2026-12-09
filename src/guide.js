@@ -125,7 +125,7 @@ const STAFF_GROUPS = [
     ['setup-applications', 'Posts the application panel in this channel.'],
     ['setup-team-panel', 'Posts the team finder panel.'],
     ['setup-staff-controls', 'Posts the Staff Controls panel: Bounty pool sync and Link an RSN.'],
-    ['setup-owner-controls', 'Posts the Owner Controls panel in Owner-Notes (owner only).'],
+    ['setup-owner-controls', 'Posts the Owner Controls panel in its Owner-Notes thread (owner only).'],
   ]],
 ];
 

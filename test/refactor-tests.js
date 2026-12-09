@@ -369,12 +369,11 @@ console.log('\nrun async tests...');
     assert.deepStrictEqual(ids, ['sctl:pool', 'stafflink:open']);
   });
 
-  test('staff-controls: panelHome resolves the configured thread', () => {
-    const cfg = require('../src/config');
-    const thread = { id: cfg.staffControls.threadId };
+  await atest('staff-controls: resolveThread returns the stored thread', async () => {
+    const thread = { id: 'stored-thread-1' };
     const guild = { channels: { cache: { get: (id) => (id === thread.id ? thread : undefined) } } };
-    assert.strictEqual(staffControls.panelHome(guild), thread);
-    assert.strictEqual(staffControls.panelHome(guild, {}), null);
+    assert.strictEqual(await staffControls.resolveThread(guild, { threadId: thread.id }), thread);
+    assert.strictEqual(await staffControls.resolveThread(guild, { threadId: null }, {}), null);
   });
 
   await atest('staff-controls: non-staff tap is refused ephemerally', async () => {
