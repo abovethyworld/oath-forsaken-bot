@@ -226,7 +226,7 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
     } catch (e) {
       console.error(`${TAG} connect code revoke failed:`, e.message);
     }
-    if (rsns.length) recordDeparture(userId, name, rsns);
+    if (rsns.length) recordDeparture(userId, name, rsns, via);
     await removeEntriesForUser(guild, userId)
       .catch((e) => console.error(`${TAG} checklist close failed:`, e.message));
     await addCcEntry(guild, userId, theCase.priorRank || 'None', 'Remove')
@@ -254,13 +254,28 @@ async function onMemberLeave(client, member) {
 
 // Staff Remove on the Website controls panel. Fetches the member
 // for the name/role snapshot when they are still in the server.
+// After the case opens, the WOM sync hook files the removal case on
+// the WOM Sync panel at once (owner ruling, Dec 8, 2026: a clan
+// leave pings WOM Sync, same as a server leave) - the person may
+// still be in the Discord server, so the daily sweep alone would
+// never flag them. The hook never fails the removal.
 async function onPanelRemove(client, guild, targetId, staffId) {
   if (!guild || !targetId) return null;
   let member = null;
   try {
     member = await safeFetch(guild.members.fetch(targetId), 'leaver-cleanup member fetch');
   } catch { /* not in the server anymore: snapshot from records */ }
-  return openCase(client, guild, { userId: targetId, via: 'panel', byId: staffId, member });
+  const opened = await openCase(client, guild, { userId: targetId, via: 'panel', byId: staffId, member });
+  if (opened) {
+    try {
+      await require('./wom-sync-alerts').onClanRemove(client, {
+        userId: targetId, name: opened.name, rsns: opened.rsns,
+      });
+    } catch (e) {
+      console.error(`${TAG} WOM sync clan-remove alert failed:`, e.message);
+    }
+  }
+  return opened;
 }
 
 // Rejoin (index.js guildMemberAdd): with a case still open, post

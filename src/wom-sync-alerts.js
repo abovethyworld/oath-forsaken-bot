@@ -9,9 +9,14 @@
 // group, pings only the clan owner role (Lord of Chaos), and stays
 // silent when the two lists agree.
 //
-// Two triggers:
+// Three triggers:
 //  - A member leaving (guildMemberRemove, wired in index.js): if any
 //    of their linked RSNs are still in the group, one leave line.
+//  - A staff Remove-from-clan (leaver cleanup's panel path, which
+//    calls onClanRemove below): the same removal case and ping at
+//    once, even when the person is still in the Discord server
+//    (owner ruling, Dec 8, 2026: keep leavers how they are, but a
+//    leave pings WOM Sync - clan leave and server leave alike).
 //  - A daily sweep (14:00 UTC): members approved over 24h ago who are
 //    not in the group yet, group names that match no member's links
 //    (possible renames), and a backstop removal pass for members no
@@ -318,7 +323,11 @@ function computeSweep({ membership, links, groupNames, inGuild, nameOf, now, set
   const departedMap = departed && typeof departed === 'object' ? departed : {};
   const coveredDeparted = new Set();
   for (const [userId, dep] of Object.entries(departedMap)) {
-    if (!dep || inGuild.has(userId)) continue;
+    // A panel clan-removal (via 'panel') flags even when the person
+    // is still in the guild - they left the clan, not the server.
+    // A plain server-leave entry for someone back in the guild is a
+    // rejoin that the rejoin hook missed: stay silent.
+    if (!dep || (inGuild.has(userId) && dep.via !== 'panel')) continue;
     const snapshot = { rsns: Array.isArray(dep.rsns) ? dep.rsns : [] };
     const issue = removeIssue(userId, rsnsInGroup(snapshot, gIndex));
     if (!issue) continue;
@@ -761,6 +770,24 @@ async function updatePanel(client, state, cases, { force = false } = {}) {
   return action;
 }
 
+// The fallback both removal handlers share when the full issue
+// list could not be computed (guild presence unavailable): a gap
+// in the inputs is not drift, so only post when there is no panel
+// yet and this case was never alerted. The next daily sweep
+// rebuilds the full list either way.
+async function postLoneRemoveCase(client, issue, who) {
+  return withLock(async () => {
+    const state = loadState();
+    if (state.messageId || state.sent[issue.key]) return false;
+    const action = await updatePanel(client, state, [
+      { ...issue, kind: 'remove', line: LINES.leave(who, issue.rsns.join(', ')), text: TEXT.leave(who, issue.rsns.join(', ')) },
+      ...applicantCases(state),
+    ]);
+    saveState(state);
+    return action !== null;
+  });
+}
+
 // ---- Leave handler ----------------------------------------------------
 // Called from the guildMemberRemove handler in index.js, alongside
 // the connect-code revoke (which it does not touch). Never throws.
@@ -779,7 +806,7 @@ async function onMemberLeave(client, member) {
     // even when the WOM fetch below fails - a failed fetch is not
     // drift, but the departure still happened.
     const name = member.displayName || (member.user && member.user.username) || `user ${member.id}`;
-    recordDeparture(member.id, name, memberRsns(entry));
+    recordDeparture(member.id, name, memberRsns(entry), 'leave');
 
     const groupNames = await wom.getGroupMembers(config.womGroupId);
     if (!groupNames) {
@@ -796,22 +823,56 @@ async function onMemberLeave(client, member) {
     const issues = await collectIssues(client);
     if (issues) return applyIssues(client, issues);
 
-    // The sweep could not compute (guild presence unavailable): a
-    // gap in the inputs is not drift, so only post when there is
-    // no panel yet and this case was never alerted. The next daily
-    // sweep rebuilds the full list either way.
-    return await withLock(async () => {
-      const state = loadState();
-      if (state.messageId || state.sent[issue.key]) return false;
-      const action = await updatePanel(client, state, [
-        { ...issue, kind: 'remove', line: LINES.leave(name, issue.rsns.join(', ')), text: TEXT.leave(name, issue.rsns.join(', ')) },
-        ...applicantCases(state),
-      ]);
-      saveState(state);
-      return action !== null;
-    });
+    // The sweep could not compute (guild presence unavailable):
+    // the shared lone-case fallback decides whether to post.
+    return await postLoneRemoveCase(client, issue, name);
   } catch (err) {
     console.error('[wom-sync] leave alert failed:', err.message);
+    return false;
+  }
+}
+
+// ---- Clan-removal handler ----------------------------------------------
+// Called from the leaver cleanup's panel path (src/leaver-cleanup.js)
+// after a staff Remove-from-clan case opens. The person left the
+// clan but may still be in the Discord server, so neither the leave
+// hook nor (before the via-'panel' registry handling) the sweep
+// would ever flag them. Same shape as the leave handler: snapshot
+// the departure, then run the shared apply path, which recomputes
+// every open issue - this removal included, via the registry
+// snapshot - and posts the case with one owner-only ping. The
+// removal issue key is the sweep's own key, so the daily sweep
+// dedups against it (state.sent) and never reports it twice.
+// Standing is untouched here by design (owner ruling, Dec 8, 2026:
+// keep them how they are - no Guest / Friend landing). Never throws.
+async function onClanRemove(client, { userId, name, rsns } = {}) {
+  try {
+    const id = userId ? String(userId) : '';
+    const held = (Array.isArray(rsns) ? rsns : [])
+      .filter((r) => typeof r === 'string' && r.trim())
+      .map((r) => r.trim());
+    if (!client || !id || !held.length) return false;
+    const who = typeof name === 'string' && name ? name : `user ${id}`;
+    recordDeparture(id, who, held, 'panel');
+
+    const groupNames = await wom.getGroupMembers(config.womGroupId);
+    if (!groupNames) {
+      // WOM is unreachable: a failed fetch is not drift. The registry
+      // snapshot above keeps the case for the next daily sweep.
+      console.warn('[wom-sync] clan-remove check skipped: WOM group fetch failed.');
+      return false;
+    }
+    const issue = removeIssue(id, rsnsInGroup({ rsns: held }, groupIndex(groupNames)));
+    if (!issue) return false;
+
+    const issues = await collectIssues(client);
+    if (issues) return applyIssues(client, issues);
+
+    // Same fallback as the leave handler: only post when there is
+    // no panel yet and this case was never alerted.
+    return await postLoneRemoveCase(client, issue, who);
+  } catch (err) {
+    console.error('[wom-sync] clan-remove alert failed:', err.message);
     return false;
   }
 }
@@ -872,13 +933,18 @@ async function collectIssues(client) {
   }
   // Prune the departed registry against this run's facts before
   // computing: an entry ends when the person is back in the guild
-  // or none of their snapshot RSNs remain in the group.
+  // or none of their snapshot RSNs remain in the group. A panel
+  // clan-removal entry is exempt from the back-in-guild prune -
+  // that person is expected to still be in the guild; their entry
+  // ends when the names leave the group, or on restore / rejoin
+  // (clearDeparture).
   const departed = loadDeparted();
   const gIndex = groupIndex(groupNames);
   let departedChanged = false;
   for (const [userId, dep] of Object.entries(departed)) {
     const snapshot = { rsns: dep && Array.isArray(dep.rsns) ? dep.rsns : [] };
-    if (presence.ids.has(userId) || !rsnsInGroup(snapshot, gIndex).length) {
+    const backInGuild = presence.ids.has(userId) && !(dep && dep.via === 'panel');
+    if (backInGuild || !rsnsInGroup(snapshot, gIndex).length) {
       delete departed[userId];
       departedChanged = true;
     }
@@ -1116,6 +1182,7 @@ module.exports = {
   recheckApplicantCases,
   handleWomSyncButton,
   onMemberLeave,
+  onClanRemove,
   onMemberRejoin,
   runSweep,
   msUntilNextSweep,
