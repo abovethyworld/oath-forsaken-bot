@@ -1368,6 +1368,9 @@ function sec(name) {
         !!panelCaseCl && panelCaseCl.openedBy === 'panel'
         && storeC.getMembership(GIDCL)[UCL.stayer].standing === 'left',
         JSON.stringify(panelCaseCl));
+      ok('cleanup: a panel remove snapshots the departure as a panel removal for WOM sync',
+        !!readJsonCl('departed.json')[UCL.stayer] && readJsonCl('departed.json')[UCL.stayer].via === 'panel',
+        JSON.stringify(readJsonCl('departed.json')[UCL.stayer] || null));
     } finally {
       restoreCl();
     }
@@ -1740,6 +1743,38 @@ function sec(name) {
     });
     ok('womsync: a departed entry for someone back in the guild stays silent',
       !depBack.some((i) => i.key.startsWith('remove:')));
+    // Clan removal (Dec 8, 2026 ruling): a panel Remove-from-clan
+    // snapshots the departure with via 'panel'; the person is still
+    // in the guild, yet the removal case flags - with the very same
+    // dedup key the server-leave path produces, so the sweep and
+    // the immediate clan-remove ping can never double-report.
+    const depPanel = ws.computeSweep({
+      membership: { 'u-gone': { standing: 'left', at: NOWW - 48 * HOURW, via: 'cleanup' } },
+      links: {},
+      groupNames: ['Gone Rsn'],
+      inGuild: new Set(['u-gone']),
+      nameOf: (id) => `user ${id}`,
+      now: NOWW,
+      departed: { 'u-gone': { name: 'Gone Member', rsns: ['Gone Rsn'], at: NOWW - HOURW, via: 'panel' } },
+    });
+    ok('womsync: a panel clan-removal flags removal even while the person is still in the guild',
+      depPanel.filter((i) => i.key.startsWith('remove:')).length === 1
+      && depPanel[0].text === ws.TEXT.leave('Gone Member', 'Gone Rsn'),
+      JSON.stringify(depPanel));
+    ok('womsync: the clan-removal case carries the same dedup key as the server-leave case',
+      depPanel.length === 1 && depOnly.length === 1 && depPanel[0].key === depOnly[0].key,
+      JSON.stringify({ panel: depPanel.map((i) => i.key), leave: depOnly.map((i) => i.key) }));
+    const depPanelOut = ws.computeSweep({
+      membership: {},
+      links: {},
+      groupNames: ['Other Name'],
+      inGuild: new Set(['u-gone']),
+      nameOf: (id) => `user ${id}`,
+      now: NOWW,
+      departed: { 'u-gone': { name: 'Gone Member', rsns: ['Gone Rsn'], at: NOWW - HOURW, via: 'panel' } },
+    });
+    ok('womsync: a panel clan-removal with no RSNs left in the group stays silent',
+      !depPanelOut.some((i) => i.key.startsWith('remove:')));
     const depOut = ws.computeSweep({
       membership: {},
       links: {},
@@ -2251,6 +2286,38 @@ function sec(name) {
         (await tap('womsync:clearall'))[0][1].content === ws.TEXT.clearAllNothing);
       ok('womsync buttons: a stale case button answers that it is gone',
         (await tap('womsync:done:deadbeef0000')).some((c) => c[0] === 'editReply' && c[1].content === ws.TEXT.caseGone));
+
+      // Clan removal (Dec 8, 2026 ruling): onClanRemove files the
+      // removal case and one owner-only ping at once for a person
+      // who is still in the guild, and neither a repeat call nor
+      // the daily sweep reports it a second time. Once the names
+      // are out of the group the case stands down.
+      UW.clanout = '990000000000000205';
+      guildMembersW.set(UW.clanout, { id: UW.clanout, displayName: 'Clan Out', user: { username: 'clanout' } });
+      guildCacheM.invalidateCache();
+      groupStub = ['Clan Out Rsn'];
+      const clanSent0 = sentW.length;
+      const postedClan = await ws.onClanRemove(fakeClientW, { userId: UW.clanout, name: 'Clan Out', rsns: ['Clan Out Rsn'] });
+      const clanSends = sentW.slice(clanSent0);
+      const clanPings = clanSends.filter((x) => typeof x.content === 'string' && x.content);
+      ok('womsync: a clan removal posts its case and one owner-only ping at once, person still in the guild',
+        postedClan === true && clanPings.length === 1
+        && clanPings[0].content.startsWith(`<@&${ws.PING_ROLE_ID}> `)
+        && clanPings[0].content.includes('Clan Out')
+        && panelMsgW().embeds[0].description.includes('Clan Out (Clan Out Rsn)'),
+        JSON.stringify(clanSends.map((x) => x.content || 'panel')));
+      ok('womsync: the clan-removal departure is snapshotted as a panel removal',
+        !!depM.loadDeparted()[UW.clanout] && depM.loadDeparted()[UW.clanout].via === 'panel');
+      const clanSent1 = sentW.length;
+      ok('womsync: a repeat clan-removal call and the daily sweep never re-report it',
+        (await ws.onClanRemove(fakeClientW, { userId: UW.clanout, name: 'Clan Out', rsns: ['Clan Out Rsn'] })) === false
+        && (await ws.runSweep(fakeClientW)) === false
+        && sentW.length === clanSent1);
+      groupStub = [];
+      const sweptClan = await ws.runSweep(fakeClientW);
+      ok('womsync: the clan-removal case clears once the names are out of the group',
+        sweptClan === true && !ws.loadState().cases.some((c) => c.key.includes(UW.clanout))
+        && !depM.loadDeparted()[UW.clanout]);
 
       // WOM unreachable: no alerts, no crash, from either trigger.
       womM.getGroupMembers = async () => null;

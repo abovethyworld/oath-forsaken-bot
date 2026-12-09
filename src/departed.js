@@ -1,7 +1,12 @@
 // Departed registry for the WOM sync alerts (src/wom-sync-alerts.js):
 // a snapshot of who left the server and which RSNs they held, taken
 // at the moment they leave (data/departed.json):
-//   { "<discord id>": { "name": "...", "rsns": ["..."], "at": <ms> } }
+//   { "<discord id>": { "name": "...", "rsns": ["..."], "at": <ms>,
+//                       "via": "leave" | "panel" } }
+// `via` says how the departure happened: "leave" is a Discord server
+// leave, "panel" is a staff Remove-from-clan (the person may still
+// be in the Discord server). Entries written before `via` existed
+// carry no via and read as server leaves.
 //
 // Why: the removal alert ("left, still in the Wise Old Man group")
 // used to read only the live membership record and RSN link. The
@@ -20,6 +25,11 @@ const { atomicWrite } = require('./store');
 
 const DEPARTED_FILE = path.join(__dirname, '..', 'data', 'departed.json');
 
+// Only two departure kinds exist; anything else reads as unknown.
+function cleanVia(via) {
+  return via === 'panel' || via === 'leave' ? via : null;
+}
+
 function loadDeparted() {
   try {
     const raw = JSON.parse(fs.readFileSync(DEPARTED_FILE, 'utf8'));
@@ -34,6 +44,7 @@ function loadDeparted() {
         name: typeof dep.name === 'string' && dep.name ? dep.name : null,
         rsns,
         at: typeof dep.at === 'number' ? dep.at : 0,
+        via: cleanVia(dep.via),
       };
     }
     return out;
@@ -47,8 +58,9 @@ function saveDeparted(map) {
 }
 
 // Snapshot one departure. Called by the leave hook with the member's
-// display name and the RSNs their link held at that moment.
-function recordDeparture(userId, name, rsns) {
+// display name and the RSNs their link held at that moment, and by
+// the clan-removal path with via 'panel'.
+function recordDeparture(userId, name, rsns, via) {
   if (!userId) return;
   const clean = (Array.isArray(rsns) ? rsns : [])
     .filter((r) => typeof r === 'string' && r.trim())
@@ -59,6 +71,7 @@ function recordDeparture(userId, name, rsns) {
     name: typeof name === 'string' && name ? name : null,
     rsns: clean,
     at: Date.now(),
+    via: cleanVia(via),
   };
   saveDeparted(map);
 }
