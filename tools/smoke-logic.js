@@ -346,6 +346,92 @@ function sec(name) {
       }
     }
 
+    // Deny-with-reason records Apply stats too (Dec 9, 2026 fix): the
+    // modal submit path used to decide without a stats entry, while the
+    // plain deny in handleDecision recorded one. Both paths now record
+    // exactly once, with the same entry shape. Driven through the real
+    // routers with fake interactions, against the sandbox data files.
+    {
+      const store = require(path.join(__dirname, '..', 'src', 'store.js'));
+      const DG = '990000000000000201';
+      const DSTAFF = '990000000000000203';
+      const seedApp = (uid, submittedAt) => {
+        const data = readDataJson('applications.json') || {};
+        data[DG] ??= {};
+        data[DG][uid] = { channelId: null, submitted: true, submittedAt, answers: { rsn: 'Smoke Name', nickname: 'Smoke', heard: 'smoke' } };
+        fs.writeFileSync(path.join(DATA, 'applications.json'), JSON.stringify(data, null, 2));
+      };
+      const fakeThread = (id, name) => ({
+        id, name,
+        isThread: () => true,
+        setName: async function (n) { this.name = n; },
+        fetchStarterMessage: async () => null,
+        setLocked: async () => {},
+        setArchived: async () => {},
+        send: async () => {},
+      });
+      const staffMember = { roles: { cache: [] }, permissions: { has: () => true } };
+      const fakeGuild = (target) => ({
+        id: DG, name: 'Oath Forsaken',
+        members: { fetch: async () => target },
+        channels: { cache: { get: () => null } },
+      });
+      const statsFor = (uid) => store.getApplicationStats(DG).filter((e) => e.userId === uid);
+
+      // Deny with reason, through the real modal router.
+      const DU1 = '990000000000000202';
+      seedApp(DU1, 1796000000000);
+      let dm1 = null;
+      const target1 = { id: DU1, send: async (m) => { dm1 = m; } };
+      const modalIx = {
+        customId: `apply:denyreasonmodal:${DU1}:guest:none`,
+        guildId: DG,
+        user: { id: DSTAFF, tag: 'staff#0001' },
+        member: staffMember,
+        fields: { getTextInputValue: () => 'smoke reason' },
+        deferReply: async () => {},
+        editReply: async () => {},
+        reply: async () => {},
+        channel: fakeThread('990000000000000204', 'Guest App from smokeuser'),
+        guild: fakeGuild(target1),
+        client: {},
+      };
+      await R.handleModalSubmit(modalIx);
+      const s1 = statsFor(DU1);
+      ok('denystats: deny-with-reason records one stats entry', s1.length === 1, JSON.stringify(s1));
+      ok('denystats: entry shape matches the plain decision record',
+        s1.length === 1 && s1[0].type === 'guest' && s1[0].decision === 'deny'
+        && s1[0].decidedBy === DSTAFF && s1[0].submittedAt === 1796000000000
+        && typeof s1[0].decidedAt === 'number', JSON.stringify(s1));
+      ok('denystats: deny-with-reason still DMs the reason and clears the application',
+        typeof dm1 === 'string' && dm1.includes('smoke reason') && store.getApplicationFull(DG, DU1) === null);
+      // A second submit on the decided thread records nothing more.
+      await R.handleModalSubmit(modalIx);
+      ok('denystats: decided thread cannot record twice', statsFor(DU1).length === 1);
+
+      // Plain deny, through the real button router: exactly one entry.
+      const DU2 = '990000000000000205';
+      seedApp(DU2, 1796000001000);
+      const target2 = { id: DU2, send: async () => {} };
+      const btnIx = {
+        customId: `apply:deny:${DU2}:iron:none`,
+        guildId: DG,
+        user: { id: DSTAFF, tag: 'staff#0001' },
+        member: staffMember,
+        deferReply: async () => {},
+        editReply: async () => {},
+        reply: async () => {},
+        channel: fakeThread('990000000000000206', 'Ironman App from smokeuser2'),
+        guild: fakeGuild(target2),
+        client: {},
+      };
+      await R.handleApplyButton(btnIx);
+      const s2 = statsFor(DU2);
+      ok('denystats: plain deny still records exactly one entry',
+        s2.length === 1 && s2[0].decision === 'deny' && s2[0].type === 'iron'
+        && s2[0].decidedBy === DSTAFF && s2[0].submittedAt === 1796000001000, JSON.stringify(s2));
+    }
+
     // Account type pick (Nov 6, 2026): buttons before the form. Iron
     // applications get the kind-of-iron screen; guests get the game
     // mode screen first, Ironman before Main. Badge pick ids are the
