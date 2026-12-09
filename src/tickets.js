@@ -212,6 +212,15 @@ async function handleTicketButton(interaction) {
 function holdsMemberRole(member) {
   return member.roles.cache.has(config.roles.member);
 }
+// Become a Member is open to guests and to Friends of the Clan: a
+// Friend holds no other door into membership (the Apply panel reads
+// Friend as already in), so both standings pass the gate and the
+// promotion strips whichever of the two they hold.
+function holdsGuestOrFriend(member, types) {
+  if (types.guest?.roleId && member.roles.cache.has(types.guest.roleId)) return true;
+  if (config.roles.friend && member.roles.cache.has(config.roles.friend)) return true;
+  return false;
+}
 function memberRoleExists(guild) {
   return !!guild.roles.cache.get(config.roles.member);
 }
@@ -228,7 +237,7 @@ async function showMemberSelect(interaction) {
     await interaction.reply({ content: 'You are already a member of the clan.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
-  if (types.guest?.roleId && !member.roles.cache.has(types.guest.roleId)) {
+  if (types.guest?.roleId && !holdsGuestOrFriend(member, types)) {
     await interaction.reply({ content: 'This is for guests looking to join. Apply first if you have not.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
@@ -266,7 +275,7 @@ async function handleMemberSelect(interaction) {
     await interaction.reply({ content: 'You are already a member of the clan.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
-  if (types.guest?.roleId && !member.roles.cache.has(types.guest.roleId)) {
+  if (types.guest?.roleId && !holdsGuestOrFriend(member, types)) {
     await interaction.reply({ content: 'This is for guests looking to join. Apply first if you have not.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
@@ -333,7 +342,7 @@ async function handleMemberConfirm(interaction) {
     await interaction.update({ content: 'You are already a member of the clan.', components: [] }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
-  if (types.guest?.roleId && !member.roles.cache.has(types.guest.roleId)) {
+  if (types.guest?.roleId && !holdsGuestOrFriend(member, types)) {
     await interaction.update({ content: 'This is for guests looking to join. Apply first if you have not.', components: [] }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
@@ -369,13 +378,16 @@ async function executePromotion(interaction, choice) {
   // which fires on the Member role landing, sees a member and posts no
   // second welcome for this same promotion.
 
-  // Member on, Guest off. Member is what makes them a member; the
+  // Member on, Guest/Friend off. Member is what makes them a member; the
   // Iron Sworn / Unbound label follows the pick (t.roleId) and the
   // other label comes off if they hold it, so nobody holds both.
   // Oath Forsakers is deliberately not touched here (open call).
   await member.roles.add(config.roles.member, 'Guest to member promotion').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
   if (types.guest?.roleId && member.roles.cache.has(types.guest.roleId)) {
     await member.roles.remove(types.guest.roleId, 'Guest to member promotion').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+  }
+  if (config.roles.friend && member.roles.cache.has(config.roles.friend)) {
+    await member.roles.remove(config.roles.friend, 'Friend to member promotion').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
   }
   await member.roles.add(t.roleId, 'Guest to member promotion').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
   const otherLabel = (choice === 'iron' ? types.main : types.iron)?.roleId;

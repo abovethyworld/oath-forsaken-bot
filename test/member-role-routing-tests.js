@@ -325,6 +325,34 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
       assert.ok(!removed.includes(config.roles.oathForsakersId), 'Oath Forsakers untouched');
     });
   }
+  await t('Friend holder is NOT gated out (menu opens)', async () => {
+    const i = ticketInteraction('ticket:create:member', [R.friend]);
+    await tickets.handleTicketButton(i);
+    assert.strictEqual(i.replies[0].content, 'Pick your account type.');
+  });
+  await t('holding neither Guest nor Friend is gated out', async () => {
+    const i = ticketInteraction('ticket:create:member', [R.iron]);
+    await tickets.handleTicketButton(i);
+    assert.strictEqual(i.replies[0].content, 'This is for guests looking to join. Apply first if you have not.');
+  });
+  await t('promotion from Friend: Member on, Friend off, label + Initiate on, standing recorded', async () => {
+    const store = require('../src/store');
+    const i = ticketInteraction('member:select', [R.friend], ['iron']);
+    await tickets.handleMemberSelect(i);
+    const { added, removed } = i.member.log;
+    const initiate = config.seniorityRanks.find((r) => r.minMonths === 0).roleId;
+    assert.ok(added.includes(R.member), 'Member on');
+    assert.ok(removed.includes(R.friend), 'Friend off');
+    assert.ok(i.member.roles.cache.has(R.iron), 'label held');
+    assert.ok(added.includes(initiate), 'Initiate on');
+    const rec = store.getMembership('g-tix')[i.member.id];
+    assert.strictEqual(rec && rec.standing, 'member');
+  });
+  await t('all three Become-a-Member gates read the Guest-or-Friend helper', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'tickets.js'), 'utf8');
+    assert.strictEqual((src.match(/!holdsGuestOrFriend\(member, types\)/g) || []).length, 3);
+    assert.ok(!/!member\.roles\.cache\.has\(types\.guest\.roleId\)/.test(src), 'no raw guest-only gate left');
+  });
   await t('promotion queues the CC checklist entry and records member standing', async () => {
     const store = require('../src/store');
     const i = ticketInteraction('member:select', [R.guest, R.iron], ['iron']);
