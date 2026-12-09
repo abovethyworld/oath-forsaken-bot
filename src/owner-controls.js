@@ -1,5 +1,7 @@
-// Owner Controls panel: one standing message in its own public thread
-// under Bot-Commands-Staff holding the one-tap owner jobs. The buttons
+// Owner Controls panel: one standing message in the Owner-Notes
+// channel (config.ownerControls.channelId; refresh edits the same
+// message in place, and a deleted message is reposted there) holding
+// the one-tap owner jobs. The buttons
 // are the only door to these jobs (their slash commands are gone), so
 // every handler checks isOwner FIRST, before any deferReply and before
 // the job runs. Refusal is one ephemeral reply: `Owner only.`
@@ -18,12 +20,11 @@
 // button handlers and the webctl flow only.
 //
 // State lives in data/owner-controls-panel.json:
-// { threadId, messageId, channelId }.
+// { messageId, channelId }.
 const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  ChannelType,
   EmbedBuilder,
   PermissionFlagsBits,
   SlashCommandBuilder,
@@ -36,7 +37,6 @@ const { ZAMORAK_RED, isOwner, safeFetch } = require('./utils');
 
 const TAG = '[owner-controls]';
 const STATE_FILE = path.join(__dirname, '..', 'data', 'owner-controls-panel.json');
-const THREAD_NAME = 'Owner Controls';
 
 // =====================================================================
 // PANEL TEXT. Every string the panel and its replies show lives in
@@ -79,19 +79,17 @@ function loadState() {
     const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
     if (raw && typeof raw === 'object') {
       return {
-        threadId: raw.threadId || null,
         messageId: raw.messageId || null,
         channelId: raw.channelId || null,
       };
     }
   } catch { /* first run or unreadable: start empty */ }
-  return { threadId: null, messageId: null, channelId: null };
+  return { messageId: null, channelId: null };
 }
 
 function saveState(state) {
   fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
   atomicWrite(STATE_FILE, {
-    threadId: state.threadId || null,
     messageId: state.messageId || null,
     channelId: state.channelId || null,
   });
@@ -124,82 +122,50 @@ function buildButtons() {
 }
 
 // ---- Home ---------------------------------------------------------------
-async function fetchChannel(guild, id) {
+// The panel's home is the Owner-Notes channel itself: a plain text
+// channel, owner + bot only. Cache first, API fetch as fallback.
+async function panelHome(guild, cfg = config) {
+  const id = cfg.ownerControls && cfg.ownerControls.channelId;
+  if (!id) return null;
   const cached = guild.channels.cache.get(id);
   if (cached) return cached;
   try { return await guild.channels.fetch(id); } catch { return null; }
 }
 
-// Resolve the panel's thread: the stored one, else find a thread of the
-// panel's name under the parent (active, then archived), else create a
-// public thread (the rsn-lookup pattern). Persists the thread id.
-// Returns { thread, created } or null when no home can be found.
-async function resolveThread(guild, state) {
-  if (state.threadId) {
-    const thread = await fetchChannel(guild, state.threadId);
-    if (thread) return { thread, created: false };
-  }
-  const parentId = config.ownerControls && config.ownerControls.parentChannelId;
-  const parent = parentId ? await fetchChannel(guild, parentId) : null;
-  if (!parent || !parent.threads) {
-    console.error(`${TAG} parent channel not found (config.ownerControls.parentChannelId)`);
-    return null;
-  }
-  let found = null;
-  let created = false;
-  try {
-    const active = await parent.threads.fetchActive();
-    found = [...active.threads.values()].find((t) => t.name === THREAD_NAME) || null;
-  } catch { /* fall through to archived */ }
-  if (!found) {
-    try {
-      const archived = await parent.threads.fetchArchived({ limit: 100 });
-      found = [...archived.threads.values()].find((t) => t.name === THREAD_NAME) || null;
-    } catch { /* fall through to create */ }
-  }
-  if (!found) {
-    found = await parent.threads.create({
-      name: THREAD_NAME,
-      autoArchiveDuration: 10080,
-      type: ChannelType.PublicThread,
-      reason: 'Owner Controls panel',
-    });
-    created = true;
-  }
-  state.threadId = found.id;
-  state.messageId = null;
-  saveState(state);
-  return { thread: found, created };
-}
-
 // ---- Refresh ----------------------------------------------------------------
-async function editOrPost(thread, state, payload) {
+// Edits the standing message in place; if it is gone (deleted, or the
+// stored state still points at the panel's old thread home), posts a
+// fresh one in Owner-Notes and stores its id. Returns true when a new
+// message was posted.
+async function editOrPost(channel, state, payload) {
   if (state.messageId) {
-    const msg = await safeFetch(thread.messages.fetch(state.messageId), 'owner-controls refresh');
+    const msg = await safeFetch(channel.messages.fetch(state.messageId), 'owner-controls refresh');
     if (msg) {
       await msg.edit(payload);
-      return;
+      return false;
     }
   }
-  const msg = await thread.send(payload);
+  const msg = await channel.send(payload);
   const fresh = loadState();
-  fresh.threadId = thread.id;
   fresh.messageId = msg.id;
-  fresh.channelId = thread.id;
+  fresh.channelId = channel.id;
   saveState(fresh);
+  return true;
 }
 
 async function doRefresh(guild) {
   try {
-    const state = loadState();
-    const home = await resolveThread(guild, state);
-    if (!home) return { ok: false, created: false };
-    const { thread, created } = home;
-    if (state.channelId && state.channelId !== thread.id) state.messageId = null;
-    if (thread.isThread && thread.isThread() && thread.archived) {
-      await thread.setArchived(false);
+    const channel = await panelHome(guild);
+    if (!channel) {
+      console.error(`${TAG} panel home not found (config.ownerControls.channelId)`);
+      return { ok: false, created: false };
     }
-    await editOrPost(thread, state, {
+    const state = loadState();
+    // State from the panel's old thread home names that thread as the
+    // channel: its message id means nothing in Owner-Notes, so the
+    // first refresh here posts fresh instead of hunting for it.
+    if (state.channelId && state.channelId !== channel.id) state.messageId = null;
+    const created = await editOrPost(channel, state, {
       embeds: [buildEmbed()],
       components: buildButtons(),
       allowedMentions: { parse: [] },
@@ -312,8 +278,8 @@ async function setupCommand(interaction) {
   const { ok, created } = await refreshDetailed(interaction.guild);
   let answer = ok
     ? 'Owner controls panel posted/refreshed.'
-    : 'The panel thread was not found. The panel was not posted.';
-  if (ok && created) answer += ' The Owner Controls thread did not exist, so it was created.';
+    : 'The Owner-Notes channel was not found. The panel was not posted.';
+  if (ok && created) answer += ' The panel was not in Owner-Notes, so it was posted.';
   await interaction.editReply(answer);
 }
 
@@ -321,7 +287,7 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('setup-owner-controls')
-      .setDescription('Post the owner controls panel in its thread (Admin only)')
+      .setDescription('Post the owner controls panel in Owner-Notes (Admin only)')
       .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
     run: setupCommand,
   },
@@ -334,6 +300,7 @@ module.exports = {
   saveState,
   buildEmbed,
   buildButtons,
+  panelHome,
   refresh,
   refreshDetailed,
   handleOwnerControlsButton,
