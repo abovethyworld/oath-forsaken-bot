@@ -743,9 +743,6 @@
     ],
     "owner": "1558578603359207555"
   },
-  "roleSync": {
-    "threadId": "1575620420252467240"
-  },
   "womSync": {
     "panelChannelId": "1573498380510826567"
   },
@@ -775,12 +772,6 @@
       "BOTW Winner": "<:botwwinner:1559070945400987740>",
       "ROTW Winner": "<:rotwwinner:1559070865851944980>"
     }
-  },
-  "staffLink": {
-    "threadId": "1574503791699431588"
-  },
-  "websiteControls": {
-    "threadId": "1574503720874418278"
   },
   "staffControls": {
     "parentChannelId": "1573498380510826567"

@@ -2511,8 +2511,8 @@ function sec(name) {
     // posts stay apart.
     const panelThreadId = '990000000000009001';
     const roleSyncBefore = cfgR.roleSync;
-    ok('rolesync: config.roleSync.threadId ships as the Role sync thread',
-      roleSyncBefore && roleSyncBefore.threadId === '1575620420252467240');
+    ok('rolesync: config.roleSync is gone (Role Sync panel folded into Owner Controls, thread deleted)',
+      !roleSyncBefore || !roleSyncBefore.threadId);
     cfgR.roleSync = { threadId: panelThreadId };
     const panelMsgs = new Map();
     const sentR = [];
@@ -3347,7 +3347,7 @@ function sec(name) {
     {
       const cfg3 = require(path.join(SRC3, 'config.js'));
       const ids3 = J3.collectConfigIds(cfg3);
-      ok('B40: real config - Roles channel and Role Sync thread are probed as channels', ids3.channels.has(cfg3.channels.roles) && !ids3.roles.has(cfg3.channels.roles) && ids3.channels.has(cfg3.roleSync.threadId) && !ids3.roles.has(cfg3.roleSync.threadId));
+      ok('B40: real config - Roles channel and CC Checklist thread are probed as channels', ids3.channels.has(cfg3.channels.roles) && !ids3.roles.has(cfg3.channels.roles) && ids3.channels.has(cfg3.ccChecklist.threadId) && !ids3.roles.has(cfg3.ccChecklist.threadId));
       // B39
       const R = cfg3.roles;
       ok('B39: config.roles has iron, main, guest, friend, owner and a staff list', ['iron', 'main', 'guest', 'friend', 'owner'].every((k) => /^\d{17,20}$/.test(R[k])) && Array.isArray(R.staff) && R.staff.length >= 1 && R.staff.every((x) => /^\d{17,20}$/.test(x)));
