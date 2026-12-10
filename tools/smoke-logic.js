@@ -1325,8 +1325,12 @@ function sec(name) {
   // Leaver cleanup (Nov 26, 2026): a departure opens a case that
   // runs the reversible removal steps (record marked left, link
   // parked in the case, checklist closed plus a Remove CC rank
-  // entry, departed snapshot), and a staff Restore from the case
-  // reverses it. The flows run against fixture data files
+  // entry, departed snapshot). Dec 9, 2026 ruling: a server leave
+  // announces itself with the checklist entry alone (no cleanup
+  // paragraph, no Restore button - it mirrors a join entry), and
+  // a rejoin restores the leave case automatically; a panel
+  // removal keeps its paragraph + Restore button, and its undo
+  // stays a staff tap. The flows run against fixture data files
   // with a fake guild and thread; every touched file is restored
   // byte for byte afterwards.
   {
@@ -1342,10 +1346,10 @@ function sec(name) {
     const UCL = { leaver: '990000000000000401', stayer: '990000000000000402' };
 
     // Wiring: the case opens on leave after the WOM snapshot, the
-    // restore offer posts on rejoin, the button is routed.
+    // rejoin handler runs on join, the button is routed.
     ok('cleanup: index opens the case on leave, after the WOM snapshot',
       indexSrcCl.indexOf('onCleanupLeave(client, member)') > indexSrcCl.indexOf('onWomSyncLeave(client, member)'));
-    ok('cleanup: index posts the restore offer on rejoin', indexSrcCl.includes('onCleanupRejoin(client, member)'));
+    ok('cleanup: index runs the cleanup rejoin handler on join', indexSrcCl.includes('onCleanupRejoin(client, member)'));
 
     const touchedCl = ['membership.json', 'rsn-links.json', 'cc-checklist.json', 'cleanup-cases.json', 'departed.json', 'seniority-assigned.json'];
     const savedCl = {};
@@ -1397,6 +1401,11 @@ function sec(name) {
       channels: { fetch: async () => fakeThreadCl },
       guilds: { cache: new Map([[GIDCL, fakeGuildCl]]) },
     };
+    // Link the guild back to the client so the cc-checklist
+    // refresh + ping sends resolve the fake thread too (they go
+    // through guild.client); their sends land in sentCl alongside
+    // the leaver-cleanup posts.
+    fakeGuildCl.client = fakeClientCl;
     const readJsonCl = (name) => JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8'));
     try {
       const openedCl = await LC.onMemberLeave(fakeClientCl, fakeLeaverCl);
@@ -1414,16 +1423,22 @@ function sec(name) {
         entriesCl.length === 1 && entriesCl[0].userId === UCL.leaver
         && entriesCl[0].newRank === 'Remove' && entriesCl[0].oldRank === 'Initiate',
         JSON.stringify(entriesCl));
-      ok('cleanup: the case post carries the restore button',
-        sentCl.some((m) => typeof m.content === 'string' && m.content.includes('left the server')
-          && JSON.stringify(m.components || []).includes(`cleanup:restore:${UCL.leaver}`)),
+      ok('cleanup: a leave posts no cleanup paragraph and no restore button (Dec 9 ruling)',
+        !sentCl.some((m) => typeof m.content === 'string' && m.content.includes('left the server'))
+        && !sentCl.some((m) => JSON.stringify(m.components || []).includes(`cleanup:restore:${UCL.leaver}`)),
+        JSON.stringify(sentCl.map((m) => m.content)));
+      ok('cleanup: the leave announcement is the join-shaped one-line ping (Remove CC rank)',
+        sentCl.some((m) => typeof m.content === 'string' && m.content.includes('New CC update needed')
+          && m.content.includes(`<@${UCL.leaver}>`) && m.content.includes('Remove CC rank')),
         JSON.stringify(sentCl.map((m) => m.content)));
       ok('cleanup: the departure is snapshotted for the WOM alert',
         !!readJsonCl('departed.json')[UCL.leaver]);
       const openedAgainCl = await LC.onMemberLeave(fakeClientCl, fakeLeaverCl);
       ok('cleanup: a second leave opens no second case', openedAgainCl === false && !!LC.getCase(UCL.leaver));
 
-      // Rejoin: the offer posts, and Restore puts everything back.
+      // Rejoin: a leave case restores itself - no offer post, no
+      // staff tap. Standing, link, roles and rank eligibility all
+      // come back and the case closes (Dec 9, 2026 ruling).
       const rejoinRolesCl = new Collection();
       const rejoinAddedCl = [];
       const fakeRejoinCl = {
@@ -1431,19 +1446,20 @@ function sec(name) {
         roles: { cache: rejoinRolesCl, add: async (id) => { rejoinAddedCl.push(id); rejoinRolesCl.set(id, { id }); } },
         guild: fakeGuildCl,
       };
-      const offeredCl = await LC.onMemberRejoin(fakeClientCl, fakeRejoinCl);
-      ok('cleanup: a rejoin with an open case posts the restore offer',
-        offeredCl === true && sentCl.some((m) => typeof m.content === 'string' && m.content.includes('back in the server')));
-      const restoredCl = await LC.restoreCase(fakeClientCl, fakeGuildCl, UCL.leaver, fakeRejoinCl);
-      ok('cleanup: restore puts back standing, link, roles, and rank eligibility',
-        restoredCl === true
+      const sentBeforeRejoinCl = sentCl.length;
+      const rejoinedCl = await LC.onMemberRejoin(fakeClientCl, fakeRejoinCl);
+      ok('cleanup: a rejoin with an open leave case restores automatically',
+        rejoinedCl === true
         && storeC.getMembership(GIDCL)[UCL.leaver].standing === 'member'
         && readJsonCl('rsn-links.json')[UCL.leaver].rsns.includes('Leaver Rsn')
         && rejoinAddedCl.includes(IRONCL) && rejoinAddedCl.includes(INITIATECL)
         && !(UCL.leaver in (readJsonCl('seniority-assigned.json')[GIDCL] || {}))
         && !LC.getCase(UCL.leaver),
         JSON.stringify(rejoinAddedCl));
-      ok('cleanup: restore closes the removal entry',
+      ok('cleanup: the auto-restore posts no restore offer',
+        !sentCl.slice(sentBeforeRejoinCl).some((m) => typeof m.content === 'string' && m.content.includes('back in the server')),
+        JSON.stringify(sentCl.slice(sentBeforeRejoinCl).map((m) => m.content)));
+      ok('cleanup: the auto-restore closes the removal entry',
         !readJsonCl('cc-checklist.json').entries.some((e) => e.userId === UCL.leaver));
       const restoredAgainCl = await LC.restoreCase(fakeClientCl, fakeGuildCl, UCL.leaver, fakeRejoinCl);
       ok('cleanup: a second restore is a no-op', restoredAgainCl === false);
@@ -1457,6 +1473,24 @@ function sec(name) {
       ok('cleanup: a panel remove snapshots the departure as a panel removal for WOM sync',
         !!readJsonCl('departed.json')[UCL.stayer] && readJsonCl('departed.json')[UCL.stayer].via === 'panel',
         JSON.stringify(readJsonCl('departed.json')[UCL.stayer] || null));
+      ok('cleanup: a panel remove still posts its paragraph with the restore button',
+        sentCl.some((m) => typeof m.content === 'string' && m.content.includes('staff removed')
+          && JSON.stringify(m.components || []).includes(`cleanup:restore:${UCL.stayer}`)),
+        JSON.stringify(sentCl.map((m) => m.content)));
+
+      // A panel case does NOT auto-restore on rejoin: the offer
+      // posts and the case stays open for a staff tap.
+      const fakePanelRejoinCl = {
+        id: UCL.stayer, displayName: 'Stayer', user: { username: 'stayer', bot: false },
+        roles: { cache: new Collection(), add: async () => {} },
+        guild: fakeGuildCl,
+      };
+      const offeredPanelCl = await LC.onMemberRejoin(fakeClientCl, fakePanelRejoinCl);
+      ok('cleanup: a rejoin with an open panel case posts the restore offer instead of auto-restoring',
+        offeredPanelCl === true && !!LC.getCase(UCL.stayer)
+        && storeC.getMembership(GIDCL)[UCL.stayer].standing === 'left'
+        && sentCl.some((m) => typeof m.content === 'string' && m.content.includes('back in the server')),
+        JSON.stringify(sentCl.map((m) => m.content)));
     } finally {
       restoreCl();
     }

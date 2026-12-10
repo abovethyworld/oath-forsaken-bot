@@ -24,12 +24,21 @@
 // The profile comes off the website at the next export on its own,
 // because the roster follows the record.
 //
-// Undo: if the member rejoins while the case is open, a restore
-// offer with a button posts in the CC checklist thread (the case
-// post itself carries the same button). A staff tap puts back the
-// standing, the link, the roles, and the seniority eligibility
-// (the assigned marker is cleared, so the sync can rank them
-// again), closes the removal entry, and closes the case.
+// The announcement is the checklist entry alone (owner ruling,
+// Dec 9, 2026): a server leave posts no cleanup paragraph and no
+// button in the checklist thread - the "Remove CC rank" entry
+// reads exactly like a join entry. A panel removal still posts
+// its paragraph with the Restore button: that removal is a staff
+// call, and its undo stays a staff tap.
+//
+// Undo: if the member rejoins while a leave case is open, the
+// restore runs on its own at rejoin - the standing, the link,
+// the roles, and the seniority eligibility (the assigned marker
+// is cleared, so the sync can rank them again) come back, the
+// removal entry closes, and the case closes. A panel case keeps
+// the button flow: its case post (and the rejoin offer, if the
+// member leaves and returns) carries Restore, and a staff tap
+// runs the same restore.
 //
 // Part 2 (closeExpiredCases, run daily from index.js): a case open
 // for 7 days is closed - plugin records archived, a tombstone
@@ -59,9 +68,10 @@ const TAG = '[leaver-cleanup]';
 // These strings were ruled on by the clan owner. They live here, in
 // this one block, so wording changes land with a single edit. Posts go to the CC
 // checklist thread with mentions parsing disabled - no pings.
+// (The openedLeave string was removed Dec 9, 2026, owner ruling: a
+// server leave no longer posts a paragraph at all.)
 // =====================================================================
 const TEXT = {
-  openedLeave: (name, rsns) => `Cleanup: ${name} left the server. Their record is marked left, their RSN link is on hold, and the comp roster has been updated. Remove CC rank is on the checklist.${rsns.length ? ` RSNs: ${rsns.join(', ')}.` : ''} If they rejoin, Restore below gives back their record, link, roles and rank eligibility.`,
   openedPanel: (name, rsns) => `Cleanup: staff removed ${name} from the clan. Their record is marked left, their RSN link is on hold, and the comp roster has been updated. Remove CC rank is on the checklist.${rsns.length ? ` RSNs: ${rsns.join(', ')}.` : ''} Restore below undoes this if it was a mistake.`,
   rejoin: (name) => `Cleanup: ${name} is back in the server and their case is still open. Restore gives back their record, link, roles and rank eligibility.`,
   restored: (name) => `Cleanup: ${name} was restored - record, link, roles and rank eligibility are back. The case is closed.`,
@@ -233,8 +243,13 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
       .catch((e) => console.error(`${TAG} checklist entry failed:`, e.message));
     refreshCompRoster(guild);
 
-    const line = via === 'panel' ? TEXT.openedPanel(name, rsns) : TEXT.openedLeave(name, rsns);
-    await postToChecklist(client, { content: line, components: [restoreRow(userId)] });
+    // A server leave announces itself with the checklist entry
+    // alone (Dec 9, 2026 ruling - it mirrors a join entry). Only a
+    // panel removal posts the paragraph + Restore button: that
+    // removal is a staff call and its undo stays a staff tap.
+    if (via === 'panel') {
+      await postToChecklist(client, { content: TEXT.openedPanel(name, rsns), components: [restoreRow(userId)] });
+    }
     console.log(`${TAG} case opened for ${userId} (${via})`);
     return theCase;
   } catch (err) {
@@ -278,26 +293,35 @@ async function onPanelRemove(client, guild, targetId, staffId) {
   return opened;
 }
 
-// Rejoin (index.js guildMemberAdd): with a case still open, post
-// the restore offer. The case post's own button works too; this
-// puts the offer in front of staff at the moment it matters.
+// Rejoin (index.js guildMemberAdd): with a case still open, a
+// leave case restores itself - the member is back, so the
+// standing, link, roles and rank eligibility come back with no
+// staff tap (Dec 9, 2026 ruling; restoreCase posts the short
+// "restored" line itself). A panel case is a staff removal, so
+// its undo stays a staff decision: the rejoin posts the restore
+// offer, like before.
 async function onMemberRejoin(client, member) {
   try {
     if (!member || !member.id) return false;
     const theCase = getCase(member.id);
     if (!theCase) return false;
+    if (theCase.openedBy !== 'panel') {
+      const guild = member.guild || (client && client.guilds.cache.get(config.guildId));
+      return restoreCase(client, guild, member.id, member);
+    }
     return postToChecklist(client, {
       content: TEXT.rejoin(theCase.name || displayNameOf(member, member.id)),
       components: [restoreRow(member.id)],
     });
   } catch (err) {
-    console.error(`${TAG} rejoin offer failed:`, err.message);
+    console.error(`${TAG} rejoin handling failed:`, err.message);
     return false;
   }
 }
 
 // ---- Restore ------------------------------------------------------------------
-// The undo, run by the Restore button. Puts back the standing, the
+// The undo: run automatically at rejoin for leave cases, and by
+// the Restore button for panel cases. Puts back the standing, the
 // parked link, the snapshot roles, and the seniority eligibility;
 // closes the removal checklist entry; closes the case. Returns
 // true when a case was restored. Never throws.
