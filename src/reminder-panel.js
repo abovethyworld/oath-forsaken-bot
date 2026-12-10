@@ -288,6 +288,10 @@ async function sweepReminders(client) {
 
   const { getMembers } = require('./guild-cache');
   const members = await getMembers(guild);
+  // getMembers returns null when the fetch failed and no fresh
+  // enough cache exists (its documented caller-skip contract): skip
+  // this sweep instead of throwing, the next one retries.
+  if (!members) { saveState(state); return false; }
   const membership = store.getMembership(guild.id);
   const rows = computeRows({
     members: [...members.values()].map((m) => ({
