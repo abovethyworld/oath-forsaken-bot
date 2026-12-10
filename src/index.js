@@ -220,8 +220,19 @@ client.once(Events.ClientReady, async (c) => {
     const guild = client.guilds.cache.get(config.guildId);
     if (guild) {
       const failedSteps = [];
+      const dailyNames = new Set(DAILY.map((j) => j.name));
       const step = (name, fn, label) => run(name, async () => {
-        try { return await fn(); } catch (e) { failedSteps.push(name); throw e; }
+        // The sweep runs outside the due scheduler (fix pass): a
+        // step whose name is also a daily job holds that job's slot
+        // in the scheduler's running set while it runs, so a long
+        // sweep and the scheduler's first tick can never run the
+        // same job at the same time.
+        const shared = dailyNames.has(name);
+        if (shared && !scheduler.acquire(name)) {
+          console.log(`[startup] step ${name} skipped: the scheduler is already running it`);
+          return undefined;
+        }
+        try { return await fn(); } catch (e) { failedSteps.push(name); throw e; } finally { if (shared) scheduler.release(name); }
       }, label);
       let members = null;
       await step('startup:members', async () => {

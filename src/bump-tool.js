@@ -140,8 +140,21 @@ async function refreshPublicPanel(client, state) {
   const embed = publicPanelEmbed(state);
   const render = JSON.stringify(embed.toJSON());
   if (state.lastPublicRender === render) return;
-  const msg = await channel.messages.fetch(state.publicPanelMessageId).catch(() => null);
-  if (!msg) return;
+  let fetchErr = null;
+  const msg = await channel.messages.fetch(state.publicPanelMessageId).catch((e) => { fetchErr = e; return null; });
+  if (!msg) {
+    // A hand-deleted panel is re-created (fix pass): the stored id
+    // used to point at a ghost forever, so the panel never came
+    // back. A transient fetch error changes nothing.
+    if (fetchErr && fetchErr.code === 10008) {
+      const fresh = loadState();
+      fresh.publicPanelMessageId = null;
+      fresh.lastPublicRender = null;
+      saveState(fresh);
+      await ensurePublicPanel(client, fresh);
+    }
+    return;
+  }
   await msg.edit({ content: '', embeds: [embed], components: [bumpButton()] }).catch(() => {});
   const fresh = loadState();
   fresh.lastPublicRender = render;
@@ -153,24 +166,33 @@ async function refreshPublicPanel(client, state) {
 async function ensurePublicPanel(client, state) {
   const channel = await fetchPublicChannel(client);
   if (!channel) return;
-  if (!state.publicPanelMessageId) {
+  let current = state;
+  if (!current.publicPanelMessageId) {
     const recent = await channel.messages.fetch({ limit: 10 }).catch(() => null);
     if (recent) {
+      let adoptedId = null;
       for (const msg of recent.values()) {
         if (!msg.author.bot) continue;
-        if (!state.publicPanelMessageId && (msg.content.startsWith('**Bump**') || msg.embeds.some((e) => e.title === 'Bump'))) {
-          state.publicPanelMessageId = msg.id;
+        if (!adoptedId && (msg.content.startsWith('**Bump**') || msg.embeds.some((e) => e.title === 'Bump'))) {
+          adoptedId = msg.id;
         }
       }
-      saveState(state);
+      if (adoptedId) {
+        // Reload before saving (fix pass): the fetch awaited, and
+        // state written meanwhile (a logged bump) must survive.
+        current = loadState();
+        current.publicPanelMessageId = adoptedId;
+        saveState(current);
+      }
     }
   }
-  if (!state.publicPanelMessageId) {
-    const panel = await channel.send({ embeds: [publicPanelEmbed(state)], components: [bumpButton()] });
+  if (!current.publicPanelMessageId) {
+    const panel = await channel.send({ embeds: [publicPanelEmbed(current)], components: [bumpButton()] });
     await panel.pin().catch(() => {});
-    state.publicPanelMessageId = panel.id;
-    state.lastPublicRender = JSON.stringify(publicPanelEmbed(state).toJSON());
-    saveState(state);
+    current = loadState();
+    current.publicPanelMessageId = panel.id;
+    current.lastPublicRender = JSON.stringify(publicPanelEmbed(current).toJSON());
+    saveState(current);
     console.log('Bump tool: public panel posted and pinned.');
   }
   await refreshPublicPanel(client, loadState());
@@ -203,22 +225,33 @@ async function postReminder(client, state) {
   const pingRoleId = settings().pingRoleId;
   const pingId = process.env.BUMP_TOOL_PING_USER_ID;
   const msg = await channel.send(reminderPayload(pingRoleId, pingId));
-  state.reminderMessageId = msg.id;
-  saveState(state);
+  // Reload before saving (fix pass): the send awaited, and the
+  // caller's snapshot is older than the file by now - a bump logged
+  // in between must not be overwritten by it (the lost update).
+  const fresh = loadState();
+  fresh.reminderMessageId = msg.id;
+  saveState(fresh);
   return true;
 }
 
 // Delete the live reminder, if there is one. Used when a bump is
 // logged from the panel while a reminder is still sitting there.
 async function deleteReminder(client, state) {
-  if (!state.reminderMessageId) return;
+  const id = state.reminderMessageId;
+  if (!id) return;
   const channel = await fetchPublicChannel(client);
   if (channel) {
-    const msg = await channel.messages.fetch(state.reminderMessageId).catch(() => null);
+    const msg = await channel.messages.fetch(id).catch(() => null);
     if (msg) await msg.delete().catch(() => {});
   }
-  state.reminderMessageId = null;
-  saveState(state);
+  // Reload before saving, same lost-update reason as postReminder:
+  // clear the id on the fresh state, and only if it is still the
+  // reminder this call deleted.
+  const fresh = loadState();
+  if (fresh.reminderMessageId === id) {
+    fresh.reminderMessageId = null;
+    saveState(fresh);
+  }
 }
 
 // First run: post and pin the public panel if it is missing.

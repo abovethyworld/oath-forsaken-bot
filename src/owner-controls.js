@@ -134,6 +134,23 @@ async function fetchChannel(guild, id) {
   try { return await guild.channels.fetch(id); } catch { return null; }
 }
 
+// Fetch the stored panel thread, telling a proven deletion
+// (10003 Unknown Channel / 10008 Unknown Message) from a transient
+// failure (fix pass): a blip must never fall through to the name
+// search + create below - that is how a briefly unreachable or
+// renamed panel thread got a duplicate.
+async function fetchStoredThread(guild, id) {
+  const cached = guild.channels.cache.get(id);
+  if (cached) return { thread: cached };
+  try {
+    return { thread: await guild.channels.fetch(id) };
+  } catch (err) {
+    if (err && (err.code === 10003 || err.code === 10008)) return { gone: true };
+    console.error(`${TAG} stored thread fetch failed:`, err.message);
+    return { unknown: true };
+  }
+}
+
 // Resolve the panel's thread: the stored one, else find a thread of the
 // panel's name under Owner-Notes (active, then archived), else create
 // a public thread there (the rsn-lookup pattern). A public thread
@@ -142,8 +159,10 @@ async function fetchChannel(guild, id) {
 // thread id. Returns { thread, created } or null when no home is found.
 async function resolveThread(guild, state, cfg = config) {
   if (state.threadId) {
-    const thread = await fetchChannel(guild, state.threadId);
-    if (thread) return { thread, created: false };
+    const res = await fetchStoredThread(guild, state.threadId);
+    if (res.thread) return { thread: res.thread, created: false };
+    if (res.unknown) return null; // transient: skip this refresh, create nothing
+    // proven gone: fall through to the search / create below
   }
   const parentId = cfg.ownerControls && cfg.ownerControls.parentChannelId;
   const parent = parentId ? await fetchChannel(guild, parentId) : null;

@@ -1086,7 +1086,14 @@ async function runSweep(client, { rethrow = false } = {}) {
 // What the check button does for one case. Returns 'cleared', 'kept'
 // (a removal whose names are still in the group; `rsns` says which),
 // or 'failed' (the live recheck could not reach Wise Old Man).
-async function settleCase(state, c) {
+// freshKeys (fix pass): the keys of the issues a fresh recompute
+// just produced, or null when the recompute was unavailable. A
+// settleable case (missing / rename / unknown) that is no longer a
+// live issue is NOT settled - the panel case was stale, the world
+// already resolved it, and writing the names into sync-settled
+// would silence a future real alert for them. It simply clears
+// from the panel in the rebuild that follows.
+async function settleCase(state, c, freshKeys = null) {
   if (c.kind === 'applicant') {
     // Panel state only: settling the name would silence a later real
     // missing-from-group alert for it once they are a member.
@@ -1102,8 +1109,21 @@ async function settleCase(state, c) {
     if (still.length) return { result: 'kept', rsns: still };
     return { result: 'cleared' };
   }
+  if (freshKeys && !freshKeys.has(c.key)) return { result: 'cleared' };
   if (settleRsns(c.settle || []) === null) return { result: 'failed', why: 'settle' };
   return { result: 'cleared' };
+}
+
+// The fresh issue keys for a button tap: one recompute, shared by
+// every case the tap settles. Null when the recompute cannot run
+// (callers then settle from the panel's own list, as before).
+async function freshIssueKeys(client) {
+  try {
+    const issues = await collectIssues(client);
+    return issues ? new Set(issues.map((i) => i.key)) : null;
+  } catch {
+    return null;
+  }
 }
 
 async function rebuildAfterButtons(client, state, clearedKeys) {
@@ -1161,12 +1181,13 @@ async function handleWomSyncButton(interaction) {
     await interaction.deferUpdate().catch(() => {});
     const out = await withLock(async () => {
       const state = loadState();
+      const freshKeys = await freshIssueKeys(client);
       const cleared = new Set();
       let kept = 0;
       let failed = 0;
       for (const c of [...state.cases]) {
         let r;
-        try { r = await settleCase(state, c); } catch (err) {
+        try { r = await settleCase(state, c, freshKeys); } catch (err) {
           console.error('[wom-sync] clear failed:', err.message);
           r = { result: 'failed' };
         }
@@ -1190,7 +1211,7 @@ async function handleWomSyncButton(interaction) {
       if (idx < 0) return { gone: true };
       const c = orderCases(state.cases)[idx];
       let r;
-      try { r = await settleCase(state, c); } catch (err) {
+      try { r = await settleCase(state, c, await freshIssueKeys(client)); } catch (err) {
         console.error('[wom-sync] settle failed:', err.message);
         r = { result: 'failed' };
       }
@@ -1267,6 +1288,7 @@ module.exports = {
   clearApplicantNameCase,
   recheckApplicantCases,
   handleWomSyncButton,
+  settleCase,
   onMemberLeave,
   onClanRemove,
   onMemberRejoin,
