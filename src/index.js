@@ -196,6 +196,7 @@ client.once(Events.ClientReady, async (c) => {
   const DAILY = [
     { name: 'seniority', fn: () => syncSeniority(client) },
     { name: 'leaver-close', fn: () => require('./leaver-cleanup').closeExpiredCases(client, guildNow()) },
+    { name: 'leaver-reconcile', fn: () => require('./leaver-cleanup').reconcileMembership(client, guildNow()) },
     { name: 'friends', fn: () => syncFriends(client) },
     { name: 'total-roles', fn: () => syncTotalRoles(client) },
     { name: 'wom-group', fn: () => syncWomGroup() },
@@ -243,12 +244,20 @@ client.once(Events.ClientReady, async (c) => {
       await step('comp-roster', () => refreshCompRoster(guild));
       // Merge any RSN link requests the website dropped while the
       // bot was down (the minute loop below takes it from here).
-      await step('site-link-merge', () => mergeSiteLinkRequests());
+      await step('site-link-merge', () => mergeSiteLinkRequests({ guild }));
       // Publish the guild roles snapshot the site API reads.
       await step('roles-snapshot', () => publishRolesSnapshot(client));
       // Seed recorded membership standing once (WOM members + rank
       // holders), before the first sync reads the records.
       await step('seed-membership', () => seedMembership(client));
+      // Missed-event reconcile (Dec 9, 2026): departures and rejoins
+      // the bot never saw while it was down get their full leave /
+      // restore processing now, before the seniority sync reads the
+      // records.
+      await step('leaver-reconcile', () => require('./leaver-cleanup').reconcileMembership(client, guild, { offerPanel: true }));
+      // Application decisions the bot died in the middle of are
+      // re-opened for staff (Dec 9, 2026) - no stranded records.
+      await step('application-recovery', () => require('./recruit').recoverIncompleteDecisions(client));
       await step('seniority', () => syncSeniority(client));
       // Other one-time checks (don't need member list)
       await step('drift', () => syncDrift(client));
@@ -317,7 +326,7 @@ client.once(Events.ClientReady, async (c) => {
   scheduler.start();
 
   // Recurring loops (use cached data where possible)
-  setInterval(() => runSync('site-link-merge', () => mergeSiteLinkRequests(), 'Link request merge failed'), 60 * 1000);
+  setInterval(() => runSync('site-link-merge', () => mergeSiteLinkRequests({ guild: guildNow() }), 'Link request merge failed'), 60 * 1000);
   setInterval(() => runSync('gains-snapshot', () => snapshotToday(), 'Gains snapshot failed'), 6 * 3600 * 1000);
   setInterval(() => run('countdown', () => refreshLaunchCountdown(client)), 30 * 60 * 1000);
   setInterval(() => run('bump-tool', () => checkBumpTool(client)), 10 * 60 * 1000);
@@ -596,7 +605,7 @@ client.on(Events.GuildMemberAdd, async (member) => {
   recordJoin(member.id, member.joinedAt);
   // WOM sync: a rejoin ends any departed case held for the removal
   // alert (src/wom-sync-alerts.js). The hook guards itself.
-  onWomSyncRejoin(member.id);
+  onWomSyncRejoin(client, member.id).catch((e) => console.error('[join] WOM sync rejoin handling failed:', e.message));
   // Leaver cleanup: with a cleanup case still open for them, a
   // leave case restores itself here; a panel case posts the
   // restore offer in the CC checklist thread.
@@ -654,6 +663,11 @@ client.on(Events.GuildMemberRemove, (member) => {
   // Runs after the WOM sync snapshot above, which reads the link
   // before the case parks it.
   onCleanupLeave(client, member).catch((e) => console.error('[leave] cleanup case failed:', e.message));
+  // Applications self-manage (Dec 9, 2026): an applicant who leaves
+  // with an application still open has it closed by the recruit
+  // flow itself - record cleared, WOM case cleared, thread stamped.
+  require('./recruit').handleApplicantLeave(client, member)
+    .catch((e) => console.error('[leave] applicant application close failed:', e.message));
 });
 
 // Member leave logging handled by Sapphire (2026-10-11)
