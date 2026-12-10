@@ -22,7 +22,7 @@ const path = require('path');
 const config = require('./config');
 const { verifyProof, resolveRsn } = require('./bounty-verify');
 const { atomicWrite } = require('./store');
-const { isStaff, ZAMORAK_RED, getRoleById, DAY_MS } = require('./utils');
+const { isStaff, ZAMORAK_RED, getRoleById, DAY_MS, deleteThreadNotification } = require('./utils');
 
 const STATE_FILE = path.join(__dirname, '..', 'data', 'bounties.json');
 const CLAIM_ARCHIVE_MIN = 4320; // 3 days
@@ -543,6 +543,7 @@ async function handleClaim(interaction, bountyId) {
         invitable: false,
         reason: `Bounty proof by ${interaction.user.tag}`,
       });
+      await deleteThreadNotification(contactChannel, thread);
     } catch {
       // No public fallback: proof must never land in a thread others can see.
       thread = null;

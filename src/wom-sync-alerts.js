@@ -58,7 +58,7 @@ const crypto = require('crypto');
 const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
-const { safeFetch, needChannel, isStaff } = require('./utils');
+const { safeFetch, needChannel, isStaff, deleteThreadNotification } = require('./utils');
 const { normName, entryRsns, loadLinks } = require('./membership');
 const { loadSettled, settleRsns } = require('./sync-settled');
 const { loadDeparted, saveDeparted, recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('./departed');
@@ -792,6 +792,7 @@ async function findPanelThread(client, state) {
           type: ChannelType.PublicThread,
           reason: 'WOM Sync panel',
         });
+        await deleteThreadNotification(parent, found);
       } catch (err) {
         console.error('[wom-sync] could not create the WOM Sync thread:', err.message);
         return null;

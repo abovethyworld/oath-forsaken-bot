@@ -1,6 +1,6 @@
 // Shared utilities — consolidates duplicated helpers from across the codebase.
 // Use these instead of copy-pasting. If you need a new shared helper, put it here.
-const { PermissionFlagsBits } = require('discord.js');
+const { PermissionFlagsBits, MessageType } = require('discord.js');
 const config = require('./config');
 
 // ─── Theme ──────────────────────────────────────────────────────────
@@ -232,9 +232,103 @@ async function needChannel(client, id, label) {
   return ch;
 }
 
+// ─── Thread-created notifications ───────────────────────────────────
+// Standing rule (Gavin, Dec 10, 2026): every time the bot creates a
+// thread, delete the "started a thread" system message Discord drops
+// in the parent channel, so parent channels stay clean. That message
+// is type ThreadCreated (18) and its id equals the thread's id.
+// Private threads and threads started from a message never produce a
+// deletable one (the starter message is a real user message), so the
+// strict type+id check below is what makes this safe to call at every
+// thread site unconditionally.
+const THREAD_CREATED_TYPE = MessageType.ThreadCreated; // 18
+
+function isThreadCreatedMessage(message, threadId) {
+  if (!message || threadId == null) return false;
+  if (message.type !== THREAD_CREATED_TYPE) return false;
+  if (String(message.id) === String(threadId)) return true;
+  // Belt and braces: the system message also carries the thread.
+  return !!(message.thread && String(message.thread.id) === String(threadId));
+}
+
+// Delete the thread-created system message for `thread` from its
+// parent channel. Call as deleteThreadNotification(parent, thread) or
+// deleteThreadNotification(thread) (parent resolved from the thread).
+// Best-effort: any failure is logged and swallowed (returns false);
+// a 429 is retried once after the retry delay. Never throws.
+async function deleteThreadNotification(parent, thread, opts = {}) {
+  const warn = opts.warn || ((m) => console.warn(m));
+  const sleep = opts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  let channel = parent;
+  let threadId = thread && typeof thread === 'object' ? thread.id : thread;
+  if (thread == null && parent && typeof parent === 'object') {
+    // Single-argument form: the argument is the thread itself.
+    threadId = parent.id;
+    channel = parent.parent || null;
+    if (!channel && parent.parentId && parent.client && parent.client.channels) {
+      try { channel = await parent.client.channels.fetch(parent.parentId); } catch { channel = null; }
+    }
+  }
+  if (!channel || !channel.messages || typeof channel.messages.fetch !== 'function' || threadId == null) {
+    return false;
+  }
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const msg = await channel.messages.fetch(String(threadId));
+      if (!isThreadCreatedMessage(msg, threadId)) return false;
+      await msg.delete();
+      return true;
+    } catch (err) {
+      if (err && err.code === 10008) return false; // already gone
+      const retryAfter = typeof (err && err.retryAfter) === 'number' ? err.retryAfter : null;
+      const is429 = (err && (err.code === 429 || err.status === 429)) || retryAfter != null;
+      if (is429 && attempt === 0) {
+        const waitMs = retryAfter == null ? 1000 : (retryAfter > 100 ? retryAfter : retryAfter * 1000);
+        await sleep(waitMs);
+        continue;
+      }
+      warn(`[thread-notify] could not delete the thread notification for ${threadId}: ${err && err.message}`);
+      return false;
+    }
+  }
+  return false;
+}
+
+// One-time cleanup: delete every thread-created system message in a
+// channel's recent history (boot sweep for the panel parents). Only
+// type-18 messages are touched; panel and user messages never match.
+// Returns the number deleted. Never throws.
+async function sweepThreadNotifications(channel, opts = {}) {
+  const warn = opts.warn || ((m) => console.warn(m));
+  if (!channel || !channel.messages || typeof channel.messages.fetch !== 'function') return 0;
+  let messages;
+  try {
+    messages = await channel.messages.fetch({ limit: opts.limit || 100 });
+  } catch (err) {
+    warn(`[thread-notify] sweep fetch failed in channel ${channel.id}: ${err && err.message}`);
+    return 0;
+  }
+  const list = messages && typeof messages.values === 'function' ? [...messages.values()] : [];
+  let deleted = 0;
+  for (const msg of list) {
+    if (!msg || msg.type !== THREAD_CREATED_TYPE) continue;
+    try {
+      await msg.delete();
+      deleted += 1;
+    } catch (err) {
+      warn(`[thread-notify] sweep could not delete message ${msg.id}: ${err && err.message}`);
+    }
+  }
+  return deleted;
+}
+
 module.exports = {
   fetchChannelById,
   needChannel,
+  THREAD_CREATED_TYPE,
+  isThreadCreatedMessage,
+  deleteThreadNotification,
+  sweepThreadNotifications,
   clampDesc,
   ZAMORAK_RED,
   DAY_MS,

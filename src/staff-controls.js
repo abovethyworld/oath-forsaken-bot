@@ -33,7 +33,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
-const { ZAMORAK_RED, fetchChannelById, isStaff, safeFetch, safeFetchResult } = require('./utils');
+const { ZAMORAK_RED, fetchChannelById, isStaff, safeFetch, safeFetchResult, deleteThreadNotification } = require('./utils');
 
 const TAG = '[staff-controls]';
 const THREAD_NAME = 'Staff Controls';
@@ -162,6 +162,7 @@ async function resolveThread(guild, state, cfg = config) {
       type: ChannelType.PublicThread,
       reason: 'Staff Controls panel',
     });
+    await deleteThreadNotification(parent, found);
   }
   state.threadId = found.id;
   state.messageId = null;

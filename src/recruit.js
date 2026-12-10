@@ -32,7 +32,7 @@ const config = require('./config');
 const store = require('./store');
 const fs = require('fs');
 const path = require('path');
-const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED } = require('./utils');
+const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification } = require('./utils');
 const { postOrEdit } = require('./panel-store');
 const { getStats } = require('./wom');
 const { addRsn, setActiveRsn, verifiedOwnerOf, otherLinkHolderOf, setStatedBadge, syncModeRoles, BADGES } = require('./teams');
@@ -510,6 +510,10 @@ async function finalizeApplication(interaction, p) {
     .catch(() => null);
 
   if (thread) {
+    // Forum posts have no deletable thread notification (the post IS
+    // the thread); the helper's guards make this a safe no-op there,
+    // called so every thread site follows the same rule.
+    await deleteThreadNotification(forum, thread);
     // Mark this application as submitted as soon as the thread exists,
     // before the card renders, so a second Confirm tap or a fresh panel
     // start during the render cannot open a duplicate thread.
