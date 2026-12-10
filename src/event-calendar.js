@@ -195,6 +195,10 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
     // A missing channel is a real failure (Dec 9, 2026): record it
     // instead of the job wrapper logging this run as OK.
     try { require('./job-status').recordFail('calendar', new Error('event-calendar channel not found')); } catch { /* status file only */ }
+    // Alert Bot Health directly (fix pass): recordFail alone was
+    // buried by the wrapper's lastOk, so /status read "ok" and
+    // nobody heard. (The sync command path returns as before.)
+    try { await require('./bot-health').alertHealth(client, 'job:calendar', 'Event calendar sync failed: the event-calendar channel was not found.'); } catch { /* alerting must never reach the sync */ }
     return;
   }
   const events = await fetchEvents();
@@ -203,6 +207,7 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
     // existing agenda in place rather than replacing it with "no events".
     console.error('Calendar: fetch failed, leaving the existing embed untouched');
     try { require('./job-status').recordFail('calendar', new Error('Google Calendar fetch failed')); } catch { /* status file only */ }
+    try { await require('./bot-health').alertHealth(client, 'job:calendar', 'Event calendar sync failed: the Google Calendar fetch failed. The existing agenda was left in place.'); } catch { /* alerting must never reach the sync */ }
     return;
   }
   // Resolve fresh signed image URLs so embeds never break on expiry.

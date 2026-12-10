@@ -201,7 +201,11 @@ async function syncCompetitions() {
     // Surface the failure (Dec 9, 2026): the job wrapper records OK
     // for a 0 return, so record the fail here where it happened.
     try { require('./job-status').recordFail('competitions', err); } catch { /* status file only */ }
-    return 0;
+    // And rethrow (fix pass): recordFail alone was still buried -
+    // the wrapper wrote lastOk a moment later, /status read "ok",
+    // and Bot Health heard nothing. Throwing lets the wrapper
+    // record the failure and alert, like every other job.
+    throw err;
   }
 }
 

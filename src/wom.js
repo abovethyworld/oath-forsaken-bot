@@ -403,8 +403,22 @@ async function getPlayerById(id) {
 // clan. Returning it as real once fed sweeps that filed "missing"
 // cases for the whole clan and reset tenure from an empty seed.
 // Null makes every caller keep its last good state and skip.
+// The baseline persists across restarts (fix pass): in memory it
+// reset on every boot, so the shrink leg was blind until the first
+// good read after each restart - exactly when a bad read matters.
+const GROUP_SIZE_FILE = path.join(__dirname, '..', 'data', 'wom-group-size.json');
 let lastGroupSize = 0;
+let baselineLoaded = false;
+function loadBaseline() {
+  if (baselineLoaded) return;
+  baselineLoaded = true;
+  try {
+    const raw = JSON.parse(fs.readFileSync(GROUP_SIZE_FILE, 'utf8'));
+    if (raw && typeof raw.size === 'number' && raw.size > 0) lastGroupSize = raw.size;
+  } catch { /* no baseline yet: the empty-list leg still guards */ }
+}
 function groupListOrNull(memberships, label) {
+  loadBaseline();
   if (!Array.isArray(memberships)) {
     console.error(`[wom] ${label}: response carried no memberships list - treating as a failed fetch`);
     return null;
@@ -413,7 +427,13 @@ function groupListOrNull(memberships, label) {
     console.error(`[wom] ${label}: group size ${memberships.length} vs last good ${lastGroupSize} - treating as a failed fetch`);
     return null;
   }
-  lastGroupSize = memberships.length;
+  if (memberships.length !== lastGroupSize) {
+    lastGroupSize = memberships.length;
+    try {
+      fs.mkdirSync(path.dirname(GROUP_SIZE_FILE), { recursive: true });
+      atomicWrite(GROUP_SIZE_FILE, { size: lastGroupSize, at: Date.now() });
+    } catch { /* best-effort: the in-memory baseline still guards this run */ }
+  }
   return memberships;
 }
 

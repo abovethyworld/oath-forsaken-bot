@@ -39,14 +39,26 @@ function staleJobs(status, periods, now = Date.now()) {
 // index.js wrappers (job-status tracking + Bot Health on failure).
 function createDueScheduler({ table, run, runSync, readStatus, now = () => Date.now() }) {
   const running = new Set();
+  // The running set is shareable (fix pass): the startup sweep in
+  // index.js runs several of the same jobs outside the scheduler,
+  // and a long sweep could otherwise overlap the scheduler's own
+  // first tick of the same job. acquire/release let the sweep hold
+  // a job's slot while it runs it.
+  function acquire(name) {
+    if (running.has(name)) return false;
+    running.add(name);
+    return true;
+  }
+  function release(name) {
+    running.delete(name);
+  }
   async function runJob(job) {
-    if (running.has(job.name)) return false;
-    running.add(job.name);
+    if (!acquire(job.name)) return false;
     try {
       if (job.sync) runSync(job.name, job.fn, job.label);
       else await run(job.name, job.fn, job.label);
     } finally {
-      running.delete(job.name);
+      release(job.name);
     }
     return true;
   }
@@ -64,7 +76,7 @@ function createDueScheduler({ table, run, runSync, readStatus, now = () => Date.
     if (typeof timer.unref === 'function') timer.unref();
     return timer;
   }
-  return { runDue, runJob, start };
+  return { runDue, runJob, start, acquire, release };
 }
 
 // ─── Config id probe (B40) ──────────────────────────────────────────
