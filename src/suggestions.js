@@ -13,7 +13,7 @@ const {
   escapeMarkdown,
 } = require('discord.js');
 const config = require('./config');
-const { ZAMORAK_RED, isStaff } = require('./utils');
+const { ZAMORAK_RED, isStaff, deleteThreadNotification } = require('./utils');
 const COOLDOWN_MS = 5 * 60 * 1000;
 const cooldowns = new Map();
 
@@ -176,6 +176,10 @@ async function handleSuggestModal(interaction) {
       return null;
     });
   if (thread) {
+    // A thread started from a message has no deletable notification
+    // (the starter IS the suggestion post); the helper's type check
+    // makes this a safe no-op there.
+    await deleteThreadNotification(msg.channel, thread);
     await thread
       .send('Discuss this suggestion here. Vote with ✅ or ❌ on the post above.')
       .catch((err) => console.warn('Suggest thread message failed:', err.message));

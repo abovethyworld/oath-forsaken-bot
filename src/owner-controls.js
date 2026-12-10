@@ -36,7 +36,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
-const { ZAMORAK_RED, fetchChannelById, isOwner, safeFetch, safeFetchResult } = require('./utils');
+const { ZAMORAK_RED, fetchChannelById, isOwner, safeFetch, safeFetchResult, deleteThreadNotification } = require('./utils');
 
 const TAG = '[owner-controls]';
 const THREAD_NAME = 'Owner Controls';
@@ -188,6 +188,7 @@ async function resolveThread(guild, state, cfg = config) {
       type: ChannelType.PublicThread,
       reason: 'Owner Controls panel',
     });
+    await deleteThreadNotification(parent, found);
     created = true;
   }
   state.threadId = found.id;

@@ -72,7 +72,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
-const { isStaff } = require('./utils');
+const { isStaff, deleteThreadNotification } = require('./utils');
 
 const TAG = '[modmail]';
 const STATE_FILE = path.join(__dirname, '..', 'data', 'modmail.json');
@@ -422,6 +422,7 @@ async function openConversation(client, user, openedBy) {
     type: ChannelType.PublicThread,
     reason: 'Modmail conversation',
   });
+  await deleteThreadNotification(parent, thread);
   state.conversations[user.id] = { threadId: thread.id, openedAt: Date.now(), openedBy };
   saveState(state);
   // User-info header embed, like the reference bots open with.

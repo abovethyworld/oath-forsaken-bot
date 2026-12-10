@@ -13,7 +13,7 @@ const {
 } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
-const { isStaff, buildPromotionWelcome, safeFetch, ZAMORAK_RED } = require('./utils');
+const { isStaff, buildPromotionWelcome, safeFetch, ZAMORAK_RED, deleteThreadNotification } = require('./utils');
 const { postOrEdit } = require('./panel-store');
 const { addEntry: addCcEntry } = require('./cc-checklist');
 
@@ -134,6 +134,7 @@ async function createTicketInner(interaction, ticketType) {
       type: ChannelType.PrivateThread,
       reason: `${theme.label} ticket opened by ${interaction.user.tag}`,
     });
+    await deleteThreadNotification(ticketsChannel, thread);
     // Add the ticket creator to the thread (staff see it via the role ping)
     await thread.members.add(interaction.user.id).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
   } catch (err) {

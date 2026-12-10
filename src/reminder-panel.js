@@ -41,7 +41,7 @@ const path = require('node:path');
 const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
-const { needChannel } = require('./utils');
+const { needChannel, deleteThreadNotification } = require('./utils');
 const { markerRoleId } = require('./not-in-clan');
 const { getOriginalJoinDate } = require('./join-dates');
 
@@ -251,6 +251,7 @@ async function findPanelThread(client, state) {
         type: ChannelType.PublicThread,
         reason: 'Reminder panel',
       });
+      await deleteThreadNotification(parent, found);
     } catch (err) {
       console.error(`${TAG} could not create the Reminders thread:`, err.message);
       return null;

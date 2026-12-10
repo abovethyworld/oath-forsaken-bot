@@ -5,7 +5,7 @@
 const { EmbedBuilder, ChannelType } = require('discord.js');
 const path = require('node:path');
 const config = require('./config');
-const { ZAMORAK_RED } = require('./utils');
+const { ZAMORAK_RED, deleteThreadNotification } = require('./utils');
 const store = require('./store');
 
 const PARENT_ID = (config.rsnLookup || {}).parentChannelId;
@@ -192,6 +192,7 @@ async function ensureLookupThread(client) {
           type: ChannelType.PublicThread,
           reason: 'RSN Lookup staff tool',
         });
+        await deleteThreadNotification(parent, found);
       }
       if (found.archived) await found.setArchived(false);
       thread = found;

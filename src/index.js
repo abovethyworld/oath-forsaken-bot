@@ -322,6 +322,20 @@ client.once(Events.ClientReady, async (c) => {
       await step('panel:owner-controls', () => refreshOwnerControlsPanel(guild));
       await step('panel:reminders', () => ensureReminderPanel(client));
       await step('panel:modmail', () => ensureModmailPanel(client));
+      // Thread-notification sweep (standing rule, Dec 10, 2026): clear
+      // any "started a thread" system messages (type 18 only) left in
+      // the panel parent channels; new creations delete theirs at the
+      // source via the utils helper.
+      await step('thread-notify-sweep', async () => {
+        const { sweepThreadNotifications } = require('./utils');
+        const parents = [...new Set([config.womSync?.panelChannelId, config.modmail?.parentChannelId].filter(Boolean))];
+        for (const id of parents) {
+          const ch = await client.channels.fetch(id).catch(() => null);
+          if (!ch) continue;
+          const n = await sweepThreadNotifications(ch);
+          if (n) console.log(`Thread notifications: swept ${n} in channel ${id}.`);
+        }
+      });
       // About the Forsaken thread: un-archive it if it slept, so the
       // Apply-Here pointer's link keeps landing on a listed thread.
       await step('thread-keepawake', () => keepThreadAwake(client));
