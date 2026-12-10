@@ -695,21 +695,28 @@ const RECONCILE_MIN_COVERAGE = 0.8;
 async function reconcileMembership(client, guild, opts = {}) {
   const out = { leftProcessed: [], restored: [], offered: [], aborted: false };
   if (!client || !guild) return out;
-  const { getMembersStrict } = require('./guild-cache');
+  const { getMembersStrict, getLastMembersFetchError } = require('./guild-cache');
   let members = await getMembersStrict(guild);
   if (!members) {
-    // One retry before giving up: at boot the gateway may still be
-    // resuming when the first fetch goes out (seen live at the fix
-    // pass deploy, Dec 9, 2026), and one transient failure must not
-    // become a day-long failure record. The retry is a NEW fetch -
-    // never the stale cache - so the safety property is unchanged:
-    // two failed fetches and the reconcile still processes nothing.
-    const retryDelayMs = typeof opts.retryDelayMs === 'number' ? opts.retryDelayMs : 20000;
-    if (retryDelayMs > 0) await new Promise((r) => setTimeout(r, retryDelayMs));
-    members = await getMembersStrict(guild);
+    // Retry before giving up: at boot the member fetch fails while
+    // the gateway is still settling (seen live at both fix-pass
+    // deploys, Dec 9, 2026 - fetches succeed a minute or two in),
+    // and a boot transient must not become a day-long failure
+    // record. Every attempt is a NEW fetch - never the stale
+    // cache - so the safety property is unchanged: if every
+    // attempt fails, the reconcile still processes nothing, and
+    // the thrown error carries the fetch's own message so the
+    // Bot-Health alert says why.
+    const delays = Array.isArray(opts.retryDelaysMs) ? opts.retryDelaysMs : [20000, 60000];
+    for (const delayMs of delays) {
+      if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+      members = await getMembersStrict(guild);
+      if (members) break;
+    }
   }
   if (!members) {
-    throw new Error('reconcile aborted: the member fetch failed, so nothing was processed');
+    const why = getLastMembersFetchError();
+    throw new Error(`reconcile aborted: the member fetch failed${why ? ` (${why})` : ''}, so nothing was processed`);
   }
   const present = new Set(members.keys());
   const guildId = guild.id || config.guildId;

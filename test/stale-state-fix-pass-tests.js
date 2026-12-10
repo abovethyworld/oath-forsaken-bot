@@ -145,11 +145,11 @@ test('reconcile: a failed member fetch throws instead of acting on a stale list'
   reset();
   membershipFixture = { d1: { standing: 'member', at: Date.now() } };
   const guild = fakeGuild({ fetchImpl: async () => { throw new Error('gateway down'); } });
-  await assert.rejects(() => lc.reconcileMembership(fakeClient(guild), guild, { retryDelayMs: 0 }), /member fetch failed/);
+  await assert.rejects(() => lc.reconcileMembership(fakeClient(guild), guild, { retryDelaysMs: [] }), /member fetch failed/);
   assert.strictEqual(Object.keys(casesFixture).length, 0, 'nothing processed');
 });
 
-test('reconcile: one transient fetch failure is retried with a fresh fetch', async () => {
+test('reconcile: transient fetch failures are retried with fresh fetches', async () => {
   reset();
   membershipFixture = { d1: { standing: 'member', at: Date.now() } };
   let fullFetches = 0;
@@ -157,12 +157,12 @@ test('reconcile: one transient fetch failure is retried with a fresh fetch', asy
     fetchImpl: async (id) => {
       if (id !== undefined) return memberObj(id);
       fullFetches += 1;
-      if (fullFetches === 1) throw new Error('gateway resuming');
+      if (fullFetches <= 2) throw new Error('gateway resuming');
       return new Collection([['d1', memberObj('d1')]]);
     },
   });
-  const out = await lc.reconcileMembership(fakeClient(guild), guild, { retryDelayMs: 0 });
-  assert.strictEqual(fullFetches, 2, 'the retry fetched again');
+  const out = await lc.reconcileMembership(fakeClient(guild), guild, { retryDelaysMs: [0, 0] });
+  assert.strictEqual(fullFetches, 3, 'two retries fetched again');
   assert.deepStrictEqual(out.leftProcessed, [], 'nothing processed for a present member');
 });
 
