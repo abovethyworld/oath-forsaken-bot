@@ -447,7 +447,9 @@ async function onMemberRejoin(client, member) {
       const guild = member.guild || (client && client.guilds.cache.get(config.guildId));
       return restoreCase(client, guild, member.id, member);
     }
-    if (theCase.offerPostedAt) return true; // the offer already stands (N2)
+    // A real rejoin is an event, not a boot: the offer posts for it
+    // (once per rejoin), and the stamp then keeps the startup
+    // reconcile from re-posting the same offer on later boots (N2).
     const posted = await postToChecklist(client, {
       content: TEXT.rejoin(theCase.name || displayNameOf(member, member.id)),
       components: [restoreRow(member.id)],

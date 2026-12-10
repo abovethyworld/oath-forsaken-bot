@@ -1403,7 +1403,17 @@ function sec(name) {
       id: GIDCL,
       channels: { cache: new Map([[THREADCL, fakeThreadCl]]) },
       roles: { cache: new Map([[IRONCL, { id: IRONCL }], [INITIATECL, { id: INITIATECL }]]) },
-      members: { fetch: async (id) => (id === UCL.leaver ? fakeLeaverCl : null), cache: new Map() },
+      members: {
+        // The leaver has LEFT: a fetch for them rejects Unknown
+        // Member, like Discord. (The fix-pass presence re-check in
+        // onMemberLeave tells "already back" apart from "gone" by
+        // exactly this.)
+        fetch: async (id) => {
+          if (id === UCL.leaver) { const e = new Error('Unknown Member'); e.code = 10007; throw e; }
+          return null;
+        },
+        cache: new Map(),
+      },
     };
     fakeLeaverCl.guild = fakeGuildCl;
     const fakeClientCl = {
