@@ -597,9 +597,10 @@ client.on(Events.GuildMemberAdd, async (member) => {
   // WOM sync: a rejoin ends any departed case held for the removal
   // alert (src/wom-sync-alerts.js). The hook guards itself.
   onWomSyncRejoin(member.id);
-  // Leaver cleanup: with a cleanup case still open for them, post
-  // the restore offer in the CC checklist thread.
-  onCleanupRejoin(client, member).catch((e) => console.error('[join] cleanup restore offer failed:', e.message));
+  // Leaver cleanup: with a cleanup case still open for them, a
+  // leave case restores itself here; a panel case posts the
+  // restore offer in the CC checklist thread.
+  onCleanupRejoin(client, member).catch((e) => console.error('[join] cleanup rejoin handling failed:', e.message));
   // Everyone-ping role: assign on join so announcements reach all members
   try {
     const pingRole = getPingRole(member.guild);
