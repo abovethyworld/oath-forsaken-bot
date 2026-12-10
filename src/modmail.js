@@ -32,6 +32,17 @@
 // Staff-side panel wording is DRAFT (Dec 10, 2026), not yet ruled on
 // by the owner; kept plain and short. The bot sends no wording of
 // its own to users at all.
+//
+// Presentation rework (Dec 10, 2026, owner: "examine photos of how
+// those bots work"): every relay is an EMBED, modelled on the
+// established modmail bots (research notes in the rework job file).
+// Staff -> user: blood-red embed, author is the server ("Oath
+// Forsaken Staff" + guild icon, the reference bots' anonymous
+// pattern), the staff member's typed words as the body. User ->
+// thread: gold embed (classic ModMail's recipient colour), author
+// is the user with their avatar. Thread open posts a user-info
+// header embed (avatar, account/join dates, roles, standing).
+// Direction reads at a glance from the colour alone.
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -47,18 +58,30 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
-const { ZAMORAK_RED, isStaff } = require('./utils');
+const { isStaff } = require('./utils');
 
 const TAG = '[modmail]';
 const STATE_FILE = path.join(__dirname, '..', 'data', 'modmail.json');
 const LOG_FILE = path.join(__dirname, '..', 'data', 'modmail-log.json');
 const NOTE_PREFIX = '//';
 
+// Embed colours. Staff direction uses the house blood red (the WOM
+// Sync panel colour); the user direction uses gold, classic
+// ModMail's recipient colour. Both are DRAFT framing choices.
+const STAFF_COLOR = 0xA31621;
+const USER_COLOR = 0xD4A94F;
+const SYSTEM_COLOR = 0x808080;
+
 const TEXT = {
   // DRAFT strings (Dec 10, 2026), not yet ruled on by the owner.
-  // Staff-side surface only; nothing here is ever sent to a user.
+  // Staff-side surface only, except dmAuthor/dmFooter, which frame a
+  // staff member's own typed words in the DM the user receives
+  // (embed framing only - the words themselves are always staff's).
   panelTitle: '⛧ Modmail ⛧',
-  panelBody: 'Start a modmail with the button below. You type in the thread that opens here; the bot passes it to them by DM, and their replies come back to the same thread.',
+  panelBody: 'Message a member through the bot. They see the server, never who typed it.',
+  panelHowTitle: 'How it works',
+  panelHow: '• **Start modmail** opens a thread here for that member.\n• Type in the thread - it lands in their DMs.\n• Their replies come back to the same thread.\n• Lines starting with // stay in the thread.',
+  panelFooter: 'Staff only. Replies are anonymous to the member.',
   startButton: 'Start modmail',
   closeButton: 'Close',
   modalTitle: 'Start modmail',
@@ -67,9 +90,10 @@ const TEXT = {
   staffOnly: 'Only staff can use modmail.',
   badUser: 'That user ID does not match a member of this server.',
   dmFailed: 'Could not DM them - they may have DMs from server members turned off. Nothing was sent.',
-  threadHeader: (name, id, openedBy) => `Modmail with ${name} (${id}). Opened by ${openedBy === 'user' ? 'their DM' : 'staff'}. Type here to reply to them by DM. Lines starting with // stay in this thread.`,
+  dmAuthor: 'Oath Forsaken Staff',
+  headerTitle: '⛧ Modmail ⛧',
+  headerHint: 'Type here to reply to them by DM. Lines starting with // stay in this thread.',
   openedPing: (ownerId, name) => `<@${ownerId}> New modmail from ${name}.`,
-  relayFromUser: (name, text) => `**${name}:** ${text}`,
   closed: (name) => `Closed the modmail with ${name}.`,
 };
 
@@ -116,6 +140,108 @@ function relayText(content, attachments) {
 function threadNameFor(username) {
   const clean = String(username || 'member').replace(/[^\w -]/g, '').trim() || 'member';
   return `Modmail - ${clean}`.slice(0, 100);
+}
+
+// ---- Embed builders (pure: tests drive these) ---------------------------
+// One relay embed shape for both directions; the colour and author
+// are what change. A first image attachment becomes the embed image
+// (and its URL line is dropped from the body so it is not shown
+// twice); other attachment URLs stay in the body as links.
+function makeRelayEmbed({ color, authorName, authorIcon, footerText, text, attachments }) {
+  const urls = (attachments || []).map((a) => a && a.url).filter(Boolean);
+  const image = (attachments || []).find((a) => a && a.url
+    && ((a.contentType && a.contentType.startsWith('image/')) || /\.(png|jpe?g|gif|webp)(\?|$)/i.test(a.url)));
+  let body = relayText(text, attachments);
+  if (image) body = body.split('\n').filter((l) => l.trim() !== image.url).join('\n').trim();
+  const embed = new EmbedBuilder()
+    .setColor(color)
+    .setAuthor({ name: String(authorName || 'Modmail'), iconURL: authorIcon || undefined })
+    .setDescription(body || '(no text)')
+    .setTimestamp(new Date());
+  if (footerText) embed.setFooter({ text: footerText });
+  if (image) embed.setImage(image.url);
+  return embed;
+}
+
+// The DM a user receives: anonymous by construction - the author is
+// the server, and this builder never receives a staff identity.
+function buildStaffDmEmbed({ guildName, guildIcon, text, attachments } = {}) {
+  return makeRelayEmbed({
+    color: STAFF_COLOR,
+    authorName: TEXT.dmAuthor,
+    authorIcon: guildIcon,
+    footerText: guildName || undefined,
+    text,
+    attachments,
+  });
+}
+
+// The same staff message as it appears inside the staff thread
+// (first message sent from the panel/command): staff side keeps the
+// author's identity, like the reference bots' named replies.
+function buildStaffThreadEmbed({ staffName, staffAvatar, text, attachments } = {}) {
+  return makeRelayEmbed({
+    color: STAFF_COLOR,
+    authorName: staffName,
+    authorIcon: staffAvatar,
+    footerText: 'Staff',
+    text,
+    attachments,
+  });
+}
+
+// A user DM mirrored into the thread: gold, the user is the author.
+function buildUserRelayEmbed({ user, text, attachments } = {}) {
+  return makeRelayEmbed({
+    color: USER_COLOR,
+    authorName: user ? user.username : 'Member',
+    authorIcon: user ? user.avatarUrl : undefined,
+    footerText: user ? `User ID: ${user.id}` : undefined,
+    text,
+    attachments,
+  });
+}
+
+const tsField = (ms) => (Number.isFinite(ms) && ms > 0 ? `<t:${Math.floor(ms / 1000)}:R>` : 'Unknown');
+
+// The thread-open header: who this conversation is with, at a
+// glance. Pure: callers pass plain user/member/standing shapes.
+function buildHeaderEmbed({ user, member, standing, openedBy } = {}) {
+  const roles = (member && member.roleMentions) || [];
+  const shown = roles.slice(0, 15);
+  const embed = new EmbedBuilder()
+    .setColor(USER_COLOR)
+    .setTitle(TEXT.headerTitle)
+    .setAuthor({ name: user ? user.username : 'Member', iconURL: (user && user.avatarUrl) || undefined })
+    .setDescription(TEXT.headerHint)
+    .addFields(
+      { name: 'Member', value: user ? `<@${user.id}>` : 'Unknown', inline: true },
+      { name: 'User ID', value: user ? user.id : 'Unknown', inline: true },
+      { name: 'Opened by', value: openedBy === 'user' ? 'Their DM' : 'Staff', inline: true },
+      { name: 'Account created', value: tsField(user && user.createdTimestamp), inline: true },
+      { name: 'Joined server', value: tsField(member && member.joinedTimestamp), inline: true },
+      {
+        name: 'Standing',
+        value: standing && standing.standing
+          ? `${standing.standing}${Number.isFinite(Number(standing.at)) && Number(standing.at) > 0 ? ` since <t:${Math.floor(Number(standing.at) / 1000)}:D>` : ''}`
+          : 'No record',
+        inline: true,
+      },
+      {
+        name: 'Roles',
+        value: shown.length ? `${shown.join(' ')}${roles.length > shown.length ? ` +${roles.length - shown.length} more` : ''}` : 'None',
+      },
+    )
+    .setTimestamp(new Date());
+  if (user && user.avatarUrl) embed.setThumbnail(user.avatarUrl);
+  return embed;
+}
+
+function buildCloseEmbed(name) {
+  return new EmbedBuilder()
+    .setColor(SYSTEM_COLOR)
+    .setDescription(TEXT.closed(name))
+    .setTimestamp(new Date());
 }
 
 // ---- State --------------------------------------------------------------
@@ -201,14 +327,44 @@ async function openConversation(client, user, openedBy) {
   });
   state.conversations[user.id] = { threadId: thread.id, openedAt: Date.now(), openedBy };
   saveState(state);
-  const header = await thread.send({
-    content: TEXT.threadHeader(user.username, user.id, openedBy),
-    allowedMentions: { parse: [] },
+  // User-info header embed, like the reference bots open with.
+  // Member/standing lookups are best-effort: the header still posts
+  // with whatever could be found.
+  let memberInfo = null;
+  let standing = null;
+  try {
+    const guild = client.guilds.cache.get(config.guildId);
+    if (guild) {
+      const m = await guild.members.fetch(user.id).catch(() => null);
+      if (m) {
+        memberInfo = {
+          joinedTimestamp: m.joinedTimestamp,
+          roleMentions: [...m.roles.cache.values()]
+            .filter((r) => r.id !== guild.id)
+            .map((r) => `<@&${r.id}>`),
+        };
+      }
+      try {
+        const { getMembership } = require('./store');
+        standing = (getMembership(guild.id) || {})[user.id] || null;
+      } catch { /* standing is a nice-to-have on the header */ }
+    }
+  } catch { /* header posts without the extras */ }
+  const headerEmbed = buildHeaderEmbed({
+    user: {
+      id: user.id,
+      username: user.username,
+      avatarUrl: typeof user.displayAvatarURL === 'function' ? user.displayAvatarURL() : undefined,
+      createdTimestamp: user.createdTimestamp,
+    },
+    member: memberInfo,
+    standing,
+    openedBy,
   });
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`modmail:close:${user.id}`).setLabel(TEXT.closeButton).setStyle(ButtonStyle.Danger),
   );
-  await header.edit({ components: [row] }).catch(() => {});
+  await thread.send({ embeds: [headerEmbed], components: [row], allowedMentions: { parse: [] } });
   if (openedBy === 'user') {
     const owner = ownerId();
     if (owner) {
@@ -222,33 +378,47 @@ async function openConversation(client, user, openedBy) {
   return { thread, state, fresh: true };
 }
 
-async function relayToUser(client, userId, text) {
+// The DM always goes out as the anonymous staff embed; the typed
+// text is the body, word for word. Attachments ride along as files
+// as well as in the embed, like a normal DM.
+async function relayToUser(client, userId, text, { guild, attachments } = {}) {
   const user = await client.users.fetch(userId);
-  await user.send({ content: text, allowedMentions: { parse: [] } });
+  const embed = buildStaffDmEmbed({
+    guildName: guild ? guild.name : undefined,
+    guildIcon: guild && typeof guild.iconURL === 'function' ? guild.iconURL() : undefined,
+    text,
+    attachments,
+  });
+  const files = (attachments || []).map((a) => a && a.url).filter(Boolean);
+  await user.send({ embeds: [embed], files, allowedMentions: { parse: [] } });
 }
 
 // ---- Panel ----------------------------------------------------------------
 function panelPayload() {
   const embed = new EmbedBuilder()
-    .setColor(ZAMORAK_RED)
+    .setColor(STAFF_COLOR)
     .setTitle(TEXT.panelTitle)
-    .setDescription(TEXT.panelBody);
+    .setDescription(TEXT.panelBody)
+    .addFields({ name: TEXT.panelHowTitle, value: TEXT.panelHow })
+    .setFooter({ text: TEXT.panelFooter });
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('modmail:start').setLabel(TEXT.startButton).setStyle(ButtonStyle.Primary),
   );
   return { embeds: [embed], components: [row], allowedMentions: { parse: [] } };
 }
 
-// Boot entry: post the start panel in Mod-And-Notes, or leave the
-// existing one alone.
+// Boot entry: post the start panel in Mod-And-Notes; when it already
+// exists, EDIT it so a presentation change actually lands on the
+// live panel instead of only on a future repost.
 async function ensureModmailPanel(client) {
   const parent = await findParent(client);
   if (!parent) return false;
   const state = loadState();
   if (state.panelMessageId) {
     try {
-      await parent.messages.fetch(state.panelMessageId);
-      return true; // already posted
+      const existing = await parent.messages.fetch(state.panelMessageId);
+      await existing.edit(panelPayload());
+      return true;
     } catch { state.panelMessageId = null; }
   }
   const msg = await parent.send(panelPayload());
@@ -300,6 +470,7 @@ async function handleModmailButton(interaction) {
     await interaction.reply({ content: TEXT.closed(name) });
     const thread = interaction.channel;
     if (thread && thread.isThread()) {
+      await thread.send({ embeds: [buildCloseEmbed(name)], allowedMentions: { parse: [] } }).catch(() => {});
       await thread.setArchived(true, 'Modmail closed').catch(() => {});
     }
   }
@@ -320,7 +491,7 @@ async function handleModmailModal(interaction) {
   }
   await interaction.deferReply({ ephemeral: true });
   try {
-    await relayToUser(interaction.client, userId, firstMessage);
+    await relayToUser(interaction.client, userId, firstMessage, { guild: interaction.guild });
   } catch {
     await interaction.editReply({ content: TEXT.dmFailed });
     return;
@@ -329,7 +500,11 @@ async function handleModmailModal(interaction) {
   logLine(userId, 'staff', firstMessage);
   if (thread) {
     await thread.send({
-      content: TEXT.relayFromUser(interaction.user.username, firstMessage),
+      embeds: [buildStaffThreadEmbed({
+        staffName: interaction.user.username,
+        staffAvatar: interaction.user.displayAvatarURL(),
+        text: firstMessage,
+      })],
       allowedMentions: { parse: [] },
     }).catch(() => {});
   }
@@ -343,27 +518,44 @@ async function handleModmailModal(interaction) {
 async function handleModmailMessage(message) {
   try {
     if (message.author.bot) return;
-    // User DM to the bot.
+    // User DM to the bot: mirrored into the thread as a gold embed
+    // with the user as author, like the reference bots.
     if (message.channel.type === ChannelType.DM) {
       if (ownerId() && message.author.id === ownerId()) return; // the owner DMs people directly, not via the bot
-      const text = relayText(message.content, [...message.attachments.values()]);
+      const attachments = [...message.attachments.values()];
+      const text = relayText(message.content, attachments);
       if (!text) return;
       const { thread } = await openConversation(message.client, message.author, 'user');
       if (!thread) return;
-      await thread.send({ content: TEXT.relayFromUser(message.author.username, text), allowedMentions: { parse: [] } });
+      const embed = buildUserRelayEmbed({
+        user: {
+          id: message.author.id,
+          username: message.author.username,
+          avatarUrl: message.author.displayAvatarURL(),
+        },
+        text: message.content,
+        attachments,
+      });
+      const files = attachments.map((a) => a.url).filter(Boolean);
+      await thread.send({ embeds: [embed], files, allowedMentions: { parse: [] } });
       logLine(message.author.id, 'user', text);
       return;
     }
-    // Owner typing inside a modmail thread.
+    // Staff typing inside a modmail thread: relayed to the user as
+    // the anonymous red staff embed.
     if (!message.channel.isThread || !message.channel.isThread()) return;
     if (message.channel.parentId !== parentChannelId()) return;
     const state = loadState();
     const found = conversationForThread(state, message.channel.id);
     if (!found) return;
-    const text = relayText(message.content, [...message.attachments.values()]);
+    const attachments = [...message.attachments.values()];
+    const text = relayText(message.content, attachments);
     if (!text) return;
     if (!shouldRelayThreadMessage({ staff: canUse(message.member), isBot: false, content: message.content })) return;
-    await relayToUser(message.client, found.userId, text);
+    await relayToUser(message.client, found.userId, message.content, {
+      guild: message.guild,
+      attachments,
+    });
     logLine(found.userId, 'staff', text);
   } catch (err) {
     console.error(`${TAG} relay failed:`, err.message);
@@ -391,7 +583,7 @@ async function modmailCommand(interaction) {
   await interaction.deferReply({ ephemeral: true });
   if (firstMessage) {
     try {
-      await relayToUser(interaction.client, target.id, firstMessage);
+      await relayToUser(interaction.client, target.id, firstMessage, { guild: interaction.guild });
     } catch {
       await interaction.editReply({ content: TEXT.dmFailed });
       return;
@@ -402,7 +594,11 @@ async function modmailCommand(interaction) {
     logLine(target.id, 'staff', firstMessage);
     if (thread) {
       await thread.send({
-        content: TEXT.relayFromUser(interaction.user.username, firstMessage),
+        embeds: [buildStaffThreadEmbed({
+          staffName: interaction.user.username,
+          staffAvatar: interaction.user.displayAvatarURL(),
+          text: firstMessage,
+        })],
         allowedMentions: { parse: [] },
       }).catch(() => {});
     }
@@ -427,6 +623,8 @@ const commands = [
 
 module.exports = {
   TEXT,
+  STAFF_COLOR,
+  USER_COLOR,
   NOTE_PREFIX,
   canUse,
   commands,
@@ -434,6 +632,11 @@ module.exports = {
   relayText,
   threadNameFor,
   conversationForThread,
+  buildStaffDmEmbed,
+  buildStaffThreadEmbed,
+  buildUserRelayEmbed,
+  buildHeaderEmbed,
+  buildCloseEmbed,
   ensureModmailPanel,
   handleModmailButton,
   handleModmailModal,
