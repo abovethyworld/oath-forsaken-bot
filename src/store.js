@@ -224,6 +224,16 @@ module.exports = {
       saveJson(APPS_FILE, data);
     }
   },
+  // The forum thread a submitted application lives in (Dec 9, 2026):
+  // stamped at creation so a second thread for the same applicant is
+  // recognisable as stale instead of silently sharing the record.
+  setApplicationChannel(guildId, userId, channelId) {
+    const data = loadJson(APPS_FILE);
+    if (data[guildId] && data[guildId][userId]) {
+      data[guildId][userId].channelId = channelId;
+      saveJson(APPS_FILE, data);
+    }
+  },
   isApplicationSubmitted(guildId, userId) {
     const data = loadJson(APPS_FILE);
     return !!(data[guildId] && data[guildId][userId] && data[guildId][userId].submitted);

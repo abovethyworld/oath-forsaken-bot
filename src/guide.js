@@ -105,7 +105,6 @@ const STAFF_GROUPS = [
   ]],
   ['Members', [
     ['seniority-hold', "Puts a hold on a member's seniority rank, or releases it."],
-    ['reset-application', "Clears a member's application so they can apply again."],
     ['force-unlink', 'Clears an RSN link for a member.'],
   ]],
   ['Events', [

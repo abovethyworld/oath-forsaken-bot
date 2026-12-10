@@ -514,6 +514,11 @@ async function finalizeApplication(interaction, p) {
     // before the card renders, so a second Confirm tap or a fresh panel
     // start during the render cannot open a duplicate thread.
     store.setApplicationSubmitted(interaction.guildId, interaction.user.id);
+    // Stamp the thread on the record (Dec 9, 2026): if a second
+    // thread for this applicant ever appears, the decision handlers
+    // can tell the live one from the stale one instead of both
+    // threads silently sharing one answers record.
+    store.setApplicationChannel(interaction.guildId, interaction.user.id, thread.id);
     // Staff ping on new applications: the Doorman role mention
     // notifies whoever holds door duty (the first staff role is
     // the fallback when no ping role is configured).
@@ -603,6 +608,120 @@ function markThreadDecided(guildId, thread, decision, byId) {
   }
 }
 
+// Mark a decision as fully completed (Dec 9, 2026): the startup
+// recovery treats any decided mark without this flag as a decision
+// the bot died in the middle of, and re-opens it for staff.
+function markThreadDecisionDone(guildId, thread) {
+  if (!thread || !thread.isThread()) return;
+  try {
+    const data = readAppsData();
+    const mark = data[guildId] && data[guildId].__decided && data[guildId].__decided[thread.id];
+    if (!mark) return;
+    mark.done = true;
+    store.atomicWrite(APPS_DATA_FILE, data);
+  } catch (err) {
+    console.error('[recruit] could not complete the decision mark:', err.message);
+  }
+}
+
+// Two threads, one record (Dec 9, 2026): an application record now
+// carries the thread it was submitted in. A decision attempted from
+// any OTHER thread for the same applicant is a stale duplicate:
+// close that thread as superseded and point staff at the live one,
+// without touching the record, the stats, or the applicant. (Before
+// tonight both threads decided against the same answers record and
+// the loser stranded it - another /reset-application rescue.)
+// Returns true when this thread was superseded. Never throws.
+async function supersedeStaleThread(interaction, thread, userId) {
+  try {
+    const app = store.getApplicationFull(interaction.guildId, userId);
+    if (!app || !app.channelId || !thread || typeof thread.isThread !== 'function' || !thread.isThread()) return false;
+    if (app.channelId === thread.id) return false;
+    markThreadDecided(interaction.guildId, thread, 'superseded', interaction.user.id);
+    markThreadDecisionDone(interaction.guildId, thread);
+    const base = thread.name.replace(/ - (Approved|Denied|Superseded)$/, '');
+    await thread.setName(`${base} - Superseded`.slice(0, 100)).catch((e) => console.error('[recruit.js] Non-fatal error:', e.message));
+    await thread.setLocked(true).catch((e) => console.error('[recruit.js] Non-fatal error:', e.message));
+    await thread.setArchived(true).catch((e) => console.error('[recruit.js] Non-fatal error:', e.message));
+    await interaction.editReply(`This thread is a duplicate. The live application for <@${userId}> is in <#${app.channelId}> - decide it there. This thread is closed.`);
+    return true;
+  } catch (err) {
+    console.error('[recruit] stale-thread check failed:', err.message);
+    return false;
+  }
+}
+
+// Startup recovery (Dec 9, 2026): a decision marks its thread BEFORE
+// doing the work, so a crash mid-decision used to strand the
+// application - thread marked decided, no roles, no standing, the
+// record still submitted, re-apply blocked. That stranding was one
+// of the things /reset-application existed to rescue. Now the mark
+// carries a completion flag; at startup, any mark without it whose
+// thread never got its verdict name is cleared and staff are told
+// in the thread to decide again. Returns the count recovered.
+async function recoverIncompleteDecisions(client) {
+  try {
+    if (!client) return 0;
+    const guildId = config.guildId;
+    const data = readAppsData();
+    const decided = (data[guildId] && data[guildId].__decided) || {};
+    let recovered = 0;
+    for (const [threadId, mark] of Object.entries(decided)) {
+      if (!mark || mark.done === true) continue;
+      const thread = await client.channels.fetch(threadId).catch(() => null);
+      if (!thread || typeof thread.isThread !== 'function' || !thread.isThread()) continue;
+      if (/ - (Approved|Denied)/.test(thread.name)) continue; // the verdict landed; only the flag is missing
+      clearThreadDecided(guildId, thread);
+      await thread.send('The decision on this application did not finish before the bot restarted, so it has not been recorded. Use the buttons on the application above to decide it again.').catch(() => {});
+      recovered++;
+    }
+    if (recovered) console.log(`[recruit] recovered ${recovered} incomplete application decision(s)`);
+    return recovered;
+  } catch (err) {
+    console.error('[recruit] decision recovery failed:', err.message);
+    return 0;
+  }
+}
+
+// An applicant who leaves the server (Dec 9, 2026): their open
+// application closes itself - record removed (so a later rejoin can
+// apply fresh), the WOM applicant case cleared, and the thread
+// stamped Denied (left) and closed. Approved members keep their
+// record on leave (Become a Member reads it); the leaver cleanup's
+// day-7 close drops it if they never come back. Never throws.
+async function handleApplicantLeave(client, member) {
+  try {
+    if (!member || !member.id) return false;
+    const guildId = (member.guild && member.guild.id) || config.guildId;
+    const app = store.getApplicationFull(guildId, member.id);
+    if (!app || app.submitted !== true) return false;
+    const rec = (store.getMembership(guildId) || {})[member.id];
+    if (rec) return false; // decided already: not an open application
+    store.removeApplication(guildId, member.id);
+    try {
+      await require('./wom-sync-alerts').clearApplicantNameCase(client, member.id);
+    } catch (e) {
+      console.error('[recruit] applicant case clear failed:', e.message);
+    }
+    if (app.channelId && client) {
+      const thread = await client.channels.fetch(app.channelId).catch(() => null);
+      if (thread && typeof thread.isThread === 'function' && thread.isThread()) {
+        markThreadDecided(guildId, thread, 'deny', null);
+        markThreadDecisionDone(guildId, thread);
+        const base = thread.name.replace(/ - (Approved|Denied)$/, '');
+        await thread.setName(`${base} - Denied (left)`.slice(0, 100)).catch(() => {});
+        await thread.setLocked(true).catch(() => {});
+        await thread.setArchived(true).catch(() => {});
+      }
+    }
+    console.log(`[recruit] open application closed for departed applicant ${member.id}`);
+    return true;
+  } catch (err) {
+    console.error('[recruit] applicant leave handling failed:', err.message);
+    return false;
+  }
+}
+
 // Undo markThreadDecided when the decision work threw, so staff can
 // retry from the buttons.
 function clearThreadDecided(guildId, thread) {
@@ -685,6 +804,7 @@ async function handleDenyReasonSubmit(interaction) {
   const reason = interaction.fields.getTextInputValue('reason');
   // Reuse handleDecision by faking a deny interaction customId, then add reason
   await interaction.deferReply({ ephemeral: true });
+  if (await supersedeStaleThread(interaction, thread, userId)) return;
   markThreadDecided(interaction.guildId, thread, 'deny', interaction.user.id);
   marked = true;
   const guild = interaction.guild;
@@ -728,6 +848,13 @@ async function handleDenyReasonSubmit(interaction) {
   // Same reapply rule as a plain deny (ruling 2026-11-21): clear the
   // application record so the submitted flag does not strand them.
   store.removeApplication(guild.id, userId);
+  // The WOM applicant case closes with the application (Dec 9, 2026).
+  try {
+    await require('./wom-sync-alerts').clearApplicantNameCase(interaction.client, userId);
+  } catch (e) {
+    console.error('[recruit] applicant case clear failed:', e.message);
+  }
+  markThreadDecisionDone(interaction.guildId, thread);
 
   await interaction.editReply(`Denied <@${userId}> with reason.`);
   } catch (err) {
@@ -824,6 +951,7 @@ async function handleDecision(interaction) {
   let marked = false;
   try {
   await interaction.deferReply({ ephemeral: true });
+  if (await supersedeStaleThread(interaction, thread, userId)) return;
   markThreadDecided(interaction.guildId, thread, decision === 'approve' ? 'approve' : 'deny', interaction.user.id);
   marked = true;
   const types = appTypes();
@@ -833,6 +961,29 @@ async function handleDecision(interaction) {
 
   // If the applicant left the server, warn staff instead of silently doing nothing
   if (decision === 'approve' && !target) {
+    // Self-healing (Dec 9, 2026): this branch used to return with
+    // the thread marked 'approve', no stats row, and the
+    // application record still submitted - the applicant was
+    // stranded (could not re-apply on rejoin) until someone ran
+    // /reset-application. An approval for someone who is gone IS a
+    // denial: re-mark it, record it, clear the record and the WOM
+    // applicant case, exactly like a deny.
+    markThreadDecided(interaction.guildId, thread, 'deny', interaction.user.id);
+    const leftAppData = store.getApplicationFull(interaction.guildId, userId);
+    store.recordApplicationDecision(interaction.guildId, {
+      userId,
+      type: type || 'unknown',
+      decision: 'deny',
+      decidedBy: interaction.user.id,
+      submittedAt: leftAppData?.submittedAt || null,
+    });
+    store.removeApplication(guild.id, userId);
+    try {
+      await require('./wom-sync-alerts').clearApplicantNameCase(interaction.client, userId);
+    } catch (e) {
+      console.error('[recruit] applicant case clear failed:', e.message);
+    }
+    markThreadDecisionDone(interaction.guildId, thread);
     await interaction.editReply(`⚠️ <@${userId}> has left the server. Cannot assign roles. Thread renamed to Denied.`);
     // Still rename the thread so it's not stuck
     if (thread && thread.isThread()) {
@@ -896,6 +1047,14 @@ async function handleDecision(interaction) {
       store.setMembershipStanding(guild.id, userId, type === 'guest' ? 'guest' : 'member', 'approval');
     } catch (e) {
       console.error('[recruit.js] Membership record failed:', e.message);
+    }
+    // An approval ends any departed record for them (Dec 9, 2026):
+    // a re-applicant who was once removed keeps no stale registry
+    // entry once they are approved back in.
+    try {
+      require('./departed').clearDeparture(userId);
+    } catch (e) {
+      console.error('[recruit.js] Departed clear failed:', e.message);
     }
     // Auto-nickname: "Nickname [RSN]" (all 3 application types)
     if (appAnswers && appAnswers.nickname && appAnswers.rsn) {
@@ -998,7 +1157,16 @@ async function handleDecision(interaction) {
   // the member role blocks re-applying anyway.
   if (decision === 'deny') {
     store.removeApplication(guild.id, userId);
+    // The WOM applicant case closes with the application (Dec 9, 2026).
+    try {
+      await require('./wom-sync-alerts').clearApplicantNameCase(interaction.client, userId);
+    } catch (e) {
+      console.error('[recruit] applicant case clear failed:', e.message);
+    }
   }
+  // The decision fully landed: stamp the completion flag so the
+  // startup recovery never re-opens this thread (Dec 9, 2026).
+  markThreadDecisionDone(interaction.guildId, thread);
   } catch (err) {
     if (!marked) throw err;
     await reportDecisionFailure(interaction, thread, err);
@@ -1078,22 +1246,17 @@ const commands = [
       .setDefaultMemberPermissions(PFB.Administrator),
     run: setupApplications,
   },
-  {
-    data: new SlashCommandBuilder()
-      .setName('reset-application')
-      .setDescription('Clear someone\'s application so they can reapply (Admin only)')
-      .setDefaultMemberPermissions(PFB.Administrator)
-      .addUserOption((o) => o.setName('user').setDescription('Who to reset').setRequired(true)),
-    run: async (interaction) => {
-      if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
-        await interaction.reply({ content: 'Staff only.', ephemeral: true });
-        return;
-      }
-      const target = interaction.options.getUser('user');
-      store.removeApplication(interaction.guildId, target.id);
-      await interaction.reply({ content: `Cleared application for ${target.tag}. They can apply again.`, ephemeral: true });
-    },
-  },
+  // /reset-application was retired Dec 9, 2026 (owner ruling: "make
+  // it where we never need the command"). Everything it rescued now
+  // self-heals: an open application closes itself when the
+  // applicant leaves (handleApplicantLeave) or is denied (record +
+  // WOM case cleared in the decision handlers), an approval for
+  // someone who already left resolves as a denial instead of
+  // stranding the record, a duplicate thread is superseded against
+  // the record's stamped thread, and a decision the bot died
+  // mid-way through is re-opened at startup
+  // (recoverIncompleteDecisions). Boot re-registers the whole guild
+  // command set, so dropping it here deregisters it.
 ];
 
 // The application stats embed, used by the Owner Controls panel button. Returns null when there were no decisions in the window.
@@ -1144,6 +1307,8 @@ module.exports = {
   handleModalSubmit,
   commands,
   buildApplyStatsEmbed,
+  handleApplicantLeave,
+  recoverIncompleteDecisions,
   // Exported for the smoke checks and the local flow sim.
   parseRsnList,
   checkApplicationRsns,

@@ -225,12 +225,30 @@ function memberRoleExists(guild) {
   return !!guild.roles.cache.get(config.roles.member);
 }
 
+// A member with an open leaver-cleanup case must not self-promote
+// (Dec 9, 2026): the case means staff removed them or their leave
+// is being processed, and the restore path - not this button - is
+// what decides their standing. Returns the refusal line, or null.
+function cleanupCaseRefusal(userId) {
+  try {
+    if (require('./leaver-cleanup').getCase(userId)) {
+      return 'Your clan standing is being reviewed by staff right now, so this cannot go through. Ask in Contact Staff and they will sort it.';
+    }
+  } catch { /* no cleanup state readable: the role gates decide */ }
+  return null;
+}
+
 // Become a Member: guest picks iron/main, bot promotes instantly
 async function showMemberSelect(interaction) {
   const types = config.recruit?.types || {};
   const member = interaction.member;
   if (!types.guest?.roleId) {
     await interaction.reply({ content: 'The guest role is not set up. Tell staff.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+    return;
+  }
+  const caseRefusal = cleanupCaseRefusal(member.id);
+  if (caseRefusal) {
+    await interaction.reply({ content: caseRefusal, ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
   if (holdsMemberRole(member)) {
@@ -362,6 +380,15 @@ async function executePromotion(interaction, choice) {
   const t = types[choice];
   const member = interaction.member;
   const guild = interaction.guild;
+
+  // Re-checked at execution (Dec 9, 2026): a cleanup case opened
+  // between the pick and the confirm stops the promotion here too -
+  // the standing write below would otherwise resurrect a 'left'
+  // record over an open case.
+  if (cleanupCaseRefusal(member.id)) {
+    await interaction.editReply({ content: 'Your clan standing is being reviewed by staff right now, so this cannot go through. Ask in Contact Staff and they will sort it.', components: [] }).catch((e) => console.error('[tickets.js] Non-fatal error:', e.message));
+    return;
+  }
 
   // Record the promotion as membership (ruling Nov 20, 2026): an
   // approval writes this record, and the seniority sync, the website

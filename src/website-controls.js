@@ -119,6 +119,16 @@ async function handleWebsiteControlsButton(interaction) {
     await interaction.reply({ content: OWNER_ONLY, ephemeral: true });
     return;
   }
+  // An open cleanup case owns the standing (Dec 9, 2026): setting
+  // member/guest here would resurrect a 'left' record over the
+  // case, the same refusal Move to Friend already gives.
+  if (require('./leaver-cleanup').getCase(targetId)) {
+    await interaction.reply({
+      content: `<@${targetId}> has an open cleanup case. Restore it from the case post first, then set their standing.`,
+      ephemeral: true,
+    });
+    return;
+  }
   const guildId = interaction.guildId;
   try {
     store.setMembershipStanding(guildId, targetId, choice, 'panel');
