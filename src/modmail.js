@@ -17,9 +17,22 @@
 // user cold-DMs the bot: that pings the clan owner alone
 // (config.modmail.ownerUserId).
 //
-// NO auto replies and no canned text: the bot never writes a message
-// to a user on its own. Every DM a user receives through this system
-// is text a staff member typed in the thread (or in the start flow).
+// NO auto replies and no canned text, with ONE owner-approved
+// exception (Dec 10, 2026): when a user opens a conversation by
+// DMing the bot first, they get one short system-written opening
+// embed (TEXT.openedDmBody, DRAFT) telling them they are in a
+// modmail. Staff-opened conversations send no opening DM - the
+// staff member's first real message is the first thing the user
+// gets. Every other DM a user receives through this system is text
+// a staff member typed in the thread (or in the start flow).
+//
+// Four upgrades (owner ruling, Dec 10, 2026): staff replies are
+// mirrored into the thread as red embeds replacing the plain typed
+// message (reference-bot style); closing posts a closing embed plus
+// the full transcript to the real Mod-Log channel
+// (config.modmail.logChannelId - NOT config.channels.modLog, which
+// points at Mod-And-Notes); the header shows the user's past
+// modmail count and most recent close date.
 //
 // ANONYMOUS on the user side (owner ruling, Dec 10, 2026): outgoing
 // DMs present only as the bot. relayToUser sends the typed text and
@@ -45,6 +58,7 @@
 // Direction reads at a glance from the colour alone.
 const {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
@@ -86,13 +100,18 @@ const TEXT = {
   closeButton: 'Close',
   modalTitle: 'Start modmail',
   userIdLabel: 'Their Discord user ID',
-  messageLabel: 'First message (sent word for word)',
+  messageLabel: 'First message (optional)',
   staffOnly: 'Only staff can use modmail.',
   badUser: 'That user ID does not match a member of this server.',
   dmFailed: 'Could not DM them - they may have DMs from server members turned off. Nothing was sent.',
   dmAuthor: 'Oath Forsaken Staff',
+  // DRAFT (Dec 10, 2026): the ONE system-written user message, sent
+  // only when the user opens the conversation by DMing the bot.
+  // Awaiting the owner's wording approval.
+  openedDmBody: 'You are now in a modmail with Oath Forsaken staff.\nReply here in this DM.\nStaff will see it, and their replies will arrive here.',
+  closedLogTitle: '⛧ Modmail closed ⛧',
   headerTitle: '⛧ Modmail ⛧',
-  headerHint: 'Type here to reply to them by DM. Lines starting with // stay in this thread.',
+  headerHint: 'Type here to reply to them by DM.\nLines starting with // stay in this thread.',
   openedPing: (ownerId, name) => `<@${ownerId}> New modmail from ${name}.`,
   closed: (name) => `Closed the modmail with ${name}.`,
 };
@@ -105,6 +124,13 @@ function parentChannelId() {
   return (config.modmail && config.modmail.parentChannelId)
     || (config.channels && config.channels.modLog)
     || null;
+}
+
+// The real Mod-Log channel, for closing transcripts. This is its
+// own config key on purpose: config.channels.modLog points at
+// Mod-And-Notes (the known trap) and must never be used here.
+function modmailLogChannelId() {
+  return (config.modmail && config.modmail.logChannelId) || null;
 }
 
 // Staff gate: utils isStaff against the member/interaction object.
@@ -204,9 +230,74 @@ function buildUserRelayEmbed({ user, text, attachments } = {}) {
 
 const tsField = (ms) => (Number.isFinite(ms) && ms > 0 ? `<t:${Math.floor(ms / 1000)}:R>` : 'Unknown');
 
+// Past modmail history for one user, from the transcript log: how
+// many of their conversations have closed, and when the most recent
+// one closed. Pure: tests drive this.
+function modmailHistory(log, userId) {
+  const entries = (log && Array.isArray(log[userId])) ? log[userId] : [];
+  const closes = entries.filter((e) => e && e.from === 'system'
+    && typeof e.text === 'string' && e.text.startsWith('Conversation closed'));
+  return {
+    count: closes.length,
+    lastClosedAt: closes.length ? closes[closes.length - 1].at : null,
+  };
+}
+
+// The full transcript of one conversation as a markdown document
+// (the VEH-style close attachment). Entries are the user's log
+// lines from openedAt onward. Pure: tests drive this.
+function buildTranscript({ username, userId, entries, openedAt, closedAt, closedBy } = {}) {
+  const lines = [
+    `# Modmail transcript - ${username || userId}`,
+    '',
+    `User ID: ${userId}`,
+    `Opened: ${openedAt ? new Date(openedAt).toISOString() : 'Unknown'}`,
+    `Closed: ${closedAt ? new Date(closedAt).toISOString() : 'Unknown'}`,
+    `Closed by: ${closedBy || 'Staff'}`,
+    '',
+    '---',
+    '',
+  ];
+  for (const e of entries || []) {
+    const when = e && Number.isFinite(e.at) ? new Date(e.at).toISOString() : '';
+    const who = e && e.from === 'staff' ? 'Staff' : e && e.from === 'user' ? (username || 'User') : 'System';
+    lines.push(`**[${when}] ${who}:** ${e ? String(e.text || '') : ''}`);
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+// The opening DM a user gets when THEY open the conversation by
+// DMing the bot (the one approved system-written user message).
+// Author is the server, like every user-side modmail embed.
+function buildOpenedDmEmbed({ guildName, guildIcon } = {}) {
+  return new EmbedBuilder()
+    .setColor(STAFF_COLOR)
+    .setAuthor({ name: guildName || 'Oath Forsaken', iconURL: guildIcon || undefined })
+    .setDescription(TEXT.openedDmBody)
+    .setFooter({ text: guildName || 'Oath Forsaken' })
+    .setTimestamp(new Date());
+}
+
+// The closing embed posted to Mod-Log with the transcript attached.
+function buildClosingLogEmbed({ username, userId, openedAt, closedAt, closedBy } = {}) {
+  return new EmbedBuilder()
+    .setColor(STAFF_COLOR)
+    .setTitle(TEXT.closedLogTitle)
+    .setDescription('The full transcript is attached to this message.')
+    .addFields(
+      { name: 'Member', value: userId ? `<@${userId}>` : 'Unknown', inline: true },
+      { name: 'User ID', value: userId || 'Unknown', inline: true },
+      { name: 'Closed by', value: closedBy || 'Staff', inline: true },
+      { name: 'Opened', value: tsField(openedAt), inline: true },
+      { name: 'Closed', value: tsField(closedAt), inline: true },
+      { name: '\u200b', value: '\u200b', inline: true },
+    );
+}
+
 // The thread-open header: who this conversation is with, at a
 // glance. Pure: callers pass plain user/member/standing shapes.
-function buildHeaderEmbed({ user, member, standing, openedBy } = {}) {
+function buildHeaderEmbed({ user, member, standing, openedBy, history } = {}) {
   const roles = (member && member.roleMentions) || [];
   const shown = roles.slice(0, 15);
   const embed = new EmbedBuilder()
@@ -226,6 +317,12 @@ function buildHeaderEmbed({ user, member, standing, openedBy } = {}) {
           ? `${standing.standing}${Number.isFinite(Number(standing.at)) && Number(standing.at) > 0 ? ` since <t:${Math.floor(Number(standing.at) / 1000)}:D>` : ''}`
           : 'No record',
         inline: true,
+      },
+      {
+        name: 'Past modmails',
+        value: history && history.count > 0
+          ? `${history.count}${history.lastClosedAt ? `\nMost recent closed ${tsField(history.lastClosedAt)}` : ''}`
+          : 'None',
       },
       {
         name: 'Roles',
@@ -360,6 +457,7 @@ async function openConversation(client, user, openedBy) {
     member: memberInfo,
     standing,
     openedBy,
+    history: modmailHistory(loadLog(), user.id),
   });
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`modmail:close:${user.id}`).setLabel(TEXT.closeButton).setStyle(ButtonStyle.Danger),
@@ -372,6 +470,21 @@ async function openConversation(client, user, openedBy) {
         content: TEXT.openedPing(owner, user.username),
         allowedMentions: { users: [owner] },
       }).catch(() => {});
+    }
+    // The one approved system-written user message: tell the user
+    // they are in a modmail. Best-effort - a closed DM must not
+    // break the thread side. Staff-opened conversations skip this.
+    try {
+      const guild = client.guilds.cache.get(config.guildId);
+      await user.send({
+        embeds: [buildOpenedDmEmbed({
+          guildName: guild ? guild.name : undefined,
+          guildIcon: guild && typeof guild.iconURL === 'function' ? guild.iconURL() : undefined,
+        })],
+        allowedMentions: { parse: [] },
+      });
+    } catch (err) {
+      console.error(`${TAG} opening DM failed for ${user.id}:`, err.message);
     }
   }
   logLine(user.id, 'system', `Conversation opened (by ${openedBy}).`);
@@ -391,6 +504,82 @@ async function relayToUser(client, userId, text, { guild, attachments } = {}) {
   });
   const files = (attachments || []).map((a) => a && a.url).filter(Boolean);
   await user.send({ embeds: [embed], files, allowedMentions: { parse: [] } });
+}
+
+// Post the closing embed + full transcript to the real Mod-Log
+// channel. Best-effort by design: a Mod-Log failure is logged and
+// the close still completes.
+async function postCloseToModLog(client, { userId, username, openedAt, closedAt, closedBy }) {
+  const channelId = modmailLogChannelId();
+  if (!channelId) return false;
+  try {
+    const channel = await client.channels.fetch(channelId);
+    if (!channel) return false;
+    const entries = (loadLog()[userId] || []).filter(
+      (e) => e && (!openedAt || !Number.isFinite(e.at) || e.at >= openedAt - 5000),
+    );
+    const transcript = buildTranscript({
+      username, userId, entries, openedAt, closedAt, closedBy,
+    });
+    const safeName = String(username || userId).replace(/[^\w-]+/g, '_');
+    const file = new AttachmentBuilder(Buffer.from(transcript, 'utf8'), {
+      name: `modmail-${safeName}-${new Date(closedAt).toISOString().slice(0, 10)}.md`,
+    });
+    await channel.send({
+      embeds: [buildClosingLogEmbed({ username, userId, openedAt, closedAt, closedBy })],
+      files: [file],
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  } catch (err) {
+    console.error(`${TAG} Mod-Log close post failed for ${userId}:`, err.message);
+    return false;
+  }
+}
+
+// Shared close path (the Close button today): clear the open
+// conversation, write the close line, and post the transcript to
+// Mod-Log. Returns null when there was no open conversation.
+async function closeConversation(client, userId, closedBy) {
+  const state = loadState();
+  const conv = state.conversations[userId];
+  if (!conv) return null;
+  const openedAt = conv.openedAt || null;
+  delete state.conversations[userId];
+  saveState(state);
+  logLine(userId, 'system', 'Conversation closed by staff.');
+  let username = userId;
+  try { username = (await client.users.fetch(userId)).username; } catch { /* keep the id */ }
+  const closedAt = Date.now();
+  await postCloseToModLog(client, {
+    userId, username, openedAt, closedAt, closedBy: closedBy || 'Staff',
+  });
+  return { username, openedAt, closedAt };
+}
+
+// Replace a staff member's plain typed thread message with the red
+// staff embed (reference-bot style). Delete first: if the delete
+// fails, the original stays and NO mirror is posted, so a message
+// is never doubled. Returns 'replaced' or 'kept'.
+async function replaceWithStaffEmbed(message) {
+  try {
+    await message.delete();
+  } catch (err) {
+    console.error(`${TAG} staff message delete failed, keeping original:`, err.message);
+    return 'kept';
+  }
+  const attachments = [...(message.attachments ? message.attachments.values() : [])];
+  await message.channel.send({
+    embeds: [buildStaffThreadEmbed({
+      staffName: message.author.username,
+      staffAvatar: typeof message.author.displayAvatarURL === 'function'
+        ? message.author.displayAvatarURL() : undefined,
+      text: message.content,
+      attachments,
+    })],
+    allowedMentions: { parse: [] },
+  });
+  return 'replaced';
 }
 
 // ---- Panel ----------------------------------------------------------------
@@ -446,7 +635,7 @@ async function handleModmailButton(interaction) {
       .setCustomId('message')
       .setLabel(TEXT.messageLabel)
       .setStyle(TextInputStyle.Paragraph)
-      .setRequired(true)
+      .setRequired(false)
       .setMaxLength(1900);
     modal.addComponents(
       new ActionRowBuilder().addComponents(userInput),
@@ -456,17 +645,14 @@ async function handleModmailButton(interaction) {
     return;
   }
   if (action === 'close' && userId) {
-    const state = loadState();
-    const conv = state.conversations[userId];
-    if (!conv) {
+    const closed = await closeConversation(
+      interaction.client, userId, interaction.user.username,
+    );
+    if (!closed) {
       await interaction.reply({ content: TEXT.closed('that member'), ephemeral: true });
       return;
     }
-    delete state.conversations[userId];
-    saveState(state);
-    logLine(userId, 'system', 'Conversation closed by staff.');
-    let name = userId;
-    try { name = (await interaction.client.users.fetch(userId)).username; } catch { /* keep the id */ }
+    const name = closed.username;
     await interaction.reply({ content: TEXT.closed(name) });
     const thread = interaction.channel;
     if (thread && thread.isThread()) {
@@ -490,23 +676,30 @@ async function handleModmailModal(interaction) {
     return;
   }
   await interaction.deferReply({ ephemeral: true });
-  try {
-    await relayToUser(interaction.client, userId, firstMessage, { guild: interaction.guild });
-  } catch {
-    await interaction.editReply({ content: TEXT.dmFailed });
-    return;
+  // The first message is optional: with none, the thread just opens
+  // and staff type in it - nothing is sent to the user yet.
+  const hasFirstMessage = !!(firstMessage && firstMessage.trim());
+  if (hasFirstMessage) {
+    try {
+      await relayToUser(interaction.client, userId, firstMessage, { guild: interaction.guild });
+    } catch {
+      await interaction.editReply({ content: TEXT.dmFailed });
+      return;
+    }
   }
   const { thread } = await openConversation(interaction.client, member.user, 'staff');
-  logLine(userId, 'staff', firstMessage);
-  if (thread) {
-    await thread.send({
-      embeds: [buildStaffThreadEmbed({
-        staffName: interaction.user.username,
-        staffAvatar: interaction.user.displayAvatarURL(),
-        text: firstMessage,
-      })],
-      allowedMentions: { parse: [] },
-    }).catch(() => {});
+  if (hasFirstMessage) {
+    logLine(userId, 'staff', firstMessage);
+    if (thread) {
+      await thread.send({
+        embeds: [buildStaffThreadEmbed({
+          staffName: interaction.user.username,
+          staffAvatar: interaction.user.displayAvatarURL(),
+          text: firstMessage,
+        })],
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
   }
   await interaction.editReply({ content: `Modmail started with ${member.user.username}. Reply in the thread under Mod-And-Notes.` });
 }
@@ -557,6 +750,13 @@ async function handleModmailMessage(message) {
       attachments,
     });
     logLine(found.userId, 'staff', text);
+    // Reference-bot style: the plain typed message is replaced in
+    // the thread by the red staff embed (real staff identity on
+    // this side; the DM side stays anonymous). A failed delete
+    // keeps the original and skips the mirror - never doubled.
+    await replaceWithStaffEmbed(message).catch((err) => {
+      console.error(`${TAG} staff mirror failed:`, err.message);
+    });
   } catch (err) {
     console.error(`${TAG} relay failed:`, err.message);
   }
@@ -632,11 +832,18 @@ module.exports = {
   relayText,
   threadNameFor,
   conversationForThread,
+  modmailLogChannelId,
+  modmailHistory,
+  buildTranscript,
+  buildOpenedDmEmbed,
+  buildClosingLogEmbed,
   buildStaffDmEmbed,
   buildStaffThreadEmbed,
   buildUserRelayEmbed,
   buildHeaderEmbed,
   buildCloseEmbed,
+  replaceWithStaffEmbed,
+  closeConversation,
   ensureModmailPanel,
   handleModmailButton,
   handleModmailModal,

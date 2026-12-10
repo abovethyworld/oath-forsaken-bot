@@ -17,10 +17,17 @@ const {
   relayText,
   threadNameFor,
   conversationForThread,
+  modmailLogChannelId,
+  modmailHistory,
+  buildTranscript,
+  buildOpenedDmEmbed,
+  buildClosingLogEmbed,
   buildStaffDmEmbed,
   buildStaffThreadEmbed,
   buildUserRelayEmbed,
   buildHeaderEmbed,
+  replaceWithStaffEmbed,
+  TEXT,
   STAFF_COLOR,
   USER_COLOR,
 } = require('../src/modmail');
@@ -244,4 +251,114 @@ check('grouped ping: one message, owner mentioned once, tracked people never men
   assert.strictEqual(buildPingMessage([], '999', () => 'x'), null);
 });
 
-console.log(`\n${passed} reminder/modmail checks passed.`);
+// ---- four upgrades (Dec 10, 2026) -------------------------------------------
+check('modmail log channel is the real Mod-Log, never the channels.modLog trap', () => {
+  assert.strictEqual(modmailLogChannelId(), '1558881164452696105');
+  assert.notStrictEqual(modmailLogChannelId(), config.channels.modLog);
+});
+
+check('opened DM embed: server author, the one approved system text, staff colour', () => {
+  const e = buildOpenedDmEmbed({ guildName: 'Oath Forsaken', guildIcon: 'https://x/i.png' }).toJSON();
+  assert.strictEqual(e.color, STAFF_COLOR);
+  assert.strictEqual(e.author.name, 'Oath Forsaken');
+  assert.strictEqual(e.author.icon_url, 'https://x/i.png');
+  assert.strictEqual(e.description, TEXT.openedDmBody);
+});
+
+check('modmailHistory counts closed conversations and the last close date', () => {
+  const log = {
+    u1: [
+      { at: 1000, from: 'system', text: 'Conversation opened (by user).' },
+      { at: 2000, from: 'user', text: 'hi' },
+      { at: 3000, from: 'system', text: 'Conversation closed by staff.' },
+      { at: 4000, from: 'system', text: 'Conversation opened (by staff).' },
+      { at: 5000, from: 'system', text: 'Conversation closed by staff.' },
+    ],
+  };
+  assert.deepStrictEqual(modmailHistory(log, 'u1'), { count: 2, lastClosedAt: 5000 });
+  assert.deepStrictEqual(modmailHistory(log, 'nobody'), { count: 0, lastClosedAt: null });
+  assert.deepStrictEqual(modmailHistory({}, 'u1'), { count: 0, lastClosedAt: null });
+});
+
+check('header embed shows past modmails when history is passed', () => {
+  const withHistory = buildHeaderEmbed({
+    user: { id: '42', username: 'someone', createdTimestamp: 1700000000000 },
+    openedBy: 'user',
+    history: { count: 2, lastClosedAt: 1796000000000 },
+  }).toJSON();
+  const field = withHistory.fields.find((f) => f.name === 'Past modmails');
+  assert.ok(field, 'missing Past modmails field');
+  assert.ok(field.value.startsWith('2'));
+  assert.ok(field.value.includes('<t:1796000000:R>'));
+  const none = buildHeaderEmbed({
+    user: { id: '42', username: 'someone' }, openedBy: 'user',
+    history: { count: 0, lastClosedAt: null },
+  }).toJSON();
+  assert.strictEqual(none.fields.find((f) => f.name === 'Past modmails').value, 'None');
+});
+
+check('buildTranscript renders one conversation with speakers and times', () => {
+  const md = buildTranscript({
+    username: 'someone',
+    userId: '42',
+    entries: [
+      { at: 1700000000000, from: 'system', text: 'Conversation opened (by user).' },
+      { at: 1700000060000, from: 'user', text: 'hello staff' },
+      { at: 1700000120000, from: 'staff', text: 'hello back' },
+    ],
+    openedAt: 1700000000000,
+    closedAt: 1700000180000,
+    closedBy: 'Louie',
+  });
+  assert.ok(md.includes('# Modmail transcript - someone'));
+  assert.ok(md.includes('User ID: 42'));
+  assert.ok(md.includes('Closed by: Louie'));
+  assert.ok(md.includes('hello staff') && md.includes('hello back'));
+  assert.ok(md.includes('Staff:'));
+});
+
+check('closing log embed carries member, times and closer', () => {
+  const e = buildClosingLogEmbed({
+    username: 'someone', userId: '42',
+    openedAt: 1700000000000, closedAt: 1700000180000, closedBy: 'Louie',
+  }).toJSON();
+  const byName = Object.fromEntries(e.fields.map((f) => [f.name, f.value]));
+  assert.strictEqual(byName.Member, '<@42>');
+  assert.strictEqual(byName['Closed by'], 'Louie');
+  assert.ok(byName.Opened.includes('<t:1700000000:R>'));
+});
+
+// Async mirror checks (kept out of the sync check() flow above)
+(async () => {
+  let sent = null;
+  const okMsg = {
+    content: 'typed words',
+    author: { username: 'Louie', displayAvatarURL: () => 'https://x/l.png' },
+    attachments: new Map(),
+    deleted: false,
+    async delete() { this.deleted = true; },
+    channel: { async send(payload) { sent = payload; } },
+  };
+  assert.strictEqual(await replaceWithStaffEmbed(okMsg), 'replaced');
+  assert.ok(okMsg.deleted);
+  const embed = sent.embeds[0].toJSON();
+  assert.strictEqual(embed.color, STAFF_COLOR);
+  assert.strictEqual(embed.author.name, 'Louie');
+  assert.strictEqual(embed.description, 'typed words');
+  assert.strictEqual(embed.footer.text, 'Staff');
+
+  let sentOnFailure = null;
+  const failMsg = {
+    content: 'keep me',
+    author: { username: 'Louie', displayAvatarURL: () => undefined },
+    attachments: new Map(),
+    async delete() { throw new Error('Missing Permissions'); },
+    channel: { async send(payload) { sentOnFailure = payload; } },
+  };
+  assert.strictEqual(await replaceWithStaffEmbed(failMsg), 'kept');
+  assert.strictEqual(sentOnFailure, null); // never double-posted
+
+  passed += 1;
+  console.log('ok - replaceWithStaffEmbed deletes then mirrors; a failed delete keeps the original');
+  console.log(`\n${passed} reminder/modmail checks passed.`);
+})().catch((err) => { console.error(err); process.exit(1); });
