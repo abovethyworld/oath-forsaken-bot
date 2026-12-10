@@ -133,7 +133,10 @@ async function fetchPublicChannel(client) {
 
 // Re-render the public panel only when what it shows has changed,
 // so the 10-minute tick stays silent unless the status flipped.
-async function refreshPublicPanel(client, state) {
+// mayRecreate is false only for the refresh ensurePublicPanel runs
+// right after IT posted a panel, so a fetch that still cannot see
+// the brand-new message can never loop post-delete-post.
+async function refreshPublicPanel(client, state, mayRecreate = true) {
   if (!state.publicPanelMessageId) return;
   const channel = await fetchPublicChannel(client);
   if (!channel) return;
@@ -146,7 +149,7 @@ async function refreshPublicPanel(client, state) {
     // A hand-deleted panel is re-created (fix pass): the stored id
     // used to point at a ghost forever, so the panel never came
     // back. A transient fetch error changes nothing.
-    if (fetchErr && fetchErr.code === 10008) {
+    if (mayRecreate && fetchErr && fetchErr.code === 10008) {
       const fresh = loadState();
       fresh.publicPanelMessageId = null;
       fresh.lastPublicRender = null;
@@ -186,6 +189,7 @@ async function ensurePublicPanel(client, state) {
       }
     }
   }
+  let posted = false;
   if (!current.publicPanelMessageId) {
     const panel = await channel.send({ embeds: [publicPanelEmbed(current)], components: [bumpButton()] });
     await panel.pin().catch(() => {});
@@ -193,9 +197,14 @@ async function ensurePublicPanel(client, state) {
     current.publicPanelMessageId = panel.id;
     current.lastPublicRender = JSON.stringify(publicPanelEmbed(current).toJSON());
     saveState(current);
+    posted = true;
     console.log('Bump tool: public panel posted and pinned.');
   }
-  await refreshPublicPanel(client, loadState());
+  // When this call just posted the panel, the trailing refresh must
+  // not re-create (a fetch that cannot see the brand-new message
+  // yet would loop); when it posted nothing, the refresh is the
+  // normal one and a ghost id is re-created through it.
+  await refreshPublicPanel(client, loadState(), !posted);
 }
 
 

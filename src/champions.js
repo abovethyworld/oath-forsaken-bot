@@ -457,8 +457,10 @@ async function fileTitleSets(client, entries, deps = {}) {
       // N3): past it, a title-set is dead work - and filing one lets
       // the title-off file its removal in the same sweep, the set /
       // remove pair staff should never see together. No guard is
-      // written, so nothing about the skip is permanent state.
-      if (now >= endMs(entry) + TITLE_DAYS * DAY) continue;
+      // written, so nothing about the skip is permanent state. An
+      // unreadable end date files as before.
+      const end = endMs(entry);
+      if (end != null && now >= end + TITLE_DAYS * DAY) continue;
       for (const t of titleTargets(entry, owners, norm)) {
         if (t.filed) continue;
         if (t.userId && (!staff || staff.has(t.userId))) continue; // staff/owner: no entry, no guard
