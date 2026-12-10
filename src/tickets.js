@@ -401,6 +401,14 @@ async function executePromotion(interaction, choice) {
   } catch (e) {
     console.error('[tickets.js] Membership record failed:', e.message);
   }
+  // Same fresh start as a re-approval (fix pass): a returning
+  // ex-member's stale seniority-assigned marker must not make the
+  // sync skip ranking them forever.
+  try {
+    store.clearSeniorityAssigned(guild.id, member.id);
+  } catch (e) {
+    console.error('[tickets.js] Seniority marker clear failed:', e.message);
+  }
   // Recorded BEFORE the first role add so role-watch's promotion path,
   // which fires on the Member role landing, sees a member and posts no
   // second welcome for this same promotion.
