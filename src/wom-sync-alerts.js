@@ -555,6 +555,22 @@ async function addApplicantNameCase(client, { userId, typed, names } = {}) {
     const id = userId ? String(userId) : '';
     const dropped = (Array.isArray(names) ? names : [names]).map((n) => String(n || '').trim()).filter(Boolean);
     if (!client || !id || !dropped.length) return false;
+    // Presence + open-application checks (Dec 9, 2026): a case is
+    // filed only for someone who is still in the guild with an
+    // application actually open. An approved applicant (standing
+    // member/guest), a departed one, or an id with no submitted
+    // application never gets a case - before tonight the case was
+    // filed on the caller's word alone and could outlive the
+    // application by weeks.
+    const standing = (store.getMembership(config.guildId) || {})[id];
+    if (standing) return false; // any record means the application already resolved (or they left)
+    const app = store.getApplicationFull(config.guildId, id);
+    if (!app || app.submitted !== true) return false;
+    try {
+      const guild = client.guilds && client.guilds.cache ? client.guilds.cache.get(config.guildId) : null;
+      const { presenceOf } = require('./actionable');
+      if ((await presenceOf(guild, id)) === false) return false;
+    } catch { /* presence unknown: file as before */ }
     return await withLock(async () => {
       const state = loadState();
       state.appCases[id] = {
@@ -576,11 +592,22 @@ async function addApplicantNameCase(client, { userId, typed, names } = {}) {
 // Every sweep re-checks each open applicant case: it clears when every
 // dropped name resolves on Wise Old Man (getStats, not group
 // membership) or the applicant's rsn-links hold the name. A failed
-// lookup keeps the case. Mutates state.appCases; returns true on change.
+// lookup keeps the case. It also clears when the application itself
+// is gone (Dec 9, 2026): the record is removed on deny and on an
+// applicant's leave, and an approved applicant holds a standing -
+// in every case the application is closed and the case has nothing
+// left to chase. Mutates state.appCases; returns true on change.
 async function recheckApplicantCases(state) {
   let changed = false;
   const links = loadLinks();
   for (const [userId, rec] of Object.entries(state.appCases)) {
+    const app = store.getApplicationFull(config.guildId, userId);
+    const standing = (store.getMembership(config.guildId) || {})[userId];
+    if (!app || standing) {
+      delete state.appCases[userId];
+      changed = true;
+      continue;
+    }
     const linked = new Set(memberRsns(links[userId]).map(normName));
     let allOk = true;
     for (const name of rec.names || []) {
@@ -595,6 +622,31 @@ async function recheckApplicantCases(state) {
     }
   }
   return changed;
+}
+
+// Clear one applicant's case outright (Dec 9, 2026): called when the
+// application closes - denied, or the applicant leaves - so the case
+// leaves the panel the same hour, not at the next daily sweep.
+// Never throws; true when a case was open.
+async function clearApplicantNameCase(client, userId) {
+  try {
+    const id = userId ? String(userId) : '';
+    if (!id) return false;
+    return await withLock(async () => {
+      const state = loadState();
+      if (!state.appCases || !state.appCases[id]) return false;
+      delete state.appCases[id];
+      if (client) {
+        const sweepCases = state.cases.filter((c) => c.kind !== 'applicant');
+        await updatePanel(client, state, [...sweepCases, ...applicantCases(state)]);
+      }
+      saveState(state);
+      return true;
+    });
+  } catch (err) {
+    console.error('[wom-sync] applicant case clear failed:', err.message);
+    return false;
+  }
 }
 
 // ---- Panel home ---------------------------------------------------------
@@ -877,12 +929,43 @@ async function onClanRemove(client, { userId, name, rsns } = {}) {
   }
 }
 
+// Recompute the panel from the live inputs (Dec 9, 2026): called at
+// the end of a leave / rejoin / case open / case restore, so the
+// panel's picture never waits for the daily sweep to catch up.
+// Never throws; true when the panel changed.
+async function refreshPanel(client) {
+  try {
+    if (!client) return false;
+    const issues = await collectIssues(client);
+    if (!issues) return false;
+    return await applyIssues(client, issues);
+  } catch (err) {
+    console.error('[wom-sync] panel refresh failed:', err.message);
+    return false;
+  }
+}
+
 // ---- Rejoin -----------------------------------------------------------
 // Called from the guildMemberAdd handler in index.js: a rejoin ends
-// the departed case, so the removal alert stands down. Never throws.
-function onMemberRejoin(userId) {
+// the departed case, so the removal alert stands down. A PANEL
+// removal is the exception (Dec 9, 2026): while its cleanup case is
+// still open, the departure record stays - clearing it would let
+// the sweep go quiet about someone staff removed who has not been
+// restored. Never throws.
+async function onMemberRejoin(client, userId) {
   try {
-    if (userId) clearDeparture(userId);
+    if (!userId) return;
+    const id = String(userId);
+    const dep = loadDeparted()[id];
+    let keep = false;
+    if (dep && dep.via === 'panel') {
+      try {
+        const c = require('./leaver-cleanup').getCase(id);
+        keep = !!(c && c.openedBy === 'panel');
+      } catch { /* no cleanup module state: clear as before */ }
+    }
+    if (!keep) clearDeparture(id);
+    if (client) await refreshPanel(client);
   } catch (err) {
     console.error('[wom-sync] rejoin clear failed:', err.message);
   }
@@ -1178,7 +1261,10 @@ module.exports = {
   updatePanel,
   findPanelThread,
   applyIssues,
+  collectIssues,
+  refreshPanel,
   addApplicantNameCase,
+  clearApplicantNameCase,
   recheckApplicantCases,
   handleWomSyncButton,
   onMemberLeave,

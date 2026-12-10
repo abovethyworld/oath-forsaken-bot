@@ -48,7 +48,7 @@
 // snapshot, the live case deleted, one staff line posted.
 const fs = require('fs');
 const path = require('path');
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, AuditLogEvent } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
@@ -83,6 +83,14 @@ const TEXT = {
 // ---- Case store -------------------------------------------------------
 // Only this feature's own file is ever written. A corrupt or
 // missing file reads as "no open cases" rather than throwing (B20: corrupt = moved aside + alert).
+
+// Restores in flight (Dec 9, 2026): a restore awaits Discord calls;
+// a leave landing mid-restore must not snapshot the half-restored
+// state or file a second Remove entry under it. openCase waits for
+// an in-flight restore of the same person to settle, then re-reads
+// the world before deciding anything.
+const restoring = new Set();
+
 function loadCases() {
   // B20: a missing file is "no open cases"; a corrupt one is moved aside and reported.
   return require('./store').loadJsonSafe(CASES_FILE, () => ({}), (raw) => raw && typeof raw === 'object' && !Array.isArray(raw));
@@ -198,15 +206,39 @@ function refreshCompRoster(guild) {
   }
 }
 
+// The WOM Sync panel recomputes at the end of a leave / restore
+// (Dec 9, 2026): the panel's picture of who is in the clan changes
+// with every case, and the leave hook alone misses the cases where
+// the WOM fetch finds nothing to file. Only on a real client - the
+// refresh does live WOM calls.
+function refreshWomPanel(client) {
+  try {
+    if (!client || !client.user) return;
+    const p = require('./wom-sync-alerts').refreshPanel(client);
+    if (p && typeof p.catch === 'function') {
+      p.catch((e) => console.error(`${TAG} WOM panel refresh failed:`, e.message));
+    }
+  } catch (e) {
+    console.error(`${TAG} WOM panel refresh failed:`, e.message);
+  }
+}
+
 // ---- Open a case ------------------------------------------------------------
 // Runs the reversible steps for one departure. Returns the case, or
 // null when there is nothing to clean (no member/guest record, or a
 // case is already open). Never throws to its callers' detriment:
 // each outside step is guarded and logged, and the snapshot is
 // saved first so a half-finished open can still be restored.
-async function openCase(client, guild, { userId, via, byId = null, member = null }) {
+async function openCase(client, guild, { userId, via, byId = null, member = null, leaveKind = null }) {
   try {
     if (!guild || !userId) return null;
+    // A restore of this same person may be mid-flight (leave ->
+    // rejoin -> leave inside a few seconds). Wait for it to settle
+    // so the snapshot below reads the finished state, not the
+    // half-restored one.
+    for (let i = 0; i < 15 && restoring.has(String(userId)); i++) {
+      await new Promise((r) => setTimeout(r, 200));
+    }
     const guildId = guild.id || config.guildId;
     const rec = store.getMembership(guildId)[userId];
     if (!rec || (rec.standing !== 'member' && rec.standing !== 'guest')) return null;
@@ -225,6 +257,7 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
       priorRank: heldRankName(userId, member),
       priorRoleIds: restorableRoleIds(member),
     };
+    if (via === 'leave' && leaveKind) theCase.leaveKind = leaveKind;
     const cases = loadCases();
     cases[String(userId)] = theCase;
     saveCases(cases);
@@ -239,11 +272,26 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
       console.error(`${TAG} connect code revoke failed:`, e.message);
     }
     if (rsns.length) recordDeparture(userId, name, rsns, via);
+    // The entries this sweep is about to close, captured first: a
+    // swept winner title entry takes its ccFiled guard with it, so
+    // a restored winner's title can be filed again (and the 14-day
+    // title-off never files a removal for a title never set).
+    let sweptEntries = [];
+    try {
+      const { normName } = require('./membership');
+      const rsnKeys = new Set(rsns.map((r) => normName(r)));
+      sweptEntries = require('./cc-checklist').load().entries
+        .filter((e) => e && (e.userId === String(userId) || (!e.userId && e.rsnKey && rsnKeys.has(e.rsnKey))));
+    } catch { /* the guard clear below is best-effort */ }
     await removeEntriesForUser(guild, userId, rsns)
       .catch((e) => console.error(`${TAG} checklist close failed:`, e.message));
+    if (sweptEntries.length) {
+      try { require('./champions').clearFiledGuardsForRemoved(sweptEntries); } catch { /* best-effort */ }
+    }
     await addCcEntry(guild, userId, theCase.priorRank || 'None', 'Remove')
       .catch((e) => console.error(`${TAG} checklist entry failed:`, e.message));
     refreshCompRoster(guild);
+    refreshWomPanel(client);
 
     // A server leave announces itself with the checklist entry
     // alone (Dec 9, 2026 ruling - it mirrors a join entry). Only a
@@ -260,12 +308,45 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
   }
 }
 
+// ---- Leave classification (Dec 9, 2026) -------------------------------
+// A kick is not a voluntary leave: a kicked member who rejoins must
+// not be silently auto-restored. The audit log says which happened
+// (the bot runs with Administrator, so it can read it). The log
+// entry lands a beat after the leave event, so the check waits
+// briefly, then looks for a kick/ban entry targeting this member
+// inside the last minute. Outcomes: 'voluntary' (log readable, no
+// kick entry - or no audit surface at all, e.g. a test fake, where
+// behaviour stays as it has always been), 'kick', or 'unknown'
+// (the log exists but could not be read - treated like a kick:
+// staff get the restore offer, nobody is auto-restored on a guess).
+async function classifyLeave(member, opts = {}) {
+  const guild = member && member.guild;
+  if (!guild || typeof guild.fetchAuditLogs !== 'function') return 'voluntary';
+  const delayMs = typeof opts.auditDelayMs === 'number' ? opts.auditDelayMs : 3000;
+  if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+  try {
+    const fetchLogs = opts.fetchAuditLogs || ((q) => guild.fetchAuditLogs(q));
+    for (const type of [AuditLogEvent.MemberKick, AuditLogEvent.MemberBanAdd]) {
+      const logs = await fetchLogs({ type, limit: 10 });
+      const entries = logs && logs.entries ? [...logs.entries.values()] : [];
+      const hit = entries.find((e) => e && e.target && String(e.target.id) === String(member.id)
+        && Math.abs(Date.now() - (e.createdTimestamp || 0)) < 60 * 1000);
+      if (hit) return 'kick';
+    }
+    return 'voluntary';
+  } catch (err) {
+    console.error(`${TAG} audit log classification failed:`, err.message);
+    return 'unknown';
+  }
+}
+
 // Server leave (index.js guildMemberRemove, after the WOM sync
 // snapshot). The departing member object still carries their roles.
-async function onMemberLeave(client, member) {
+async function onMemberLeave(client, member, opts = {}) {
   if (!member || !member.id) return false;
   const guild = member.guild || (client && client.guilds.cache.get(config.guildId));
-  const opened = await openCase(client, guild, { userId: member.id, via: 'leave', member });
+  const leaveKind = await classifyLeave(member, opts);
+  const opened = await openCase(client, guild, { userId: member.id, via: 'leave', member, leaveKind });
   return !!opened;
 }
 
@@ -307,7 +388,12 @@ async function onMemberRejoin(client, member) {
     if (!member || !member.id) return false;
     const theCase = getCase(member.id);
     if (!theCase) return false;
-    if (theCase.openedBy !== 'panel') {
+    // Panel removals and kick/unclassified leaves are staff calls:
+    // their undo stays a staff tap on the offer. A plain voluntary
+    // leave restores itself.
+    const staffGated = theCase.openedBy === 'panel'
+      || theCase.leaveKind === 'kick' || theCase.leaveKind === 'unknown';
+    if (!staffGated) {
       const guild = member.guild || (client && client.guilds.cache.get(config.guildId));
       return restoreCase(client, guild, member.id, member);
     }
@@ -328,22 +414,47 @@ async function onMemberRejoin(client, member) {
 // closes the removal checklist entry; closes the case. Returns
 // true when a case was restored. Never throws.
 async function restoreCase(client, guild, userId, member) {
+  if (!guild || !userId) return false;
+  restoring.add(String(userId));
   try {
-    if (!guild || !userId) return false;
     const guildId = guild.id || config.guildId;
     const theCase = getCase(userId);
     if (!theCase) return false;
 
+    // Was the Remove CC rank entry already actioned in game before
+    // this restore? Read before the sweep below closes it: if it is
+    // gone, the rank was actually removed, so the restore files the
+    // put-back entry (None -> priorRank) after closing.
+    let removeEntryOpen = true;
+    try {
+      removeEntryOpen = require('./cc-checklist').load().entries
+        .some((e) => e && e.userId === String(userId) && e.newRank === 'Remove');
+    } catch { /* unreadable panel: assume still open, file nothing extra */ }
+
     store.setMembershipStanding(guildId, userId, theCase.priorStanding || 'member', 'cleanup-restore');
     if (theCase.priorLink) {
       const parked = theCase.priorLink;
-      mutateRsnLinks((links) => { links[userId] = parked; });
+      // Never clobber a newer link: if the person (or staff) linked
+      // a name while the case was open, that live link wins and the
+      // parked snapshot is dropped, not restored over it.
+      const current = loadLinks()[userId];
+      if (current && JSON.stringify(current) !== JSON.stringify(parked)) {
+        console.log(`${TAG} restore for ${userId}: a newer link exists, parked link not restored`);
+      } else {
+        mutateRsnLinks((links) => { links[userId] = parked; });
+      }
     }
     store.clearSeniorityAssigned(guildId, userId);
     clearDeparture(userId);
     if (member && member.roles && typeof member.roles.add === 'function') {
       const held = roleIdsOf(member);
-      for (const roleId of theCase.priorRoleIds || []) {
+      // Panel cases: the member never left Discord, so a snapshot
+      // role they no longer hold was taken off deliberately after
+      // the snapshot (staff or another flow) - never re-add it.
+      // Leave cases re-add the snapshot: a rejoining member holds
+      // nothing and the snapshot is the record of what they had.
+      const readd = theCase.openedBy === 'panel' ? [] : (theCase.priorRoleIds || []);
+      for (const roleId of readd) {
         if (held.has(roleId)) continue;
         const role = guild.roles && guild.roles.cache ? guild.roles.cache.get(roleId) : null;
         if (!role) continue;
@@ -359,12 +470,31 @@ async function restoreCase(client, guild, userId, member) {
     delete cases[String(userId)];
     saveCases(cases);
 
+    // A leave that landed while this restore was running opened a
+    // fresh case behind it (openCase waits for restores, then
+    // re-reads). That case owns the person's state now - leave it,
+    // and file no put-back for someone who is gone again.
+    if (getCase(userId)) {
+      console.log(`${TAG} case restored for ${userId}, and a newer case is already open`);
+      return true;
+    }
+
+    // Filed only now, with the case closed: the checklist guard
+    // (rightly) refuses entries for anyone with an open case.
+    if (!removeEntryOpen && theCase.priorRank) {
+      await addCcEntry(guild, userId, 'None', theCase.priorRank)
+        .catch((e) => console.error(`${TAG} put-back entry failed:`, e.message));
+    }
+
     await postToChecklist(client, { content: TEXT.restored(theCase.name || `user ${userId}`) });
+    refreshWomPanel(client);
     console.log(`${TAG} case restored for ${userId}`);
     return true;
   } catch (err) {
     console.error(`${TAG} restore failed:`, err.message);
     return false;
+  } finally {
+    restoring.delete(String(userId));
   }
 }
 
@@ -407,6 +537,28 @@ async function closeExpiredCases(client, guild, now = Date.now()) {
       .filter(([, c]) => c && typeof c.openedAt === 'number' && now - c.openedAt >= CLOSE_AFTER_MS);
     for (const [userId, c] of due) {
       try {
+        // Presence check (Dec 9, 2026): a leave case must never
+        // close under someone sitting in the server - closing
+        // deletes their link for good. If they are provably back,
+        // the restore path runs instead (or, for a kick/unclassified
+        // leave, the case simply stays open for staff). Unknown
+        // presence closes as before. Panel cases are exempt: their
+        // person is expected to be in the server.
+        if (c.openedBy !== 'panel') {
+          const { presenceOf } = require('./actionable');
+          const present = await presenceOf(guild, userId);
+          if (present === true) {
+            console.log(`${TAG} day-7 close skipped for ${userId}: they are in the server`);
+            if (c.leaveKind !== 'kick' && c.leaveKind !== 'unknown') {
+              let member = null;
+              try {
+                member = await safeFetch(guild.members.fetch(userId), 'leaver-cleanup close presence fetch');
+              } catch { /* no member object: the case stays open */ }
+              if (member) await restoreCase(client, guild, userId, member);
+            }
+            continue;
+          }
+        }
         const rsns = Array.isArray(c.rsns) ? c.rsns : [];
         require('./plugin-connect').archiveRecordsFor(rsns);
         const closed = loadClosed();
@@ -431,6 +583,59 @@ async function closeExpiredCases(client, guild, now = Date.now()) {
     console.error(`${TAG} day-7 sweep failed:`, err.message);
   }
   return closedIds;
+}
+
+// ---- Missed-event reconcile (Dec 9, 2026) ------------------------------
+// Discord events can be missed (bot down, gateway gap) - tonight a
+// departure was only caught because a title push tripped over it.
+// On startup and daily, the recorded world is compared against a
+// fresh member fetch: a recorded member/guest who is not in the
+// guild gets the full leave processing; a person with an open case
+// who IS in the guild gets the restore path (leave cases) or, for
+// panel/kick cases, the staff offer - posted only when offerPanel
+// is set (startup), so the daily run never re-posts offers.
+// Returns { leftProcessed, restored, offered }. Never throws.
+async function reconcileMembership(client, guild, opts = {}) {
+  const out = { leftProcessed: [], restored: [], offered: [] };
+  try {
+    if (!client || !guild) return out;
+    const { getMembers } = require('./guild-cache');
+    const members = await getMembers(guild, true);
+    if (!members) return out;
+    const present = new Set(members.keys());
+    const guildId = guild.id || config.guildId;
+
+    for (const [userId, c] of Object.entries(loadCases())) {
+      if (!present.has(userId)) continue;
+      const member = members.get(userId);
+      const staffGated = c.openedBy === 'panel' || c.leaveKind === 'kick' || c.leaveKind === 'unknown';
+      if (staffGated) {
+        if (opts.offerPanel) {
+          const posted = await postToChecklist(client, {
+            content: TEXT.rejoin(c.name || displayNameOf(member, userId)),
+            components: [restoreRow(userId)],
+          });
+          if (posted) out.offered.push(userId);
+        }
+        continue;
+      }
+      if (await restoreCase(client, guild, userId, member)) out.restored.push(userId);
+    }
+
+    const membership = store.getMembership(guildId) || {};
+    for (const [userId, rec] of Object.entries(membership)) {
+      if (!rec || (rec.standing !== 'member' && rec.standing !== 'guest')) continue;
+      if (present.has(userId) || getCase(userId)) continue;
+      const opened = await openCase(client, guild, { userId, via: 'leave', member: null });
+      if (opened) out.leftProcessed.push(userId);
+    }
+    if (out.leftProcessed.length || out.restored.length || out.offered.length) {
+      console.log(`${TAG} reconcile: left=${out.leftProcessed.length} restored=${out.restored.length} offered=${out.offered.length}`);
+    }
+  } catch (err) {
+    console.error(`${TAG} reconcile failed:`, err.message);
+  }
+  return out;
 }
 
 // The Restore button (buttons.js routes kind 'cleanup'). Staff
@@ -482,6 +687,8 @@ module.exports = {
   onMemberRejoin,
   restoreCase,
   closeExpiredCases,
+  reconcileMembership,
+  classifyLeave,
   CLOSED_FILE,
   handleCleanupButton,
 };

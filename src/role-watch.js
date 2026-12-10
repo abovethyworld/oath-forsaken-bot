@@ -161,6 +161,16 @@ function linkedRsns(userId) {
 // guest the Member role by hand - the same short message the Become a
 // Member button posts (not the new-joiner welcome).
 async function postWelcome(client, guild, userId) {
+  // Fire-time guard (Dec 9, 2026): a welcome is a public post about
+  // a person; never post one for someone who has since left.
+  try {
+    const { isActionable } = require('./actionable');
+    const r = await isActionable(guild, { userId });
+    if (!r.ok) {
+      console.log(`[role-watch] welcome skipped for ${userId} (${r.reason})`);
+      return false;
+    }
+  } catch { /* a guard failure never blocks a welcome */ }
   const generalId = (config.recruit && config.recruit.generalChannelId)
     || (config.channels && config.channels.general);
   if (!generalId) return false;
@@ -189,6 +199,22 @@ async function postWelcome(client, guild, userId) {
 // entry, refresh the comp roster. Never removes a role. The
 // welcome is live-path only; the sweep repairs quietly.
 async function applyPromotion(client, guild, userId, member, { welcome }) {
+  // Apply-time re-read (Dec 9, 2026): the decision to promote was
+  // made from an earlier read. If the record has since gone 'left'
+  // (they left, or a cleanup case is open), the promotion must not
+  // resurrect them - the sweep once overwrote 'left' back to
+  // 'member' for exactly this reason. Returns false when skipped.
+  const rec = store.getMembership(guild.id)[userId];
+  if (rec && rec.standing === 'left') {
+    console.log(`[role-watch] promotion skipped for ${userId}: record says left`);
+    return false;
+  }
+  try {
+    if (require('./leaver-cleanup').getCase(userId)) {
+      console.log(`[role-watch] promotion skipped for ${userId}: cleanup case open`);
+      return false;
+    }
+  } catch { /* no cleanup state readable: the standing read decides */ }
   store.setMembershipStanding(guild.id, userId, 'member', 'role-watch');
   if (member && member.roles && typeof member.roles.add === 'function') {
     const entry = (config.seniorityRanks || []).find((r) => r.minMonths === 0);
@@ -217,6 +243,13 @@ async function applyPromotion(client, guild, userId, member, { welcome }) {
 // so. Rank removal needs a live member object; the sweep's
 // snapshot path flips the record only.
 async function applyDemotion(client, guild, userId, member) {
+  // Apply-time re-read (Dec 9, 2026): never move a record that has
+  // gone 'left' (or vanished) since the decision was made.
+  const rec = store.getMembership(guild.id)[userId];
+  if (!rec || rec.standing === 'left') {
+    console.log(`[role-watch] demotion skipped for ${userId}: record ${rec ? 'says left' : 'gone'}`);
+    return null; // null = skipped entirely (false = ran, no rank role removed)
+  }
   store.setMembershipStanding(guild.id, userId, 'guest', 'role-watch');
   let rankRemoved = false;
   if (member && member.roles && typeof member.roles.remove === 'function') {
@@ -276,12 +309,14 @@ async function onMemberUpdate(client, oldMember, newMember, opts = {}) {
       if (action !== 'promote' && isUserSettled(loadSettled(), newMember.id)) return false;
 
       if (action === 'promote') {
-        await applyPromotion(client, guild, newMember.id, fresh, { welcome: true });
+        const applied = await applyPromotion(client, guild, newMember.id, fresh, { welcome: true });
+        if (!applied) return false; // record went 'left' at apply time: nothing recorded
         panel.recordAction('promote', newMember.id);
         return true;
       }
       if (action === 'demote') {
         const rankRemoved = await applyDemotion(client, guild, newMember.id, fresh);
+        if (rankRemoved === null) return false; // skipped at apply time
         panel.recordAction('demote', newMember.id, { rankRemoved });
         return true;
       }
@@ -359,17 +394,31 @@ async function runSweep(client, { rethrow = false } = {}) {
     for (const person of roster) {
       const rec = membership[person.id];
       const standing = rec ? rec.standing : null;
+      // Left but still holding access (Dec 9, 2026): the record
+      // says they are gone, yet a member/guest role is still on
+      // them - a half-finished removal or a role handed back by
+      // hand. Never auto-fixed (the record must not be overwritten
+      // and the roles may be a deliberate staff hold); flagged for
+      // a staff call on the Role Sync panel instead.
+      if (standing === 'left' && !person.isBot
+        && ACCESS_ROLE_IDS.some((id) => id && person.roleIds.has(id))) {
+        currentKeys.add(`left:${person.id}`);
+        panel.openFlag('left', person.id);
+        continue;
+      }
       const action = classify({ standing, roleIds: person.roleIds, isBot: person.isBot });
       if (!action) continue;
       if (action !== 'promote' && isUserSettled(settled, person.id)) continue;
       if (action === 'promote') {
-        await applyPromotion(client, guild, person.id, person.member, { welcome: false });
+        const applied = await applyPromotion(client, guild, person.id, person.member, { welcome: false });
+        if (!applied) continue; // record went 'left' at apply time
         panel.recordAction('repair', person.id);
         repaired++;
         continue;
       }
       if (action === 'demote') {
         const rankRemoved = await applyDemotion(client, guild, person.id, person.member);
+        if (rankRemoved === null) continue; // skipped at apply time
         panel.recordAction('demote', person.id, { rankRemoved });
         demoted++;
         continue;
