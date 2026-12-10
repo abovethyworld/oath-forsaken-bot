@@ -1929,6 +1929,106 @@ function sec(name) {
     ok('womsync: a departed entry with no RSNs left in the group stays silent',
       !depOut.some((i) => i.key.startsWith('remove:')));
 
+    // Player-id matching (Dec 10, 2026): a departed player who
+    // renames in game keeps their removal case - the snapshot's
+    // recorded WOM player id still belongs to a group member, under
+    // the new name. The case posts the CURRENT name (the spelling
+    // staff must find in the group) and keys on the id, so the
+    // dedup memory survives the rename. Without ids on either side
+    // the behaviour is exactly the old name-only one.
+    const depRenamed = ws.computeSweep({
+      membership: {},
+      links: {},
+      groupNames: ['Shiny New Name'],
+      groupIds: new Map([[424242, 'Shiny New Name']]),
+      inGuild: new Set(),
+      nameOf: (id) => `user ${id}`,
+      now: NOWW,
+      departed: { 'u-gone': { name: 'Gone Member', rsns: ['Gone Rsn'], at: NOWW - HOURW, womIds: { 'gone rsn': 424242 } } },
+    });
+    ok('womsync: a departed player who renamed in game still flags removal, under the current name',
+      depRenamed.length === 1 && depRenamed[0].key === 'remove:u-gone:id:424242'
+      && depRenamed[0].rsns.join(',') === 'Shiny New Name'
+      && depRenamed[0].text === ws.TEXT.leave('Gone Member', 'Shiny New Name'),
+      JSON.stringify(depRenamed));
+    const depRenamedNoGroupIds = ws.computeSweep({
+      membership: {},
+      links: {},
+      groupNames: ['Shiny New Name'],
+      inGuild: new Set(),
+      nameOf: (id) => `user ${id}`,
+      now: NOWW,
+      departed: { 'u-gone': { name: 'Gone Member', rsns: ['Gone Rsn'], at: NOWW - HOURW, womIds: { 'gone rsn': 424242 } } },
+    });
+    ok('womsync: with no group ids the renamed departed player behaves as before (no removal, new name unexplained)',
+      !depRenamedNoGroupIds.some((i) => i.key.startsWith('remove:'))
+      && depRenamedNoGroupIds.some((i) => i.key.startsWith('unknown:')),
+      JSON.stringify(depRenamedNoGroupIds));
+    const depRenamedNoHeldIds = ws.computeSweep({
+      membership: {},
+      links: {},
+      groupNames: ['Shiny New Name'],
+      groupIds: new Map([[424242, 'Shiny New Name']]),
+      inGuild: new Set(),
+      nameOf: (id) => `user ${id}`,
+      now: NOWW,
+      departed: { 'u-gone': { name: 'Gone Member', rsns: ['Gone Rsn'], at: NOWW - HOURW } },
+    });
+    ok('womsync: a departed snapshot with no recorded ids cannot id-match (behaves as before)',
+      !depRenamedNoHeldIds.some((i) => i.key.startsWith('remove:'))
+      && depRenamedNoHeldIds.some((i) => i.key.startsWith('unknown:')),
+      JSON.stringify(depRenamedNoHeldIds));
+    const depIdSameName = ws.computeSweep({
+      membership: {},
+      links: {},
+      groupNames: ['Gone Rsn'],
+      groupIds: new Map([[424242, 'Gone Rsn']]),
+      inGuild: new Set(),
+      nameOf: (id) => `user ${id}`,
+      now: NOWW,
+      departed: { 'u-gone': { name: 'Gone Member', rsns: ['Gone Rsn'], at: NOWW - HOURW, womIds: { 'gone rsn': 424242 } } },
+    });
+    ok('womsync: an id that resolves to the unchanged name keeps the historical name key',
+      depIdSameName.length === 1 && depOnly.length === 1 && depIdSameName[0].key === depOnly[0].key,
+      JSON.stringify({ id: depIdSameName.map((i) => i.key), name: depOnly.map((i) => i.key) }));
+    const depIdOut = ws.computeSweep({
+      membership: {},
+      links: {},
+      groupNames: ['Other Name'],
+      groupIds: new Map([[999999, 'Other Name']]),
+      inGuild: new Set(),
+      nameOf: (id) => `user ${id}`,
+      now: NOWW,
+      departed: { 'u-gone': { name: 'Gone Member', rsns: ['Gone Rsn'], at: NOWW - HOURW, womIds: { 'gone rsn': 424242 } } },
+    });
+    ok('womsync: a departed id that is out of the group stays silent',
+      !depIdOut.some((i) => i.key.startsWith('remove:')));
+
+    // The registry round-trip: ids recorded at departure survive
+    // the file, a second record for the same departure merges
+    // instead of wiping them, ids are pulled off a link entry's
+    // verified map, and a legacy entry with no ids loads clean.
+    const depMod = require(path.join(__dirname, '..', 'src', 'departed.js'));
+    depMod.recordDeparture('u-idtest', 'Id Test', ['Alpha Name', 'Beta Name'], 'leave', { 'alpha name': 111 });
+    depMod.recordDeparture('u-idtest', 'Id Test', ['Alpha Name', 'Beta Name'], 'leave', { 'beta name': 222 });
+    const idRoundTrip = depMod.loadDeparted()['u-idtest'];
+    ok('departed: recorded wom ids round-trip and merge across records',
+      !!idRoundTrip && idRoundTrip.womIds['alpha name'] === 111 && idRoundTrip.womIds['beta name'] === 222,
+      JSON.stringify(idRoundTrip || null));
+    depMod.clearDeparture('u-idtest');
+    ok('departed: ids are pulled from a link entry by normalized name',
+      depMod.womIdsFromLinkEntry(
+        { womIds: { 'Alpha_Name': 111, 'beta name': 222 } }, ['Alpha Name', 'Beta Name', 'Gamma Name'],
+      )['alpha name'] === 111
+      && depMod.womIdsFromLinkEntry(
+        { womIds: { 'Alpha_Name': 111 } }, ['Beta Name'],
+      )['beta name'] === undefined);
+    ok('departed: a legacy entry without ids loads with an empty id map',
+      (() => {
+        const legacy = depMod.loadDeparted();
+        return Object.values(legacy).every((d) => d.womIds && typeof d.womIds === 'object');
+      })());
+
     // Rename pairing: one missing member whose display name
     // carries the one unknown group name is a single rename line,
     // not a missing line plus an unknown line.

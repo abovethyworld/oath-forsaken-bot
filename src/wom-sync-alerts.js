@@ -61,7 +61,7 @@ const { atomicWrite } = require('./store');
 const { safeFetch, needChannel, isStaff } = require('./utils');
 const { normName, entryRsns, loadLinks } = require('./membership');
 const { loadSettled, settleRsns } = require('./sync-settled');
-const { loadDeparted, saveDeparted, recordDeparture, clearDeparture } = require('./departed');
+const { loadDeparted, saveDeparted, recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('./departed');
 const wom = require('./wom');
 const roleWatch = require('./role-watch');
 const ccChecklist = require('./cc-checklist');
@@ -293,10 +293,89 @@ function keyPart(rsns) {
 }
 
 // The removal issue for one user, shared by the leave handler and the
-// sweep backstop so the same departure only ever alerts once.
-function removeIssue(userId, inGroupRsns) {
+// sweep backstop so the same departure only ever alerts once. The
+// optional keyTokens replace the name-based key part: a departure
+// matched by WOM player id keys on the id, so the dedup memory
+// survives the in-game rename that made the id match necessary.
+// With no ids involved the key is exactly the historical one.
+function removeIssue(userId, inGroupRsns, keyTokens) {
   if (!inGroupRsns.length) return null;
-  return { key: `remove:${userId}:${keyPart(inGroupRsns)}`, rsns: inGroupRsns };
+  const part = Array.isArray(keyTokens) && keyTokens.length
+    ? [...new Set(keyTokens)].sort().join(',')
+    : keyPart(inGroupRsns);
+  return { key: `remove:${userId}:${part}`, rsns: inGroupRsns };
+}
+
+// Match one departed-style record ({ rsns, womIds }) against the
+// group, by name first (the historical match) and then by WOM
+// player id: a snapshot RSN whose recorded id belongs to a current
+// group member is in the group under that member's CURRENT name,
+// even when the name itself no longer matches anything (an in-game
+// rename after the departure). Returns the display names to post
+// (the group's own current spelling), the dedup key tokens (names
+// for name matches, `id:<n>` for id matches), and the current names
+// the id matches explain (so they are not also reported as unknown
+// group names). groupIds is a Map of playerId -> display name, or
+// null when the caller holds no ids: the result is then exactly the
+// name-only behaviour.
+function departedGroupMatch(record, gIndex, groupIds) {
+  const displays = [];
+  const tokens = [];
+  const seenDisplay = new Set();
+  for (const display of rsnsInGroup(record || {}, gIndex)) {
+    const key = normName(display);
+    if (!key || seenDisplay.has(key)) continue;
+    seenDisplay.add(key);
+    displays.push(display);
+    tokens.push(key);
+  }
+  const idNames = [];
+  const womIds = record && record.womIds && typeof record.womIds === 'object' ? record.womIds : {};
+  if (groupIds) {
+    const matchedIds = new Set();
+    for (const rsn of Array.isArray(record && record.rsns) ? record.rsns : []) {
+      const id = womIds[normName(rsn)];
+      if (typeof id !== 'number' || matchedIds.has(id)) continue;
+      const display = groupIds.get(id);
+      if (!display) continue;
+      // An id that resolves to a name the name pass already matched
+      // adds nothing: the match (and its historical dedup key) is
+      // the name's. Only a name the name pass could not see - the
+      // rename - keys on the id and explains the new name.
+      const key = normName(display);
+      if (!key || seenDisplay.has(key)) continue;
+      matchedIds.add(id);
+      seenDisplay.add(key);
+      displays.push(display);
+      idNames.push(display);
+      tokens.push(`id:${id}`);
+    }
+  }
+  return { displays, tokens, idNames };
+}
+
+// One group read for the alert paths: display names plus the
+// playerId -> current name map, from the same single WOM GET the
+// names alone used to take (src/wom.js getGroupMemberIds). Null
+// when the fetch failed, exactly like getGroupMembers. The ids are
+// an enrichment over the name list, never a new dependency: when
+// the id read is unavailable the names alone still drive the sweep
+// (an empty id map is the historical name-only behaviour).
+async function fetchGroup() {
+  const rows = typeof wom.getGroupMemberIds === 'function'
+    ? await wom.getGroupMemberIds(config.womGroupId)
+    : null;
+  if (!rows) {
+    const names = await wom.getGroupMembers(config.womGroupId);
+    return names ? { names, byId: new Map() } : null;
+  }
+  const names = [];
+  const byId = new Map();
+  for (const row of rows) {
+    names.push(row.name);
+    if (typeof row.playerId === 'number' && !byId.has(row.playerId)) byId.set(row.playerId, row.name);
+  }
+  return { names, byId };
 }
 
 // Pure sweep: given the recorded standings, the link store, the live
@@ -306,8 +385,9 @@ function removeIssue(userId, inGroupRsns) {
 // kinds the names a check button settles) in a stable order:
 // removals, renames, missing, unknown. The panel orders them by
 // HEADINGS when it numbers them.
-function computeSweep({ membership, links, groupNames, inGuild, nameOf, now, settled, departed }) {
+function computeSweep({ membership, links, groupNames, groupIds, inGuild, nameOf, now, settled, departed }) {
   const gIndex = groupIndex(groupNames);
+  const gIds = groupIds instanceof Map ? groupIds : null;
   const resolve = typeof nameOf === 'function' ? nameOf : (id) => `user ${id}`;
   const settledUsers = settled && settled.userIds ? settled.userIds : new Set();
   const settledRsns = settled && settled.rsns ? settled.rsns : new Set();
@@ -322,14 +402,24 @@ function computeSweep({ membership, links, groupNames, inGuild, nameOf, now, set
   // the same departure twice and the dedup memory carries over.
   const departedMap = departed && typeof departed === 'object' ? departed : {};
   const coveredDeparted = new Set();
+  // Current group names that a departed player's id match explains:
+  // they are that player's removal case, not unknown-name mysteries.
+  const departedIdNames = new Set();
   for (const [userId, dep] of Object.entries(departedMap)) {
     // A panel clan-removal (via 'panel') flags even when the person
     // is still in the guild - they left the clan, not the server.
     // A plain server-leave entry for someone back in the guild is a
     // rejoin that the rejoin hook missed: stay silent.
     if (!dep || (inGuild.has(userId) && dep.via !== 'panel')) continue;
-    const snapshot = { rsns: Array.isArray(dep.rsns) ? dep.rsns : [] };
-    const issue = removeIssue(userId, rsnsInGroup(snapshot, gIndex));
+    const snapshot = {
+      rsns: Array.isArray(dep.rsns) ? dep.rsns : [],
+      womIds: dep.womIds && typeof dep.womIds === 'object' ? dep.womIds : {},
+    };
+    const match = departedGroupMatch(snapshot, gIndex, gIds);
+    for (const display of match.idNames) {
+      for (const key of nameKeys(display)) departedIdNames.add(key);
+    }
+    const issue = removeIssue(userId, match.displays, match.tokens);
     if (!issue) continue;
     coveredDeparted.add(userId);
     const rsns = issue.rsns.join(', ');
@@ -348,7 +438,12 @@ function computeSweep({ membership, links, groupNames, inGuild, nameOf, now, set
     if (!entry) continue;
     if (!inGuild.has(userId)) {
       if (coveredDeparted.has(userId)) continue;
-      const issue = removeIssue(userId, rsnsInGroup(entry, gIndex));
+      // The backstop path matches by player id too, off the ids the
+      // link record itself holds: same rename, same dropped alert.
+      const held = memberRsns(entry);
+      const match = departedGroupMatch(
+        { rsns: held, womIds: womIdsFromLinkEntry(entry, held) }, gIndex, gIds);
+      const issue = removeIssue(userId, match.displays, match.tokens);
       if (issue) {
         const rsns = issue.rsns.join(', ');
         removals.push({
@@ -401,6 +496,10 @@ function computeSweep({ membership, links, groupNames, inGuild, nameOf, now, set
       for (const key of nameKeys(rsn)) known.add(key);
     }
   }
+  // And the current names of id-matched departed players (collected
+  // in the departed pass above): a renamed leaver's new name is
+  // their removal case, never an unknown-name mystery.
+  for (const key of departedIdNames) known.add(key);
   const unknown = [];
   for (const [key, display] of gIndex) {
     if (!known.has(key) && !settledRsns.has(key)) unknown.push(display);
@@ -858,15 +957,19 @@ async function onMemberLeave(client, member) {
     // even when the WOM fetch below fails - a failed fetch is not
     // drift, but the departure still happened.
     const name = member.displayName || (member.user && member.user.username) || `user ${member.id}`;
-    recordDeparture(member.id, name, memberRsns(entry), 'leave');
+    const heldRsns = memberRsns(entry);
+    const heldIds = womIdsFromLinkEntry(entry, heldRsns);
+    recordDeparture(member.id, name, heldRsns, 'leave', heldIds);
 
-    const groupNames = await wom.getGroupMembers(config.womGroupId);
-    if (!groupNames) {
+    const group = await fetchGroup();
+    if (!group) {
       // WOM is unreachable: a failed fetch is not drift. Log and skip.
       console.warn('[wom-sync] leave check skipped: WOM group fetch failed.');
       return false;
     }
-    const issue = removeIssue(member.id, rsnsInGroup(entry, groupIndex(groupNames)));
+    const match = departedGroupMatch(
+      { rsns: heldRsns, womIds: heldIds }, groupIndex(group.names), group.byId);
+    const issue = removeIssue(member.id, match.displays, match.tokens);
     if (!issue) return false;
 
     // The standing embed is the only post: run the same apply path
@@ -907,14 +1010,21 @@ async function onClanRemove(client, { userId, name, rsns } = {}) {
     const who = typeof name === 'string' && name ? name : `user ${id}`;
     recordDeparture(id, who, held, 'panel');
 
-    const groupNames = await wom.getGroupMembers(config.womGroupId);
-    if (!groupNames) {
+    const group = await fetchGroup();
+    if (!group) {
       // WOM is unreachable: a failed fetch is not drift. The registry
       // snapshot above keeps the case for the next daily sweep.
       console.warn('[wom-sync] clan-remove check skipped: WOM group fetch failed.');
       return false;
     }
-    const issue = removeIssue(id, rsnsInGroup({ rsns: held }, groupIndex(groupNames)));
+    // The cleanup's own record (made when the case opened) merged
+    // the link's player ids into the registry entry; match on them
+    // as well as the names, like the sweep does.
+    const dep = loadDeparted()[id];
+    const match = departedGroupMatch(
+      { rsns: held, womIds: dep && dep.womIds ? dep.womIds : {} },
+      groupIndex(group.names), group.byId);
+    const issue = removeIssue(id, match.displays, match.tokens);
     if (!issue) return false;
 
     const issues = await collectIssues(client);
@@ -1004,11 +1114,12 @@ async function guildPresence(guild) {
 async function collectIssues(client) {
   const guild = client.guilds.cache.get(config.guildId);
   if (!guild) return null;
-  const groupNames = await wom.getGroupMembers(config.womGroupId);
-  if (!groupNames) {
+  const group = await fetchGroup();
+  if (!group) {
     console.warn('[wom-sync] sweep skipped: WOM group fetch failed.');
     return null;
   }
+  const groupNames = group.names;
   const presence = await guildPresence(guild);
   if (!presence) {
     console.warn('[wom-sync] sweep skipped: guild membership unavailable.');
@@ -1016,18 +1127,23 @@ async function collectIssues(client) {
   }
   // Prune the departed registry against this run's facts before
   // computing: an entry ends when the person is back in the guild
-  // or none of their snapshot RSNs remain in the group. A panel
-  // clan-removal entry is exempt from the back-in-guild prune -
-  // that person is expected to still be in the guild; their entry
-  // ends when the names leave the group, or on restore / rejoin
-  // (clearDeparture).
+  // or none of their snapshot RSNs remain in the group - by name OR
+  // by player id, so a departed player who renamed in game keeps
+  // their entry (and their removal case) until the id itself is
+  // out of the group. A panel clan-removal entry is exempt from
+  // the back-in-guild prune - that person is expected to still be
+  // in the guild; their entry ends when the names leave the group,
+  // or on restore / rejoin (clearDeparture).
   const departed = loadDeparted();
   const gIndex = groupIndex(groupNames);
   let departedChanged = false;
   for (const [userId, dep] of Object.entries(departed)) {
-    const snapshot = { rsns: dep && Array.isArray(dep.rsns) ? dep.rsns : [] };
+    const snapshot = {
+      rsns: dep && Array.isArray(dep.rsns) ? dep.rsns : [],
+      womIds: dep && dep.womIds && typeof dep.womIds === 'object' ? dep.womIds : {},
+    };
     const backInGuild = presence.ids.has(userId) && !(dep && dep.via === 'panel');
-    if (backInGuild || !rsnsInGroup(snapshot, gIndex).length) {
+    if (backInGuild || !departedGroupMatch(snapshot, gIndex, group.byId).displays.length) {
       delete departed[userId];
       departedChanged = true;
     }
@@ -1037,6 +1153,7 @@ async function collectIssues(client) {
     membership: store.getMembership(config.guildId),
     links: loadLinks(),
     groupNames,
+    groupIds: group.byId,
     inGuild: presence.ids,
     nameOf: presence.nameOf,
     now: Date.now(),
@@ -1103,10 +1220,20 @@ async function settleCase(state, c, freshKeys = null) {
   if (c.kind === 'remove') {
     // Removals are never settled away: clear only when the names are
     // really out of the group right now.
-    const groupNames = await wom.getGroupMembers(config.womGroupId);
-    if (!groupNames) return { result: 'failed' };
-    const still = rsnsInGroup({ rsns: c.rsns || [] }, groupIndex(groupNames));
+    const group = await fetchGroup();
+    if (!group) return { result: 'failed' };
+    const still = rsnsInGroup({ rsns: c.rsns || [] }, groupIndex(group.names));
     if (still.length) return { result: 'kept', rsns: still };
+    // A departed player who renamed in game fails the name check
+    // while their player id is still in the group: the case is
+    // kept, under the current name, until the id itself is out.
+    const userId = typeof c.key === 'string' ? c.key.split(':')[1] : null;
+    const dep = userId ? loadDeparted()[userId] : null;
+    if (dep && dep.womIds) {
+      const byId = departedGroupMatch(
+        { rsns: dep.rsns || [], womIds: dep.womIds }, groupIndex(group.names), group.byId);
+      if (byId.displays.length) return { result: 'kept', rsns: byId.displays };
+    }
     return { result: 'cleared' };
   }
   if (freshKeys && !freshKeys.has(c.key)) return { result: 'cleared' };
@@ -1272,6 +1399,7 @@ module.exports = {
   memberRsns,
   groupIndex,
   rsnsInGroup,
+  departedGroupMatch,
   rsnsMissing,
   removeIssue,
   computeSweep,
