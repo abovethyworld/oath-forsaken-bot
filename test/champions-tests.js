@@ -484,6 +484,57 @@ test('winner not in the server is not staff: filed as today', staffCfg(async () 
   assert.deepStrictEqual(b.log[0].map((x) => x.userId), ['1']);
 }));
 
+// ---- departed gate (owner ruling, Dec 9, 2026) ----
+test('departed unlinked winner (link parked): no title entry, no guard, files once back', withConfig(async () => {
+  const { client, deps } = setup([], ['1']);
+  const e = mk(1, END, ['Foo', 'Ghost']);
+  const b = batchStub();
+  const gone = { userIds: new Set(), rsns: new Set(['ghost']) };
+  assert.strictEqual(await champions.fileTitleSets(client, [e], { ...deps, ...b, now: END + D, gone }), true);
+  assert.deepStrictEqual(b.log[0].map((x) => [x.userId || null, x.rsn]), [['1', 'Foo']]);
+  assert.deepStrictEqual(e.ccFiled, ['1']);
+  assert.strictEqual(e.ccFiledRsns, undefined, 'no guard written for the departed skip');
+  const back = { userIds: new Set(), rsns: new Set() };
+  assert.strictEqual(await champions.fileTitleSets(client, [e], { ...deps, ...b, now: END + D, gone: back }), true);
+  assert.deepStrictEqual(e.ccFiledRsns, ['ghost'], 'gate lifts when the winner is back');
+}));
+
+test('departed winner by userId (record marked left): no title-set and no title-off entry', withConfig(async () => {
+  const { client, deps } = setup([], ['1', '2']);
+  const gone = { userIds: new Set(['1']), rsns: new Set() };
+  const b = batchStub();
+  const e = mk(1, END, ['Foo', 'Bar']);
+  assert.strictEqual(await champions.fileTitleSets(client, [e], { ...deps, ...b, now: END + D, gone }), true);
+  assert.deepStrictEqual(b.log[0].map((x) => x.userId), ['2']);
+  const e2 = mk(2, END, ['Foo', 'Bar'], { ccFiled: ['1', '2'] });
+  const b2 = batchStub();
+  assert.strictEqual(await champions.fileTitleOffs(client, [e2], { ...deps, ...b2, now: END + 15 * D, gone }), true);
+  assert.deepStrictEqual(b2.log[0].map((x) => x.userId), ['2']);
+  assert.deepStrictEqual(e2.ccTitleOff, ['2'], 'no guard for the departed skip');
+}));
+
+test('departed RSN winner: no title-off entry at +14d', withConfig(async () => {
+  const { client, deps } = setup([], ['1']);
+  const e = mk(1, END, ['Ghost'], { ccFiledRsns: ['ghost'] });
+  const b = batchStub();
+  const gone = { userIds: new Set(), rsns: new Set(['ghost']) };
+  assert.strictEqual(await champions.fileTitleOffs(client, [e], { ...deps, ...b, now: END + 14 * D, gone }), false);
+  assert.strictEqual(b.log.length, 0);
+  assert.strictEqual(e.ccTitleOffRsns, undefined);
+}));
+
+test('role sync never chases a departed winner for their RSN link', withConfig(async () => {
+  const { client, deps, sent } = setup([], ['2']); // Foo (1) linked but not in the server; Ghost unlinked
+  const e = mk(1, END, ['Foo', 'Ghost', 'Bar']);
+  const gone = { userIds: new Set(['1']), rsns: new Set(['ghost']) };
+  await syncWinnerRoles(client, [e], { ...deps, gone, now: END + D });
+  assert.strictEqual(sent.length, 1, 'the grant to Bar still posts');
+  assert.ok(sent[0].content.includes('<@2>'), sent[0].content);
+  assert.ok(!sent[0].content.includes('chase the RSN link'), sent[0].content);
+  assert.ok(!sent[0].content.includes('Ghost'), sent[0].content);
+  assert.ok(!sent[0].content.includes('not in the server'), sent[0].content);
+}));
+
 (async () => {
   for (const t of queue) await t();
   console.log(`Results: ${passed} passed, ${failed} failed`);

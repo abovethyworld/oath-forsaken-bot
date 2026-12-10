@@ -205,6 +205,60 @@ function guildOf(client) {
   return client && client.guilds && client.guilds.cache ? client.guilds.cache.get(config.guildId) : null;
 }
 
+// ---- Departed gate ------------------------------------------------------
+// A comp push must never queue CC work for someone who has left
+// (owner ruling, Dec 9, 2026, after the ROTW Winner title push filed
+// a checklist entry + "chase the RSN link" notice for WeareODST
+// half an hour after he left the server). Gone means any of: the
+// membership record is marked 'left', a leaver-cleanup case is open
+// for them, or their departure is in the departed registry. A left
+// member's RSN link is parked, so the title push meets them as an
+// UNLINKED RSN, never as a userId - the RSN side of the gate is
+// what catches them, fed by the departed registry, the open cases
+// (their rsns + the parked link's rsns) and the closed-case
+// tombstones (which keep a departed player's RSNs gated after the
+// live case is gone; an RSN only reaches this check when nobody
+// currently holds its link, so a re-linked RSN is never gated).
+// The index is rebuilt per sweep from the live files and never
+// throws; deps.gone is the test seam ({ userIds: Set of ids,
+// rsns: Set of normalised RSNs }).
+function goneIndex(deps) {
+  if (deps && deps.gone) return deps.gone;
+  const norm = normOf(deps);
+  const userIds = new Set();
+  const rsns = new Set();
+  const addRsn = (r) => { const k = norm(r); if (k) rsns.add(k); };
+  try {
+    const membership = require('./store').getMembership(config.guildId) || {};
+    for (const [id, rec] of Object.entries(membership)) {
+      if (rec && rec.standing === 'left') userIds.add(String(id));
+    }
+  } catch { /* unreadable record set: the departed sources below still gate */ }
+  try {
+    for (const [id, dep] of Object.entries(require('./departed').loadDeparted())) {
+      userIds.add(String(id));
+      for (const r of (dep && dep.rsns) || []) addRsn(r);
+    }
+  } catch { /* no registry yet */ }
+  try {
+    const { entryRsns } = require('./membership');
+    const lc = require('./leaver-cleanup');
+    for (const [id, c] of Object.entries(lc.loadCases())) {
+      userIds.add(String(id));
+      for (const r of (c && c.rsns) || []) addRsn(r);
+      for (const r of entryRsns(c && c.priorLink)) addRsn(r);
+    }
+    const closed = loadJsonSafe(lc.CLOSED_FILE, () => ({}), (v) => v && typeof v === 'object' && !Array.isArray(v));
+    for (const c of Object.values(closed || {})) {
+      for (const r of (c && c.rsns) || []) addRsn(r);
+    }
+  } catch { /* no cleanup data yet */ }
+  return { userIds, rsns };
+}
+
+const goneUser = (gone, userId) => !!(userId && gone.userIds.has(String(userId)));
+const goneRsn = (gone, norm, rsn) => !!(rsn && gone.rsns.has(norm(rsn)));
+
 // Winners of an entry split into matched Discord ids and RSNs with no
 // linked account.
 function matchWinners(entry, owners, norm) {
@@ -283,6 +337,7 @@ async function syncWinnerRoles(client, recorded, deps = {}) {
     const owners = ownersMap(deps);
     const norm = normOf(deps);
     const now = nowOf(deps);
+    const gone = goneIndex(deps);
     const save = deps.save || (() => atomicWrite(CHAMPIONS_FILE, recorded));
     for (const wk of winnerKinds()) {
       const role = wk.roleId && guild.roles.cache.get(wk.roleId);
@@ -302,9 +357,11 @@ async function syncWinnerRoles(client, recorded, deps = {}) {
           if (isOpen && (!open.has(userId) || end > open.get(userId).end)) open.set(userId, { entry, end });
         }
         if (!isOpen) continue;
-        const list = [...unmatched];
+        // Departed gate: a winner who has left is never chased for
+        // their RSN link - there is nobody to link (Dec 9, 2026).
+        const list = [...unmatched].filter((r) => !goneRsn(gone, norm, r));
         for (const [userId, rsn] of matched) {
-          if (!members.has(userId)) list.push(`${rsn} (linked, not in the server)`);
+          if (!members.has(userId) && !goneUser(gone, userId)) list.push(`${rsn} (linked, not in the server)`);
         }
         if (list.length) unmatchedByEntry.set(entry, list);
       }
@@ -401,7 +458,10 @@ function pushBatch(guild, items, deps) {
 
 // Title-set push: one CC Rank Checklist entry per winner (matched: by
 // userId; unlinked: by RSN, "no Discord account linked") of every entry
-// that has no filing guard for them yet. All entries of the push go to the
+// that has no filing guard for them yet. Winners who have left are
+// skipped by the departed gate (no entry, no guard - the skip is
+// re-evaluated each sweep, so a restored member files normally).
+// All entries of the push go to the
 // checklist in ONE batch: individual panel entries, one panel refresh and
 // ONE thread message with the single CC Updater ping. The guards
 // (ccFiled / ccFiledRsns) are written only for filings that really
@@ -415,6 +475,7 @@ async function fileTitleSets(client, entries, deps = {}) {
     const owners = ownersMap(deps);
     const norm = normOf(deps);
     const staff = await staffUserIds(guild, deps);
+    const gone = goneIndex(deps);
     const items = [];
     for (const entry of entries) {
       if (!entry || !entry.perMetric) continue;
@@ -423,6 +484,7 @@ async function fileTitleSets(client, entries, deps = {}) {
       for (const t of titleTargets(entry, owners, norm)) {
         if (t.filed) continue;
         if (t.userId && (!staff || staff.has(t.userId))) continue; // staff/owner: no entry, no guard
+        if (goneUser(gone, t.userId) || (!t.userId && goneRsn(gone, norm, t.rsn))) continue; // left the clan: no entry, no guard
         items.push({ entry, userId: t.userId, rsn: t.rsn, oldRank: 'None', newRank: wk.name, what: `title set (${wk.name})` });
       }
     }
@@ -472,6 +534,7 @@ async function fileTitleOffs(client, recorded, deps = {}) {
     const norm = normOf(deps);
     const now = nowOf(deps);
     const staff = await staffUserIds(guild, deps);
+    const gone = goneIndex(deps);
     const keyOf = (userId, rsn) => (userId ? `u:${userId}` : owners.get(norm(rsn)) ? `u:${owners.get(norm(rsn))}` : `r:${norm(rsn)}`);
     const items = [];
     for (const wk of winnerKinds()) {
@@ -504,6 +567,11 @@ async function fileTitleOffs(client, recorded, deps = {}) {
         const rsn = (wins.find((w) => w.rsn) || {}).rsn;
         if (!userId && !rsn) continue;
         if (userId && (!staff || staff.has(userId))) continue; // staff/owner: checked now, guard or not
+        // Departed gate: the leaver cleanup's own Remove CC rank
+        // entry already covers a departed winner - a second removal
+        // entry is dead work (Dec 9, 2026). No guard is written, so
+        // a restored winner's title-off still files later.
+        if (goneUser(gone, userId) || (!userId && goneRsn(gone, norm, rsn))) continue;
         items.push({ wins, userId, rsn, oldRank: wk.name, newRank: 'Remove', what: `title off (${wk.name}: remove CC rank)` });
       }
     }
@@ -636,5 +704,5 @@ async function syncChampions(client, deps = {}) {
 
 module.exports = {
   loadChampions, loadResults, syncChampions, winnersOf, resultsOf,
-  perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist, fileTitleSets, fileTitleOffs,
+  perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist, fileTitleSets, fileTitleOffs, goneIndex,
 };

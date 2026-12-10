@@ -18,8 +18,10 @@
 //  - revokes the plugin connect code,
 //  - snapshots the departure for the WOM removal alert
 //    (src/departed.js),
-//  - closes the member's open CC checklist entries and adds one
-//    "Remove CC rank" entry for the CC Updater,
+//  - closes the member's open CC checklist entries (userId-keyed
+//    AND RSN-keyed: a title entry filed for their unlinked RSN is
+//    the same dead work) and adds one "Remove CC rank" entry for
+//    the CC Updater,
 //  - refreshes the comp roster.
 // The profile comes off the website at the next export on its own,
 // because the roster follows the record.
@@ -237,7 +239,7 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
       console.error(`${TAG} connect code revoke failed:`, e.message);
     }
     if (rsns.length) recordDeparture(userId, name, rsns, via);
-    await removeEntriesForUser(guild, userId)
+    await removeEntriesForUser(guild, userId, rsns)
       .catch((e) => console.error(`${TAG} checklist close failed:`, e.message));
     await addCcEntry(guild, userId, theCase.priorRank || 'None', 'Remove')
       .catch((e) => console.error(`${TAG} checklist entry failed:`, e.message));

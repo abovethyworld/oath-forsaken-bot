@@ -166,6 +166,22 @@ test('partial clear leaves the batch post; removing the last carrier deletes it'
   assert.deepStrictEqual(deleted, [id]);
 });
 
+test('removeEntriesForUser with rsns also closes RSN-keyed entries (the leaver sweep)', async () => {
+  reset();
+  await cc.addEntriesBatch(guild, [
+    { rsn: 'Some Rsn', oldRank: 'None', newRank: 'SOTW Winner' },
+    { userId: '1', oldRank: 'None', newRank: 'SOTW Winner' },
+  ]);
+  const id = batchMsgOf();
+  assert.strictEqual(await cc.removeEntriesForUser(guild, '9', ['Some Rsn']), 1, 'RSN entry closed by name');
+  assert.strictEqual(disk.entries.length, 1);
+  assert.strictEqual(disk.entries[0].userId, '1');
+  assert.deepStrictEqual(deleted, [], 'batch post stays while another entry carries it');
+  assert.strictEqual(await cc.removeEntriesForUser(guild, '1'), 1);
+  assert.deepStrictEqual(deleted, [id]);
+  assert.strictEqual(await cc.removeEntriesForUser(guild, '9', ['Other Rsn']), 0, 'unrelated RSNs untouched');
+});
+
 test('batch post already gone: removal still completes and does not throw', async () => {
   reset();
   await cc.addEntriesBatch(guild, batchItems('1'));

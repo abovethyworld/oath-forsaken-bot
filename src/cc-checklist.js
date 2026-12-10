@@ -423,12 +423,17 @@ async function cleanupBatchPosts(guild, removed, remaining) {
 // messages, the same cleanup the Done button does per entry. The
 // leaver cleanup uses it twice: at case open (their pending rank
 // jobs are moot) and at restore (the removal job is moot). Returns
-// how many entries were closed.
-async function removeEntriesForUser(guild, userId) {
+// how many entries were closed. `rsns` (the member's names, any
+// case) also closes RSN-keyed entries - a winner with no linked
+// account is filed by RSN, so a userId-only sweep would leave
+// their title entries behind as dead work (Dec 9, 2026).
+async function removeEntriesForUser(guild, userId, rsns = []) {
+  const keys = new Set((Array.isArray(rsns) ? rsns : []).map(rsnKey).filter(Boolean));
+  const isTheirs = (e) => e.userId === userId || (!e.userId && !!e.rsnKey && keys.has(e.rsnKey));
   const data = load();
-  const removed = data.entries.filter((e) => e.userId === userId);
+  const removed = data.entries.filter(isTheirs);
   if (!removed.length) return 0;
-  data.entries = data.entries.filter((e) => e.userId !== userId);
+  data.entries = data.entries.filter((e) => !isTheirs(e));
   const totalPages = Math.ceil(data.entries.length / PER_PAGE);
   if (data.page >= totalPages && data.page > 0) data.page = Math.max(0, totalPages - 1);
   save(data);
