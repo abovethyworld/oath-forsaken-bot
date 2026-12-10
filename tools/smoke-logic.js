@@ -1375,7 +1375,16 @@ function sec(name) {
       [UCL.leaver]: { rsns: ['Leaver Rsn'], verified: ['Leaver Rsn'], active: 'Leaver Rsn' },
       [UCL.stayer]: { rsns: ['Stayer Rsn'], active: 'Stayer Rsn' },
     });
-    writeFixtureCl('cc-checklist.json', { entries: [], messageId: null, page: 0 });
+    // The leaver starts with two stale jobs on the checklist: a
+    // userId rank entry and an RSN-keyed title entry (filed while
+    // their RSN was unlinked). The leave sweep must clear BOTH.
+    writeFixtureCl('cc-checklist.json', {
+      entries: [
+        { id: `${UCL.leaver}:Initiate:1`, userId: UCL.leaver, oldRank: 'None', newRank: 'Initiate', at: 1, held: false },
+        { id: 'rsn:leaver rsn:SOTW Winner:1', rsn: 'Leaver Rsn', rsnKey: 'leaver rsn', oldRank: 'None', newRank: 'SOTW Winner', at: 1, held: false },
+      ],
+      messageId: null, page: 0,
+    });
     writeFixtureCl('seniority-assigned.json', { [GIDCL]: { [UCL.leaver]: { rank: 'Initiate', at: 1 } } });
     try { fs.unlinkSync(path.join(DATA, 'cleanup-cases.json')); } catch {}
     try { fs.unlinkSync(path.join(DATA, 'departed.json')); } catch {}
@@ -1422,6 +1431,9 @@ function sec(name) {
       ok('cleanup: the case adds one Remove CC rank entry',
         entriesCl.length === 1 && entriesCl[0].userId === UCL.leaver
         && entriesCl[0].newRank === 'Remove' && entriesCl[0].oldRank === 'Initiate',
+        JSON.stringify(entriesCl));
+      ok('cleanup: the leave sweep clears the leaver\'s other entries, RSN-keyed included (Dec 9 gate)',
+        !entriesCl.some((e) => !e.userId) && !entriesCl.some((e) => e.newRank === 'Initiate'),
         JSON.stringify(entriesCl));
       ok('cleanup: a leave posts no cleanup paragraph and no restore button (Dec 9 ruling)',
         !sentCl.some((m) => typeof m.content === 'string' && m.content.includes('left the server'))
