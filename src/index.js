@@ -24,7 +24,7 @@ process.on('uncaughtException', (err) => {
   process.exit(1);
 });
 
-const { Client, Events, GatewayIntentBits, REST, Routes } = require('discord.js');
+const { Client, Events, GatewayIntentBits, Partials, REST, Routes } = require('discord.js');
 const config = require('./config'); // validates config.json on load
 const { commands, handleCommand } = require('./commands');
 const { routeButton } = require('./buttons');
@@ -57,6 +57,8 @@ const { syncChampions } = require('./champions');
 const { syncCompetitions } = require('./competitions');
 const { warmMemberStats } = require('./wom-warm');
 const { onMemberLeave: onWomSyncLeave, onMemberRejoin: onWomSyncRejoin, startWomSyncAlerts } = require('./wom-sync-alerts');
+const { ensureReminderPanel, sweepReminders } = require('./reminder-panel');
+const { ensureModmailPanel, handleModmailMessage, handleModmailModal } = require('./modmail');
 const { onMemberLeave: onCleanupLeave, onMemberRejoin: onCleanupRejoin } = require('./leaver-cleanup');
 const { ensureLaunchCountdown, refreshLaunchCountdown } = require('./launch-countdown');
 const { handleBoostMessage } = require('./boost-thanks');
@@ -80,7 +82,9 @@ const client = new Client({
     GatewayIntentBits.GuildMembers, // welcome messages (enable "Server Members Intent" in portal)
     GatewayIntentBits.GuildMessages, // reading messages for the !kc / !clog commands
     GatewayIntentBits.MessageContent, // !-commands (portal toggle enabled 2026-10-19)
+    GatewayIntentBits.DirectMessages, // modmail: user DMs to the bot (src/modmail.js)
   ],
+  partials: [Partials.Channel], // uncached DM channels still emit MessageCreate for modmail
   // Default: only user mentions resolve. Sends that pass their own allowedMentions override this.
   allowedMentions: { parse: ['users'] },
 });
@@ -316,6 +320,8 @@ client.once(Events.ClientReady, async (c) => {
       await step('panel:rsn-lookup', () => ensureLookupThread(client));
       await step('panel:staff-controls', () => refreshStaffControlsPanel(guild));
       await step('panel:owner-controls', () => refreshOwnerControlsPanel(guild));
+      await step('panel:reminders', () => ensureReminderPanel(client));
+      await step('panel:modmail', () => ensureModmailPanel(client));
       // About the Forsaken thread: un-archive it if it slept, so the
       // Apply-Here pointer's link keeps landing on a listed thread.
       await step('thread-keepawake', () => keepThreadAwake(client));
@@ -376,6 +382,9 @@ client.once(Events.ClientReady, async (c) => {
   // B36a: both daily sweeps run through run(), so they record lastOk
   // and a failure reaches Bot Health.
   startWomSyncAlerts(client, run);
+  // Reminder panel: hourly sweep posts stage pings (owner only) and
+  // refreshes the panel (src/reminder-panel.js).
+  setInterval(() => run('reminder-panel', () => sweepReminders(client), 'Reminder panel sweep failed'), 3600 * 1000);
 
   // B36b: stale-job watchdog. Hourly, alert Bot Health for any job whose
   // lastOk is older than twice its period (a loop that silently died).
@@ -393,6 +402,7 @@ client.once(Events.ClientReady, async (c) => {
     'teams-sweep': jobs.HOUR_MS,
     'links-reconcile': jobs.HOUR_MS,
     'wom-sync-sweep': jobs.DAY_MS,
+    'reminder-panel': jobs.HOUR_MS,
     'role-watch-sweep': jobs.DAY_MS,
   };
   const watchdog = setInterval(() => {
@@ -513,6 +523,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleTeamModal(interaction);
       } else if (modalKind === 'stafflink') {
         await handleStaffLinkModal(interaction);
+      } else if (modalKind === 'modmail') {
+        await handleModmailModal(interaction);
       } else {
         await handleModalSubmit(interaction);
       }
@@ -538,6 +550,13 @@ client.on(Events.MessageCreate, async (message) => {
 // RSN Lookup thread: staff type a name, the bot answers (rsn-lookup.js).
 client.on(Events.MessageCreate, async (message) => {
   await handleLookupMessage(message);
+});
+
+// Modmail relay: user DMs to the bot and owner replies inside
+// Mod-And-Notes threads (src/modmail.js). The handler ignores
+// everything that is not part of an open modmail conversation.
+client.on(Events.MessageCreate, async (message) => {
+  await handleModmailMessage(message);
 });
 // The lookup thread auto-archives after a quiet week (10080 is Discord's cap): reopen it.
 client.on(Events.ThreadUpdate, async (oldThread, newThread) => {

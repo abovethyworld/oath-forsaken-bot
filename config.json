@@ -746,6 +746,15 @@
   "womSync": {
     "panelChannelId": "1573498380510826567"
   },
+  "reminders": {
+    "panelChannelId": "1573498380510826567",
+    "pingUserId": "385447896822054913",
+    "excludeUserIds": ["261537945943539712"]
+  },
+  "modmail": {
+    "parentChannelId": "1558605266294018078",
+    "ownerUserId": "385447896822054913"
+  },
   "rsnLookup": {
     "parentChannelId": "1573498380510826567"
   },

@@ -28,6 +28,7 @@ const showoff = require('./showoff');
 const pluginConnect = require('./plugin-connect');
 const guide = require('./guide');
 const staffControls = require('./staff-controls');
+const modmail = require('./modmail');
 const ownerControls = require('./owner-controls');
 const { postOrEdit, postOrEditMany } = require('./panel-store');
 
@@ -599,6 +600,7 @@ const commands = [
   ...guide.commands,
   ...staffControls.commands,
   ...ownerControls.commands,
+  ...modmail.commands,
 ];
 
 async function handleCommand(interaction) {
