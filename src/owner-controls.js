@@ -15,6 +15,8 @@
 //  - Apply stats: recruit.buildApplyStatsEmbed (30 days)
 //  - Set standing: webctl:open, routed to the Website Controls flow
 //    (src/website-controls.js, owner-gated there too)
+//  - Calendar sync: event-calendar.syncCalendar (the /calendar-sync
+//    command retired into this button in the Dec 10, 2026 cleanup)
 //  - Repost panels: CC Rank Checklist, Staff Controls, Owner Controls
 //
 // The shared job functions are NOT gated: the daily seniority loop and
@@ -29,8 +31,6 @@ const {
   ButtonStyle,
   ChannelType,
   EmbedBuilder,
-  PermissionFlagsBits,
-  SlashCommandBuilder,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -55,6 +55,7 @@ const TEXT = {
     '**Check permissions** - Look for channels new members can see that they should not.',
     '**Apply stats** - Application decisions for the last 30 days.',
     "**Set standing** - Fix a member's recorded standing by hand: member, guest, Friend of the Clan, or remove them.",
+    '**Calendar sync** - Refresh the event calendar post now.',
     '**Repost panels** - Refresh the panels: CC Rank Checklist, Staff Controls, Owner Controls, and this one.',
   ],
   footer: 'Owner only. Every answer is private.',
@@ -64,10 +65,12 @@ const TEXT = {
     perms: 'Check permissions',
     applystats: 'Apply stats',
     standing: 'Set standing',
+    calendar: 'Calendar sync',
     panels: 'Repost panels',
   },
   ownerOnly: 'Owner only.',
   seniorityDone: 'Seniority ranks synced.',
+  calendarDone: 'Calendar synced.',
   permsFailed: 'Could not run the check. Try again.',
   permsClear: 'All clear. New members can only see the expected channels.',
   permsDrift: (names) => `**Drift found:** ${names.length} channel(s) visible to new members that should not be:\n${names.map((n) => `• #${n}`).join('\n')}`,
@@ -122,6 +125,7 @@ function buildButtons() {
     new ActionRowBuilder().addComponents(
       btn('octl:applystats', TEXT.buttons.applystats, ButtonStyle.Primary),
       btn('webctl:open', TEXT.buttons.standing, ButtonStyle.Primary),
+      btn('octl:calendar', TEXT.buttons.calendar, ButtonStyle.Primary),
       btn('octl:panels', TEXT.buttons.panels, ButtonStyle.Secondary),
     ),
   ];
@@ -314,6 +318,14 @@ async function handleOwnerControlsButton(interaction) {
     return;
   }
 
+  if (action === 'calendar') {
+    await interaction.deferReply({ ephemeral: true });
+    const { syncCalendar } = require('./event-calendar');
+    await syncCalendar(interaction.client);
+    await interaction.editReply(TEXT.calendarDone);
+    return;
+  }
+
   if (action === 'panels') {
     await interaction.deferReply({ ephemeral: true });
     const jobs = [
@@ -332,31 +344,10 @@ async function handleOwnerControlsButton(interaction) {
 }
 
 // ---- Command ----------------------------------------------------------------
-// /setup-owner-controls posts the panel. It is a panel setup command, not
-// a covered job, so it stays. Owner-gated like the panel it posts.
-async function setupCommand(interaction) {
-  if (!isOwner(interaction)) {
-    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  const { ok, created } = await refreshDetailed(interaction.guild);
-  let answer = ok
-    ? 'Owner controls panel posted/refreshed.'
-    : 'The Owner-Notes channel was not found. The panel was not posted.';
-  if (ok && created) answer += ' The panel was not in its Owner-Notes thread, so it was posted.';
-  await interaction.editReply(answer);
-}
-
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('setup-owner-controls')
-      .setDescription('Post the owner controls panel in its Owner-Notes thread (Admin only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-    run: setupCommand,
-  },
-];
+// No slash commands: /setup-owner-controls was retired in the
+// Dec 10, 2026 command cleanup - this panel's own Repost panels
+// button refreshes it, so the setup command had no job left.
+const commands = [];
 
 module.exports = {
   commands,

@@ -348,9 +348,10 @@ console.log('\nrun async tests...');
   // ─── Staff Controls panel ───
   const staffControls = require('../src/staff-controls');
 
-  test('staff-controls: registers the setup-staff-controls command', () => {
-    assert.strictEqual(staffControls.commands.length, 1);
-    assert.strictEqual(staffControls.commands[0].data.name, 'setup-staff-controls');
+  test('staff-controls: registers no slash commands (setup command retired)', () => {
+    // /setup-staff-controls was retired in the Dec 10, 2026 command
+    // cleanup - the Owner Controls Repost panels button refreshes it.
+    assert.strictEqual(staffControls.commands.length, 0);
   });
 
   test('staff-controls: embed carries the title and one line per button', () => {

@@ -1,11 +1,11 @@
 // Google Calendar → Discord event embed (bot idea #11).
 // Reads the public "Oath Forsaken Event Calendar" via API key,
 // posts a Zamorak-themed 2-week agenda embed in #event-calendar.
-// Refreshes daily + on /calendar-sync.
+// Refreshes daily + on the Owner Controls "Calendar sync" button
+// (the /calendar-sync command was retired in the Dec 10, 2026
+// command cleanup; syncCalendar below is what the button runs).
 const {
   EmbedBuilder,
-  SlashCommandBuilder,
-  PermissionFlagsBits,
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
@@ -15,7 +15,7 @@ const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
 
-const { ZAMORAK_RED, safeFetch, clampDesc, isStaff, needChannel } = require('./utils');
+const { ZAMORAK_RED, safeFetch, clampDesc, needChannel } = require('./utils');
 const EVENT_CALENDAR_CHANNEL_ID = config.eventCalendar?.channelId; // #event-calendar
 const BOT_COMMANDS_CHANNEL_ID = config.eventCalendar?.botCommandsChannelId; // #bot-commands
 const CALENDAR_ID = process.env.GCAL_CALENDAR_ID || '';
@@ -251,24 +251,9 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
   }
 }
 
-async function syncCommand(interaction) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: 'Staff only.', ephemeral: true }).catch(() => {});
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  await syncCalendar(interaction.client);
-  await interaction.editReply('Calendar synced.');
-}
-
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('calendar-sync')
-      .setDescription('Refresh the event calendar embed now (Manage Roles only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles),
-    run: syncCommand,
-  },
-];
+// No slash commands: /calendar-sync was retired in the Dec 10, 2026
+// command cleanup. The manual refresh lives on the Owner Controls
+// panel as the "Calendar sync" button, which runs syncCalendar.
+const commands = [];
 
 module.exports = { commands, syncCalendar, fetchEvents, buildEmbed };

@@ -4016,17 +4016,13 @@ async function postTeamPanel(interaction) {
   await interaction.editReply(`Team panel posted/refreshed in ${channel}.`);
 }
 
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('setup-team-panel')
-      .setDescription('Post the team finder panel (Admin only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-    run: postTeamPanel,
-  },
-];
+// No slash commands: /setup-team-panel was retired in the
+// Dec 10, 2026 command cleanup - the panel posts through the single
+// /setup command, which dispatches to postTeamPanel (exported below).
+const commands = [];
 
 module.exports = {
+  postTeamPanel,
   ACTIVITIES,
   CATEGORIES,
   PRE_CHOICES,

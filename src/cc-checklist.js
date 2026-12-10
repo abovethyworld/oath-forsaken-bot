@@ -697,27 +697,9 @@ async function handleCcButton(interaction) {
   return true;
 }
 
-async function setupCommand(interaction) {
-  const canUse =
-    isStaff(interaction) ||
-    (CC_UPDATER_ROLE_ID && interaction.member?.roles?.cache?.has(CC_UPDATER_ROLE_ID));
-  if (!canUse) {
-    await interaction.reply({ content: 'Only staff and CC Updaters can use the checklist.', ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  await refreshChecklist(interaction.guild);
-  await interaction.editReply('CC checklist posted/refreshed in #staff-chat.');
-}
-
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('setup-cc-checklist')
-      .setDescription('Post the CC rank checklist in #staff-chat (Admin only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-    run: setupCommand,
-  },
-];
+// No slash commands: /setup-cc-checklist was retired in the
+// Dec 10, 2026 command cleanup - the Owner Controls "Repost panels"
+// button already refreshes this panel (refreshChecklist).
+const commands = [];
 
 module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, removeEntriesForUser, cleanupBatchPosts, newRankDisplay };

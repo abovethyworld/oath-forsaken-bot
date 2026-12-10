@@ -1,4 +1,4 @@
-// Ticket system: /setup-tickets posts an "Open a Ticket" panel.
+// Ticket system: /setup (panel: tickets) posts an "Open a Ticket" panel.
 // Clicking it creates a private channel (user + staff only) with a Close button.
 // Closing archives and locks the thread (staff-only).
 const {
@@ -451,14 +451,9 @@ async function executePromotion(interaction, choice) {
   await interaction.editReply({ content: `Welcome aboard! You joined as ${t.label}. Staff will meet you in-game to add you to the clan chat.`, components: [] }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
 }
 
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('setup-tickets')
-      .setDescription('Post the ticket panel (Admin only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-    run: setupTickets,
-  },
-];
+// No slash commands: /setup-tickets was retired in the Dec 10, 2026
+// command cleanup - the panel posts through the single /setup
+// command, which dispatches to setupTickets (exported below).
+const commands = [];
 
-module.exports = { commands, handleTicketButton, handleMemberSelect, handleMemberConfirm };
+module.exports = { commands, setupTickets, handleTicketButton, handleMemberSelect, handleMemberConfirm };

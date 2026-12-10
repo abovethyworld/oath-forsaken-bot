@@ -60,9 +60,10 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
       messages: { fetch: async () => null },
       send: async (p) => { sent.push(p); return { id: 'm1' }; },
     };
-    const cmd = recruit.commands.find((c) => c.data.name === 'setup-applications');
+    // /setup-applications retired Dec 10, 2026: the panel posts via
+    // recruit.setupApplications, which /setup dispatches to.
     const { PermissionFlagsBits } = require('discord.js');
-    await cmd.run({
+    await recruit.setupApplications({
       memberPermissions: { has: (f) => f === PermissionFlagsBits.Administrator },
       deferReply: async () => {}, editReply: async () => {}, channel,
     });

@@ -91,7 +91,6 @@ const MEMBER_GROUPS = [
   ['Clan', [
     ['bounty', 'Posts the bounty board with the current contracts.'],
     ['poll', 'Creates a poll with button voting that staff approve first.'],
-    ['poll-close', 'Closes your most recent open poll in this channel.'],
     ['lore', 'Posts a random piece of Zamorak lore.'],
     ['help', 'Opens this help menu.'],
   ]],
@@ -100,8 +99,7 @@ const MEMBER_GROUPS = [
 const STAFF_GROUPS = [
   ['Strikes', [
     ['warn', 'Gives a member a strike and logs the reason.'],
-    ['strikes', 'Shows the strikes recorded for a member.'],
-    ['clear-strikes', 'Clears every strike recorded for a member.'],
+    ['modrecord', "Shows a member's strike record, and can remove one strike or clear them all."],
   ]],
   ['Members', [
     ['seniority-hold', "Puts a hold on a member's seniority rank, or releases it."],
@@ -109,22 +107,12 @@ const STAFF_GROUPS = [
   ]],
   ['Events', [
     ['roster', 'Posts a signup roster for an event.'],
-    ['calendar-sync', 'Refreshes the event calendar post now.'],
   ]],
   ['Bounties', [
     ['bounty', 'Posts a bounty contract from the pool.'],
   ]],
   ['Server setup', [
-    ['setup-roles', 'Posts the button role panels.'],
-    ['setup-rules', 'Posts the rules post.'],
-    ['setup-ranks', 'Posts the clan ranks post.'],
-    ['setup-strikes', 'Posts the strike system post.'],
-    ['setup-tickets', 'Posts the ticket panel.'],
-    ['setup-cc-checklist', 'Posts the CC rank checklist in the staff chat.'],
-    ['setup-applications', 'Posts the application panel in this channel.'],
-    ['setup-team-panel', 'Posts the team finder panel.'],
-    ['setup-staff-controls', 'Posts the Staff Controls panel: Bounty pool sync and Link an RSN.'],
-    ['setup-owner-controls', 'Posts the Owner Controls panel in its Owner-Notes thread (owner only).'],
+    ['setup', 'Posts or refreshes one of the server panels: applications, ranks, roles, rules, strikes, team panel or tickets.'],
   ]],
 ];
 
