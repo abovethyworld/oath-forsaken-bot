@@ -249,7 +249,7 @@ function buildFormModal(type, totalBracket) {
 // users apply via the #apply-here panel — no join hook needed)
 
 // Posts the 3-button application panel to a channel.
-// Used by /setup-applications and for the #apply-here channel.
+// Used by /setup (panel: applications) and for the #apply-here channel.
 async function postApplicationPanel(channel) {
   // Ruled word for word by Gavin, Nov 28, 2026. The Member entry
   // carries the Initiate emoji (Gavin's pick, Nov 28, 2026); the
@@ -1276,13 +1276,9 @@ async function handleApplyButton(interaction) {
 const { SlashCommandBuilder, PermissionFlagsBits: PFB } = require('discord.js');
 
 const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('setup-applications')
-      .setDescription('Post the application panel here (Admin only)')
-      .setDefaultMemberPermissions(PFB.Administrator),
-    run: setupApplications,
-  },
+  // /setup-applications was retired Dec 10, 2026 (command cleanup):
+  // the panel posts through the single /setup command now, which
+  // dispatches to setupApplications (exported below for that).
   // /reset-application was retired Dec 9, 2026 (owner ruling: "make
   // it where we never need the command"). Everything it rescued now
   // self-heals: an open application closes itself when the
@@ -1343,6 +1339,7 @@ module.exports = {
   handleApplyButton,
   handleModalSubmit,
   commands,
+  setupApplications,
   buildApplyStatsEmbed,
   handleApplicantLeave,
   recoverIncompleteDecisions,

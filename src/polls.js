@@ -45,6 +45,14 @@ function pollRows(pollId, options) {
   for (let i = 0; i < btns.length; i += 5) {
     rows.push(new ActionRowBuilder().addComponents(btns.slice(i, i + 5)));
   }
+  // The Close poll button replaced /poll-close (command cleanup,
+  // Dec 10, 2026): it sits under the vote buttons on every live poll.
+  rows.push(new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`poll:close:${pollId}`)
+      .setLabel('Close poll')
+      .setStyle(ButtonStyle.Danger)
+  ));
   return rows;
 }
 
@@ -182,10 +190,45 @@ async function handleGate(interaction, pollId, action) {
   }
 }
 
+// The Close poll button does exactly what /poll-close did: it closes
+// the poll, stamps the footer "- closed" and strips the buttons. The
+// gate matches the command's reach plus staff: the command only ever
+// found the caller's own polls, and the button also answers to staff
+// (the brainstorm's staff-only door) - nobody else can close a poll.
+async function handleClosePollButton(interaction, pollId) {
+  const poll = store.getPoll(pollId);
+  if (!poll) {
+    await interaction.reply({ content: 'This poll has expired.', ephemeral: true });
+    return;
+  }
+  if (poll.pending) {
+    await interaction.reply({ content: 'This poll is still waiting on staff approval.', ephemeral: true });
+    return;
+  }
+  if (poll.closed) {
+    await interaction.reply({ content: 'This poll is already closed.', ephemeral: true });
+    return;
+  }
+  if (poll.authorId !== interaction.user.id && !isStaff(interaction)) {
+    await interaction.reply({ content: 'Only the poll author or staff can close this poll.', ephemeral: true });
+    return;
+  }
+  store.closePoll(poll.id);
+  const total = Object.keys(poll.votes).length;
+  const embed = EmbedBuilder.from(interaction.message.embeds[0])
+    .setFooter({ text: `Poll by ${poll.authorTag} - closed` });
+  await interaction.update({ embeds: [embed], components: [] });
+  await interaction.followUp({
+    content: `Closed **${poll.question}** with ${total} vote${total === 1 ? '' : 's'}.`,
+    ephemeral: true,
+  });
+}
+
 async function handlePollButton(interaction) {
-  // customId: poll:<pollId>:<optionIdx> | poll:gate:<pollId>:<post|deny>
+  // customId: poll:<pollId>:<optionIdx> | poll:gate:<pollId>:<post|deny> | poll:close:<pollId>
   const parts = interaction.customId.split(':');
   if (parts[1] === 'gate') return handleGate(interaction, parts[2], parts[3]);
+  if (parts[1] === 'close') return handleClosePollButton(interaction, parts[2]);
   const [, pollId, idxStr] = parts;
   const poll = store.getPoll(pollId);
   if (!poll) {
@@ -219,29 +262,6 @@ async function handlePollButton(interaction) {
   });
 }
 
-async function closePollCommand(interaction) {
-  const mine = store.findOpenPolls(interaction.user.id, interaction.channelId);
-  if (mine.length === 0) {
-    await interaction.reply({ content: 'No open polls by you in this channel.', ephemeral: true });
-    return;
-  }
-  // Close the most recent one
-  mine.sort((a, b) => b.createdAt - a.createdAt);
-  const poll = mine[0];
-  store.closePoll(poll.id);
-  // Update the message to show it's closed
-  try {
-    const channel = interaction.guild.channels.cache.get(poll.channelId);
-    const msg = channel ? await channel.messages.fetch(poll.messageId).catch(() => null) : null;
-    if (msg) {
-      const embed = EmbedBuilder.from(msg.embeds[0]).setFooter({ text: `Poll by ${poll.authorTag} - closed` });
-      await msg.edit({ embeds: [embed], components: [] }).catch(() => {});
-    }
-  } catch {}
-  const total = Object.keys(poll.votes).length;
-  await interaction.reply({ content: `Closed **${poll.question}** with ${total} vote${total === 1 ? '' : 's'}.`, ephemeral: true });
-}
-
 const commands = [
   {
     data: (() => {
@@ -253,12 +273,6 @@ const commands = [
       return b;
     })(),
     run: createPoll,
-  },
-  {
-    data: new SlashCommandBuilder()
-      .setName('poll-close')
-      .setDescription('Close your most recent open poll in this channel'),
-    run: closePollCommand,
   },
 ];
 

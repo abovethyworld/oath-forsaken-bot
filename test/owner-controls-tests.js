@@ -90,6 +90,7 @@ const recruit = require('../src/recruit');
 const commandsMod = require('../src/commands');
 const cc = require('../src/cc-checklist');
 const bountySync = require('../src/bounty-sync');
+const eventCalendar = require('../src/event-calendar');
 const { EmbedBuilder } = require('discord.js');
 seniority.syncSeniority = spy('seniority', async () => []);
 permissions.syncDrift = spy('perms', async () => []);
@@ -99,6 +100,7 @@ cc.refreshChecklist = spy('cc', async () => true);
 const realStaffRefresh = staffControls.refresh;
 staffControls.refresh = spy('staffrefresh', async () => true);
 bountySync.syncBountyPool = spy('pool', async () => ({ ok: true, count: 3 }));
+eventCalendar.syncCalendar = spy('calendar', async () => {});
 const reset = () => { for (const k of Object.keys(calls)) delete calls[k]; };
 
 // A fake guild the owner panel can post into: the Owner-Notes channel,
@@ -137,6 +139,7 @@ const OWNER_JOBS = [
   ['bot status', 'octl:status', 'status'],
   ['check permissions', 'octl:perms', 'perms'],
   ['apply stats', 'octl:applystats', 'applystats'],
+  ['calendar sync', 'octl:calendar', 'calendar'],
   ['repost panels', 'octl:panels', 'cc'],
 ];
 
@@ -203,15 +206,24 @@ test('the covered slash commands are absent from the registration list and dispa
   const sent = commands.map((c) => c.data.toJSON());
   const bounty = sent.find((c) => c.name === 'bounty');
   assert.deepStrictEqual(bounty.options.map((o) => o.name), ['post'], 'bounty pool-sync subcommand is gone');
-  assert.ok(names.includes('setup-staff-controls') && names.includes('setup-owner-controls'), 'setup commands stay');
-  for (const kept of ['seniority-hold', 'force-unlink', 'calendar-sync', 'bounty', 'panel-text']) {
+  // The Dec 10, 2026 command cleanup: the ten /setup-* commands are
+  // gone (three panels repost from Owner Controls, seven moved into
+  // /setup), /calendar-sync became the Owner Controls Calendar sync
+  // button, /poll-close the Close poll button, and /strikes +
+  // /clear-strikes merged into /modrecord.
+  for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
+    'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
+    'setup-tickets', 'calendar-sync', 'poll-close', 'strikes', 'clear-strikes']) {
+    assert.ok(!names.includes(gone), `${gone} retired in the command cleanup`);
+  }
+  for (const kept of ['seniority-hold', 'force-unlink', 'bounty', 'panel-text', 'setup', 'modrecord']) {
     assert.ok(names.includes(kept), `${kept} is untouched`);
   }
   // reset-application retired Dec 9, 2026 (owner ruling: applications
   // self-manage, the command must never be needed again).
   assert.ok(!names.includes('reset-application'), 'reset-application is retired');
-  const owner = commands.find((c) => c.data.name === 'setup-owner-controls').data.toJSON();
-  assert.strictEqual(owner.default_member_permissions, '8', 'Administrator default perms');
+  const setup = commands.find((c) => c.data.name === 'setup').data.toJSON();
+  assert.strictEqual(setup.default_member_permissions, '8', 'Administrator default perms');
 });
 test('removed slash run functions are gone from source; guide names no removed command', () => {
   const rd = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
@@ -221,7 +233,10 @@ test('removed slash run functions are gone from source; guide names no removed c
   assert.ok(!/async function botStatus|bot-status/.test(rd('commands.js')));
   assert.ok(!/poolSyncCommand|pool-sync/.test(rd('bounty.js')));
   const guide = rd('guide.js');
-  for (const gone of ['sync-seniority', 'apply-stats', 'check-permissions', 'link-rsn-panel', 'website-controls-panel', 'bot-status', 'setup-role-sync']) {
+  for (const gone of ['sync-seniority', 'apply-stats', 'check-permissions', 'link-rsn-panel', 'website-controls-panel', 'bot-status', 'setup-role-sync',
+    'setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks', 'setup-roles',
+    'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel', 'setup-tickets',
+    'calendar-sync', 'poll-close', 'strikes', 'clear-strikes']) {
     assert.ok(!guide.includes(`'${gone}'`), `guide.js still names ${gone}`);
   }
 });
@@ -274,13 +289,14 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
     '**Check permissions** - Look for channels new members can see that they should not.',
     '**Apply stats** - Application decisions for the last 30 days.',
     "**Set standing** - Fix a member's recorded standing by hand: member, guest, Friend of the Clan, or remove them.",
+    '**Calendar sync** - Refresh the event calendar post now.',
     '**Repost panels** - Refresh the panels: CC Rank Checklist, Staff Controls, Owner Controls, and this one.',
   ].join('\n'));
   assert.strictEqual(embed.footer.text, 'Owner only. Every answer is private.');
   const rows = ownerControls.buildButtons().map((r) => r.toJSON());
   assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
     [['octl:seniority', 'Sync seniority', 1], ['octl:status', 'Bot status', 1], ['octl:perms', 'Check permissions', 1]],
-    [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:panels', 'Repost panels', 2]],
+    [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:calendar', 'Calendar sync', 1], ['octl:panels', 'Repost panels', 2]],
   ]);
 });
 test('config: both panels are threaded under their verified parent channels', () => {
@@ -365,15 +381,11 @@ test('Staff Controls refresh creates its thread under Bot-Commands-Staff and pos
   const last = writes.filter(([f]) => f.endsWith('staff-controls-panel.json')).pop();
   assert.deepStrictEqual(last[1], { threadId: 'ST1', messageId: 'SMSG1', channelId: 'ST1' });
 });
-test('/setup-owner-controls is owner-gated and says when the panel was posted', async () => {
-  const cmd = ownerControls.commands[0];
-  const denied = staff('x');
-  await cmd.run(denied);
-  assert.deepStrictEqual(denied.log.replies, [{ content: 'Owner only.', ephemeral: true }]);
-  const { guild } = fakeGuild();
-  const ok = owner('x', { guild });
-  await cmd.run(ok);
-  assert.ok(/was posted/.test(ok.log.edits[0]), ok.log.edits[0]);
+test('the control panels register no slash commands (setup commands retired)', () => {
+  // /setup-owner-controls and /setup-staff-controls were retired in
+  // the Dec 10, 2026 command cleanup: Repost panels refreshes both.
+  assert.deepStrictEqual(ownerControls.commands, []);
+  assert.deepStrictEqual(staffControls.commands, []);
 });
 
 // 8. Sync seniority carries the Role Sync status ----------------------------

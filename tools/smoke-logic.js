@@ -1621,15 +1621,12 @@ function sec(name) {
     ['connect', '101'], ['unlink', '102'], ['kc', '103'], ['clog', '104'],
     ['dry', '105'], ['skills', '106'], ['gains', '107'], ['profile', '108'],
     ['pb', '109'], ['leaderboard', '110'], ['compare', '111'], ['events', '112'],
-    ['poll', '113'], ['poll-close', '114'], ['lore', '115'], ['help', '116'],
-    ['warn', '117'], ['strikes', '118'], ['clear-strikes', '119'],
+    ['poll', '113'], ['lore', '115'], ['help', '116'],
+    ['warn', '117'], ['modrecord', '118'],
     ['seniority-hold', '120'],
     ['reset-application', '123'], ['force-unlink', '124'],
     ['event-create', '126'], ['event-cancel', '127'], ['roster', '128'],
-    ['calendar-sync', '129'], ['bounty', '130'], ['setup-roles', '131'],
-    ['setup-rules', '132'], ['setup-ranks', '133'], ['setup-strikes', '134'],
-    ['setup-tickets', '135'], ['setup-cc-checklist', '136'], ['setup-applications', '137'],
-    ['setup-team-panel', '138'], ['setup-staff-controls', '139'], ['setup-owner-controls', '140'],
+    ['bounty', '130'], ['setup', '131'],
   ]));
   const helpIx = fakeIx(null);
   helpIx.deleteReply = async () => {};
@@ -1721,7 +1718,9 @@ function sec(name) {
       && staffEmbedData.title === 'Staff Help'
       && staffDesc.includes('</warn:117> - Gives a member a strike and logs the reason.')
       && staffDesc.includes('</seniority-hold:120>')
-      && staffDesc.includes('</setup-owner-controls:140>')
+      && staffDesc.includes('</modrecord:118> - Shows a member\'s strike record, and can remove one strike or clear them all.')
+      && staffDesc.includes('</setup:131> - Posts or refreshes one of the server panels: applications, ranks, roles, rules, strikes, team panel or tickets.')
+      && !/setup-(roles|rules|ranks|strikes|tickets|cc-checklist|applications|team-panel|staff-controls|owner-controls)|poll-close|calendar-sync|clear-strikes/.test(staffDesc)
       && !/sync-seniority|apply-stats|check-permissions|link-rsn-panel|website-controls-panel|bot-status/.test(staffDesc)
       && !(staffPayload.components || []).length,
     staffDesc ? staffDesc.slice(0, 120) : 'no reply');

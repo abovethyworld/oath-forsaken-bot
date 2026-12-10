@@ -168,6 +168,25 @@ module.exports = {
     save(data);
   },
 
+  // Remove the most recent unexpired strike (the /modrecord view's
+  // remove-one action). Returns the removed strike, or null when the
+  // member has no unexpired strikes. Expired entries stay in the file;
+  // getStrikes already ignores them everywhere they are read.
+  removeLastStrike(guildId, userId) {
+    const data = load();
+    const all = data[guildId] && data[guildId][userId];
+    if (!all || !all.length) return null;
+    const cutoff = Date.now() - STRIKE_EXPIRY_DAYS * 24 * 3600 * 1000;
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (new Date(all[i].at).getTime() > cutoff) {
+        const [removed] = all.splice(i, 1);
+        save(data);
+        return removed;
+      }
+    }
+    return null;
+  },
+
   // ---- Tickets: { guildId: { byUser: { userId: channelId }, byChannel: { channelId: userId } } } ----
   // Dual index: forward for "does this user have a ticket", reverse for "who owns this channel".
   // Old format { guildId: { userId: channelId } } migrates automatically on first write.
@@ -386,7 +405,7 @@ module.exports = {
   getPoll(pollId) {
     return loadJson(POLLS_FILE)[pollId] || null;
   },
-  // Find open polls by author in a channel (for /poll-close)
+  // Find open polls by author in a channel (for the Close poll button)
   findOpenPolls(authorId, channelId) {
     return Object.values(loadJson(POLLS_FILE)).filter(
       (p) => !p.closed && p.authorId === authorId && p.channelId === channelId

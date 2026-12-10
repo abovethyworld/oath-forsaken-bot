@@ -202,7 +202,10 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     assert.strictEqual(typeof recruit.handleApplyButton, 'function');
     assert.ok(Array.isArray(recruit.commands), 'commands should be array');
     const names = recruit.commands.map((c) => c.data.name);
-    assert.ok(names.includes('setup-applications'), `should have /setup-applications command, got: ${names.join(',')}`);
+    // /setup-applications retired Dec 10, 2026 (command cleanup): the
+    // handler lives on as an export the single /setup command runs.
+    assert.strictEqual(typeof recruit.setupApplications, 'function', 'setupApplications exported for /setup');
+    assert.ok(!names.includes('setup-applications'), '/setup-applications retired into /setup');
     assert.ok(!names.includes('apply'), 'the /apply command was replaced by the application panel');
   });
 
@@ -251,9 +254,63 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     const dupes = names.filter((n, i) => names.indexOf(n) !== i);
     assert.strictEqual(dupes.length, 0, `duplicate command names: ${dupes.join(',')}`);
     // Key commands present
-    for (const expected of ['setup-applications', 'poll', 'setup-owner-controls', 'calendar-sync']) {
+    for (const expected of ['setup', 'poll', 'modrecord']) {
       assert.ok(names.includes(expected), `missing command: ${expected}`);
     }
+    // Retired in the Dec 10, 2026 command cleanup: the ten /setup-*
+    // commands (three live on as the Owner Controls Repost panels
+    // button, seven as /setup choices), /poll-close (now the Close
+    // poll button), /calendar-sync (now the Owner Controls Calendar
+    // sync button), /strikes + /clear-strikes (merged into /modrecord).
+    for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
+      'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
+      'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes']) {
+      assert.ok(!names.includes(gone), `${gone} must not be registered`);
+    }
+    // /setup carries exactly the seven panels Repost panels does not cover.
+    const setup = commands.find((c) => c.data.name === 'setup').data.toJSON();
+    assert.deepStrictEqual(
+      setup.options[0].choices.map((ch) => ch.value),
+      ['applications', 'ranks', 'roles', 'rules', 'strikes', 'team-panel', 'tickets'],
+    );
+  });
+
+  await atest('/setup dispatches each panel choice to its old handler', async () => {
+    const { commands } = require('../src/commands');
+    const teams = require('../src/teams');
+    const tickets = require('../src/tickets');
+    const setupCmd = commands.find((c) => c.data.name === 'setup');
+    const seen = [];
+    const before = {
+      app: recruit.setupApplications, team: teams.postTeamPanel, tick: tickets.setupTickets,
+    };
+    recruit.setupApplications = async () => { seen.push('applications'); };
+    teams.postTeamPanel = async () => { seen.push('team-panel'); };
+    tickets.setupTickets = async () => { seen.push('tickets'); };
+    const fakeIx = (panel) => ({
+      options: { getString: (n) => (n === 'panel' ? panel : null) },
+      memberPermissions: { has: () => true },
+      deferReply: async () => {},
+      editReply: async (m) => { seen.push(`edit:${m}`); },
+      reply: async () => {},
+      guild: { channels: { cache: { get: () => undefined } } },
+      channel: undefined,
+    });
+    try {
+      await setupCmd.run(fakeIx('applications'));
+      await setupCmd.run(fakeIx('team-panel'));
+      await setupCmd.run(fakeIx('tickets'));
+      // 'roles' runs the local handler: with no roles channel in the
+      // fake guild it answers channel-not-found, which still proves
+      // the dispatch reached postRolePanels.
+      await setupCmd.run(fakeIx('roles'));
+    } finally {
+      recruit.setupApplications = before.app;
+      teams.postTeamPanel = before.team;
+      tickets.setupTickets = before.tick;
+    }
+    assert.deepStrictEqual(seen.slice(0, 3), ['applications', 'team-panel', 'tickets']);
+    assert.ok(seen.some((s) => s === 'edit:Roles channel not found. Tell staff.'), `roles dispatch, got: ${seen.join(' | ')}`);
   });
 
   // ─── Decision lock (race condition) ───  console.log('\nDecision lock');

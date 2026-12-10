@@ -24,8 +24,6 @@ const {
   ButtonStyle,
   ChannelType,
   EmbedBuilder,
-  PermissionFlagsBits,
-  SlashCommandBuilder,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -237,27 +235,10 @@ async function handleStaffControlsButton(interaction) {
 }
 
 // ---- Command ----------------------------------------------------------------
-async function setupCommand(interaction) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: 'That command is for staff only.', ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  const posted = await refresh(interaction.guild);
-  await interaction.editReply(
-    posted ? 'Staff controls panel posted/refreshed.' : 'The panel thread was not found. The panel was not posted.',
-  );
-}
-
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('setup-staff-controls')
-      .setDescription('Post the staff controls panel in its thread (Admin only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-    run: setupCommand,
-  },
-];
+// No slash commands: /setup-staff-controls was retired in the
+// Dec 10, 2026 command cleanup - the Owner Controls Repost panels
+// button refreshes this panel, so the setup command had no job left.
+const commands = [];
 
 module.exports = {
   commands,
