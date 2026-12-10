@@ -2,26 +2,32 @@
 // Multiple startup jobs and periodic syncs need guild members/channels.
 // Instead of each fetching independently, they share one cached fetch
 // that's invalidated after a TTL.
-const { safeFetch } = require('./utils');
+const { safeFetch, safeFetchResult } = require('./utils');
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 let membersCache = { data: null, at: 0, guildId: null };
 let channelsCache = { data: null, at: 0, guildId: null };
 let membersFetch = null; // in-flight member fetch, shared by concurrent callers
+let lastMembersFetchError = null; // message of the most recent failed fetch
 
 // One live fetch, shared by concurrent callers. Resolves to the
 // fresh member collection, or null when the fetch failed - the
 // stale-cache decision belongs to the caller (see getMembers).
+// The failure's message is kept (lastMembersFetchError) so a caller
+// that must surface the failure - the leaver reconcile - can say
+// WHY the list is missing instead of only that it is.
 function startMembersFetch(guild) {
   if (!membersFetch) {
     membersFetch = (async () => {
       try {
-        const members = await safeFetch(guild.members.fetch(), 'guild members fetch');
+        const { value: members, error } = await safeFetchResult(guild.members.fetch(), 'guild members fetch');
         if (members) {
           membersCache = { data: members, at: Date.now(), guildId: guild.id };
+          lastMembersFetchError = null;
           return members;
         }
+        lastMembersFetchError = error ? error.message : 'unknown error';
         return null;
       } finally {
         membersFetch = null;
@@ -64,6 +70,12 @@ async function getMembersStrict(guild) {
   return startMembersFetch(guild);
 }
 
+// The most recent member-fetch failure's message, or null when the
+// last fetch succeeded (or none has run).
+function getLastMembersFetchError() {
+  return lastMembersFetchError;
+}
+
 async function getChannels(guild, forceRefresh = false) {
   const now = Date.now();
   if (
@@ -85,4 +97,4 @@ function invalidateCache() {
   membersFetch = null;
 }
 
-module.exports = { getMembers, getMembersStrict, getChannels, invalidateCache, CACHE_TTL_MS };
+module.exports = { getMembers, getMembersStrict, getLastMembersFetchError, getChannels, invalidateCache, CACHE_TTL_MS };
