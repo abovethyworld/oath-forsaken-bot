@@ -192,6 +192,9 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
   const channel = await needChannel(client, channelId, 'event-calendar');
   if (!channel) {
     console.error('Calendar: #event-calendar channel not found');
+    // A missing channel is a real failure (Dec 9, 2026): record it
+    // instead of the job wrapper logging this run as OK.
+    try { require('./job-status').recordFail('calendar', new Error('event-calendar channel not found')); } catch { /* status file only */ }
     return;
   }
   const events = await fetchEvents();
@@ -199,6 +202,7 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
     // Fetch failed (Google outage, missing config, network) — leave the
     // existing agenda in place rather than replacing it with "no events".
     console.error('Calendar: fetch failed, leaving the existing embed untouched');
+    try { require('./job-status').recordFail('calendar', new Error('Google Calendar fetch failed')); } catch { /* status file only */ }
     return;
   }
   // Resolve fresh signed image URLs so embeds never break on expiry.

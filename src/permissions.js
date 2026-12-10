@@ -7,10 +7,14 @@
 // The 2026-10-15 false positive happened because the old detector checked
 // guild-level role permissions instead of per-channel resolved permissions.
 // This module always resolves per-channel. Never check base role perms alone.
+const path = require('path');
 const { PermissionFlagsBits, ChannelType } = require('discord.js');
 const config = require('./config');
 const { isStaff, needChannel } = require('./utils');
 const { alertHealth } = require('./bot-health');
+
+// The last drift set posted to the drift log (Dec 9, 2026 dedupe).
+const DRIFT_STATE_FILE = path.join(__dirname, '..', 'data', 'drift-state.json');
 
 const VIEW = PermissionFlagsBits.ViewChannel;
 
@@ -86,6 +90,8 @@ async function syncDrift(client, { silent = false } = {}) {
 
     if (drifted.length === 0) {
       console.log('Drift check: all clear.');
+      // Reset the posted-set memory so a recurrence posts again.
+      try { require('./store').atomicWrite(DRIFT_STATE_FILE, { sig: '', at: Date.now() }); } catch { /* best-effort */ }
       return [];
     }
 
@@ -95,16 +101,38 @@ async function syncDrift(client, { silent = false } = {}) {
       const logId = config.permissions?.driftLogChannelId;
       const logChan = logId ? await needChannel(client, logId, 'drift log channel') : null;
       if (logChan) {
-        await logChan.send(
-          `**Permission drift detected.** These channels are visible to brand-new members ` +
-          `(should only be ${expected.length ? 'the expected ones' : 'rules, clan-ranks, apply-here'}):\n` +
-          drifted.map((n) => `• #${n}`).join('\n')
-        ).catch((e) => console.error('Drift log post failed:', e.message));
+        // Post only when the drifted set changes (Dec 9, 2026):
+        // the same list used to re-post on every boot and every
+        // daily run. The last posted set lives in
+        // data/drift-state.json; a cleared drift resets it, so a
+        // recurrence posts again.
+        const sig = drifted.slice().sort().join('|');
+        let lastSig = null;
+        try {
+          const st = require('./store').loadJsonSafe(DRIFT_STATE_FILE, () => ({}), (v) => v && typeof v === 'object');
+          lastSig = st && typeof st.sig === 'string' ? st.sig : null;
+        } catch { /* unreadable state: post, as before */ }
+        if (sig !== lastSig) {
+          const sent = await logChan.send(
+            `**Permission drift detected.** These channels are visible to brand-new members ` +
+            `(should only be ${expected.length ? 'the expected ones' : 'rules, clan-ranks, apply-here'}):\n` +
+            drifted.map((n) => `• #${n}`).join('\n')
+          ).then(() => true).catch((e) => { console.error('Drift log post failed:', e.message); return false; });
+          if (sent) {
+            try { require('./store').atomicWrite(DRIFT_STATE_FILE, { sig, at: Date.now() }); } catch { /* dedupe is best-effort */ }
+          }
+        }
       }
     }
     return drifted;
   } catch (err) {
     console.error('Drift check failed:', err.message);
+    // Surface the failure (Dec 9, 2026): this catch used to return
+    // null quietly and the job wrapper recorded the run as OK.
+    try { require('./job-status').recordFail('drift', err); } catch { /* status file only */ }
+    try {
+      if (client && client.user) await alertHealth(client, 'job:drift', `Permission drift check failed: ${err.message}`.slice(0, 300));
+    } catch { /* alerting must never reach the check */ }
     return null;
   }
 }

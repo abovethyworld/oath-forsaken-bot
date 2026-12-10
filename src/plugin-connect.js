@@ -113,6 +113,12 @@ async function reconcileVerifiedLinks() {
     return 0;
   }
   let changed = 0;
+  // Departed skip (Dec 9, 2026): a departed member's plugin record
+  // survives until the day-7 archive, but stamping its link verified
+  // would un-park the name behind the cleanup case's back. Skip
+  // anyone the shared departed index holds.
+  const { buildGoneIndex, goneUser } = require('./actionable');
+  const gone = buildGoneIndex();
   for (const file of files) {
     let record = null;
     try {
@@ -121,6 +127,7 @@ async function reconcileVerifiedLinks() {
       continue;
     }
     if (!record || !record.discordId || !record.rsn) continue;
+    if (goneUser(gone, record.discordId)) continue;
     let womId = typeof record.womId === 'number' ? record.womId : null;
     if (womId === null) {
       const ident = await getPlayerIdentity(record.rsn).catch(() => null);
@@ -162,12 +169,18 @@ async function publishRolesSnapshot(client) {
 }
 
 // ─── Staff log ────────────────────────────────────────────────────────
+// Returns true only when the post actually landed (Dec 9, 2026):
+// callers that advance a cursor over posted lines need the truth,
+// not a swallowed failure.
 async function staffLog(client, text) {
   try {
     const channel = await client.channels.fetch(config.channels.modLog);
-    if (channel) await channel.send(text);
+    if (!channel) return false;
+    await channel.send(text);
+    return true;
   } catch (err) {
     console.warn('Staff log post failed:', err.message);
+    return false;
   }
 }
 
@@ -186,17 +199,25 @@ async function surfaceHeldPosts(client) {
     reported = JSON.parse(fs.readFileSync(HELD_STATE_FILE, 'utf8')).reported || 0;
   } catch { /* first run */ }
   if (reported > lines.length) reported = lines.length;
+  // The cursor advances only over CONFIRMED posts (Dec 9, 2026): a
+  // failed staff-log send used to be counted as reported, so the
+  // held line was never surfaced again. Stop at the first failure;
+  // the next run retries from there. Unparseable lines are skipped
+  // permanently (they can never post).
   let posted = 0;
+  let cursor = reported;
   for (const line of lines.slice(reported)) {
     let entry = null;
-    try { entry = JSON.parse(line); } catch { continue; }
-    await staffLog(client,
+    try { entry = JSON.parse(line); } catch { cursor++; continue; }
+    const okPost = await staffLog(client,
       `Plugin sync held: <@${entry.discordId}> synced **${entry.rsn}** (${entry.field}), ` +
       'but that record belongs to another member. Nothing was merged.');
+    if (!okPost) break;
     posted++;
+    cursor++;
   }
-  if (posted) {
-    atomicWrite(HELD_STATE_FILE, { reported: lines.length });
+  if (cursor !== reported) {
+    atomicWrite(HELD_STATE_FILE, { reported: cursor });
   }
   return posted;
 }
@@ -326,4 +347,4 @@ function archiveRecordsFor(rsns) {
   return moved;
 }
 
-module.exports = { archiveRecordsFor, commands, issueCode, revokeCodeFor, reconcileVerifiedLinks, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags };
+module.exports = { archiveRecordsFor, commands, issueCode, revokeCodeFor, reconcileVerifiedLinks, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags, staffLog };

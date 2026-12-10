@@ -397,6 +397,26 @@ async function getPlayerById(id) {
   });
 }
 
+// Empty-group guard (Dec 9, 2026): a group response with no
+// memberships array, an empty list, or a list that collapsed versus
+// the last good read is a FAILED fetch, not a true picture of the
+// clan. Returning it as real once fed sweeps that filed "missing"
+// cases for the whole clan and reset tenure from an empty seed.
+// Null makes every caller keep its last good state and skip.
+let lastGroupSize = 0;
+function groupListOrNull(memberships, label) {
+  if (!Array.isArray(memberships)) {
+    console.error(`[wom] ${label}: response carried no memberships list - treating as a failed fetch`);
+    return null;
+  }
+  if (memberships.length === 0 || (lastGroupSize > 0 && memberships.length < lastGroupSize / 2)) {
+    console.error(`[wom] ${label}: group size ${memberships.length} vs last good ${lastGroupSize} - treating as a failed fetch`);
+    return null;
+  }
+  lastGroupSize = memberships.length;
+  return memberships;
+}
+
 // The clan's WOM group membership, as display names. One paced, limiter-
 // gated GET; returns null on any failure so callers keep their last list.
 async function getGroupMembers(groupId) {
@@ -406,8 +426,10 @@ async function getGroupMembers(groupId) {
       const res = await womFetch('GET', `/groups/${encodeURIComponent(groupId)}`);
       if (!res.ok) return null;
       const group = await res.json();
+      const memberships = groupListOrNull(group && group.memberships, 'group members');
+      if (!memberships) return null;
       const names = [];
-      for (const m of group.memberships || []) {
+      for (const m of memberships) {
         const name = m.player && (m.player.displayName || m.player.username);
         if (name) names.push(name);
       }
@@ -429,8 +451,10 @@ async function getGroupMemberships(groupId) {
       const res = await womFetch('GET', `/groups/${encodeURIComponent(groupId)}`);
       if (!res.ok) return null;
       const group = await res.json();
+      const memberships = groupListOrNull(group && group.memberships, 'group memberships');
+      if (!memberships) return null;
       const out = [];
-      for (const m of group.memberships || []) {
+      for (const m of memberships) {
         const name = m.player && (m.player.displayName || m.player.username);
         if (name) {
           out.push({

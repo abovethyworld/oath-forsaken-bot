@@ -182,11 +182,23 @@ function writeTextAtomic(file, text) {
 }
 
 let refreshing = null;
+let refreshAgain = false;
+let lastGuild = null;
 
 // Rebuild both roster files from live data. Safe to call any time;
 // concurrent calls share one run. Returns the row counts per list.
 async function refreshCompRoster(guild) {
-  if (refreshing) return refreshing;
+  if (guild) lastGuild = guild;
+  if (refreshing) {
+    // Coalescing fix (Dec 9, 2026, audit #9): a refresh requested
+    // while a run is in flight used to be answered by that run -
+    // which was computed from state BEFORE the caller's change (a
+    // leaver's case parking their link, an approval landing). The
+    // caller now queues exactly one follow-up run, so the roster
+    // on disk always post-dates the last request.
+    refreshAgain = true;
+    return refreshing;
+  }
   refreshing = (async () => {
     try {
       const membership = readJson(MEMBERSHIP_FILE, {});
@@ -268,10 +280,18 @@ async function refreshCompRoster(guild) {
       for (const r of rows) counts[r.list] = (counts[r.list] || 0) + 1;
       return counts;
     } catch (err) {
-      jobStatus.failed(JOB, err, { label: 'Comp roster refresh failed' });
+      // jobStatus.failed was never exported (Dec 9, 2026): this
+      // handler itself threw a TypeError on every roster failure,
+      // masking the real error. recordFail is the exported path.
+      jobStatus.recordFail(JOB, err);
+      console.error('Comp roster refresh failed:', err.message);
       throw err;
     } finally {
       refreshing = null;
+      if (refreshAgain) {
+        refreshAgain = false;
+        refreshCompRoster(lastGuild).catch(() => {});
+      }
     }
   })();
   return refreshing;
@@ -284,7 +304,16 @@ function scheduleRefresh(guild) {
   if (refreshTimer) clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
     refreshTimer = null;
-    refreshCompRoster(guild).catch(() => {});
+    refreshCompRoster(guild).catch(async (err) => {
+      // Scheduled refreshes surface failures in Bot Health
+      // (Dec 9, 2026) instead of dying silently in the log.
+      try {
+        if (guild && guild.client) {
+          await require('./bot-health').alertHealth(guild.client, 'job:comp-roster',
+            `Comp roster refresh failed: ${err.message}`.slice(0, 300));
+        }
+      } catch { /* alerting must never reach the scheduler */ }
+    });
   }, 20000);
   if (refreshTimer.unref) refreshTimer.unref();
 }

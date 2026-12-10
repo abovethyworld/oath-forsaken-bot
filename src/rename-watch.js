@@ -40,7 +40,13 @@ function migrateRecord(userId, oldRsn, newRsn) {
 async function watchRenames(client) {
   const links = loadRsnLinks();
   let moved = 0;
+  // Departed skip (Dec 9, 2026): the markVerified stamp below must
+  // never land for someone with an open cleanup case or a 'left'
+  // record. (A leaver's link is parked out of the link store, so
+  // this is belt-and-braces for links that outlived their case.)
+  const { isDepartedUser } = require('./actionable');
   for (const [userId, raw] of Object.entries(links)) {
+    if (isDepartedUser(userId)) continue;
     const entry = normalizeRsnEntry(raw);
     if (!entry) continue;
     for (const rsn of entry.verified) {

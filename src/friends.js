@@ -72,7 +72,12 @@ async function syncFriends(client) {
 // fresh list, so seniority tracks time in the clan chat.
 async function syncWomGroup() {
   const names = await getGroupMembers(config.womGroupId);
-  if (!names) return 0;
+  // A failed or guard-rejected fetch (Dec 9, 2026: empty/shrunken
+  // group responses read as failures in wom.js) throws, so the job
+  // wrapper records the failure and Bot Health hears about it
+  // instead of the run silently keeping the last list as an "OK".
+  // The last good list itself is untouched either way.
+  if (!names) throw new Error('WOM group fetch failed or was rejected by the empty-group guard');
   names.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   // Tenure upkeep is best-effort: its failure must not block the roster
   // publish below.
