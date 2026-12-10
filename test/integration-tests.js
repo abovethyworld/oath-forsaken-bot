@@ -254,7 +254,7 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     const dupes = names.filter((n, i) => names.indexOf(n) !== i);
     assert.strictEqual(dupes.length, 0, `duplicate command names: ${dupes.join(',')}`);
     // Key commands present
-    for (const expected of ['setup', 'poll', 'modrecord']) {
+    for (const expected of ['setup', 'modrecord']) {
       assert.ok(names.includes(expected), `missing command: ${expected}`);
     }
     // Retired in the Dec 10, 2026 command cleanup: the ten /setup-*
@@ -263,9 +263,10 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     // poll button), /calendar-sync (now the Owner Controls Calendar
     // sync button), /strikes + /clear-strikes (merged into /modrecord).
     // /connect and /lore were removed outright later the same day.
+    // /poll was removed entirely Dec 10, 2026 at Gavin's order.
     for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
       'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
-      'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes', 'connect', 'lore']) {
+      'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll']) {
       assert.ok(!names.includes(gone), `${gone} must not be registered`);
     }
     // /setup carries exactly the seven panels Repost panels does not cover.

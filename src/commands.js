@@ -15,7 +15,6 @@ const config = require('./config');
 const store = require('./store');
 const { ZAMORAK_RED, isStaff } = require('./utils');
 const tickets = require('./tickets');
-const polls = require('./polls');
 const eventCalendar = require('./event-calendar');
 const seniority = require('./seniority');
 const ccChecklist = require('./cc-checklist');
@@ -587,7 +586,6 @@ const commands = [
     run: compRosterCommand,
   },
   ...tickets.commands,
-  ...polls.commands,
   ...eventCalendar.commands,
   ...seniority.commands,
   ...ccChecklist.commands,

@@ -2,7 +2,6 @@
 // Button custom IDs look like: "role:<roleId>" or "ticket:<action>"
 const { handleTicketButton, handleMemberConfirm } = require('./tickets');
 const { handleApplyButton } = require('./recruit');
-const { handlePollButton } = require('./polls');
 const { handleCcButton } = require('./cc-checklist');
 const { handleWomSyncButton } = require('./wom-sync-alerts');
 const { handleRosterButton } = require('./roster');
@@ -47,7 +46,6 @@ async function routeButton(interaction) {
   if (kind === 'octl') return handleOwnerControlsButton(interaction);
   if (kind === 'modmail') return handleModmailButton(interaction);
   if (kind === 'apply') return handleApplyButton(interaction);
-  if (kind === 'poll') return handlePollButton(interaction);
   if (kind === 'cc') return handleCcButton(interaction);
   if (kind === 'womsync') return handleWomSyncButton(interaction);
   if (kind === 'strikes') return handleStrikesButton(interaction);

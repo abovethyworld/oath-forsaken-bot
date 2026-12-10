@@ -156,8 +156,6 @@ test('atomicWrite: creates parent dirs', () => {
   fs.rmSync(path.dirname(path.dirname(tmpFile)), { recursive: true });
 });
 
-// ─── polls.js bounds check ──────────────────────────────────
-
 console.log('\nrun async tests...');
 
 (async () => {
@@ -201,47 +199,6 @@ console.log('\nrun async tests...');
     const result = await utils.safeRoleRemove(member, 'role1', 'test');
     assert.strictEqual(result, true);
     assert.strictEqual(removed, 'role1');
-  });
-
-  // ─── polls.js bounds check ───
-  console.log('\npolls.js');
-  await atest('handlePollButton: rejects out-of-bounds index', async () => {
-    const polls = require('../src/polls');
-    // Create a poll in the store first
-    const testStore = require('../src/store');
-    const pollId = 'test-poll-bounds';
-    testStore.savePoll?.({
-      id: pollId,
-      question: 'Test?',
-      options: ['A', 'B'],
-      votes: {},
-      authorTag: 'test#0000',
-      channelId: '123',
-      messageId: '456',
-    });
-
-    let replyContent = null;
-    const fakeInteraction = {
-      customId: `poll:${pollId}:99`, // out of bounds
-      user: { id: 'user1' },
-      reply: async (opts) => { replyContent = opts.content; },
-      update: async () => { throw new Error('should not reach update'); },
-    };
-    await polls.handlePollButton(fakeInteraction);
-    assert.ok(replyContent && replyContent.includes('not a valid choice'), `expected invalid-choice reply, got: ${replyContent}`);
-  });
-
-  await atest('handlePollButton: rejects negative index', async () => {
-    const polls = require('../src/polls');
-    let replyContent = null;
-    const fakeInteraction = {
-      customId: 'poll:test-poll-bounds:-1',
-      user: { id: 'user1' },
-      reply: async (opts) => { replyContent = opts.content; },
-      update: async () => { throw new Error('should not reach update'); },
-    };
-    await polls.handlePollButton(fakeInteraction);
-    assert.ok(replyContent && replyContent.includes('not a valid choice'), `expected invalid-choice reply, got: ${replyContent}`);
   });
 
   // ─── permissions.js (regression) ───
