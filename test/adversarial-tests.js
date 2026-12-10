@@ -81,31 +81,6 @@ const B = () => ({ vulnerable: false });
     return V('No cooldown on modal submit — rapid double-submit could create duplicate threads (race between check and create)');
   });
 
-  console.log('\n=== POLL ABUSE ===');
-
-  // 4. Poll option with @everyone
-  await attack('Poll option @everyone ping', async () => {
-    const polls = require('../src/polls');
-    // Poll options go into embed description. allowedMentions not set on update?
-    const fs = require('fs');
-    const src = fs.readFileSync( './src/polls.js', 'utf8');
-    // Check if poll creation sanitizes mentions
-    if (!src.includes('allowedMentions')) {
-      return V('Poll embeds do not set allowedMentions — @everyone in option text would ping everyone');
-    }
-    return B();
-  });
-
-  // 5. Poll ID brute force
-  await attack('Poll vote manipulation via ID guessing', async () => {
-    const fs = require('fs');
-    const src = fs.readFileSync('./src/polls.js', 'utf8');
-    if (src.includes('crypto.randomBytes') || src.includes("require('node:crypto')")) {
-      return B(); // crypto-random IDs are unguessable
-    }
-    return V('Poll IDs are timestamp-based and guessable. Attacker can enumerate recent polls and stuff votes.');
-  });
-
   console.log('\n=== ROSTER ABUSE ===');
 
   // 6. Roster spam

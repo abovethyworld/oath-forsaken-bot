@@ -89,7 +89,6 @@ const MEMBER_GROUPS = [
   ]],
   ['Clan', [
     ['bounty', 'Posts the bounty board with the current contracts.'],
-    ['poll', 'Creates a poll with button voting that staff approve first.'],
     ['help', 'Opens this help menu.'],
   ]],
 ];
