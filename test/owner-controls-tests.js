@@ -271,12 +271,14 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
     '',
     '**Bounty pool sync** - Re-read the bounty sheet into the pool.',
     "**Link an RSN** - Link a RuneScape name to a member's Discord for them. Their active RSN does not change.",
+    '**Start modmail** - Message a member through the bot.',
+    'The thread opens under Mod-And-Notes. They never see who typed it.',
   ].join('\n'));
   assert.strictEqual(embed.footer.text, 'Staff only. Every answer is private to the person who tapped.');
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
   assert.strictEqual(rows.length, 1);
   assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
-    [['sctl:pool', 'Bounty pool sync', 1], ['stafflink:open', 'Link an RSN', 4]]);
+    [['sctl:pool', 'Bounty pool sync', 1], ['stafflink:open', 'Link an RSN', 4], ['modmail:start', 'Start modmail', 2]]);
 });
 test('Owner Controls panel: exact copy, buttons and styles', () => {
   const embed = ownerControls.buildEmbed().toJSON();

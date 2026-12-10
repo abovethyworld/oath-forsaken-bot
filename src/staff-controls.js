@@ -7,6 +7,10 @@
 //  - Bounty pool sync: bounty-sync.syncBountyPool
 //  - Link an RSN: opens the staff-link flow (stafflink:open, routed to
 //    src/staff-link.js; this module adds only the button)
+//  - Start modmail: opens the modmail start flow (modmail:start,
+//    routed to src/modmail.js; this module adds only the button).
+//    The conversation thread still opens under Mod-And-Notes -
+//    Staff Controls is just another door to start one.
 //
 // The owner jobs (seniority, bot status, permissions, apply stats,
 // repost panels) live on the Owner Controls panel (src/owner-controls.js).
@@ -45,11 +49,14 @@ const TEXT = {
   lines: [
     '**Bounty pool sync** - Re-read the bounty sheet into the pool.',
     '**Link an RSN** - Link a RuneScape name to a member\'s Discord for them. Their active RSN does not change.',
+    '**Start modmail** - Message a member through the bot.',
+    'The thread opens under Mod-And-Notes. They never see who typed it.',
   ],
   footer: 'Staff only. Every answer is private to the person who tapped.',
   buttons: {
     pool: 'Bounty pool sync',
     link: 'Link an RSN',
+    modmail: 'Start modmail',
   },
   staffOnly: 'That button is for staff only.',
   poolDone: 'Bounty pool synced from the sheet.',
@@ -96,6 +103,7 @@ function buildButtons() {
     new ActionRowBuilder().addComponents(
       btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Primary),
       btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Danger),
+      btn('modmail:start', TEXT.buttons.modmail, ButtonStyle.Secondary),
     ),
   ];
 }
