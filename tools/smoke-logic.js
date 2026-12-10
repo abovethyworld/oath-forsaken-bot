@@ -479,17 +479,12 @@ function sec(name) {
     // Pre-link decision order in source: the verified-owner check
     // runs before any link write, and failures post to the thread.
     const preStart = recruitSrc.indexOf('async function runApprovalPrelink');
-    const preEnd = recruitSrc.indexOf('function approvalDmText');
+    const preEnd = recruitSrc.indexOf('async function handleDecision');
     const preSrc = recruitSrc.slice(preStart, preEnd);
     ok('prelink: verified owner checked before linking', preSrc.indexOf('verifiedOwnerOf(rsn)') > -1 && preSrc.indexOf('verifiedOwnerOf(rsn)') < preSrc.indexOf('addRsn(userId, rsn)'));
     ok('prelink: failures are logged with the tag', preSrc.includes('[recruit-prelink]'));
     ok('prelink: staff notice goes to the application thread', recruitSrc.includes('Approval still went through.'));
     ok('prelink: first listed name set active after linking', preSrc.includes('setActiveRsn(userId, pre.names[0].name)'));
-
-    // Approval DM variants.
-    ok('prelink: DM says linked when all link', R.approvalDmText({ attempted: true, linked: ['Found Name'], failed: [] }).includes('**Your RSN is already linked and your types are set:** **Found Name**.'));
-    ok('prelink: DM is honest on failure', R.approvalDmText({ attempted: true, linked: [], failed: [{ rsn: 'Found Name', reason: 'x' }] }).includes('Your link needs a hand for: Found Name.'));
-    ok('prelink: legacy DM unchanged without a record', R.approvalDmText({ attempted: false, linked: [], failed: [] }) === '⛧ Welcome to Oath Forsaken ⛧\n\nYour application was approved.');
 
     // Welcome posts: linked members are not told to link.
     ok('prelink: initiate welcome swaps the link bullet', U.buildInitiateWelcome('111', ['Found Name']).includes('**Your RSN is already linked:** **Found Name**')

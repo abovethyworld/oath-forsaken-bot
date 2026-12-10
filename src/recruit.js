@@ -930,16 +930,6 @@ async function runApprovalPrelink(client, target, appAnswers) {
   return result;
 }
 
-function approvalDmText(prelink) {
-  const head = '⛧ Welcome to Oath Forsaken ⛧\n\nYour application was approved.';
-  if (!prelink.attempted) return head;
-  if (!prelink.failed.length) {
-    return `${head}\n\n**Your RSN is already linked and your types are set:** **${prelink.linked.join(', ')}**.`;
-  }
-  const linkedLine = prelink.linked.length ? `Linked and set: ${prelink.linked.join(', ')}.\n` : '';
-  return `${head}\n\n${linkedLine}Your link needs a hand for: ${prelink.failed.map((f) => f.rsn).join(', ')}. Staff have been told and will sort it with you.`;
-}
-
 async function handleDecision(interaction) {
   // customId: apply:approve:<userId>:<type>:<bracket> or apply:deny:<userId>:<type>:<bracket>
   const [, decision, userId, type, bracket] = interaction.customId.split(':');
@@ -1094,8 +1084,9 @@ async function handleDecision(interaction) {
         await target.setNickname(newNick, 'Auto-nickname on approval').catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
       }
     }
-    // Pre-link the confirmed names before the welcome DM, so the DM
-    // can say plainly what is done and what still needs a hand.
+    // Pre-link the confirmed names before the welcome, so the
+    // welcome and the staff notice can say plainly what is done
+    // and what still needs a hand.
     const prelink = await runApprovalPrelink(interaction.client, target, appAnswers);
     if (prelink.failed.length && thread && thread.isThread()) {
       for (const f of prelink.failed) {
@@ -1112,9 +1103,7 @@ async function handleDecision(interaction) {
       console.error('[recruit.js] Comp roster refresh failed:', e.message);
     }
 
-    // No approval DM (2026-11-20): the welcome in #general is the
-    // greeting members get. approvalDmText stays for the smoke suite
-    // but is not sent.
+    // No approval DM: the #general welcome below is the only greeting on approval.
 
     // Public welcome in #general - plain text (finalized 2026-10-13)
     // Guest gets the guest welcome; iron/main get the Initiate announcement.
@@ -1353,7 +1342,6 @@ module.exports = {
   gameModeOf,
   buildFormModal,
   runApprovalPrelink,
-  approvalDmText,
   youngAccountFlag,
   accountAgeDays,
   pendingApps,
