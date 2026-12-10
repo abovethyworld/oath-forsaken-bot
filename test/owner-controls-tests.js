@@ -204,9 +204,12 @@ test('the covered slash commands are absent from the registration list and dispa
   const bounty = sent.find((c) => c.name === 'bounty');
   assert.deepStrictEqual(bounty.options.map((o) => o.name), ['post'], 'bounty pool-sync subcommand is gone');
   assert.ok(names.includes('setup-staff-controls') && names.includes('setup-owner-controls'), 'setup commands stay');
-  for (const kept of ['seniority-hold', 'force-unlink', 'reset-application', 'calendar-sync', 'bounty', 'panel-text']) {
+  for (const kept of ['seniority-hold', 'force-unlink', 'calendar-sync', 'bounty', 'panel-text']) {
     assert.ok(names.includes(kept), `${kept} is untouched`);
   }
+  // reset-application retired Dec 9, 2026 (owner ruling: applications
+  // self-manage, the command must never be needed again).
+  assert.ok(!names.includes('reset-application'), 'reset-application is retired');
   const owner = commands.find((c) => c.data.name === 'setup-owner-controls').data.toJSON();
   assert.strictEqual(owner.default_member_permissions, '8', 'Administrator default perms');
 });

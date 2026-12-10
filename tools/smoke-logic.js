@@ -1751,7 +1751,7 @@ function sec(name) {
     ok('womsync: index imports the module', indexSrcW.includes("require('./wom-sync-alerts')"));
     ok('womsync: leave hook runs after the connect-code revoke', revokeAtW >= 0 && leaveHookAtW > revokeAtW);
     ok('womsync: daily sweep timer starts on ready', indexSrcW.includes('startWomSyncAlerts(client, run)'));
-    ok('womsync: index clears the departed case on rejoin', indexSrcW.includes('onWomSyncRejoin(member.id)'));
+    ok('womsync: index clears the departed case on rejoin', indexSrcW.includes('onWomSyncRejoin(client, member.id)'));
 
     // Name matching: case and underscores fold; alt notations split.
     ok('womsync: name keys fold case and underscores', ws.nameKeys('Fake_Name').includes('fake name'));
@@ -2050,7 +2050,7 @@ function sec(name) {
 
     // Wrappers against fixture files, stubbed WOM, a fake guild with
     // a staff chat, the old CC thread and the new WOM Sync thread.
-    const touchedW = ['membership.json', 'rsn-links.json', 'wom-sync-alerts.json', 'departed.json', 'cc-checklist.json', 'sync-settled.json'];
+    const touchedW = ['membership.json', 'rsn-links.json', 'wom-sync-alerts.json', 'departed.json', 'cc-checklist.json', 'sync-settled.json', 'applications.json'];
     const savedW = {};
     for (const name of touchedW) {
       const p = path.join(DATA, name);
@@ -2360,6 +2360,10 @@ function sec(name) {
       groupStub = [];
       guildCacheM.invalidateCache();
       const APP = '990000000000000301';
+      // The applicant's open application record: since Dec 9, 2026 a
+      // name case files only for a submitted application with no
+      // standing record yet.
+      writeFixtureW('applications.json', { [GIDW]: { [APP]: { channelId: 'app-thread-1', submitted: true, submittedAt: NOWW - HOURW } } });
       const sentPre = sentW.length;
       ok('applicant: addApplicantNameCase files a case and returns true',
         (await ws.addApplicantNameCase(fakeClientW, { userId: APP, typed: 'Newbie One', names: ['Newbie One'] })) === true
@@ -2465,7 +2469,7 @@ function sec(name) {
       ok('womsync: an existing archived WOM Sync thread is found by name, not recreated',
         threadCreates === 1 && ws.loadState().threadId === 'wom-thread-1');
 
-      ws.onMemberRejoin(UW.leaver);
+      await ws.onMemberRejoin(fakeClientW, UW.leaver);
       ok('womsync: a rejoin clears the departed entry', !depM.loadDeparted()[UW.leaver]);
       const ccSrcW = fs.readFileSync(path.join(__dirname, '..', 'src', 'cc-checklist.js'), 'utf8');
       const wsSrcW = fs.readFileSync(path.join(__dirname, '..', 'src', 'wom-sync-alerts.js'), 'utf8');
@@ -3449,7 +3453,10 @@ function sec(name) {
     const faBody = rc.slice(rc.indexOf('async function finalizeApplication'), rc.indexOf('// isStaff imported from utils.js'));
     ok('review1: finalize answers with editReply and marks submitted before the cards', !faBody.includes('interaction.update(') && faBody.includes('interaction.editReply(') && faBody.indexOf('store.setApplicationSubmitted') > faBody.indexOf('forum.threads') && faBody.indexOf('store.setApplicationSubmitted') < faBody.indexOf('skillsCardAttachment'));
     for (const [nm, fn] of [['handleDecision', 'async function handleDecision'], ['deny-with-reason', 'async function handleDenyReasonSubmit']]) {
-      const b = rc.slice(rc.indexOf(fn), rc.indexOf(fn) + 1200);
+      // Window widened Dec 9, 2026: the stale-thread supersede check
+      // now sits between the defer and the mark; the invariant under
+      // test (defer first, mark second) is unchanged.
+      const b = rc.slice(rc.indexOf(fn), rc.indexOf(fn) + 2200);
       ok(`review4: ${nm} defers before it marks the thread decided`, b.indexOf('interaction.deferReply') > 0 && b.indexOf('interaction.deferReply') < b.indexOf('markThreadDecided('));
     }
     ok('review4: a throw after the mark clears it and tells staff', rc.includes('function clearThreadDecided') && rc.split('await reportDecisionFailure(interaction, thread, err)').length === 3);
