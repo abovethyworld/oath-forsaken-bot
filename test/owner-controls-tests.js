@@ -213,7 +213,7 @@ test('the covered slash commands are absent from the registration list and dispa
   // /clear-strikes merged into /modrecord.
   for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
     'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
-    'setup-tickets', 'calendar-sync', 'poll-close', 'strikes', 'clear-strikes']) {
+    'setup-tickets', 'calendar-sync', 'poll-close', 'strikes', 'clear-strikes', 'connect', 'lore']) {
     assert.ok(!names.includes(gone), `${gone} retired in the command cleanup`);
   }
   for (const kept of ['seniority-hold', 'force-unlink', 'bounty', 'panel-text', 'setup', 'modrecord']) {
@@ -236,7 +236,7 @@ test('removed slash run functions are gone from source; guide names no removed c
   for (const gone of ['sync-seniority', 'apply-stats', 'check-permissions', 'link-rsn-panel', 'website-controls-panel', 'bot-status', 'setup-role-sync',
     'setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks', 'setup-roles',
     'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel', 'setup-tickets',
-    'calendar-sync', 'poll-close', 'strikes', 'clear-strikes']) {
+    'calendar-sync', 'poll-close', 'strikes', 'clear-strikes', 'connect', 'lore']) {
     assert.ok(!guide.includes(`'${gone}'`), `guide.js still names ${gone}`);
   }
 });

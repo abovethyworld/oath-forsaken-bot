@@ -44,7 +44,6 @@ const DATA = path.join(__dirname, '..', 'data');
 // partner and name-lookup target); SPACED is an account whose name
 // contains a space.
 const T = require(path.join(__dirname, '..', 'src', 'teams.js'));
-const LORE = require(path.join(__dirname, '..', 'src', 'lore.js'));
 const GD = require(path.join(__dirname, '..', 'src', 'guide.js'));
 const L = require(path.join(__dirname, '..', 'src', 'luck.js'));
 function readDataJson(name) {
