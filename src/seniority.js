@@ -99,6 +99,13 @@ async function postRankUpStory(guild, member, rankName, isRecordedMemberFn) {
       const rec = store.getMembership(guild.id)[id];
       return !!rec && rec.standing === 'member';
     };
+    // Fire-time guard (Dec 9, 2026): never post a rank story for
+    // someone with an open leaver-cleanup case, whatever the
+    // standing read says - the case means they are on their way out
+    // (or were removed) and the story would celebrate a departure.
+    try {
+      if (require('./leaver-cleanup').getCase(member.id)) return;
+    } catch { /* no cleanup state readable: the standing gate decides */ }
     if (key === 'initiate') {
       const channel0 = guild.channels.cache.get(GENERAL_CHANNEL_ID);
       if (!channel0) return;
@@ -142,6 +149,7 @@ async function syncSeniority(client, { dryRun = false } = {}) {
     const now = Date.now();
     const rankUps = []; // stories to send after all role changes (batched, not interleaved)
     const firstRanks = []; // first-ever assignments: CC checklist entry only, no story
+    const roleFailures = []; // role add/remove failures: nothing marked or queued for these
     let updatedCount = 0; // role changes actually made (non-dry-run log total)
     // Load holds once: the per-member store lookup re-read the file every time
     const seniorityHolds = store.getSeniorityHolds(guild.id);
@@ -230,8 +238,24 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       }
 
       const remove = rankIds.filter((id) => id !== want.roleId);
-      if (remove.length) await m.roles.remove(remove, 'Seniority sync').catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
-      if (!has) await m.roles.add(want.roleId, 'Seniority sync').catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
+      // Role failures are NOT swallowed (Dec 9, 2026): the assigned
+      // record, the count and the queued story/entry all assert the
+      // role change happened. A failed add/remove marks nothing,
+      // queues nothing, and is reported to Bot Health after the run
+      // - the next sync retries the person from their real state.
+      let roleOk = true;
+      if (remove.length) {
+        roleOk = await m.roles.remove(remove, 'Seniority sync').then(() => true)
+          .catch((e) => { console.error("[seniority.js] Non-fatal error:", e.message); return false; });
+      }
+      if (roleOk && !has) {
+        roleOk = await m.roles.add(want.roleId, 'Seniority sync').then(() => true)
+          .catch((e) => { console.error("[seniority.js] Non-fatal error:", e.message); return false; });
+      }
+      if (!roleOk) {
+        roleFailures.push({ id: m.id, tag: (m.user && m.user.tag) || m.id, rank: newRankName });
+        continue;
+      }
       updatedCount++;
       assignedMarks[m.id] = newRankName;
       // Queue the story — sent after all role changes to avoid interleaved rate limits
@@ -283,9 +307,47 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       }
     }
 
+    // Role failures surface in Bot Health (Dec 9, 2026): a rank the
+    // sync could not actually grant is staff-visible, not a log line.
+    if (roleFailures.length && !dryRun) {
+      console.error(`[seniority] ${roleFailures.length} role change(s) failed: ${roleFailures.map((f) => `${f.tag} -> ${f.rank}`).join(', ')}`);
+      try {
+        if (client && client.user) {
+          await require('./bot-health').alertHealth(client, 'seniority-role-fail',
+            `Seniority sync could not change roles for ${roleFailures.length} member(s): ${roleFailures.map((f) => `<@${f.id}> (${f.rank})`).join(', ')}. Nothing was marked or filed for them; the next sync retries.`.slice(0, 500));
+        }
+      } catch { /* alerting must never reach the sync */ }
+    }
+
+    // Fire-time re-check (Dec 9, 2026): loop 1 decided from a
+    // snapshot taken at the top of the run; by the time a story or
+    // entry fires, the person may have left or had a case opened.
+    // Re-read the standing, the case file and (when the member
+    // cache is fully populated) live presence before posting.
+    const stillMember = (id) => {
+      try {
+        const rec = store.getMembership(guild.id)[id];
+        if (!rec || rec.standing !== 'member') return false;
+      } catch { return false; }
+      try { if (require('./leaver-cleanup').getCase(id)) return false; } catch { /* standing decides */ }
+      const cache = guild.members && guild.members.cache;
+      if (cache && typeof cache.has === 'function' && members && cache.size >= members.size && !cache.has(id)) return false;
+      return true;
+    };
+    const freshRecordedMember = (id) => {
+      try {
+        const rec = store.getMembership(guild.id)[id];
+        return !!rec && rec.standing === 'member';
+      } catch { return false; }
+    };
+
     // Second pass: stories + CC checklist entries, paced
     for (const { member, rankName, oldRankName, newRankName } of rankUps) {
-      await postRankUpStory(guild, member, rankName, isRecordedMember);
+      if (!stillMember(member.id)) {
+        console.log(`[seniority] rank-up story + entry skipped for ${member.id}: no longer a recorded member in good standing`);
+        continue;
+      }
+      await postRankUpStory(guild, member, rankName, freshRecordedMember);
       await addCcEntry(guild, member.id, oldRankName, newRankName).catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
       await new Promise((r) => setTimeout(r, 2000));
     }
@@ -293,6 +355,10 @@ async function syncSeniority(client, { dryRun = false } = {}) {
     // First assignments get their checklist entry (old rank None), paced the
     // same way; addEntry dedupes, so a re-assignment never double-lists.
     for (const { member, newRankName } of firstRanks) {
+      if (!stillMember(member.id)) {
+        console.log(`[seniority] first-rank entry skipped for ${member.id}: no longer a recorded member in good standing`);
+        continue;
+      }
       await addCcEntry(guild, member.id, 'None', newRankName).catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
       await new Promise((r) => setTimeout(r, 2000));
     }

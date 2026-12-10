@@ -40,7 +40,7 @@ const STATE_FILE = path.join(__dirname, '..', 'data', 'role-watch.json');
 const PER_PAGE = 5;
 const MAX_RECENT = 10;
 const RECENT_MAX_AGE_S = 7 * 24 * 60 * 60;
-const FLAG_ACTIONS = ['demotion', 'norecord', 'friend'];
+const FLAG_ACTIONS = ['demotion', 'norecord', 'friend', 'left'];
 
 // =====================================================================
 // PANEL TEXT. Approved by Gavin on Nov 26, 2026. Every string the
@@ -55,6 +55,7 @@ const TEXT = {
     demotion: (n, id, since) => `**${n}.** <@${id}>: member on record, no member role. <t:${since}:R>`,
     norecord: (n, id, since) => `**${n}.** <@${id}>: member role, no record. <t:${since}:R>`,
     friend: (n, id, since) => `**${n}.** <@${id}>: standing record, but holds Friend of the Clan instead of a member/guest role. <t:${since}:R>`,
+    left: (n, id, since) => `**${n}.** <@${id}>: record says left, still holds a member/guest role. <t:${since}:R>`,
   },
   flagsEmpty: 'Nothing needs a staff call.',
   recentHeading: 'Done by the bot',
