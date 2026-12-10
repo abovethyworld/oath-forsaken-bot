@@ -262,9 +262,10 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     // button, seven as /setup choices), /poll-close (now the Close
     // poll button), /calendar-sync (now the Owner Controls Calendar
     // sync button), /strikes + /clear-strikes (merged into /modrecord).
+    // /connect and /lore were removed outright later the same day.
     for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
       'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
-      'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes']) {
+      'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes', 'connect', 'lore']) {
       assert.ok(!names.includes(gone), `${gone} must not be registered`);
     }
     // /setup carries exactly the seven panels Repost panels does not cover.

@@ -1,11 +1,13 @@
-// /connect: hands a member the ONE code that links the Oath Forsaken
-// RuneLite plugin to their Discord account (identity redesign, Oct 31
-// 2026). The code belongs to the person, not an RSN: the plugin reports
-// the account being played with every sync, the API files data under
+// The plugin link store: member records, held posts, and the connect
+// codes the site plugin API reads (identity redesign, Oct 31 2026).
+// A code belongs to the person, not an RSN: the plugin reports the
+// account being played with every sync, the API files data under
 // that RSN, and playing an account is what verifies the link.
-// Codes are stored hashed in data/plugin-sync/codes.json, the store the
-// site plugin API reads.
-const crypto = require('crypto');
+// Codes are stored hashed in data/plugin-sync/codes.json.
+// /connect, the member self-serve code issuer, was removed on
+// Dec 10, 2026 (owner ruling); no command issues codes anymore.
+// Existing codes stay readable by the API, and leaver cleanup still
+// revokes a departed member's code (revokeCodeFor below).
 const fs = require('fs');
 const path = require('path');
 const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
@@ -42,22 +44,6 @@ function loadCodes() {
 
 function saveCodes(codes) {
   atomicWrite(CODES_FILE, codes);
-}
-
-function hashCode(code) {
-  return crypto.createHash('sha256').update(code).digest('hex');
-}
-
-// One live code per person: issuing a new one kills the old one.
-function issueCode(discordId) {
-  const code = crypto.randomBytes(24).toString('base64url');
-  const codes = loadCodes();
-  for (const h of Object.keys(codes)) {
-    if (codes[h].discordId === discordId) delete codes[h];
-  }
-  codes[hashCode(code)] = { discordId, created: new Date().toISOString() };
-  saveCodes(codes);
-  return code;
 }
 
 function revokeCodeFor(discordId) {
@@ -223,36 +209,6 @@ async function surfaceHeldPosts(client) {
 }
 
 // ─── Commands ─────────────────────────────────────────────────────────
-async function connect(interaction) {
-  const action = interaction.options.getString('action') || 'code';
-  if (action === 'revoke') {
-    const removed = revokeCodeFor(interaction.user.id);
-    await interaction.reply({
-      content: removed
-        ? 'Your plugin code has been revoked. The plugin stops syncing until you get a new one.'
-        : 'You have no active plugin code.',
-      ephemeral: true,
-    });
-    return;
-  }
-  const code = issueCode(interaction.user.id);
-  const entry = getRsnEntry(interaction.user.id);
-  await interaction.reply({
-    content:
-      (loadFlags().pluginLive
-        ? 'The clan plugin is live.\n\n'
-        : 'The clan plugin is not live yet. This code will work when it launches.\n\n') +
-      `Your plugin connect code:\n\`${code}\`\n` +
-      'Paste it into the Connect Code setting in the Oath Forsaken RuneLite plugin. ' +
-      'One code covers every account you play. The plugin reports the account you are ' +
-      'logged into, and playing an account links it to you. ' +
-      'Keep it to yourself: anyone with this code can sync as you. ' +
-      'Run /connect again to replace it. The old code stops working.' +
-      (entry.rsns.length ? '' : '\nNo RSN linked yet. It links itself the first time the plugin syncs.'),
-    ephemeral: true,
-  });
-}
-
 // Find the stored form of a name on a member's list (case-insensitive).
 function storedRsn(entry, wanted) {
   const target = String(wanted || '').toLowerCase();
@@ -302,18 +258,6 @@ async function forceUnlink(interaction) {
 const commands = [
   {
     data: new SlashCommandBuilder()
-      .setName('connect')
-      .setDescription('Get the code that links the clan RuneLite plugin to your Discord')
-      .addStringOption((o) =>
-        o
-          .setName('action')
-          .setDescription('Get a code, or revoke your current one')
-          .addChoices({ name: 'Get a code', value: 'code' }, { name: 'Revoke my code', value: 'revoke' })
-      ),
-    run: connect,
-  },
-  {
-    data: new SlashCommandBuilder()
       .setName('unlink')
       .setDescription('Remove an RSN from your link list')
       .addStringOption((o) => o.setName('rsn').setDescription('The RSN to remove').setRequired(true)),
@@ -347,4 +291,4 @@ function archiveRecordsFor(rsns) {
   return moved;
 }
 
-module.exports = { archiveRecordsFor, commands, issueCode, revokeCodeFor, reconcileVerifiedLinks, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags, staffLog };
+module.exports = { archiveRecordsFor, commands, revokeCodeFor, reconcileVerifiedLinks, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags, staffLog };

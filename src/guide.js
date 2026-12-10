@@ -73,7 +73,6 @@ function mention(name) {
 // copy: short, direct, no flavor, and they end with periods.
 const MEMBER_GROUPS = [
   ['Your account', [
-    ['connect', 'Get a code that links the clan plugin to your Discord.'],
     ['unlink', 'Remove an RSN from your linked names.'],
   ]],
   ['Cards', [
@@ -91,7 +90,6 @@ const MEMBER_GROUPS = [
   ['Clan', [
     ['bounty', 'Posts the bounty board with the current contracts.'],
     ['poll', 'Creates a poll with button voting that staff approve first.'],
-    ['lore', 'Posts a random piece of Zamorak lore.'],
     ['help', 'Opens this help menu.'],
   ]],
 ];
