@@ -696,7 +696,18 @@ async function reconcileMembership(client, guild, opts = {}) {
   const out = { leftProcessed: [], restored: [], offered: [], aborted: false };
   if (!client || !guild) return out;
   const { getMembersStrict } = require('./guild-cache');
-  const members = await getMembersStrict(guild);
+  let members = await getMembersStrict(guild);
+  if (!members) {
+    // One retry before giving up: at boot the gateway may still be
+    // resuming when the first fetch goes out (seen live at the fix
+    // pass deploy, Dec 9, 2026), and one transient failure must not
+    // become a day-long failure record. The retry is a NEW fetch -
+    // never the stale cache - so the safety property is unchanged:
+    // two failed fetches and the reconcile still processes nothing.
+    const retryDelayMs = typeof opts.retryDelayMs === 'number' ? opts.retryDelayMs : 20000;
+    if (retryDelayMs > 0) await new Promise((r) => setTimeout(r, retryDelayMs));
+    members = await getMembersStrict(guild);
+  }
   if (!members) {
     throw new Error('reconcile aborted: the member fetch failed, so nothing was processed');
   }
