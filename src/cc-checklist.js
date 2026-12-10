@@ -21,6 +21,32 @@ const path = require('node:path');
 const config = require('./config');
 const { safeFetch, safeFetchResult, ZAMORAK_RED, isStaff, needChannel } = require('./utils');
 const { atomicWrite } = require('./store');
+const { isActionable, buildGoneIndex } = require('./actionable');
+
+// ---- Fire-time guard (Dec 9, 2026, stale-state batch) ----------------
+// Every entry filed here is staff work ordered against a person.
+// Before one is filed, the shared guard (src/actionable.js) re-reads
+// that person's current state - record, leaver case, live presence -
+// so an automation acting on a stale snapshot cannot queue work for
+// someone who has since left. This is the choke point: seniority,
+// recruit, tickets, role-watch and champions all file through here.
+// Removal entries (newRank 'Remove') are exempt by design: their
+// whole purpose is a departure. A guard failure allows the entry -
+// the guard blocks only on positive evidence of a departure.
+async function guardAllows(guild, target, newRank, gone) {
+  if (newRank === 'Remove') return true;
+  try {
+    const r = await isActionable(guild, target, gone ? { gone } : {});
+    if (!r.ok) {
+      console.log(`[cc-checklist] entry skipped (${r.reason}): ${target.userId || target.rsn || '?'} -> ${newRank}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('[cc-checklist] guard failed, entry allowed:', err.message);
+    return true;
+  }
+}
 
 // All IDs from config.json — no hardcoded IDs in this file.
 const CC = config.ccChecklist || {};
@@ -257,6 +283,7 @@ async function addEntry(guild, userId, oldRank, newRank) {
   const data = load();
   // Don't add duplicates
   if (data.entries.some(e => e.userId === userId && e.newRank === newRank)) return;
+  if (!(await guardAllows(guild, { userId }, newRank))) return;
   const at = Math.floor(Date.now() / 1000);
   data.entries.push({
     id: `${userId}:${newRank}:${at}`,
@@ -299,6 +326,7 @@ async function addRsEntry(guild, rsn, oldRank, newRank) {
   if (!key) return;
   const data = load();
   if (data.entries.some((e) => !e.userId && e.rsnKey === key && e.newRank === newRank)) return;
+  if (!(await guardAllows(guild, { rsn }, newRank))) return;
   const at = Math.floor(Date.now() / 1000);
   const entry = { id: `rsn:${key}:${newRank}:${at}`, rsn: String(rsn), rsnKey: key, oldRank: normalizedOld, newRank, at, held: false };
   data.entries.push(entry);
@@ -342,9 +370,15 @@ async function addEntriesBatch(guild, items) {
   const handled = [];
   const added = [];
   const createdIds = [];
+  // One departed index for the whole batch; the guard filters out
+  // anyone who has left since the caller computed its push. A
+  // filtered item is NOT in the returned handled set, so the caller
+  // records no filing guard for it and a later sweep re-evaluates.
+  const gone = buildGoneIndex();
   for (const it of list) {
     const newRank = it.newRank;
     const oldRank = it.oldRank || 'None';
+    if (!(await guardAllows(guild, { userId: it.userId || null, rsn: it.rsn || null }, newRank, gone))) continue;
     if (it.userId) {
       if (!data.entries.some((e) => e.userId === it.userId && e.newRank === newRank)) {
         const id = `${it.userId}:${newRank}:${at}`;
@@ -569,6 +603,13 @@ async function handleCcButton(interaction) {
       return true;
     }
     lastCleared.delete(stash.entry.id);
+    // The undo re-files through the same fire-time guard as every
+    // other filing: a person who has left since the clear does not
+    // get their dead entry (and a fresh CC Updater ping) back.
+    if (!(await guardAllows(interaction.guild, { userId: stash.entry.userId || null, rsn: stash.entry.rsn || null }, stash.entry.newRank))) {
+      await interaction.update({ content: 'Not restored: they have left since that entry was cleared.', components: [] });
+      return true;
+    }
     // Don't restore a duplicate if the same update came back meanwhile.
     if (!data.entries.some((e) => e.id === stash.entry.id)) {
       data.entries.splice(Math.min(stash.index, data.entries.length), 0, stash.entry);
