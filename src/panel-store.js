@@ -23,18 +23,36 @@ function saveAll(all) {
   }
 }
 
+// Fetch a recorded message, distinguishing "gone" from "unknown"
+// (Dec 9, 2026): only a 10008 (Unknown Message) proves the message
+// was deleted. Any other fetch error is transient - treating it as
+// "gone" posted a duplicate panel and orphaned the original.
+async function fetchRecorded(channel, messageId) {
+  try {
+    const msg = await channel.messages.fetch(messageId);
+    return { msg, gone: false };
+  } catch (err) {
+    if (err && err.code === 10008) return { msg: null, gone: true };
+    console.error(`[panel-store] recorded message fetch failed (${messageId}):`, err.message);
+    return { msg: null, gone: false };
+  }
+}
+
 // Send a single-message panel, or edit the recorded one in place.
 // The record only counts when it points at this channel, so a panel
-// can never be refreshed into the wrong place.
+// can never be refreshed into the wrong place. A transient fetch
+// failure returns null and posts nothing: the recorded panel stays
+// the panel, and the next refresh edits it as usual.
 async function postOrEdit(channel, key, payload) {
   const all = loadAll();
   const rec = all[key];
   if (rec && rec.channelId === channel.id && rec.messageId) {
-    const msg = await channel.messages.fetch(rec.messageId).catch(() => null);
+    const { msg, gone } = await fetchRecorded(channel, rec.messageId);
     if (msg) {
       await msg.edit(payload);
       return msg;
     }
+    if (!gone) return null;
   }
   const msg = await channel.send(payload);
   all[key] = { channelId: channel.id, messageId: msg.id };
@@ -44,7 +62,9 @@ async function postOrEdit(channel, key, payload) {
 
 // Multi-message variant (role panels): edits each recorded message
 // in order, posts any that are missing, and drops records for
-// messages beyond the current payload count.
+// messages beyond the current payload count. A transient fetch
+// failure keeps the old id in place and skips that message rather
+// than duplicating it.
 async function postOrEditMany(channel, key, payloads) {
   const all = loadAll();
   const rec = all[key];
@@ -52,7 +72,11 @@ async function postOrEditMany(channel, key, payloads) {
   const ids = [];
   for (let i = 0; i < payloads.length; i++) {
     let msg = null;
-    if (oldIds[i]) msg = await channel.messages.fetch(oldIds[i]).catch(() => null);
+    if (oldIds[i]) {
+      const fetched = await fetchRecorded(channel, oldIds[i]);
+      if (fetched.msg) msg = fetched.msg;
+      else if (!fetched.gone) { ids.push(oldIds[i]); continue; }
+    }
     if (msg) await msg.edit(payloads[i]);
     else msg = await channel.send(payloads[i]);
     ids.push(msg.id);

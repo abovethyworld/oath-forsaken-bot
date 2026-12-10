@@ -36,7 +36,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
-const { ZAMORAK_RED, isOwner, safeFetch } = require('./utils');
+const { ZAMORAK_RED, isOwner, safeFetch, safeFetchResult } = require('./utils');
 
 const TAG = '[owner-controls]';
 const THREAD_NAME = 'Owner Controls';
@@ -184,11 +184,15 @@ async function resolveThread(guild, state, cfg = config) {
 // message was posted.
 async function editOrPost(thread, state, payload) {
   if (state.messageId) {
-    const msg = await safeFetch(thread.messages.fetch(state.messageId), 'owner-controls refresh');
+    // Only a proven-gone message (10008) earns a fresh post
+    // (Dec 9, 2026): a transient fetch error used to read as
+    // "gone" and duplicate the panel into the thread.
+    const { value: msg, gone } = await safeFetchResult(thread.messages.fetch(state.messageId), 'owner-controls refresh');
     if (msg) {
       await msg.edit(payload);
       return false;
     }
+    if (!gone) return false; // transient: keep the recorded panel, post nothing
   }
   const msg = await thread.send(payload);
   const fresh = loadState();

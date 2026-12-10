@@ -960,12 +960,16 @@ async function sweepExpiredBounties(client) {
       const expiresAt = b.expiresAt || (b.createdAt || 0) + (b.days || 14) * DAY_MS;
 
       if (expiresAt > now) {
-        // Last call window.
+        // Last call window. The stamp lands only AFTER a confirmed
+        // send (Dec 9, 2026): lastCallAt used to be stamped before
+        // the sends, with every send's failure swallowed - one bad
+        // minute (channel unfetchable, send rejected) burned the
+        // last call forever and nobody was ever told. Now an
+        // unconfirmed last call is retried on the next sweep.
         if (!b.lastCallAt && expiresAt - now <= LAST_CALL_MS) {
-          b.lastCallAt = now;
-          changed = true;
           try {
             const chan = await client.channels.fetch(b.channelId).catch(() => null);
+            let confirmed = false;
             if (chan && chan.isTextBased()) {
               const msg = await chan.messages.fetch(id).catch(() => null);
               if (msg) {
@@ -979,18 +983,25 @@ async function sweepExpiredBounties(client) {
                   await msg.edit({ embeds: [marked] }).catch(() => {});
                 }
               }
-              await chan
+              confirmed = await chan
                 .send(`⏳ Last call on **${b.target}** (${bountyLane(b)} lane): the contract closes in under 48 hours.`)
-                .catch(() => {});
+                .then(() => true)
+                .catch(() => false);
             }
-            for (const [threadId, c] of Object.entries(state.claims)) {
-              if (c.bountyId !== id || c.status !== 'pending') continue;
-              const thread = await client.channels.fetch(threadId).catch(() => null);
-              if (thread && thread.isThread()) {
-                await thread
-                  .send(`<@${c.claimerId}> Last call: this contract closes in under 48 hours. Press Done - Check My Proof if you have the proof.`)
-                  .catch(() => {});
+            if (confirmed) {
+              b.lastCallAt = now;
+              changed = true;
+              for (const [threadId, c] of Object.entries(state.claims)) {
+                if (c.bountyId !== id || c.status !== 'pending') continue;
+                const thread = await client.channels.fetch(threadId).catch(() => null);
+                if (thread && thread.isThread()) {
+                  await thread
+                    .send(`<@${c.claimerId}> Last call: this contract closes in under 48 hours. Press Done - Check My Proof if you have the proof.`)
+                    .catch(() => {});
+                }
               }
+            } else {
+              console.warn(`Bounty last call for ${id} could not be confirmed; it will retry on the next sweep.`);
             }
           } catch (err) {
             console.warn('Bounty last call failed:', err.message);

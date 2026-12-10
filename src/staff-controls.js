@@ -31,7 +31,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
-const { ZAMORAK_RED, isStaff, safeFetch } = require('./utils');
+const { ZAMORAK_RED, isStaff, safeFetch, safeFetchResult } = require('./utils');
 
 const TAG = '[staff-controls]';
 const THREAD_NAME = 'Staff Controls';
@@ -152,11 +152,15 @@ async function resolveThread(guild, state, cfg = config) {
 // ---- Refresh ----------------------------------------------------------------
 async function editOrPost(thread, state, payload) {
   if (state.messageId) {
-    const msg = await safeFetch(thread.messages.fetch(state.messageId), 'staff-controls refresh');
+    // Only a proven-gone message (10008) earns a fresh post
+    // (Dec 9, 2026): a transient fetch error used to read as
+    // "gone" and duplicate the panel into the thread.
+    const { value: msg, gone } = await safeFetchResult(thread.messages.fetch(state.messageId), 'staff-controls refresh');
     if (msg) {
       await msg.edit(payload);
       return;
     }
+    if (!gone) return; // transient: keep the recorded panel, post nothing
   }
   const msg = await thread.send(payload);
   const fresh = loadState();

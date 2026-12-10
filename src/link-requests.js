@@ -28,15 +28,24 @@ function drop(file, name, why) {
   try { fs.unlinkSync(file); } catch { /* already gone */ }
 }
 
+// Requests older than this are dropped, not merged (Dec 9, 2026,
+// website audit #4): the files carry requestedAt that nothing used
+// to read, so a request queued just before a departure - or one
+// that can never merge - sat in the folder retrying every minute
+// forever. 24 hours is far past any legitimate queue wait.
+const MAX_REQUEST_AGE_MS = 24 * 3600 * 1000;
+
 // The deps are injectable for the smoke test, which drives the
 // merge against a scratch folder with recording writers instead of
-// the live link store. Production callers pass nothing.
+// the live link store. Production callers pass nothing (or
+// { guild } from index.js, for the presence leg of the guard).
 function mergeSiteLinkRequests(deps = {}) {
   const dir = deps.dir || REQ_DIR;
   const applyAdd = deps.addRsn || addRsn;
   const applyQuiet = deps.linkRsnQuiet || linkRsnQuiet;
   const ownerOf = deps.verifiedOwnerOf || verifiedOwnerOf;
   const holderOf = deps.otherLinkHolderOf || otherLinkHolderOf;
+  const now = typeof deps.now === 'number' ? deps.now : Date.now();
   let names;
   try {
     names = fs.readdirSync(dir);
@@ -44,6 +53,7 @@ function mergeSiteLinkRequests(deps = {}) {
     return 0; // no request folder yet = nothing pending
   }
   let merged = 0;
+  const seenPairs = new Set();
   for (const name of names.filter((n) => n.endsWith('.json')).sort()) {
     const file = path.join(dir, name);
     let req;
@@ -60,6 +70,46 @@ function mergeSiteLinkRequests(deps = {}) {
     if (!/^\d{5,25}$/.test(did) || !RSN_RE.test(rsn)) {
       drop(file, name, 'malformed discord id or RSN');
       continue;
+    }
+    // Expiry + duplicate hygiene (Dec 9, 2026): an identical
+    // (member, RSN) request already handled in this sweep makes
+    // this file a duplicate - drop it instead of re-applying.
+    const pairKey = `${did}|${rsn.toLowerCase()}`;
+    if (seenPairs.has(pairKey)) {
+      drop(file, name, 'duplicate of a request already handled in this sweep');
+      continue;
+    }
+    seenPairs.add(pairKey);
+    let requestedAt = null;
+    if (req && typeof req.requestedAt === 'number') requestedAt = req.requestedAt;
+    else if (req && typeof req.requestedAt === 'string') {
+      const parsed = Date.parse(req.requestedAt);
+      if (!Number.isNaN(parsed)) requestedAt = parsed;
+    }
+    if (requestedAt !== null && now - requestedAt > MAX_REQUEST_AGE_MS) {
+      drop(file, name, 'expired (older than 24h)');
+      continue;
+    }
+    // Departed-target guard (Dec 9, 2026): a request for someone
+    // who has left - standing 'left', an open cleanup case, or
+    // provably absent from the guild - is dropped, never merged.
+    // Merging one would un-park a leaver's link behind the cleanup
+    // case's back. The guild leg only fires when a populated member
+    // cache is at hand; the record legs always apply.
+    try {
+      const { isDepartedUser } = require('./actionable');
+      if (isDepartedUser(did)) {
+        drop(file, name, 'target has left (record, case, or departed registry)');
+        continue;
+      }
+      const guild = deps.guild;
+      const cache = guild && guild.members && guild.members.cache;
+      if (cache && typeof cache.has === 'function' && cache.size > 0 && !cache.has(did)) {
+        drop(file, name, 'target is not in the guild');
+        continue;
+      }
+    } catch (e) {
+      console.error(`Link request merge: departed check failed on ${name}:`, e.message);
     }
     const owner = ownerOf(rsn);
     if (owner && owner !== did) {

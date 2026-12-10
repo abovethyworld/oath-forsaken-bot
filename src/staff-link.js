@@ -120,6 +120,24 @@ async function handleStaffLinkModal(interaction) {
   // The Wise Old Man lookup can take a moment; defer before it so
   // the submit does not die on Discord's 3-second window.
   await interaction.deferReply({ ephemeral: true });
+  // Target still here? (Dec 9, 2026): the pick happened minutes
+  // ago; the target may have left since, and linking a name for a
+  // departed member would un-park it behind their cleanup case.
+  try {
+    const { presenceOf } = require('./actionable');
+    const present = await presenceOf(interaction.guild, targetId);
+    if (present === false) {
+      await interaction.editReply(`<@${targetId}> is not in the server anymore, so nothing was linked.`);
+      return;
+    }
+    const rec = (require('./store').getMembership(interaction.guildId) || {})[targetId];
+    if (rec && rec.standing === 'left') {
+      await interaction.editReply(`<@${targetId}>'s record says they have left, so nothing was linked. Restore them first if they are back.`);
+      return;
+    }
+  } catch (e) {
+    console.error(`${TAG} target presence check failed:`, e.message);
+  }
   const rawRsn = interaction.fields.getTextInputValue('rsn');
   const check = await checkStaffLink({ targetId, rawRsn, links: loadLinks() });
   if (!check.ok) {

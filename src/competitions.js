@@ -198,6 +198,9 @@ async function syncCompetitions() {
     return competitions.length;
   } catch (err) {
     console.error('Competitions sync failed:', err.message);
+    // Surface the failure (Dec 9, 2026): the job wrapper records OK
+    // for a 0 return, so record the fail here where it happened.
+    try { require('./job-status').recordFail('competitions', err); } catch { /* status file only */ }
     return 0;
   }
 }
