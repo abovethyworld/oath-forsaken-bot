@@ -280,10 +280,14 @@ async function refreshChecklist(guild) {
 
 async function addEntry(guild, userId, oldRank, newRank) {
   const normalizedOld = oldRank || 'None';
+  // The guard runs BEFORE load() (fix pass, N4): no await may sit
+  // between load() and save() below, or a Done tap / leaver sweep
+  // landing during the guard's presence fetch is overwritten by
+  // this older snapshot and the cleared entry reappears.
+  if (!(await guardAllows(guild, { userId }, newRank))) return;
   const data = load();
   // Don't add duplicates
   if (data.entries.some(e => e.userId === userId && e.newRank === newRank)) return;
-  if (!(await guardAllows(guild, { userId }, newRank))) return;
   const at = Math.floor(Date.now() / 1000);
   data.entries.push({
     id: `${userId}:${newRank}:${at}`,
@@ -324,9 +328,10 @@ async function addRsEntry(guild, rsn, oldRank, newRank) {
   const normalizedOld = oldRank || 'None';
   const key = rsnKey(rsn);
   if (!key) return;
+  // Guard before load(), same lost-update reason as addEntry (N4).
+  if (!(await guardAllows(guild, { rsn }, newRank))) return;
   const data = load();
   if (data.entries.some((e) => !e.userId && e.rsnKey === key && e.newRank === newRank)) return;
-  if (!(await guardAllows(guild, { rsn }, newRank))) return;
   const at = Math.floor(Date.now() / 1000);
   const entry = { id: `rsn:${key}:${newRank}:${at}`, rsn: String(rsn), rsnKey: key, oldRank: normalizedOld, newRank, at, held: false };
   data.entries.push(entry);
@@ -365,7 +370,6 @@ async function addRsEntry(guild, rsn, oldRank, newRank) {
 async function addEntriesBatch(guild, items) {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return [];
-  const data = load();
   const at = Math.floor(Date.now() / 1000);
   const handled = [];
   const added = [];
@@ -374,11 +378,20 @@ async function addEntriesBatch(guild, items) {
   // anyone who has left since the caller computed its push. A
   // filtered item is NOT in the returned handled set, so the caller
   // records no filing guard for it and a later sweep re-evaluates.
+  // All guarding happens BEFORE load() (fix pass, N4): the dedupe /
+  // push / save stretch below carries no await, so a concurrent
+  // clear or sweep cannot be overwritten by this snapshot.
   const gone = buildGoneIndex();
+  const allowed = [];
   for (const it of list) {
+    if (await guardAllows(guild, { userId: it.userId || null, rsn: it.rsn || null }, it.newRank, gone)) {
+      allowed.push(it);
+    }
+  }
+  const data = load();
+  for (const it of allowed) {
     const newRank = it.newRank;
     const oldRank = it.oldRank || 'None';
-    if (!(await guardAllows(guild, { userId: it.userId || null, rsn: it.rsn || null }, newRank, gone))) continue;
     if (it.userId) {
       if (!data.entries.some((e) => e.userId === it.userId && e.newRank === newRank)) {
         const id = `${it.userId}:${newRank}:${at}`;

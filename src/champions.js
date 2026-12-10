@@ -413,14 +413,19 @@ function pushBatch(guild, items, deps) {
   return fn(guild, items);
 }
 
-// Note (Dec 9, 2026): the title pushes deliberately do NOT gate on
-// the guild member list. A winner missing from that list is not
-// proof of a departure (the list is a cache, and "not in the
-// server" winners are filed as today by design - the pinned test
-// in test/champions-tests.js). Departures are gated by the
-// departed index above, the cc-checklist fire-time guard (which
-// checks live presence per entry), and the missed-event reconcile
-// in leaver-cleanup, which processes any leave the bot missed.
+// Note (Dec 9, 2026; corrected in the fix pass): the title pushes
+// do not gate on the guild member LIST - a winner missing from a
+// cached list is not proof of a departure. What actually gates a
+// filing, per entry, is the cc-checklist fire-time guard: a linked
+// winner who is provably out of the server (their per-entry fetch
+// answers Unknown Member) is blocked there, an unlinked RSN winner
+// is judged by the departed index, and recorded departures are
+// gated by the departed index above plus the missed-event
+// reconcile in leaver-cleanup. (An earlier wording of this note
+// claimed not-in-server winners "are filed as today by design";
+// for linked winners that is no longer true - the guard blocks
+// them, and the pinned champions test only covers the batch-stub
+// path that bypasses the guard.)
 
 // Title-set push: one CC Rank Checklist entry per winner (matched: by
 // userId; unlinked: by RSN, "no Discord account linked") of every entry
@@ -442,11 +447,18 @@ async function fileTitleSets(client, entries, deps = {}) {
     const norm = normOf(deps);
     const staff = await staffUserIds(guild, deps);
     const gone = goneIndex(deps);
+    const now = nowOf(deps);
     const items = [];
     for (const entry of entries) {
       if (!entry || !entry.perMetric) continue;
       const wk = winnerKinds().find((k) => k.re.test(entry.title || ''));
       if (!wk) continue;
+      // The title window is 14 days from the comp's end (fix pass,
+      // N3): past it, a title-set is dead work - and filing one lets
+      // the title-off file its removal in the same sweep, the set /
+      // remove pair staff should never see together. No guard is
+      // written, so nothing about the skip is permanent state.
+      if (now >= endMs(entry) + TITLE_DAYS * DAY) continue;
       for (const t of titleTargets(entry, owners, norm)) {
         if (t.filed) continue;
         if (t.userId && (!staff || staff.has(t.userId))) continue; // staff/owner: no entry, no guard
@@ -694,20 +706,34 @@ function clearFiledGuardsForRemoved(removed, deps = {}) {
     if (!targets.length) return 0;
     const recorded = deps.recorded || loadChampions();
     let cleared = 0;
-    for (const entry of recorded) {
-      if (!entry || !entry.perMetric) continue;
-      const wk = winnerKinds().find((k) => k.re.test(entry.title || ''));
-      if (!wk) continue;
-      for (const t of targets) {
-        if (t.newRank !== wk.name) continue;
-        if (t.userId && Array.isArray(entry.ccFiled) && entry.ccFiled.includes(t.userId)) {
-          entry.ccFiled = entry.ccFiled.filter((id) => id !== t.userId);
-          cleared++;
-        }
-        if (t.rsn && Array.isArray(entry.ccFiledRsns) && entry.ccFiledRsns.map(norm).includes(norm(t.rsn))) {
-          entry.ccFiledRsns = entry.ccFiledRsns.filter((r) => norm(r) !== norm(t.rsn));
-          cleared++;
-        }
+    // Narrowed (fix pass, N3): a swept title entry belongs to ONE
+    // comp - the newest of its kind whose guard holds this winner
+    // and whose title-off has not already filed. The first version
+    // cleared the guard on every recorded comp of the kind, which
+    // let older wins re-file (and, paired with a lapsed window,
+    // re-file a set and its removal in the same sweep).
+    for (const t of targets) {
+      let best = null;
+      for (const entry of recorded) {
+        if (!entry || !entry.perMetric) continue;
+        const wk = winnerKinds().find((k) => k.re.test(entry.title || ''));
+        if (!wk || t.newRank !== wk.name) continue;
+        const byId = t.userId && Array.isArray(entry.ccFiled) && entry.ccFiled.includes(t.userId)
+          && !(entry.ccTitleOff || []).includes(t.userId);
+        const byRsn = t.rsn && Array.isArray(entry.ccFiledRsns) && entry.ccFiledRsns.map(norm).includes(norm(t.rsn))
+          && !(entry.ccTitleOffRsns || []).map(norm).includes(norm(t.rsn));
+        if (!byId && !byRsn) continue;
+        if (!best || endMs(entry) > endMs(best.entry)) best = { entry, byId, byRsn };
+      }
+      if (!best) continue;
+      const { entry } = best;
+      if (best.byId) {
+        entry.ccFiled = entry.ccFiled.filter((id) => id !== t.userId);
+        cleared++;
+      }
+      if (best.byRsn) {
+        entry.ccFiledRsns = entry.ccFiledRsns.filter((r) => norm(r) !== norm(t.rsn));
+        cleared++;
       }
     }
     if (cleared && !deps.recorded) {
