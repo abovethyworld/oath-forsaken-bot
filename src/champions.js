@@ -209,55 +209,12 @@ function guildOf(client) {
 // A comp push must never queue CC work for someone who has left
 // (owner ruling, Dec 9, 2026, after the ROTW Winner title push filed
 // a checklist entry + "chase the RSN link" notice for WeareODST
-// half an hour after he left the server). Gone means any of: the
-// membership record is marked 'left', a leaver-cleanup case is open
-// for them, or their departure is in the departed registry. A left
-// member's RSN link is parked, so the title push meets them as an
-// UNLINKED RSN, never as a userId - the RSN side of the gate is
-// what catches them, fed by the departed registry, the open cases
-// (their rsns + the parked link's rsns) and the closed-case
-// tombstones (which keep a departed player's RSNs gated after the
-// live case is gone; an RSN only reaches this check when nobody
-// currently holds its link, so a re-linked RSN is never gated).
-// The index is rebuilt per sweep from the live files and never
-// throws; deps.gone is the test seam ({ userIds: Set of ids,
-// rsns: Set of normalised RSNs }).
-function goneIndex(deps) {
-  if (deps && deps.gone) return deps.gone;
-  const norm = normOf(deps);
-  const userIds = new Set();
-  const rsns = new Set();
-  const addRsn = (r) => { const k = norm(r); if (k) rsns.add(k); };
-  try {
-    const membership = require('./store').getMembership(config.guildId) || {};
-    for (const [id, rec] of Object.entries(membership)) {
-      if (rec && rec.standing === 'left') userIds.add(String(id));
-    }
-  } catch { /* unreadable record set: the departed sources below still gate */ }
-  try {
-    for (const [id, dep] of Object.entries(require('./departed').loadDeparted())) {
-      userIds.add(String(id));
-      for (const r of (dep && dep.rsns) || []) addRsn(r);
-    }
-  } catch { /* no registry yet */ }
-  try {
-    const { entryRsns } = require('./membership');
-    const lc = require('./leaver-cleanup');
-    for (const [id, c] of Object.entries(lc.loadCases())) {
-      userIds.add(String(id));
-      for (const r of (c && c.rsns) || []) addRsn(r);
-      for (const r of entryRsns(c && c.priorLink)) addRsn(r);
-    }
-    const closed = loadJsonSafe(lc.CLOSED_FILE, () => ({}), (v) => v && typeof v === 'object' && !Array.isArray(v));
-    for (const c of Object.values(closed || {})) {
-      for (const r of (c && c.rsns) || []) addRsn(r);
-    }
-  } catch { /* no cleanup data yet */ }
-  return { userIds, rsns };
-}
-
-const goneUser = (gone, userId) => !!(userId && gone.userIds.has(String(userId)));
-const goneRsn = (gone, norm, rsn) => !!(rsn && gone.rsns.has(norm(rsn)));
+// half an hour after he left the server). The index itself now
+// lives in src/actionable.js - the shared fire-time guard every
+// automation uses - and is re-exported here under its old name so
+// existing callers and tests keep working. See actionable.js for
+// the definition of "gone" and the RSN-side rules.
+const { buildGoneIndex: goneIndex, goneUser, goneRsn } = require('./actionable');
 
 // Winners of an entry split into matched Discord ids and RSNs with no
 // linked account.
@@ -455,6 +412,15 @@ function pushBatch(guild, items, deps) {
   const fn = deps.addBatch || require('./cc-checklist').addEntriesBatch;
   return fn(guild, items);
 }
+
+// Note (Dec 9, 2026): the title pushes deliberately do NOT gate on
+// the guild member list. A winner missing from that list is not
+// proof of a departure (the list is a cache, and "not in the
+// server" winners are filed as today by design - the pinned test
+// in test/champions-tests.js). Departures are gated by the
+// departed index above, the cc-checklist fire-time guard (which
+// checks live presence per entry), and the missed-event reconcile
+// in leaver-cleanup, which processes any leave the bot missed.
 
 // Title-set push: one CC Rank Checklist entry per winner (matched: by
 // userId; unlinked: by RSN, "no Discord account linked") of every entry
@@ -698,6 +664,58 @@ async function syncChampions(client, deps = {}) {
     return added;
   } catch (err) {
     console.error('Champions sync failed:', err.message);
+    // Surface the failure (Dec 9, 2026): this catch used to swallow
+    // the error and return 0, so the job wrapper recorded OK and
+    // Bot Health never heard about a broken champions sweep.
+    try { require('./job-status').recordFail('champions', err); } catch { /* status file only */ }
+    try {
+      if (client && client.user) {
+        await require('./bot-health').alertHealth(client, 'job:champions', `Champions sync failed: ${err.message}`.slice(0, 300));
+      }
+    } catch { /* alerting must never reach the sweep */ }
+    return 0;
+  }
+}
+
+// Item H companion (Dec 9, 2026): when leaver cleanup sweeps a
+// winner's open title-set entry off the checklist (the entry is
+// dead work once they have left), the ccFiled guard on the recorded
+// comp entry must go with it - otherwise a restored winner's title
+// is never re-filed, and the 14-day title-off would later file a
+// removal for a title that was never set. `removed` are checklist
+// entries taken off the panel (from cc-checklist's sweep); only
+// title-kind entries (newRank = a winner role name, not 'Remove')
+// matter. Returns how many guard marks were cleared. Never throws.
+function clearFiledGuardsForRemoved(removed, deps = {}) {
+  try {
+    const kinds = new Set(winnerKinds().map((k) => k.name));
+    const norm = normOf(deps);
+    const targets = (Array.isArray(removed) ? removed : []).filter((e) => e && kinds.has(e.newRank));
+    if (!targets.length) return 0;
+    const recorded = deps.recorded || loadChampions();
+    let cleared = 0;
+    for (const entry of recorded) {
+      if (!entry || !entry.perMetric) continue;
+      const wk = winnerKinds().find((k) => k.re.test(entry.title || ''));
+      if (!wk) continue;
+      for (const t of targets) {
+        if (t.newRank !== wk.name) continue;
+        if (t.userId && Array.isArray(entry.ccFiled) && entry.ccFiled.includes(t.userId)) {
+          entry.ccFiled = entry.ccFiled.filter((id) => id !== t.userId);
+          cleared++;
+        }
+        if (t.rsn && Array.isArray(entry.ccFiledRsns) && entry.ccFiledRsns.map(norm).includes(norm(t.rsn))) {
+          entry.ccFiledRsns = entry.ccFiledRsns.filter((r) => norm(r) !== norm(t.rsn));
+          cleared++;
+        }
+      }
+    }
+    if (cleared && !deps.recorded) {
+      try { atomicWrite(CHAMPIONS_FILE, recorded); } catch (err) { console.error('Champions: guard clear save failed:', err.message); }
+    }
+    return cleared;
+  } catch (err) {
+    console.error('Champions: guard clear failed:', err.message);
     return 0;
   }
 }
@@ -705,4 +723,5 @@ async function syncChampions(client, deps = {}) {
 module.exports = {
   loadChampions, loadResults, syncChampions, winnersOf, resultsOf,
   perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist, fileTitleSets, fileTitleOffs, goneIndex,
+  clearFiledGuardsForRemoved,
 };
