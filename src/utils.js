@@ -194,6 +194,21 @@ function clampDesc(text) {
   return text.slice(0, EMBED_DESC_MAX - 1) + '…';
 }
 
+// Fetch a channel or thread by id, cache first, or null when it
+// cannot be fetched. Shared by the standing control panels
+// (owner-controls, staff-controls) for their parent channel lookup;
+// needChannel below is the variant that also unarchives and alerts.
+async function fetchChannelById(guild, id) {
+  let ch = null;
+  if (id && guild && guild.channels) {
+    ch = guild.channels.cache.get(id) || null;
+    if (!ch) {
+      try { ch = await guild.channels.fetch(id); } catch { ch = null; }
+    }
+  }
+  return ch;
+}
+
 // B35: fetch a channel or thread the jobs depend on. Unarchives threads,
 // and tells Bot Health (throttled per label) when it is missing, so a
 // job never "succeeds" silently on a deleted or unreachable target.
@@ -218,6 +233,7 @@ async function needChannel(client, id, label) {
 }
 
 module.exports = {
+  fetchChannelById,
   needChannel,
   clampDesc,
   ZAMORAK_RED,

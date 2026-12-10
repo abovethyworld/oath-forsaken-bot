@@ -56,7 +56,7 @@ const { safeFetch, isStaff, needChannel } = require('./utils');
 const { loadLinks } = require('./membership');
 const { getRsnEntry, mutateRsnLinks } = require('./teams');
 const { addEntry: addCcEntry, removeEntriesForUser } = require('./cc-checklist');
-const { recordDeparture, clearDeparture } = require('./departed');
+const { recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('./departed');
 const { ACCESS_ROLE_IDS, roleIdsOf } = require('./role-watch');
 
 const CASES_FILE = path.join(__dirname, '..', 'data', 'cleanup-cases.json');
@@ -286,7 +286,11 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
     } catch (e) {
       console.error(`${TAG} connect code revoke failed:`, e.message);
     }
-    if (rsns.length) recordDeparture(userId, name, rsns, via);
+    // The departure snapshot also takes the WOM player ids the
+    // parked link held (Dec 10, 2026): an id survives an in-game
+    // rename, so the WOM removal alert can still match this member
+    // after their names stop matching the group.
+    if (rsns.length) recordDeparture(userId, name, rsns, via, womIdsFromLinkEntry(theCase.priorLink, rsns));
     // The entries this sweep is about to close, captured first: a
     // swept winner title entry takes its ccFiled guard with it, so
     // a restored winner's title can be filed again (and the 14-day

@@ -461,6 +461,39 @@ async function getGroupMembers(groupId) {
   });
 }
 
+// Same single group read as getGroupMembers, but keeps each
+// member's WOM player id beside the display name: [{ name, playerId }]
+// (playerId null when the payload carries none). A player id is
+// stable across in-game renames, so id-keyed callers (the WOM sync
+// removal alert) can still recognise a departed player after they
+// rename. Same paced GET and the same empty-group guard - callers
+// that need ids use this INSTEAD of getGroupMembers, never as well,
+// so the API volume is unchanged.
+async function getGroupMemberIds(groupId) {
+  if (!groupId) return null;
+  return paced(async () => {
+    try {
+      const res = await womFetch('GET', `/groups/${encodeURIComponent(groupId)}`);
+      if (!res.ok) return null;
+      const group = await res.json();
+      const memberships = groupListOrNull(group && group.memberships, 'group member ids');
+      if (!memberships) return null;
+      const out = [];
+      for (const m of memberships) {
+        const name = m.player && (m.player.displayName || m.player.username);
+        if (!name) continue;
+        const playerId = typeof m.playerId === 'number' ? m.playerId
+          : (m.player && typeof m.player.id === 'number' ? m.player.id : null);
+        out.push({ name, playerId });
+      }
+      return out;
+    } catch (err) {
+      console.warn('WOM group lookup failed:', err.message);
+      return null;
+    }
+  });
+}
+
 // Same group read as getGroupMembers, but keeps the dates the tenure
 // ledger seeds from (src/tenure.js): the synced in-game join date when
 // present, else the WOM group membership creation date.
@@ -668,4 +701,4 @@ async function searchPlayers(username) {
   });
 }
 
-module.exports = { pruneVault, getStats, getCachedStats, statsFetchedAt, kcStandings, cacheLookup, combatLevel, parseStats, getGroupMembers, getGroupMemberships, getGroupCompetitions, getCompetition, loadVault, mergedPlayers, vaultUpsert, getPlayerIdentity, getPlayerById, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, CACHE_MS, NOTFOUND_MS };
+module.exports = { pruneVault, getStats, getCachedStats, statsFetchedAt, kcStandings, cacheLookup, combatLevel, parseStats, getGroupMembers, getGroupMemberIds, getGroupMemberships, getGroupCompetitions, getCompetition, loadVault, mergedPlayers, vaultUpsert, getPlayerIdentity, getPlayerById, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, CACHE_MS, NOTFOUND_MS };

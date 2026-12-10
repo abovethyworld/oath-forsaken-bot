@@ -36,7 +36,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
-const { ZAMORAK_RED, isOwner, safeFetch, safeFetchResult } = require('./utils');
+const { ZAMORAK_RED, fetchChannelById, isOwner, safeFetch, safeFetchResult } = require('./utils');
 
 const TAG = '[owner-controls]';
 const THREAD_NAME = 'Owner Controls';
@@ -128,11 +128,6 @@ function buildButtons() {
 }
 
 // ---- Home ---------------------------------------------------------------
-async function fetchChannel(guild, id) {
-  const cached = guild.channels.cache.get(id);
-  if (cached) return cached;
-  try { return await guild.channels.fetch(id); } catch { return null; }
-}
 
 // Fetch the stored panel thread, telling a proven deletion
 // (10003 Unknown Channel / 10008 Unknown Message) from a transient
@@ -165,7 +160,7 @@ async function resolveThread(guild, state, cfg = config) {
     // proven gone: fall through to the search / create below
   }
   const parentId = cfg.ownerControls && cfg.ownerControls.parentChannelId;
-  const parent = parentId ? await fetchChannel(guild, parentId) : null;
+  const parent = parentId ? await fetchChannelById(guild, parentId) : null;
   if (!parent || !parent.threads) {
     console.error(`${TAG} parent channel not found (config.ownerControls.parentChannelId)`);
     return null;

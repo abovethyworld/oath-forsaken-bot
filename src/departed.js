@@ -2,7 +2,14 @@
 // a snapshot of who left the server and which RSNs they held, taken
 // at the moment they leave (data/departed.json):
 //   { "<discord id>": { "name": "...", "rsns": ["..."], "at": <ms>,
-//                       "via": "leave" | "panel" } }
+//                       "via": "leave" | "panel",
+//                       "womIds": { "<normalized rsn>": <WOM player id> } } }
+// `womIds` (Dec 10, 2026) holds the WOM player id for each snapshot
+// RSN the link record had one for. A player id survives an in-game
+// rename, so the removal alert can still match a departed player
+// whose names no longer match the group. Entries written before
+// womIds existed carry none and read as {} - name matching only,
+// exactly the old behaviour.
 // `via` says how the departure happened: "leave" is a Discord server
 // leave, "panel" is a staff Remove-from-clan (the person may still
 // be in the Discord server). Entries written before `via` existed
@@ -22,12 +29,45 @@
 const fs = require('fs');
 const path = require('path');
 const { atomicWrite } = require('./store');
+const { normName } = require('./membership');
 
 const DEPARTED_FILE = path.join(__dirname, '..', 'data', 'departed.json');
 
 // Only two departure kinds exist; anything else reads as unknown.
 function cleanVia(via) {
   return via === 'panel' || via === 'leave' ? via : null;
+}
+
+// Validate a womIds map ({ "<normalized rsn>": <player id> }): keys
+// fold through the same name normalisation as everything else, and
+// only real numeric ids survive. Anything malformed reads as no ids.
+function cleanWomIds(womIds) {
+  const out = {};
+  if (!womIds || typeof womIds !== 'object') return out;
+  for (const [rsn, id] of Object.entries(womIds)) {
+    const key = normName(rsn);
+    if (key && typeof id === 'number') out[key] = id;
+  }
+  return out;
+}
+
+// The WOM player ids a link record holds for the given RSNs, keyed
+// by normalized RSN. Link entries store womIds per verified RSN
+// (src/teams.js normalizeRsnEntry); names without an id are simply
+// absent - those keep matching by name alone.
+function womIdsFromLinkEntry(entry, rsns) {
+  const raw = entry && entry.womIds && typeof entry.womIds === 'object' ? entry.womIds : {};
+  const byNorm = new Map();
+  for (const [rsn, id] of Object.entries(raw)) {
+    const key = normName(rsn);
+    if (key && typeof id === 'number') byNorm.set(key, id);
+  }
+  const out = {};
+  for (const rsn of Array.isArray(rsns) ? rsns : []) {
+    const key = normName(rsn);
+    if (key && byNorm.has(key)) out[key] = byNorm.get(key);
+  }
+  return out;
 }
 
 function loadDeparted() {
@@ -45,6 +85,7 @@ function loadDeparted() {
         rsns,
         at: typeof dep.at === 'number' ? dep.at : 0,
         via: cleanVia(dep.via),
+        womIds: cleanWomIds(dep.womIds),
       };
     }
     return out;
@@ -59,19 +100,25 @@ function saveDeparted(map) {
 
 // Snapshot one departure. Called by the leave hook with the member's
 // display name and the RSNs their link held at that moment, and by
-// the clan-removal path with via 'panel'.
-function recordDeparture(userId, name, rsns, via) {
+// the clan-removal path with via 'panel'. The optional womIds map
+// ({ normalized rsn: player id }) MERGES with any ids an earlier
+// record for the same departure already captured: a departure is
+// recorded twice (the cleanup opens the case, the WOM hook files
+// the alert), and neither record may wipe the other's ids.
+function recordDeparture(userId, name, rsns, via, womIds) {
   if (!userId) return;
   const clean = (Array.isArray(rsns) ? rsns : [])
     .filter((r) => typeof r === 'string' && r.trim())
     .map((r) => r.trim());
   if (!clean.length) return;
   const map = loadDeparted();
+  const prior = map[String(userId)];
   map[String(userId)] = {
     name: typeof name === 'string' && name ? name : null,
     rsns: clean,
     at: Date.now(),
     via: cleanVia(via),
+    womIds: { ...(prior ? cleanWomIds(prior.womIds) : {}), ...cleanWomIds(womIds) },
   };
   saveDeparted(map);
 }
@@ -91,4 +138,6 @@ module.exports = {
   saveDeparted,
   recordDeparture,
   clearDeparture,
+  cleanWomIds,
+  womIdsFromLinkEntry,
 };
