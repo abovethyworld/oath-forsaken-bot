@@ -288,7 +288,7 @@ async function sweepReminders(client) {
       ? TEXT.pingNotApplied(owner, name, ping.stage)
       : TEXT.pingGuest(owner, name, ping.stage);
     try {
-      await thread.send({ content, allowedMentions: { parse: ['users'], users: [owner] } });
+      await thread.send({ content, allowedMentions: { users: [owner] } });
       const done = new Set(Array.isArray(state.pinged[ping.key]) ? state.pinged[ping.key] : []);
       done.add(ping.stage);
       state.pinged[ping.key] = [...done].sort((a, b) => a - b);

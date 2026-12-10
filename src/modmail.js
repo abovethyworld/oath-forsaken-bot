@@ -214,7 +214,7 @@ async function openConversation(client, user, openedBy) {
     if (owner) {
       await thread.send({
         content: TEXT.openedPing(owner, user.username),
-        allowedMentions: { parse: ['users'], users: [owner] },
+        allowedMentions: { users: [owner] },
       }).catch(() => {});
     }
   }
