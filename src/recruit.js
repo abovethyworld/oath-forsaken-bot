@@ -35,7 +35,7 @@ const path = require('path');
 const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED } = require('./utils');
 const { postOrEdit } = require('./panel-store');
 const { getStats } = require('./wom');
-const { addRsn, setActiveRsn, verifiedOwnerOf, setStatedBadge, syncModeRoles, BADGES } = require('./teams');
+const { addRsn, setActiveRsn, verifiedOwnerOf, otherLinkHolderOf, setStatedBadge, syncModeRoles, BADGES } = require('./teams');
 const { addEntry: addCcEntry } = require('./cc-checklist');
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -830,9 +830,14 @@ async function handleDenyReasonSubmit(interaction) {
     await thread.setArchived(true).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
   }
 
-  // DM the applicant with the reason
+  // DM the applicant with the reason. A failed DM is told to the
+  // deciding staff member (fix pass): it used to vanish into the
+  // log, so staff believed the applicant had been told when they
+  // had not (closed DMs, or they already left).
+  let dmFailed = false;
   if (target) {
-    await target.send(`Your **${t.label || type}** application to **${guild.name}** was denied.\n\nReason: ${reason}`).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+    await target.send(`Your **${t.label || type}** application to **${guild.name}** was denied.\n\nReason: ${reason}`)
+      .catch((e) => { console.error("[recruit.js] Non-fatal error:", e.message); dmFailed = true; });
   }
 
   // Record for the Apply stats button (same as handleDecision)
@@ -856,7 +861,9 @@ async function handleDenyReasonSubmit(interaction) {
   }
   markThreadDecisionDone(interaction.guildId, thread);
 
-  await interaction.editReply(`Denied <@${userId}> with reason.`);
+  await interaction.editReply(dmFailed
+    ? `Denied <@${userId}> with reason. The reason DM could not be delivered (their DMs are closed, or they have left).`
+    : `Denied <@${userId}> with reason.`);
   } catch (err) {
     if (!marked) throw err;
     await reportDecisionFailure(interaction, thread, err);
@@ -894,6 +901,15 @@ async function runApprovalPrelink(client, target, appAnswers) {
       const owner = verifiedOwnerOf(rsn);
       if (owner && owner !== userId) {
         fail(rsn, 'verified to another member');
+        continue;
+      }
+      // Any other holder counts too (fix pass): the check used to
+      // stop at verified ownership, so a name another member had
+      // plain-linked since this application was submitted landed on
+      // both lists. A claimed name is claimed, verified or not.
+      const holder = otherLinkHolderOf(rsn, userId);
+      if (holder) {
+        fail(rsn, 'already linked to another member');
         continue;
       }
       addRsn(userId, rsn);
@@ -1048,6 +1064,17 @@ async function handleDecision(interaction) {
     } catch (e) {
       console.error('[recruit.js] Membership record failed:', e.message);
     }
+    // A re-approval starts the tenure ladder fresh (fix pass): the
+    // seniority-assigned marker from a previous membership would
+    // otherwise make the sync treat them as a staff removal and
+    // never rank them. restoreCase cleared it for rejoins; an
+    // ex-member who came back through a new application had no
+    // clearing path.
+    try {
+      store.clearSeniorityAssigned(guild.id, userId);
+    } catch (e) {
+      console.error('[recruit.js] Seniority marker clear failed:', e.message);
+    }
     // An approval ends any departed record for them (Dec 9, 2026):
     // a re-applicant who was once removed keeps no stale registry
     // entry once they are approved back in.
@@ -1097,13 +1124,23 @@ async function handleDecision(interaction) {
     const linkedNames = prelink.attempted && !prelink.failed.length ? prelink.linked : null;
     const generalChan = guild.channels.cache.get(config.recruit?.generalChannelId || config.channels?.general);
     if (generalChan) {
-      let welcomeMsg;
-      if (type === 'guest') {
-        welcomeMsg = buildGuestWelcome(target.id, linkedNames);
+      // Fire-time guard (fix pass): the batch report claimed this
+      // welcome was guarded and the code did not do it. An applicant
+      // who left mid-approval (after the member fetch above) gets
+      // no public welcome - the shared guard re-reads their state
+      // at post time, same as the checklist entry.
+      const act = await require('./actionable').isActionable(guild, { userId }).catch(() => ({ ok: true }));
+      if (!act.ok) {
+        console.log(`[recruit] welcome skipped for ${userId} (${act.reason})`);
       } else {
-        welcomeMsg = buildInitiateWelcome(target.id, linkedNames);
+        let welcomeMsg;
+        if (type === 'guest') {
+          welcomeMsg = buildGuestWelcome(target.id, linkedNames);
+        } else {
+          welcomeMsg = buildInitiateWelcome(target.id, linkedNames);
+        }
+        await generalChan.send({ content: welcomeMsg, allowedMentions: { parse: ['users'] } }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
       }
-      await generalChan.send({ content: welcomeMsg, allowedMentions: { parse: ['users'] } }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
     }
   } else if (target) {
     // Simple deny: no DM sent (2026-10-13)
