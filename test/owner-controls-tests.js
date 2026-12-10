@@ -99,6 +99,9 @@ commandsMod.buildBotStatusEmbed = spy('status', async () => new EmbedBuilder().s
 cc.refreshChecklist = spy('cc', async () => true);
 const realStaffRefresh = staffControls.refresh;
 staffControls.refresh = spy('staffrefresh', async () => true);
+const bountyMod = require('../src/bounty');
+const bountyPostArgs = [];
+bountyMod.postBountyContract = (ix, params) => { bountyPostArgs.push(params); return Promise.resolve(); };
 bountySync.syncBountyPool = spy('pool', async () => ({ ok: true, count: 3 }));
 eventCalendar.syncCalendar = spy('calendar', async () => {});
 const reset = () => { for (const k of Object.keys(calls)) delete calls[k]; };
@@ -204,8 +207,7 @@ test('the covered slash commands are absent from the registration list and dispa
   }
   // what the bot sends to Discord is exactly these toJSON payloads
   const sent = commands.map((c) => c.data.toJSON());
-  const bounty = sent.find((c) => c.name === 'bounty');
-  assert.deepStrictEqual(bounty.options.map((o) => o.name), ['post'], 'bounty pool-sync subcommand is gone');
+  assert.ok(!sent.some((c) => c.name === 'bounty'), '/bounty removed Dec 10, 2026; contract posting lives in Staff Controls');
   // The Dec 10, 2026 command cleanup: the ten /setup-* commands are
   // gone (three panels repost from Owner Controls, seven moved into
   // /setup), /calendar-sync became the Owner Controls Calendar sync
@@ -216,7 +218,7 @@ test('the covered slash commands are absent from the registration list and dispa
     'setup-tickets', 'calendar-sync', 'poll-close', 'strikes', 'clear-strikes', 'connect', 'lore']) {
     assert.ok(!names.includes(gone), `${gone} retired in the command cleanup`);
   }
-  for (const kept of ['seniority-hold', 'force-unlink', 'bounty', 'panel-text', 'setup', 'modrecord']) {
+  for (const kept of ['seniority-hold', 'force-unlink', 'panel-text', 'setup', 'modrecord']) {
     assert.ok(names.includes(kept), `${kept} is untouched`);
   }
   // reset-application retired Dec 9, 2026 (owner ruling: applications
@@ -236,13 +238,13 @@ test('removed slash run functions are gone from source; guide names no removed c
   for (const gone of ['sync-seniority', 'apply-stats', 'check-permissions', 'link-rsn-panel', 'website-controls-panel', 'bot-status', 'setup-role-sync',
     'setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks', 'setup-roles',
     'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel', 'setup-tickets',
-    'calendar-sync', 'poll-close', 'strikes', 'clear-strikes', 'connect', 'lore']) {
+    'calendar-sync', 'poll-close', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll', 'bounty']) {
     assert.ok(!guide.includes(`'${gone}'`), `guide.js still names ${gone}`);
   }
 });
 
 // 5. Bounty pool sync stays staff-gated ---------------------------------
-test('staff tap on Bounty pool sync runs it; the Staff Controls panel is pool + link only', async () => {
+test('staff tap on Bounty pool sync runs it', async () => {
   reset();
   const ix = staff('sctl:pool');
   await routeButton(ix);
@@ -262,6 +264,54 @@ test('an owner (who is also on the staff list) can still run the pool sync', asy
   assert.strictEqual(calls.pool, 1);
 });
 
+// Post bounty contract (moved here from /bounty, Dec 10, 2026) --------
+const modalIx = (roleIds, values) => ixOf('sctl:bounty', roleIds, {
+  fields: { getTextInputValue: (id) => values[id] || '' },
+});
+test('staff tap on Post bounty contract opens the modal; nothing posts yet', async () => {
+  reset(); bountyPostArgs.length = 0;
+  const ix = staff('sctl:bounty');
+  await routeButton(ix);
+  assert.strictEqual(ix.log.modals.length, 1);
+  assert.strictEqual(ix.log.modals[0].toJSON().custom_id, 'sctl:bounty');
+  assert.strictEqual(bountyPostArgs.length, 0);
+});
+test('a non-staff tap on Post bounty contract is refused, no modal', async () => {
+  reset();
+  const ix = nobody('sctl:bounty');
+  await routeButton(ix);
+  assert.deepStrictEqual(ix.log.replies, [{ content: staffControls.TEXT.staffOnly, ephemeral: true }]);
+  assert.strictEqual(ix.log.modals.length, 0);
+});
+test('bounty modal submit runs postBountyContract with the parsed inputs', async () => {
+  bountyPostArgs.length = 0;
+  const ix = modalIx([STAFF_ONLY], { contract: 'next:PvM', days: '7', proof_type: 'KC', proof_target: 'Zulrah', proof_amount: '25' });
+  await staffControls.handleStaffControlsModal(ix);
+  assert.deepStrictEqual(bountyPostArgs, [{ query: 'next:PvM', daysOverride: 7, proofType: 'kc', proofTarget: 'Zulrah', proofAmount: 25 }]);
+});
+test('bounty modal submit with a bad days value errors and posts nothing', async () => {
+  bountyPostArgs.length = 0;
+  const ix = modalIx([STAFF_ONLY], { contract: 'next:PvM', days: 'soon' });
+  await staffControls.handleStaffControlsModal(ix);
+  assert.deepStrictEqual(ix.log.replies, [{ content: staffControls.TEXT.bountyBadDays, ephemeral: true }]);
+  assert.strictEqual(bountyPostArgs.length, 0);
+});
+test('bounty modal submit with a bad proof type errors and posts nothing', async () => {
+  bountyPostArgs.length = 0;
+  const ix = modalIx([STAFF_ONLY], { contract: 'next:PvM', proof_type: 'luck' });
+  await staffControls.handleStaffControlsModal(ix);
+  assert.strictEqual(ix.log.replies.length, 1);
+  assert.ok(ix.log.replies[0].content.includes('not one of'));
+  assert.strictEqual(bountyPostArgs.length, 0);
+});
+test('a non-staff bounty modal submit is refused and posts nothing', async () => {
+  bountyPostArgs.length = 0;
+  const ix = modalIx([NOBODY], { contract: 'next:PvM' });
+  await staffControls.handleStaffControlsModal(ix);
+  assert.deepStrictEqual(ix.log.replies, [{ content: staffControls.TEXT.staffOnly, ephemeral: true }]);
+  assert.strictEqual(bountyPostArgs.length, 0);
+});
+
 // Panel copy ------------------------------------------------------------
 test('Staff Controls panel: exact copy, buttons and styles', () => {
   const embed = staffControls.buildEmbed().toJSON();
@@ -270,6 +320,7 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
     'One-tap staff jobs. These buttons run the jobs and answer only to you.',
     '',
     '**Bounty pool sync** - Re-read the bounty sheet into the pool.',
+    '**Post bounty contract** - Post a contract from the bounty pool to the board.',
     "**Link an RSN** - Link a RuneScape name to a member's Discord for them. Their active RSN does not change.",
     '**Start modmail** - Message a member through the bot.',
     'The thread opens under Mod-And-Notes. They never see who typed it.',
@@ -278,7 +329,7 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
   assert.strictEqual(rows.length, 1);
   assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
-    [['sctl:pool', 'Bounty pool sync', 1], ['stafflink:open', 'Link an RSN', 4], ['modmail:start', 'Start modmail', 2]]);
+    [['sctl:pool', 'Bounty pool sync', 1], ['sctl:bounty', 'Post bounty contract', 1], ['stafflink:open', 'Link an RSN', 4], ['modmail:start', 'Start modmail', 2]]);
 });
 test('Owner Controls panel: exact copy, buttons and styles', () => {
   const embed = ownerControls.buildEmbed().toJSON();

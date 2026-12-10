@@ -263,10 +263,11 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     // poll button), /calendar-sync (now the Owner Controls Calendar
     // sync button), /strikes + /clear-strikes (merged into /modrecord).
     // /connect and /lore were removed outright later the same day.
-    // /poll was removed entirely Dec 10, 2026 at Gavin's order.
+    // /poll was removed entirely Dec 10, 2026 at Gavin's order, and
+    // /bounty the same day (contract posting moved to Staff Controls).
     for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
       'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
-      'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll']) {
+      'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll', 'bounty']) {
       assert.ok(!names.includes(gone), `${gone} must not be registered`);
     }
     // /setup carries exactly the seven panels Repost panels does not cover.

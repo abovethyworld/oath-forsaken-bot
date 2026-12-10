@@ -21,7 +21,6 @@ const ccChecklist = require('./cc-checklist');
 const recruit = require('./recruit');
 const permissions = require('./permissions');
 const roster = require('./roster');
-const bounty = require('./bounty');
 const teams = require('./teams');
 const showoff = require('./showoff');
 const pluginConnect = require('./plugin-connect');
@@ -590,7 +589,6 @@ const commands = [
   ...seniority.commands,
   ...ccChecklist.commands,
   ...recruit.commands,
-  ...bounty.commands,
   ...teams.commands,
   ...showoff.commands,
   ...roster.commands,

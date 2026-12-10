@@ -50,7 +50,7 @@ const { mergeSiteLinkRequests } = require('./link-requests');
 const { handleStaffLinkSelect, handleStaffLinkModal } = require('./staff-link');
 const { handleWebsiteControlsSelect } = require('./website-controls');
 const { refreshChecklist } = require('./cc-checklist');
-const { refresh: refreshStaffControlsPanel } = require('./staff-controls');
+const { refresh: refreshStaffControlsPanel, handleStaffControlsModal } = require('./staff-controls');
 const { refresh: refreshOwnerControlsPanel } = require('./owner-controls');
 const { warmProfiles } = require('./profile-warm');
 const { syncChampions } = require('./champions');
@@ -539,6 +539,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleStaffLinkModal(interaction);
       } else if (modalKind === 'modmail') {
         await handleModmailModal(interaction);
+      } else if (modalKind === 'sctl') {
+        await handleStaffControlsModal(interaction);
       } else {
         await handleModalSubmit(interaction);
       }

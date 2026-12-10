@@ -8,14 +8,12 @@
 // title, and a contract can allow several winners (the sheet's Winners
 // column) before it closes.
 const {
-  SlashCommandBuilder,
   EmbedBuilder,
   AttachmentBuilder,
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
-  PermissionFlagsBits,
 } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
@@ -306,7 +304,13 @@ function bountyAutocompleteChoices(focused) {
   return all.filter((c) => !q || c.name.toLowerCase().includes(q) || c.value.toLowerCase().includes(q)).slice(0, 25);
 }
 
-async function postCommand(interaction) {
+// Post a contract from the pool to the bounty board. This was the
+// /bounty post slash command until Dec 10, 2026, when Gavin closed
+// the slash door and moved posting into Staff Controls (the modal
+// there collects the same inputs and calls this with plain params).
+// interaction only needs the reply surface (reply/deferReply/
+// editReply), client, guild and user - a modal submit qualifies.
+async function postBountyContract(interaction, { query, daysOverride = null, proofType = null, proofTarget = null, proofAmount = null } = {}) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: 'Staff only.', ephemeral: true }).catch(() => {});
     return;
@@ -321,11 +325,8 @@ async function postCommand(interaction) {
     await interaction.reply({ content: 'Could not find the bounty board channel.', ephemeral: true }).catch(() => {});
     return;
   }
-  const query = interaction.options.getString('contract', true).trim();
-  const daysOverride = interaction.options.getInteger('days');
-  const proofType = interaction.options.getString('proof_type');
-  const proofTarget = interaction.options.getString('proof_target')?.trim();
-  const proofAmount = interaction.options.getInteger('proof_amount');
+  query = String(query || '').trim();
+  proofTarget = proofTarget ? String(proofTarget).trim() : null;
   if ((proofType && !proofTarget) || (!proofType && proofTarget)) {
     await interaction
       .reply({ content: 'Proof needs both a type and a target, or neither.', ephemeral: true })
@@ -1063,44 +1064,4 @@ async function handleBountyButton(interaction) {
   if (action === 'lock') return handleLock(interaction, id);
 }
 
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('bounty')
-      .setDescription('Post a bounty contract (Staff only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
-      .addSubcommand((s) =>
-        s
-          .setName('post')
-          .setDescription('Post a contract from the bounty pool (staff)')
-          .addStringOption((o) =>
-            o
-              .setName('contract')
-              .setDescription('Pool contract name, or pick a Next option')
-              .setRequired(true)
-              .setAutocomplete(true)
-          )
-          .addIntegerOption((o) =>
-            o.setName('days').setDescription('Day limit override (default comes from the tier)').setMinValue(1).setMaxValue(90)
-          )
-          .addStringOption((o) =>
-            o
-              .setName('proof_type')
-              .setDescription('What proves the bounty (optional)')
-              .addChoices(
-                { name: 'Drop', value: 'drop' },
-                { name: 'KC', value: 'kc' },
-                { name: 'XP', value: 'xp' },
-                { name: 'Collection log', value: 'clog' }
-              )
-          )
-          .addStringOption((o) => o.setName('proof_target').setDescription('Item, boss, or skill the proof is about'))
-          .addIntegerOption((o) => o.setName('proof_amount').setDescription('How many (KC or XP targets)').setMinValue(1))
-      ),
-    run: async (interaction) => {
-      if (interaction.options.getSubcommand() === 'post') return postCommand(interaction);
-    },
-  },
-];
-
-module.exports = { commands, handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract };
+module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract };

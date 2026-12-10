@@ -88,7 +88,6 @@ const MEMBER_GROUPS = [
     ['compare', 'Compares two players on one card.'],
   ]],
   ['Clan', [
-    ['bounty', 'Posts the bounty board with the current contracts.'],
     ['help', 'Opens this help menu.'],
   ]],
 ];
@@ -104,9 +103,6 @@ const STAFF_GROUPS = [
   ]],
   ['Events', [
     ['roster', 'Posts a signup roster for an event.'],
-  ]],
-  ['Bounties', [
-    ['bounty', 'Posts a bounty contract from the pool.'],
   ]],
   ['Server setup', [
     ['setup', 'Posts or refreshes one of the server panels: applications, ranks, roles, rules, strikes, team panel or tickets.'],
