@@ -17,7 +17,14 @@ const {
   relayText,
   threadNameFor,
   conversationForThread,
+  buildStaffDmEmbed,
+  buildStaffThreadEmbed,
+  buildUserRelayEmbed,
+  buildHeaderEmbed,
+  STAFF_COLOR,
+  USER_COLOR,
 } = require('../src/modmail');
+const { buildEmbed, buildPingMessage, PANEL_COLOR } = require('../src/reminder-panel');
 
 const DAY = 24 * 3600 * 1000;
 const NOW = 1766000000000;
@@ -157,6 +164,84 @@ check('conversationForThread finds the owner of a thread', () => {
   const state = { conversations: { u1: { threadId: 't1' }, u2: { threadId: 't2' } } };
   assert.strictEqual(conversationForThread(state, 't2').userId, 'u2');
   assert.strictEqual(conversationForThread(state, 'nope'), null);
+});
+
+// ---- presentation rework (Dec 10, 2026) --------------------------------------
+check('staff DM embed: red, server author, typed words only, no staff identity', () => {
+  const e = buildStaffDmEmbed({ guildName: 'Oath Forsaken', guildIcon: 'https://x/i.png', text: 'hello there' }).toJSON();
+  assert.strictEqual(e.color, STAFF_COLOR);
+  assert.strictEqual(e.author.name, 'Oath Forsaken Staff');
+  assert.strictEqual(e.author.icon_url, 'https://x/i.png');
+  assert.strictEqual(e.description, 'hello there');
+  assert.strictEqual(e.footer.text, 'Oath Forsaken');
+  assert.ok(e.timestamp);
+  assert.ok(!JSON.stringify(e).includes('Gavin'));
+});
+
+check('staff thread embed keeps the staff author on the staff side', () => {
+  const e = buildStaffThreadEmbed({ staffName: 'Louie', staffAvatar: 'https://x/l.png', text: 'hi' }).toJSON();
+  assert.strictEqual(e.color, STAFF_COLOR);
+  assert.strictEqual(e.author.name, 'Louie');
+});
+
+check('user relay embed: gold, user author/avatar, opposite colour to staff', () => {
+  const e = buildUserRelayEmbed({ user: { id: '42', username: 'someone', avatarUrl: 'https://x/a.png' }, text: 'hi staff' }).toJSON();
+  assert.strictEqual(e.color, USER_COLOR);
+  assert.notStrictEqual(USER_COLOR, STAFF_COLOR);
+  assert.strictEqual(e.author.name, 'someone');
+  assert.strictEqual(e.author.icon_url, 'https://x/a.png');
+  assert.strictEqual(e.footer.text, 'User ID: 42');
+});
+
+check('relay embed: first image attachment becomes the embed image, url not duplicated', () => {
+  const e = buildUserRelayEmbed({
+    user: { id: '42', username: 'someone', avatarUrl: undefined },
+    text: 'look',
+    attachments: [{ url: 'https://x/pic.png', contentType: 'image/png' }],
+  }).toJSON();
+  assert.strictEqual(e.image.url, 'https://x/pic.png');
+  assert.strictEqual(e.description, 'look');
+});
+
+check('header embed carries the user info the reference bots show', () => {
+  const e = buildHeaderEmbed({
+    user: { id: '42', username: 'someone', avatarUrl: 'https://x/a.png', createdTimestamp: 1700000000000 },
+    member: { joinedTimestamp: 1790000000000, roleMentions: ['<@&1>'] },
+    standing: { standing: 'guest', at: 1796000000000 },
+    openedBy: 'staff',
+  }).toJSON();
+  const names = e.fields.map((f) => f.name);
+  for (const want of ['Member', 'User ID', 'Account created', 'Joined server', 'Roles', 'Standing']) {
+    assert.ok(names.includes(want), `missing field ${want}`);
+  }
+  assert.strictEqual(e.thumbnail.url, 'https://x/a.png');
+  assert.strictEqual(e.author.name, 'someone');
+});
+
+check('reminder panel embed: house colour, field sections, short footer, no timestamp', () => {
+  const e = buildEmbed({
+    notApplied: [{ userId: '111', stage: 1, since: NOW - DAY }],
+    guests: [{ userId: '222', stage: 3, since: NOW - 3 * DAY }],
+  }).toJSON();
+  assert.strictEqual(e.color, PANEL_COLOR);
+  assert.strictEqual(e.color, 0xA31621); // WOM Sync house red
+  assert.deepStrictEqual(e.fields.map((f) => f.name), ['Not applied yet', 'Guests to check in with']);
+  assert.strictEqual(e.footer.text, 'Nothing is sent to these members.');
+  assert.strictEqual(e.timestamp, undefined);
+  assert.strictEqual(e.description, undefined);
+});
+
+check('grouped ping: one message, owner mentioned once, tracked people never mentioned', () => {
+  const pings = [
+    { key: 'na:1', kind: 'na', userId: '1', stage: 1 },
+    { key: 'guest:2', kind: 'guest', userId: '2', stage: 3 },
+  ];
+  const msg = buildPingMessage(pings, '999', (id) => ({ 1: 'Fresh', 2: 'Gamma' }[id]));
+  assert.strictEqual((msg.match(/<@999>/g) || []).length, 1);
+  assert.ok(!msg.includes('<@1>') && !msg.includes('<@2>'));
+  assert.ok(msg.includes('Fresh (not applied, day 1)'));
+  assert.ok(msg.includes('Gamma (guest check-in, day 3)'));
+  assert.strictEqual(buildPingMessage([], '999', () => 'x'), null);
 });
 
 console.log(`\n${passed} reminder/modmail checks passed.`);

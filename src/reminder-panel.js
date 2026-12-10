@@ -23,6 +23,15 @@
 //
 // Panel wording is DRAFT (Dec 10, 2026), not yet ruled on by the
 // owner; it is a private owner-only surface, kept plain and short.
+//
+// Presentation spruce (Dec 10, 2026, owner request): the panel now
+// follows the WOM Sync panel's house shape - blood-red colour,
+// sections as separate embed fields (spacing instead of one cramped
+// description block), a short footer, and NO timestamp (the auto
+// timestamp is what made the old footer run on). Stage pings are
+// grouped: one message per sweep mentions the owner once and lists
+// each crossing compactly, instead of one full restatement per
+// person.
 const {
   ChannelType,
   EmbedBuilder,
@@ -32,7 +41,7 @@ const path = require('node:path');
 const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
-const { ZAMORAK_RED, needChannel } = require('./utils');
+const { needChannel } = require('./utils');
 const { markerRoleId } = require('./not-in-clan');
 const { getOriginalJoinDate } = require('./join-dates');
 
@@ -40,6 +49,8 @@ const TAG = '[reminder-panel]';
 const STATE_FILE = path.join(__dirname, '..', 'data', 'reminder-panel.json');
 const PANEL_THREAD_NAME = 'Reminders';
 const PANEL_TITLE = '⛧ Reminders ⛧';
+const PANEL_COLOR = 0xA31621; // the WOM Sync panel's blood red
+const STYLE_VERSION = 2; // in the panel signature: a restyle re-renders once
 const DAY_MS = 24 * 3600 * 1000;
 const NOT_APPLIED_STAGES = [1, 3, 7];
 const GUEST_STAGES = [3, 7, 14];
@@ -48,12 +59,12 @@ const TEXT = {
   // DRAFT strings (Dec 10, 2026), not yet ruled on by the owner.
   notAppliedHeading: 'Not applied yet',
   guestsHeading: 'Guests to check in with',
-  empty: 'Nobody is waiting on a check-in.',
-  notAppliedRow: (n, id, stage) => `**${n}.** <@${id}> - day ${stage}. No application yet.`,
-  guestRow: (n, id, stage) => `**${n}.** <@${id}> - guest day ${stage}.`,
-  footer: 'Reminders only. Nothing is sent to these members.',
-  pingNotApplied: (ownerId, name, stage) => `<@${ownerId}> Reminder: ${name} has not applied yet (day ${stage}).`,
-  pingGuest: (ownerId, name, stage) => `<@${ownerId}> Reminder: check in with guest ${name} (day ${stage}).`,
+  empty: 'All caught up. Nobody is waiting on a check-in.',
+  notAppliedRow: (n, id, stage, since) => `**${n}.** <@${id}> — day ${stage}${since ? `\nJoined <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  guestRow: (n, id, stage, since) => `**${n}.** <@${id}> — day ${stage}${since ? `\nGuest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  footer: 'Nothing is sent to these members.',
+  pingLead: (ownerId) => `<@${ownerId}> New reminders:`,
+  pingItem: (name, kind, stage) => `${name} (${kind === 'na' ? 'not applied' : 'guest check-in'}, day ${stage})`,
 };
 
 function ownerId() {
@@ -145,22 +156,36 @@ function prunePinged(rows, pinged) {
 }
 
 function buildEmbed(rows) {
-  const lines = [];
+  const embed = new EmbedBuilder()
+    .setColor(PANEL_COLOR)
+    .setTitle(PANEL_TITLE)
+    .setFooter({ text: TEXT.footer });
+  if (!rows.notApplied.length && !rows.guests.length) {
+    embed.setDescription(TEXT.empty);
+    return embed;
+  }
   if (rows.notApplied.length) {
-    lines.push(`**${TEXT.notAppliedHeading}**`);
-    rows.notApplied.forEach((r, i) => lines.push(TEXT.notAppliedRow(i + 1, r.userId, Math.max(r.stage, 1))));
+    embed.addFields({
+      name: TEXT.notAppliedHeading,
+      value: rows.notApplied.map((r, i) => TEXT.notAppliedRow(i + 1, r.userId, Math.max(r.stage, 1), r.since)).join('\n'),
+    });
   }
   if (rows.guests.length) {
-    lines.push(`**${TEXT.guestsHeading}**`);
-    rows.guests.forEach((r, i) => lines.push(TEXT.guestRow(i + 1, r.userId, Math.max(r.stage, 1))));
+    embed.addFields({
+      name: TEXT.guestsHeading,
+      value: rows.guests.map((r, i) => TEXT.guestRow(i + 1, r.userId, Math.max(r.stage, 1), r.since)).join('\n'),
+    });
   }
-  if (!lines.length) lines.push(TEXT.empty);
-  return new EmbedBuilder()
-    .setColor(ZAMORAK_RED)
-    .setTitle(PANEL_TITLE)
-    .setDescription(lines.join('\n'))
-    .setFooter({ text: TEXT.footer })
-    .setTimestamp(new Date());
+  return embed;
+}
+
+// One grouped ping message for a whole sweep: the owner is
+// mentioned once, then each crossing is one compact item (display
+// names only - tracked people are never mentioned). Pure.
+function buildPingMessage(pings, ownerId, nameFor) {
+  if (!pings || !pings.length || !ownerId) return null;
+  const items = pings.map((p) => TEXT.pingItem(nameFor(p.userId), p.kind, p.stage));
+  return `${TEXT.pingLead(ownerId)} ${items.join(' • ')}`;
 }
 
 // ---- State --------------------------------------------------------------
@@ -237,7 +262,7 @@ async function findPanelThread(client, state) {
 }
 
 async function updatePanel(thread, state, rows) {
-  const sig = JSON.stringify(rows);
+  const sig = JSON.stringify({ v: STYLE_VERSION, rows });
   const embed = buildEmbed(rows);
   const payload = { embeds: [embed], allowedMentions: { parse: [] } };
   if (state.messageId) {
@@ -281,25 +306,29 @@ async function sweepReminders(client) {
 
   const owner = ownerId();
   const pings = owner ? newStagePings(rows, state.pinged) : [];
-  for (const ping of pings) {
-    const member = members.get(ping.userId);
-    const name = member ? (member.displayName || member.user.username) : ping.userId;
-    const content = ping.kind === 'na'
-      ? TEXT.pingNotApplied(owner, name, ping.stage)
-      : TEXT.pingGuest(owner, name, ping.stage);
+  if (pings.length) {
+    // One grouped message per sweep, owner mentioned once. Stages
+    // are only marked sent when the message actually lands, so a
+    // failed send retries on the next sweep.
+    const content = buildPingMessage(pings, owner, (id) => {
+      const member = members.get(id);
+      return member ? (member.displayName || member.user.username) : id;
+    });
     try {
       await thread.send({ content, allowedMentions: { users: [owner] } });
-      const done = new Set(Array.isArray(state.pinged[ping.key]) ? state.pinged[ping.key] : []);
-      done.add(ping.stage);
-      state.pinged[ping.key] = [...done].sort((a, b) => a - b);
+      for (const ping of pings) {
+        const done = new Set(Array.isArray(state.pinged[ping.key]) ? state.pinged[ping.key] : []);
+        done.add(ping.stage);
+        state.pinged[ping.key] = [...done].sort((a, b) => a - b);
+      }
     } catch (err) {
-      console.error(`${TAG} stage ping failed for ${ping.key}:`, err.message);
+      console.error(`${TAG} grouped stage ping failed:`, err.message);
     }
   }
   state.pinged = prunePinged(rows, state.pinged);
 
   await updatePanel(thread, state, rows);
-  state.sig = JSON.stringify(rows);
+  state.sig = JSON.stringify({ v: STYLE_VERSION, rows });
   saveState(state);
   return true;
 }
@@ -313,6 +342,7 @@ async function ensureReminderPanel(client) {
 module.exports = {
   TEXT,
   PANEL_THREAD_NAME,
+  PANEL_COLOR,
   NOT_APPLIED_STAGES,
   GUEST_STAGES,
   stageFor,
@@ -320,6 +350,7 @@ module.exports = {
   newStagePings,
   prunePinged,
   buildEmbed,
+  buildPingMessage,
   sweepReminders,
   ensureReminderPanel,
 };
