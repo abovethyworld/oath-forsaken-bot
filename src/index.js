@@ -48,6 +48,7 @@ const { syncTotalRoles } = require('./total-roles');
 const { refreshCompRoster } = require('./comp-roster');
 const { mergeSiteLinkRequests } = require('./link-requests');
 const { handleStaffLinkSelect, handleStaffLinkModal } = require('./staff-link');
+const { handleNoteModal } = require('./notes');
 const { handleWebsiteControlsSelect } = require('./website-controls');
 const { refreshChecklist } = require('./cc-checklist');
 const { refresh: refreshStaffControlsPanel } = require('./staff-controls');
@@ -540,6 +541,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleModmailModal(interaction);
       } else if (modalKind === 'octl') {
         await handleOwnerControlsModal(interaction);
+      } else if (modalKind === 'note') {
+        await handleNoteModal(interaction);
       } else {
         await handleModalSubmit(interaction);
       }

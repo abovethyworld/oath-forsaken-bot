@@ -93,6 +93,9 @@ const MEMBER_GROUPS = [
 ];
 
 const STAFF_GROUPS = [
+  ['Mod notes', [
+    ['note', 'Adds, shows or removes private staff notes about a member. Notes are never sent to the member.'],
+  ]],
   ['Members', [
     ['seniority-hold', "Puts a hold on a member's seniority rank, or releases it."],
     ['force-unlink', 'Clears an RSN link for a member.'],
