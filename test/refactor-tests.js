@@ -323,11 +323,11 @@ console.log('\nrun async tests...');
     assert.ok(embed.description.includes('Calendar sync'), 'calendar line present (button moved here Dec 11, 2026)');
   });
 
-  test('staff-controls: three buttons in one row (pool sync, Link an RSN, calendar sync); the owner jobs moved out, modmail has its own channel, bounty posting moved to Owner Controls Dec 11, 2026, calendar sync moved here the same day', () => {
+  test('staff-controls: four buttons in one row (pool sync, Link an RSN, calendar sync, notes); the owner jobs moved out, modmail has its own channel, bounty posting moved to Owner Controls Dec 11, 2026, calendar sync moved here the same day, the notes button tool added the same day (Staff Controls only)', () => {
     const rows = staffControls.buildButtons().map((r) => r.toJSON());
     assert.strictEqual(rows.length, 1);
     const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
-    assert.deepStrictEqual(ids, ['sctl:pool', 'stafflink:open', 'sctl:calendar']);
+    assert.deepStrictEqual(ids, ['sctl:pool', 'stafflink:open', 'sctl:calendar', 'sctl:notes']);
   });
 
   await atest('staff-controls: resolveThread returns the stored thread', async () => {

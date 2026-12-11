@@ -282,6 +282,21 @@ test('a non-staff tap on Calendar sync is refused and nothing runs', async () =>
   assert.deepStrictEqual(ix.log.replies, [{ content: staffControls.TEXT.staffOnly, ephemeral: true }]);
   assert.deepStrictEqual(calls, {});
 });
+test('staff tap on Notes opens the notes member-query modal', async () => {
+  reset();
+  const ix = staff('sctl:notes');
+  await routeButton(ix);
+  assert.strictEqual(ix.log.modals.length, 1);
+  assert.strictEqual(ix.log.modals[0].toJSON().custom_id, 'note:pick');
+  assert.deepStrictEqual(ix.log.replies, []);
+});
+test('a non-staff tap on Notes is refused and no modal opens', async () => {
+  reset();
+  const ix = nobody('sctl:notes');
+  await routeButton(ix);
+  assert.deepStrictEqual(ix.log.replies, [{ content: staffControls.TEXT.staffOnly, ephemeral: true }]);
+  assert.strictEqual(ix.log.modals.length, 0);
+});
 test('the Owner Controls calendar button is gone: an owner tap on octl:calendar runs nothing', async () => {
   reset();
   const ix = owner('octl:calendar');
@@ -365,12 +380,14 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
     "Link an RSN - Links a RuneScape name to a member's Discord. Their active RSN stays the same.",
     '',
     'Calendar sync - Refresh the event calendar post now.',
+    '',
+    'Notes - Add or read staff notes on a member.',
   ].join('\n'));
   assert.strictEqual(embed.footer, undefined);
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
   assert.strictEqual(rows.length, 1);
   assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
-    [['sctl:pool', 'Reload bounties', 1], ['stafflink:open', 'Link an RSN', 4], ['sctl:calendar', 'Calendar sync', 1]]);
+    [['sctl:pool', 'Reload bounties', 1], ['stafflink:open', 'Link an RSN', 4], ['sctl:calendar', 'Calendar sync', 1], ['sctl:notes', 'Notes', 1]]);
 });
 test('Owner Controls panel: exact copy, buttons and styles', () => {
   const embed = ownerControls.buildEmbed().toJSON();
