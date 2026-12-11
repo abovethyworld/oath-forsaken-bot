@@ -92,6 +92,23 @@ const ticketClaims = new Set();
 // thread are skipped; a staff creator is never added twice).
 // Best-effort by design: a failed add is logged and ticket creation
 // carries on - the creator's ticket never breaks over a staff add.
+
+// Thread-add exclusion (owner ruling, Dec 11, 2026: "Remove nick
+// from mod mail and tickets"): the user IDs in
+// config.modmail.threadAddExcludedUserIds are never added to a
+// ticket thread by the staff auto-add below, even while they hold
+// a staff role. This is the SAME list the modmail auto-add uses
+// (src/modmail.js THREAD_ADD_EXCLUDED_USER_IDS) - one ruling, one
+// list, read cross-section from config the same way modmail reads
+// config.tickets. Both of Nick's accounts (itsnickss, nikolai) -
+// he keeps the Chaos Machinist role; this governs only the thread
+// adds, applied by user ID so it holds for both accounts.
+const THREAD_ADD_EXCLUDED_USER_IDS = new Set(
+  (config.modmail && Array.isArray(config.modmail.threadAddExcludedUserIds))
+    ? config.modmail.threadAddExcludedUserIds.map(String)
+    : [],
+);
+
 async function ensureStaffInTicketThread(guild, thread, creatorId) {
   try {
     if (!guild || !thread || !thread.members
@@ -128,6 +145,9 @@ async function ensureStaffInTicketThread(guild, thread, creatorId) {
     // The creator is added separately, so they never come through
     // this path (a staff member who opens a ticket is added once).
     if (creatorId) holderIds.delete(String(creatorId));
+    // Excluded holders are never staff-added (owner ruling,
+    // Dec 11, 2026 - see THREAD_ADD_EXCLUDED_USER_IDS above).
+    for (const id of THREAD_ADD_EXCLUDED_USER_IDS) holderIds.delete(id);
     if (!holderIds.size) return;
     // Who is already in the thread. If that cannot be read, skip the
     // adds rather than guess - the ticket still opens either way.
@@ -531,4 +551,4 @@ async function executePromotion(interaction, choice) {
 // command, which dispatches to setupTickets (exported below).
 const commands = [];
 
-module.exports = { commands, setupTickets, handleTicketButton, handleMemberSelect, handleMemberConfirm, ensureStaffInTicketThread };
+module.exports = { commands, setupTickets, handleTicketButton, handleMemberSelect, handleMemberConfirm, ensureStaffInTicketThread, THREAD_ADD_EXCLUDED_USER_IDS };

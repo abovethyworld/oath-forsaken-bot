@@ -229,6 +229,28 @@ test('ensure is a no-op and never throws on missing pieces', async () => {
   assert.deepStrictEqual(adds(), []);
 });
 
+test('exclusion: both of Nick\'s accounts are skipped even as Chaos Machinist holders; a non-Nick Chaos Machinist holder is still added', async () => {
+  reset();
+  const NICK_A = '1222683261457797121'; // itsnickss
+  const NICK_B = '102620354731585536'; // nikolai
+  assert.ok(tickets.THREAD_ADD_EXCLUDED_USER_IDS.has(NICK_A), 'exclusion set carries itsnickss (shared config list)');
+  assert.ok(tickets.THREAD_ADD_EXCLUDED_USER_IDS.has(NICK_B), 'exclusion set carries nikolai (shared config list)');
+  const roleMembers = new Map([
+    [STAFF[0], new Map([['gavin1', {}]])],
+    [STAFF[1], new Map()],
+    [STAFF[2], new Map()],
+    [STAFF[3], new Map([['louie1', {}]])],
+    // Chaos Machinist: both of Nick's accounts plus another holder.
+    [STAFF[4], new Map([[NICK_A, {}], [NICK_B, {}], ['cmOther1', {}]])],
+  ]);
+  const guild = makeGuild({ roleMembers });
+  await tickets.handleTicketButton(makeInteraction(guild));
+  assert.deepStrictEqual(adds(), ['creator1', 'gavin1', 'louie1', 'cmOther1'], 'non-Nick holders added, Nick skipped');
+  assert.ok(!threadMemberIds.has(NICK_A) && !threadMemberIds.has(NICK_B), 'neither Nick account is a thread member');
+  assert.strictEqual(sentPayloads.length, 1, 'welcome still posted');
+  assert.strictEqual(ticketRecords.get('g:creator1'), 'thread1', 'ticket still recorded');
+});
+
 (async () => {
   for (const t of queue) await t();
   console.log(`Results: ${passed} passed, ${failed} failed`);
