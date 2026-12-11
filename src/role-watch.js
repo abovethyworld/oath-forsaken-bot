@@ -50,6 +50,12 @@
 // actions. The Owner Controls Sync seniority answer shows them
 // privately. The watcher posts no lines of its own. State lives
 // in data/role-watch.json; a flag clears when the issue is gone.
+// One interplay (Dec 11, 2026): the standing watcher
+// (src/standing-watch.js) tracks live hand changes in Bot Health
+// with an actionable record button; when it takes a norecord /
+// friend case its entry supersedes the panel row here (it clears
+// the row, and the sweep defers to its open entry or dismissal),
+// so a case is never flagged on both surfaces at once.
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
@@ -371,6 +377,21 @@ async function guildRoster(guild) {
   return null;
 }
 
+// True when the standing watcher already owns this person's
+// norecord / friend case: an open entry in Bot Health, or a
+// dismissal recorded against the exact role/record state the
+// sweep is looking at. No watcher state (or an unreadable one)
+// reads as not covered, so the sweep flags as it always has.
+function standingWatchCovers(person, standing) {
+  try {
+    const watcher = require('./standing-watch');
+    if (watcher.hasOpenEntry(person.id)) return true;
+    return watcher.isDismissed(person.id, watcher.signatureFor(person.roleIds, standing));
+  } catch {
+    return false;
+  }
+}
+
 async function runSweep(client, { rethrow = false } = {}) {
   try {
     if (!client) return false;
@@ -423,6 +444,13 @@ async function runSweep(client, { rethrow = false } = {}) {
         demoted++;
         continue;
       }
+      // The standing watcher (src/standing-watch.js) owns the
+      // norecord / friend cases it has already taken: an open Bot
+      // Health entry, or a dismissal of this exact state, means
+      // the panel does not flag the same case a second time. The
+      // key is left out of currentKeys too, so a panel row the
+      // watcher superseded is pruned below.
+      if ((action === 'norecord' || action === 'friend') && standingWatchCovers(person, standing)) continue;
       currentKeys.add(`${action}:${person.id}`);
       panel.openFlag(action, person.id);
     }

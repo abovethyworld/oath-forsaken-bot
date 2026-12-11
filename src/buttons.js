@@ -16,6 +16,7 @@ const { handleBumpButton } = require('./bump-tool');
 const { handleWebsiteControlsButton } = require('./website-controls');
 const { handleCleanupButton } = require('./leaver-cleanup');
 const { handleRoleSyncButton } = require('./role-sync-panel');
+const { handleStandingWatchButton } = require('./standing-watch');
 const { handleStaffControlsButton } = require('./staff-controls');
 const { handleOwnerControlsButton } = require('./owner-controls');
 const { handleModmailButton } = require('./modmail');
@@ -42,6 +43,7 @@ async function routeButton(interaction) {
   if (kind === 'webctl') return handleWebsiteControlsButton(interaction);
   if (kind === 'cleanup') return handleCleanupButton(interaction);
   if (kind === 'rsync') return handleRoleSyncButton(interaction);
+  if (kind === 'swatch') return handleStandingWatchButton(interaction);
   if (kind === 'sctl') return handleStaffControlsButton(interaction);
   if (kind === 'octl') return handleOwnerControlsButton(interaction);
   if (kind === 'modmail') return handleModmailButton(interaction);
