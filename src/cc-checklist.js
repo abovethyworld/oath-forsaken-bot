@@ -243,6 +243,59 @@ function getChecklistThread(guild) {
   return needChannel(guild.client, CC_THREAD_ID, 'cc-checklist thread');
 }
 
+// ---- CC Updater thread membership (Dec 11, 2026) ---------------------
+// Discord only delivers a role mention inside a thread to people who
+// have joined that thread. A CC Updater who has never opened the
+// checklist thread would silently miss every filing ping, so before a
+// ping posts, any current role holder missing from the thread is
+// added first. Adding a member posts nothing and pings no one, and
+// the add is idempotent (holders already in the thread are skipped).
+// Best-effort by design: a failed add (permissions, rate limit) is
+// logged and the ping still posts - an add failure never blocks or
+// loses the entry it precedes.
+async function ensureCcUpdatersInThread(guild, thread) {
+  try {
+    if (!guild || !thread || !thread.members
+      || typeof thread.members.add !== 'function'
+      || typeof thread.members.fetch !== 'function') return;
+    // Current holders of the CC Updater role: the role's member cache
+    // first, a full member fetch filtered by role as the fallback.
+    let holderIds = null;
+    const role = guild.roles && guild.roles.cache && typeof guild.roles.cache.get === 'function'
+      ? guild.roles.cache.get(CC_UPDATER_ROLE_ID)
+      : null;
+    if (role && role.members && typeof role.members.keys === 'function') {
+      holderIds = [...role.members.keys()];
+    } else if (guild.members && typeof guild.members.fetch === 'function') {
+      const all = await guild.members.fetch().catch(() => null);
+      if (all && typeof all.forEach === 'function') {
+        holderIds = [];
+        all.forEach((m, key) => {
+          if (m && m.roles && m.roles.cache && typeof m.roles.cache.has === 'function' && m.roles.cache.has(CC_UPDATER_ROLE_ID)) {
+            holderIds.push(String(m.id || key));
+          }
+        });
+      }
+    }
+    if (!holderIds || !holderIds.length) return;
+    // Who is already in the thread. If that cannot be read, skip the
+    // adds rather than guess - the ping still posts either way.
+    const fetched = await thread.members.fetch().catch((e) => {
+      console.error('[cc-checklist] CC Updater thread member fetch failed:', e.message);
+      return null;
+    });
+    if (!fetched || typeof fetched.forEach !== 'function') return;
+    const inThread = new Set();
+    fetched.forEach((tm, key) => { inThread.add(String((tm && tm.id) || key)); });
+    for (const id of holderIds) {
+      if (inThread.has(String(id))) continue;
+      await thread.members.add(id).catch((e) => console.error(`[cc-checklist] CC Updater thread add failed for ${id}:`, e.message));
+    }
+  } catch (err) {
+    console.error('[cc-checklist] CC Updater thread ensure failed:', err.message);
+  }
+}
+
 async function refreshChecklist(guild) {
   const data = load();
   const channel = await getChecklistThread(guild);
@@ -303,6 +356,7 @@ async function addEntry(guild, userId, oldRank, newRank) {
   try {
     const channel = await getChecklistThread(guild);
     if (channel) {
+      await ensureCcUpdatersInThread(guild, channel);
       const pingMsg = await channel.send({
         content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: <@${userId}> - ${oldRankDisplay(oldRank)} → **${newRankDisplay(newRank)}**`,
         allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
@@ -340,6 +394,7 @@ async function addRsEntry(guild, rsn, oldRank, newRank) {
   try {
     const channel = await getChecklistThread(guild);
     if (channel) {
+      await ensureCcUpdatersInThread(guild, channel);
       const pingMsg = await channel.send({
         content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: ${whoOf(entry)} - ${oldRankDisplay(normalizedOld)} → **${newRankDisplay(newRank)}**`,
         allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
@@ -418,6 +473,7 @@ async function addEntriesBatch(guild, items) {
   try {
     const channel = await getChecklistThread(guild);
     if (channel) {
+      await ensureCcUpdatersInThread(guild, channel);
       const links = loadLinks();
       const rows = added.map((it) => `- ${whoOf(it, links)} - ${it.what || newRankDisplay(it.newRank)}`);
       const head = `<@&${CC_UPDATER_ROLE_ID}> ${added.length} new CC update${added.length === 1 ? '' : 's'} needed:\n`;
@@ -633,6 +689,7 @@ async function handleCcButton(interaction) {
       try {
         const channel = await getChecklistThread(interaction.guild);
         if (channel) {
+          await ensureCcUpdatersInThread(interaction.guild, channel);
           const pingMsg = await channel.send({
             content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: ${whoOf(stash.entry)} - ${oldRankDisplay(stash.entry.oldRank)} → **${newRankDisplay(stash.entry.newRank)}**`,
             allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
@@ -702,4 +759,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, removeEntriesForUser, cleanupBatchPosts, newRankDisplay };
+module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, removeEntriesForUser, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread };
