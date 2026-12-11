@@ -59,6 +59,22 @@
 // by the owner; kept plain and short. The bot sends no wording of
 // its own to users at all.
 //
+// Start flow rework (owner ruling, Dec 11, 2026: "way easier to
+// use" + "pop ups like most commands do in this server" + "like
+// the cards"): staff never type a name or an ID. The Start button
+// answers with an ephemeral pop-up CARD - a house-style embed like
+// the lookup/profile cards, with Discord's own member picker
+// (UserSelectMenu) attached; the pick opens a modal holding ONLY
+// the optional first message, and the confirmation answers as a
+// card too. Every answer and error in the flow is an ephemeral
+// pop-up in place - the flow itself posts nothing publicly (the
+// thread it opens is the product). The /modmail command already
+// takes Discord's user option (the slash-command member picker),
+// so both doors are pick-first. The name/RSN text resolution
+// survives only as an internal fallback (resolveStartTarget,
+// reusing the notes / RSN Lookup matcher); no type-a-name form
+// is a shipped door.
+//
 // Presentation rework (Dec 10, 2026, owner: "examine photos of how
 // those bots work"): every relay is an EMBED, modelled on the
 // established modmail bots (research notes in the rework job file).
@@ -80,12 +96,14 @@ const {
   SlashCommandBuilder,
   TextInputBuilder,
   TextInputStyle,
+  UserSelectMenuBuilder,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
-const { atomicWrite } = require('./store');
+const { atomicWrite, loadJsonSafe } = require('./store');
 const { isStaff, deleteThreadNotification } = require('./utils');
+const { resolveMemberQuery } = require('./notes');
 
 const TAG = '[modmail]';
 const STATE_FILE = path.join(__dirname, '..', 'data', 'modmail.json');
@@ -112,8 +130,13 @@ const TEXT = {
   startButton: 'Start modmail',
   closeButton: 'Close',
   modalTitle: 'Start modmail',
-  userIdLabel: 'Their Discord user ID',
+  pickBody: 'Pick the member below. After the pick, one optional first message - then the thread opens under Modmail.',
+  pickPlaceholder: 'Pick the member',
   messageLabel: 'First message (optional)',
+  // Internal fallback resolver wording (mirrors the notes system's
+  // resolveOrReply text); no shipped door shows these today.
+  noMatch: (query) => `No member matches "${query}". Try their Discord name, a linked RSN, or paste their Discord ID.`,
+  ambiguous: (lines) => `That name matches more than one member. Run it again with the exact name, or paste their Discord ID:\n${lines}`,
   staffOnly: 'Only staff can use modmail.',
   badUser: 'That user ID does not match a member of this server.',
   dmFailed: 'Could not DM them - they may have DMs from server members turned off. Nothing was sent.',
@@ -428,6 +451,51 @@ function conversationForThread(state, threadId) {
   return null;
 }
 
+// ---- Internal member resolution (fallback only) ---------------------------
+// The shipped start doors are Discord's own pickers (the panel's
+// user select menu, the command's user option) - nobody types a
+// name. This resolver survives for any future surface that can only
+// offer text: it is the notes system's resolveMemberQuery over the
+// same inputs (the RSN Lookup matcher across Discord names +
+// linked RSNs, a direct name pass for unlinked members, and a
+// pasted Discord ID taken as-is). Returns the notes shape:
+// { status: 'id'|'one'|'many'|'none', userId?, candidates }.
+const LINKS_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
+
+function loadLinks() {
+  const d = loadJsonSafe(LINKS_FILE, () => ({}));
+  return d && typeof d === 'object' ? d : {};
+}
+
+// The membersById shape findMatches/resolveMemberQuery read, built
+// from the guild member cache (same shape as the notes system's).
+function membersByIdOf(guild) {
+  const out = {};
+  const cache = guild && guild.members && guild.members.cache;
+  if (cache && typeof cache.forEach === 'function') {
+    cache.forEach((m) => {
+      out[m.id] = { username: m.user ? m.user.username : '', displayName: m.displayName || '' };
+    });
+  }
+  return out;
+}
+
+function resolveStartTarget(guild, query, injected = {}) {
+  const links = injected.links !== undefined ? injected.links : loadLinks();
+  const membersById = injected.membersById !== undefined ? injected.membersById : membersByIdOf(guild);
+  return resolveMemberQuery(query, links, membersById);
+}
+
+// Candidate lines for the fallback's ambiguous answer (display
+// name, active RSN when linked, and the ID to paste for an exact
+// retry) - same rendering as the notes system's candidate list.
+function candidateLines(candidates) {
+  return (candidates || []).slice(0, 5).map((c) => {
+    const rsn = c.activeRsn ? ` (RSN: ${c.activeRsn})` : '';
+    return `• ${c.displayName || c.userId}${rsn} — \`${c.userId}\``;
+  }).join('\n');
+}
+
 // ---- Conversation plumbing ----------------------------------------------
 async function findParent(client) {
   const id = parentChannelId();
@@ -731,6 +799,43 @@ async function ensureModmailPanel(client) {
 }
 
 // ---- Interactions -----------------------------------------------------------
+// The Start button's answer: an ephemeral pop-up card in the house
+// card style (the lookup/profile card shape) with Discord's own
+// member picker attached. Pure payload builder: tests drive it.
+function pickerPayload() {
+  const embed = new EmbedBuilder()
+    .setColor(STAFF_COLOR)
+    .setTitle(TEXT.panelTitle)
+    .setDescription(TEXT.pickBody)
+    .setFooter({ text: TEXT.panelFooter });
+  const row = new ActionRowBuilder().addComponents(
+    new UserSelectMenuBuilder()
+      .setCustomId('modmail:pick')
+      .setPlaceholder(TEXT.pickPlaceholder)
+      .setMinValues(1)
+      .setMaxValues(1),
+  );
+  return { embeds: [embed], components: [row], ephemeral: true, allowedMentions: { parse: [] } };
+}
+
+// The start confirmation, as a card on both doors (panel flow and
+// /modmail): who the modmail is with and where the thread lives.
+// failed = the thread could not be opened at all.
+function buildStartedCard({ username, threadId, failed } = {}) {
+  const embed = new EmbedBuilder()
+    .setColor(STAFF_COLOR)
+    .setTitle(TEXT.panelTitle)
+    .setTimestamp(new Date());
+  if (failed) {
+    embed.setDescription(`Could not open the modmail thread for ${username}.`);
+  } else if (threadId) {
+    embed.setDescription(`Modmail open with **${username}**: <#${threadId}>`);
+  } else {
+    embed.setDescription(`Modmail started with **${username}**. Reply in the thread under Modmail.`);
+  }
+  return embed;
+}
+
 async function handleModmailButton(interaction) {
   const [, action, userId] = interaction.customId.split(':');
   if (!canUse(interaction)) {
@@ -738,24 +843,9 @@ async function handleModmailButton(interaction) {
     return;
   }
   if (action === 'start') {
-    const modal = new ModalBuilder().setCustomId('modmail:start').setTitle(TEXT.modalTitle);
-    const userInput = new TextInputBuilder()
-      .setCustomId('userId')
-      .setLabel(TEXT.userIdLabel)
-      .setStyle(TextInputStyle.Short)
-      .setRequired(true)
-      .setMaxLength(20);
-    const msgInput = new TextInputBuilder()
-      .setCustomId('message')
-      .setLabel(TEXT.messageLabel)
-      .setStyle(TextInputStyle.Paragraph)
-      .setRequired(false)
-      .setMaxLength(1900);
-    modal.addComponents(
-      new ActionRowBuilder().addComponents(userInput),
-      new ActionRowBuilder().addComponents(msgInput),
-    );
-    await interaction.showModal(modal);
+    // Person first, typing optional: the picker pop-up comes up in
+    // place; the first-message modal follows the pick.
+    await interaction.reply(pickerPayload());
     return;
   }
   if (action === 'close' && userId) {
@@ -776,13 +866,41 @@ async function handleModmailButton(interaction) {
   }
 }
 
+// The picker pop-up's answer: the member is already chosen, so the
+// only typing left is the optional first message - a modal holding
+// just that one field, the picked ID riding in its customId.
+async function handleModmailSelect(interaction) {
+  if (!canUse(interaction)) {
+    await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
+    return;
+  }
+  const targetId = interaction.values && interaction.values[0];
+  if (!targetId) return;
+  const msgInput = new TextInputBuilder()
+    .setCustomId('message')
+    .setLabel(TEXT.messageLabel)
+    .setStyle(TextInputStyle.Paragraph)
+    .setRequired(false)
+    .setMaxLength(1900);
+  const modal = new ModalBuilder()
+    .setCustomId(`modmail:start:${targetId}`)
+    .setTitle(TEXT.modalTitle)
+    .addComponents(new ActionRowBuilder().addComponents(msgInput));
+  await interaction.showModal(modal);
+}
+
 async function handleModmailModal(interaction) {
   if (!canUse(interaction)) {
     await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
     return;
   }
-  const userId = interaction.fields.getTextInputValue('userId').trim();
+  const userId = interaction.customId.split(':')[2];
   const firstMessage = interaction.fields.getTextInputValue('message');
+  if (!userId) {
+    console.error(`${TAG} start modal submit carried no target id`);
+    await interaction.reply({ content: 'Something went wrong. Try again.', ephemeral: true });
+    return;
+  }
   let member = null;
   try { member = await interaction.guild.members.fetch(userId); } catch { member = null; }
   if (!member) {
@@ -815,7 +933,9 @@ async function handleModmailModal(interaction) {
       }).catch(() => {});
     }
   }
-  await interaction.editReply({ content: `Modmail started with ${member.user.username}. Reply in the thread under Modmail.` });
+  await interaction.editReply({
+    embeds: [buildStartedCard({ username: member.user.username, threadId: thread ? thread.id : null })],
+  });
 }
 
 // ---- Message relay ------------------------------------------------------------
@@ -918,9 +1038,11 @@ async function modmailCommand(interaction) {
     }
   }
   await interaction.editReply({
-    content: thread
-      ? `Modmail open with ${target.username}: <#${thread.id}>`
-      : `Could not open the modmail thread for ${target.username}.`,
+    embeds: [buildStartedCard({
+      username: target.username,
+      threadId: thread ? thread.id : null,
+      failed: !thread,
+    })],
   });
 }
 
@@ -962,7 +1084,12 @@ module.exports = {
   THREAD_ADD_EXCLUDED_USER_IDS,
   ensureStaffInModmailThread,
   ensureModmailPanel,
+  pickerPayload,
+  buildStartedCard,
+  resolveStartTarget,
+  candidateLines,
   handleModmailButton,
+  handleModmailSelect,
   handleModmailModal,
   handleModmailMessage,
   openConversation,

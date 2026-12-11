@@ -59,7 +59,7 @@ const { syncCompetitions } = require('./competitions');
 const { warmMemberStats } = require('./wom-warm');
 const { onMemberLeave: onWomSyncLeave, onMemberRejoin: onWomSyncRejoin, startWomSyncAlerts } = require('./wom-sync-alerts');
 const { ensureReminderPanel, sweepReminders } = require('./reminder-panel');
-const { ensureModmailPanel, handleModmailMessage, handleModmailModal } = require('./modmail');
+const { ensureModmailPanel, handleModmailMessage, handleModmailModal, handleModmailSelect } = require('./modmail');
 const { onMemberLeave: onCleanupLeave, onMemberRejoin: onCleanupRejoin } = require('./leaver-cleanup');
 const { ensureLaunchCountdown, refreshLaunchCountdown } = require('./launch-countdown');
 const { handleBoostMessage } = require('./boost-thanks');
@@ -520,6 +520,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     } else if (interaction.isUserSelectMenu()) {
       if (interaction.customId === 'stafflink:member') {
         await handleStaffLinkSelect(interaction);
+      } else if (interaction.customId === 'modmail:pick') {
+        await handleModmailSelect(interaction);
       } else if (interaction.customId === 'webctl:member') {
         await handleWebsiteControlsSelect(interaction);
       } else {
