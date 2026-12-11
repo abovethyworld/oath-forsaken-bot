@@ -3520,6 +3520,23 @@ function sec(name) {
       const posts2 = [];
       await J.runConfigProbe(fakeClient, fakeGuild, { channels: { rules: '222222222222222222' } }, async (c, k, t) => { posts2.push(t); });
       ok('B40: probe stays quiet when everything resolves', posts2.length === 0);
+      // User ids (e.g. modmail.threadAddExcludedUserIds) resolve as guild
+      // members, not channels; a bad channel id is still flagged, and a
+      // user id that is not in the guild is flagged as a user.
+      const memberGuild = {
+        roles: { fetch: async () => null, cache: new Map() },
+        channels: { cache: new Map() },
+        members: {
+          cache: new Map([['1222683261457797121', {}]]),
+          fetch: async (id) => { if (id === '102620354731585536') return {}; throw new Error('Unknown Member'); },
+        },
+      };
+      const posts3 = [];
+      const res3 = await J.runConfigProbe(fakeClient, memberGuild, {
+        channels: { gone: '123123123123123123' },
+        modmail: { threadAddExcludedUserIds: ['1222683261457797121', '102620354731585536'], ownerUserId: '999999999999999999' },
+      }, async (c, key, text) => { posts3.push({ key, text }); });
+      ok('B40: probe resolves exclusion-list user ids as members and still flags a bad channel id', posts3.length === 1 && posts3[0].text.includes('123123123123123123') && !posts3[0].text.includes('1222683261457797121') && !posts3[0].text.includes('102620354731585536') && res3.missingChannels.length === 1 && res3.missingUsers.length === 1 && res3.missingUsers[0].id === '999999999999999999');
     }
     ok('B40: probe runs in the startup sweep', ix.includes("step('config-probe'"));
   }
@@ -3585,10 +3602,12 @@ function sec(name) {
     ok('B40: a threadId key is a thread/channel, not a role (.roleSync.threadId)', cp('.roleSync.threadId') === 'channel' && cp('.ccChecklist.threadId') === 'channel');
     ok('B40: role paths still classify as roles', cp('.roles.iron') === 'role' && cp('.roles.staff[]') === 'role' && cp('.rolePanels[].buttons[].roleId') === 'role' && cp('.teams.activityRoles.toa') === 'role' && cp('.ccChecklist.rankRoleIds.Initiate') === 'role' && cp('.seniority.rankIds.initiate') === 'role' && cp('.bumpTool.pingRoleId') === 'role');
     ok('B40: channel-id keys and emoji/message ids classify as before', cp('.tickets.panelChannelId') === 'channel' && cp('.permissions.newMemberVisibleChannels[]') === 'channel' && cp('.teams.emojis.x') === null && cp('.channels.introduceGuideMessage') === null && cp('.guildId') === null);
+    ok('B40: *userId(s) keys classify as users, even when the key also says thread (.modmail.threadAddExcludedUserIds)', cp('.modmail.threadAddExcludedUserIds[]') === 'user' && cp('.modmail.ownerUserId') === 'user' && cp('.reminders.pingUserId') === 'user' && cp('.reminders.excludeUserIds[]') === 'user' && cp('.bumpTool.pingRoleId') === 'role');
     {
       const cfg3 = require(path.join(SRC3, 'config.js'));
       const ids3 = J3.collectConfigIds(cfg3);
       ok('B40: real config - Roles channel and CC Checklist thread are probed as channels', ids3.channels.has(cfg3.channels.roles) && !ids3.roles.has(cfg3.channels.roles) && ids3.channels.has(cfg3.ccChecklist.threadId) && !ids3.roles.has(cfg3.ccChecklist.threadId));
+      ok('B40: real config - modmail threadAddExcludedUserIds are collected as users, never as channels', cfg3.modmail.threadAddExcludedUserIds.every((id) => ids3.users.has(id) && !ids3.channels.has(id)));
       // B39
       const R = cfg3.roles;
       ok('B39: config.roles has iron, main, guest, friend, owner and a staff list', ['iron', 'main', 'guest', 'friend', 'owner'].every((k) => /^\d{17,20}$/.test(R[k])) && Array.isArray(R.staff) && R.staff.length >= 1 && R.staff.every((x) => /^\d{17,20}$/.test(x)));
