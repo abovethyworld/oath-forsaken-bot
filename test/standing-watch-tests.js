@@ -383,6 +383,39 @@ async function run() {
     assert.ok(ix._replies[0].ephemeral, 'the tap answer is private');
   }
 
+  // The Record audit line goes to the real Mod-Log, never to the
+  // channel config.channels.modLog names (that key points at
+  // Mod-And-Notes - the known trap).
+  resetAll();
+  {
+    assert.strictEqual(sw.auditLogChannelId(), '1558881164452696105',
+      'the audit line targets the real Mod-Log channel id');
+    assert.notStrictEqual(sw.auditLogChannelId(), config.channels.modLog,
+      'the audit line never uses the trapped channels.modLog value');
+    const id = '1015';
+    membership[GID][id] = { standing: 'guest', at: Date.now() - 86400000, via: 'approval' };
+    const newM = fakeMember(id, [MEMBER]);
+    const g = fakeGuild([newM]);
+    const modLogSends = [];
+    const notesSends = [];
+    g.channels.cache.set('1558881164452696105', {
+      id: '1558881164452696105',
+      send: async (p) => { modLogSends.push(p); return { id: 'ml1' }; },
+    });
+    g.channels.cache.set(config.channels.modLog, {
+      id: config.channels.modLog,
+      send: async (p) => { notesSends.push(p); return { id: 'mn1' }; },
+    });
+    await sw.onMemberUpdate(client, fakeMember(id, [GUEST]), newM,
+      { coalesceMs: 0, fetchAuditLogs: humanAudit(id, MEMBER) });
+    const ix = fakeInteraction(`swatch:record:${id}`, ownerMember(), g);
+    await sw.handleStandingWatchButton(ix);
+    assert.strictEqual(modLogSends.length, 1, 'the audit line posts once to Mod-Log');
+    assert.ok(modLogSends[0].content.includes('Standing watch:'), 'the audit line is the standing watch post');
+    assert.ok(modLogSends[0].content.includes('recorded'), 'the audit line names the record');
+    assert.strictEqual(notesSends.length, 0, 'nothing lands in Mod-And-Notes');
+  }
+
   // The gate: Lord of Chaos only.
   resetAll();
   {
