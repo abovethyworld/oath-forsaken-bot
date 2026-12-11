@@ -84,6 +84,7 @@ const client = new Client({
     GatewayIntentBits.GuildMessages, // reading messages for the !kc / !clog commands
     GatewayIntentBits.MessageContent, // !-commands (portal toggle enabled 2026-10-19)
     GatewayIntentBits.DirectMessages, // modmail: user DMs to the bot (src/modmail.js)
+    GatewayIntentBits.GuildVoiceStates, // /activity voice time (src/activity.js)
   ],
   partials: [Partials.Channel], // uncached DM channels still emit MessageCreate for modmail
   // Default: only user mentions resolve. Sends that pass their own allowedMentions override this.
@@ -396,6 +397,9 @@ client.once(Events.ClientReady, async (c) => {
   // B36a: both daily sweeps run through run(), so they record lastOk
   // and a failure reaches Bot Health.
   startWomSyncAlerts(client, run);
+  // Member activity counting (/activity card): loads its store,
+  // seeds open voice sessions, and runs its own tick/flush loop.
+  require('./activity').start(client);
   // Reminder panel: hourly sweep posts stage pings (owner only) and
   // refreshes the panel (src/reminder-panel.js).
   setInterval(() => run('reminder-panel', () => sweepReminders(client), 'Reminder panel sweep failed'), 3600 * 1000);
@@ -577,6 +581,23 @@ client.on(Events.MessageCreate, async (message) => {
 // everything that is not part of an open modmail conversation.
 client.on(Events.MessageCreate, async (message) => {
   await handleModmailMessage(message);
+});
+
+// Member activity counting (/activity): counts only — one increment
+// per non-bot guild message; no content is read or stored.
+client.on(Events.MessageCreate, (message) => {
+  require('./activity').onMessage(message);
+});
+
+// Member activity voice sessions (/activity): join/leave/switch
+// timing, AFK channel excluded inside the module.
+client.on(Events.VoiceStateUpdate, (oldState, newState) => {
+  require('./activity').onVoiceStateUpdate(oldState, newState);
+});
+
+// A member who leaves mid-session has it closed, not left accruing.
+client.on(Events.GuildMemberRemove, (member) => {
+  require('./activity').onMemberRemove(member);
 });
 // The lookup thread auto-archives after a quiet week (10080 is Discord's cap): reopen it.
 client.on(Events.ThreadUpdate, async (oldThread, newThread) => {
