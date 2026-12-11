@@ -81,6 +81,72 @@ async function setupTickets(interaction) {
 // taps that land before store.setTicket cannot both open a ticket.
 const ticketClaims = new Set();
 
+// ---- Staff thread membership (Dec 11, 2026) --------------------------
+// A ticket thread is private: a role mention inside it neither adds
+// nor notifies anyone who is not already a member. The welcome post
+// tags the Lord of Chaos role, so for that tag to reach anyone, every
+// current holder of the staff roles (config.roles.staff - the same
+// set isStaff gates tickets on) is added as a thread member at
+// creation, alongside the creator. Adding a member posts nothing and
+// pings no one, and the adds are idempotent (holders already in the
+// thread are skipped; a staff creator is never added twice).
+// Best-effort by design: a failed add is logged and ticket creation
+// carries on - the creator's ticket never breaks over a staff add.
+async function ensureStaffInTicketThread(guild, thread, creatorId) {
+  try {
+    if (!guild || !thread || !thread.members
+      || typeof thread.members.add !== 'function'
+      || typeof thread.members.fetch !== 'function') return;
+    const staffRoleIds = (config.roles && Array.isArray(config.roles.staff)) ? config.roles.staff : [];
+    if (!staffRoleIds.length) return;
+    // Current holders of the staff roles: the roles' member caches
+    // first. If any staff role has no usable member cache, fall back
+    // to one full member fetch filtered by the staff roles.
+    const holderIds = new Set();
+    let cacheComplete = true;
+    for (const roleId of staffRoleIds) {
+      const role = guild.roles && guild.roles.cache && typeof guild.roles.cache.get === 'function'
+        ? guild.roles.cache.get(roleId)
+        : null;
+      if (role && role.members && typeof role.members.keys === 'function') {
+        for (const id of role.members.keys()) holderIds.add(String(id));
+      } else {
+        cacheComplete = false;
+      }
+    }
+    if (!cacheComplete && guild.members && typeof guild.members.fetch === 'function') {
+      const all = await guild.members.fetch().catch(() => null);
+      if (all && typeof all.forEach === 'function') {
+        all.forEach((m, key) => {
+          if (m && m.roles && m.roles.cache && typeof m.roles.cache.has === 'function'
+            && staffRoleIds.some((r) => m.roles.cache.has(r))) {
+            holderIds.add(String(m.id || key));
+          }
+        });
+      }
+    }
+    // The creator is added separately, so they never come through
+    // this path (a staff member who opens a ticket is added once).
+    if (creatorId) holderIds.delete(String(creatorId));
+    if (!holderIds.size) return;
+    // Who is already in the thread. If that cannot be read, skip the
+    // adds rather than guess - the ticket still opens either way.
+    const fetched = await thread.members.fetch().catch((e) => {
+      console.error('[tickets.js] Staff thread member fetch failed:', e.message);
+      return null;
+    });
+    if (!fetched || typeof fetched.forEach !== 'function') return;
+    const inThread = new Set();
+    fetched.forEach((tm, key) => { inThread.add(String((tm && tm.id) || key)); });
+    for (const id of holderIds) {
+      if (inThread.has(id)) continue;
+      await thread.members.add(id).catch((e) => console.error(`[tickets.js] Staff thread add failed for ${id}:`, e.message));
+    }
+  } catch (err) {
+    console.error('[tickets.js] Staff thread ensure failed:', err.message);
+  }
+}
+
 async function createTicket(interaction, ticketType) {
   const claimKey = `${interaction.guildId}:${interaction.user.id}`;
   if (ticketClaims.has(claimKey)) {
@@ -135,8 +201,13 @@ async function createTicketInner(interaction, ticketType) {
       reason: `${theme.label} ticket opened by ${interaction.user.tag}`,
     });
     await deleteThreadNotification(ticketsChannel, thread);
-    // Add the ticket creator to the thread (staff see it via the role ping)
+    // Add the ticket creator to the thread
     await thread.members.add(interaction.user.id).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+    // Add every staff role holder too (Dec 11, 2026): the welcome
+    // post below tags the Lord of Chaos role, and in a private thread
+    // that tag only notifies members - without these adds it reached
+    // nobody and staff only found tickets by browsing the thread list.
+    await ensureStaffInTicketThread(interaction.guild, thread, interaction.user.id);
   } catch (err) {
     await interaction.editReply('Could not create the ticket thread. Make sure I have the **Create Private Threads** permission.');
     return;
@@ -157,7 +228,10 @@ async function createTicketInner(interaction, ticketType) {
       .setEmoji('🔒')
   );
   await thread.send({
-    // Staff are tagged on new tickets and the role ping notifies for real (live since launch).
+    // Staff are tagged on new tickets. Every staff role holder was
+    // added as a thread member above, so the Lord of Chaos tag here
+    // notifies for real - a role ping inside a private thread only
+    // ever reaches members.
     content: `${interaction.user} <@&${config.roles.staff[0]}>`.trim(),
     embeds: [embed],
     components: [closeRow],
@@ -457,4 +531,4 @@ async function executePromotion(interaction, choice) {
 // command, which dispatches to setupTickets (exported below).
 const commands = [];
 
-module.exports = { commands, setupTickets, handleTicketButton, handleMemberSelect, handleMemberConfirm };
+module.exports = { commands, setupTickets, handleTicketButton, handleMemberSelect, handleMemberConfirm, ensureStaffInTicketThread };
