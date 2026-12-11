@@ -11,10 +11,6 @@
 //    order) - this button is the only door for posting contracts.
 //  - Link an RSN: opens the staff-link flow (stafflink:open, routed to
 //    src/staff-link.js; this module adds only the button)
-//  - Start modmail: opens the modmail start flow (modmail:start,
-//    routed to src/modmail.js; this module adds only the button).
-//    The conversation thread still opens under Mod-And-Notes -
-//    Staff Controls is just another door to start one.
 //
 // The owner jobs (seniority, bot status, permissions, apply stats,
 // repost panels) live on the Owner Controls panel (src/owner-controls.js).
@@ -56,14 +52,12 @@ const TEXT = {
   lines: [
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     'Link an RSN - Links a RuneScape name to a member\'s Discord. Their active RSN stays the same.',
-    'Start modmail - Messages a member through the bot. The thread opens in Mod-And-Notes, and they never see who typed it.',
     'Post bounty contract - Posts a contract from the bounty sheet to the bounty board.',
   ],
   buttons: {
     pool: 'Reload bounties',
     bountyPost: 'Post bounty contract',
     link: 'Link an RSN',
-    modmail: 'Start modmail',
   },
   bountyBadDays: 'Days must be a whole number from 1 to 90, or left blank. Nothing was posted.',
   bountyBadAmount: 'Proof amount must be a whole number of 1 or more, or left blank. Nothing was posted.',
@@ -113,7 +107,6 @@ function buildButtons() {
       btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Primary),
       btn('sctl:bounty', TEXT.buttons.bountyPost, ButtonStyle.Primary),
       btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Danger),
-      btn('modmail:start', TEXT.buttons.modmail, ButtonStyle.Secondary),
     ),
   ];
 }

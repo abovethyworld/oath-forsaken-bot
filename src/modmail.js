@@ -1,8 +1,10 @@
 // Modmail (owner ruling, Dec 10, 2026): the standard modmail pattern
 // (ModMail/modmailbot and friends), kept lean. A conversation is one
-// thread per user under the Mod-And-Notes channel
-// (config.modmail.parentChannelId; note config.channels.modLog also
-// points at that same channel - it is NOT the Mod-Log channel).
+// thread per user under the Modmail channel
+// (config.modmail.parentChannelId; it got its own channel on
+// Dec 10, 2026 - before that the threads lived under Mod-And-Notes,
+// which is where config.channels.modLog points - it is NOT the
+// Mod-Log channel).
 // Messages the user DMs to the bot land in their thread; messages
 // the owner types in the thread are relayed to the user's DMs by the
 // bot, so the conversation never touches the owner's personal
@@ -12,7 +14,7 @@
 // Staff-gated throughout (owner ruling, Dec 10, 2026): any clan
 // staff member (config.roles.staff, via utils isStaff) can start a
 // conversation from the staff side, reply in a thread, or close one.
-// Threads are public threads under Mod-And-Notes, so all staff can
+// Threads are public threads under the Modmail channel, so all staff can
 // see them by default. The one owner-only piece is the ping when a
 // user cold-DMs the bot: that pings the clan owner alone
 // (config.modmail.ownerUserId).
@@ -399,7 +401,7 @@ async function findParent(client) {
   try { return await client.channels.fetch(id); } catch { return null; }
 }
 
-// Open (or reuse) the per-user thread under Mod-And-Notes. One open
+// Open (or reuse) the per-user thread under the Modmail channel. One open
 // conversation per user, like every established modmail bot.
 async function openConversation(client, user, openedBy) {
   const state = loadState();
@@ -597,7 +599,7 @@ function panelPayload() {
   return { embeds: [embed], components: [row], allowedMentions: { parse: [] } };
 }
 
-// Boot entry: post the start panel in Mod-And-Notes; when it already
+// Boot entry: post the start panel in the Modmail channel; when it already
 // exists, EDIT it so a presentation change actually lands on the
 // live panel instead of only on a future repost.
 async function ensureModmailPanel(client) {
@@ -702,7 +704,7 @@ async function handleModmailModal(interaction) {
       }).catch(() => {});
     }
   }
-  await interaction.editReply({ content: `Modmail started with ${member.user.username}. Reply in the thread under Mod-And-Notes.` });
+  await interaction.editReply({ content: `Modmail started with ${member.user.username}. Reply in the thread under Modmail.` });
 }
 
 // ---- Message relay ------------------------------------------------------------
@@ -765,7 +767,7 @@ async function handleModmailMessage(message) {
 
 // ---- Slash command --------------------------------------------------------
 // /modmail <user> [message]: the staff-side start Gavin pictured.
-// Creates (or reuses) the user's thread under Mod-And-Notes; when a
+// Creates (or reuses) the user's thread under the Modmail channel; when a
 // first message is given it is relayed to the user word for word,
 // otherwise the thread just opens and staff type in it.
 async function modmailCommand(interaction) {
