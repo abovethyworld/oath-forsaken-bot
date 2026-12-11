@@ -3,11 +3,17 @@
 // every member command as a slash mention plus one plain sentence,
 // and opens the setup card. /staff-help is the same shape for staff
 // commands, gated on Moderate Members. Setup card content comes from
-// guide-content.json (the same file the website guide is built
-// from, so the words can never drift apart): the live copy sits in
-// the data dir; the bundled src copy is the first-boot fallback.
+// the bundled src/guide-content.json (the same file the website guide
+// is built from, so the words can never drift apart). That bundled
+// file is the single source of truth: officer edits made with
+// /panel-text are stored as sparse per-page overrides in
+// data/panel-text.json and merged over the bundled pages here. A
+// data/guide-content.json file is a legacy shadow from the old
+// whole-copy mechanism and is never read; the boot config check
+// flags it when it diverges from the bundled guide.
 const fs = require('fs');
 const path = require('path');
+const { mergeGuideOverrides } = require('./panel-text');
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -19,28 +25,45 @@ const {
 const { ZAMORAK_RED } = require('./utils');
 const { scheduleEphemeralDelete } = require('./auto-delete');
 
-const CONTENT_FILE = path.join(__dirname, '..', 'data', 'guide-content.json');
+const BUNDLED_FILE = path.join(__dirname, 'guide-content.json');
+const OVERRIDES_FILE = path.join(__dirname, '..', 'data', 'panel-text.json');
 const LOGO_URL = 'https://oathforsaken.cc/assets/server-icon-helm.gif';
 
 let CONTENT = null;
-let contentMtime = 0;
+let BASE = null;
+let baseMtime = -1;
+let overridesMtime = -1;
+
+function readJsonFile(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+function mtimeOf(file) {
+  try { return fs.statSync(file).mtimeMs; } catch { return 0; }
+}
+
+function loadBase(bm) {
+  if (BASE && bm === baseMtime) return;
+  BASE = readJsonFile(BUNDLED_FILE);
+  if (!BASE) {
+    try { BASE = require('./guide-content.json'); } catch { BASE = null; }
+  }
+  baseMtime = bm;
+}
 
 function loadContent() {
-  try {
-    const st = fs.statSync(CONTENT_FILE);
-    if (st.mtimeMs !== contentMtime) {
-      CONTENT = JSON.parse(fs.readFileSync(CONTENT_FILE, 'utf8'));
-      contentMtime = st.mtimeMs;
-      console.log(`Guide content loaded from data dir: ${(CONTENT.pages || []).length} pages`);
-    }
-  } catch {
-    if (!CONTENT) {
-      try {
-        CONTENT = require('./guide-content.json');
-      } catch {
-        CONTENT = { intro: '', siteUrl: 'https://oathforsaken.cc/guide', pages: [] };
-      }
-    }
+  const bm = mtimeOf(BUNDLED_FILE);
+  const om = mtimeOf(OVERRIDES_FILE);
+  if (CONTENT && bm === baseMtime && om === overridesMtime) return CONTENT;
+  loadBase(bm);
+  const overrides = readJsonFile(OVERRIDES_FILE) || {};
+  overridesMtime = om;
+  CONTENT = BASE
+    ? mergeGuideOverrides(BASE, overrides)
+    : { intro: '', siteUrl: 'https://oathforsaken.cc/guide', pages: [] };
+  const active = Object.keys(overrides).filter((k) => k.startsWith('guide.'));
+  console.log(`Guide content loaded from the bundled guide: ${(CONTENT.pages || []).length} pages`);
+  if (active.length) {
+    console.log(`Guide: officer overrides active (data/panel-text.json): ${active.join(', ')}`);
   }
   return CONTENT;
 }
