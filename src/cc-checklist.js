@@ -170,7 +170,7 @@ function buildEmbed(entries, page) {
   let desc = lines.join('\n\n');
   embed.setDescription(desc);
 
-  let footer = 'Update their in-game clan chat rank, then hit \u2705.';
+  let footer = 'Update their in-game clan chat rank, then hit \u2705. \u23f8\ufe0f holds an entry. Clear All clears the list.';
   if (totalPages > 1) {
     footer += ` Page ${page + 1} of ${totalPages} (${entries.length} total).`;
   }

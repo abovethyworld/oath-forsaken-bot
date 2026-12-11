@@ -232,17 +232,29 @@ check('header embed carries the user info the reference bots show', () => {
   assert.strictEqual(e.author.name, 'someone');
 });
 
-check('reminder panel embed: house colour, field sections, short footer, no timestamp', () => {
+check('reminder panel embed: CC Updater shape - Zamorak red, one description, blank-line entries, footer names the button', () => {
   const e = buildEmbed({
     notApplied: [{ userId: '111', stage: 1, since: NOW - DAY }],
     guests: [{ userId: '222', stage: 3, since: NOW - 3 * DAY }],
   }).toJSON();
   assert.strictEqual(e.color, PANEL_COLOR);
-  assert.strictEqual(e.color, 0xA31621); // WOM Sync house red
-  assert.deepStrictEqual(e.fields.map((f) => f.name), ['Not applied yet', 'Guests to check in with']);
-  assert.strictEqual(e.footer.text, 'Nothing is sent to these members.');
+  assert.strictEqual(e.color, 0x6b0e0e); // Zamorak red, the CC Rank Checklist panel's colour
+  assert.strictEqual(e.fields, undefined);
+  assert.strictEqual(e.description, [
+    '**Not applied yet**',
+    `**1.** <@111> — day 1\n⛧ Joined <t:${Math.floor((NOW - DAY) / 1000)}:R>`,
+    '',
+    '**Guests to check in with**',
+    `**1.** <@222> — day 3\n⛧ Guest since <t:${Math.floor((NOW - 3 * DAY) / 1000)}:R>`,
+  ].join('\n'));
+  assert.strictEqual(e.footer.text, 'Nothing is sent to these members. Hit Mark contacted once you have messaged someone; that stage stops pinging.');
   assert.strictEqual(e.timestamp, undefined);
-  assert.strictEqual(e.description, undefined);
+});
+
+check('reminder panel embed: empty state is the one-line CC-style all-clear', () => {
+  const e = buildEmbed({ notApplied: [], guests: [] }).toJSON();
+  assert.strictEqual(e.description, '⛧ All caught up. Nobody is waiting on a check-in.');
+  assert.strictEqual(e.fields, undefined);
 });
 
 check('grouped ping: one message, owner mentioned once, tracked people never mentioned', () => {
@@ -414,9 +426,9 @@ check('panel rows gain a Contacted note only for marked people', () => {
     notApplied: [{ userId: '111', stage: 1, since: NOW - DAY }],
     guests: [{ userId: '222', stage: 3, since: NOW - 3 * DAY }],
   }, contacted).toJSON();
-  const [naField, guestField] = e.fields;
-  assert.ok(!naField.value.includes('Contacted'));
-  assert.ok(guestField.value.includes(`Contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
+  const desc = e.description;
+  assert.ok(desc.includes(`Contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
+  assert.strictEqual((desc.match(/Contacted/g) || []).length, 1);
 });
 
 // Async mirror checks (kept out of the sync check() flow above)

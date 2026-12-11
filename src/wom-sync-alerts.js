@@ -125,7 +125,7 @@ const HEADINGS = [
 ];
 
 const EMBED_COLOR = 0xA31621;
-const EMBED_FOOTER = "Fixed cases aren't posted again. The bot changes nothing in the group; adds, removals and renames are done by hand.";
+const EMBED_FOOTER = "Fixed cases aren't posted again. The bot changes nothing in the group; adds, removals and renames are done by hand. Hit ✅ once a case is fixed by hand. Clear All settles the list.";
 
 // The standing embed when nothing is open. One line, kept in the
 // same shape as the Role Sync panel's all-clear.
