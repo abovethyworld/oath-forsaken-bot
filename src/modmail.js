@@ -15,9 +15,20 @@
 // staff member (config.roles.staff, via utils isStaff) can start a
 // conversation from the staff side, reply in a thread, or close one.
 // Threads are public threads under the Modmail channel, so all staff can
-// see them by default. The one owner-only piece is the ping when a
-// user cold-DMs the bot: that pings the clan owner alone
-// (config.modmail.ownerUserId).
+// see them by default. The Dec 10 ruling also made the ping on a
+// user cold-DM owner-only (the clan owner alone,
+// config.modmail.ownerUserId).
+//
+// SUPERSEDED in part (owner ruling, Dec 11, 2026: "Fix mod mail" /
+// "Add them to doorman ping"): at thread creation every holder of
+// the five staff roles is added as a thread member
+// (ensureStaffInModmailThread), and the opening ping now pings the
+// Doorman role (config.tickets.applyPingRoleId - the door-duty role
+// the application flow already pings) alongside the owner, so the
+// staff are actually notified. Doorman membership itself is the
+// owner's to manage by hand; the bot never changes it. User
+// replies relay with no per-reply ping (staff are thread members
+// by then and get unreads; a ping per reply would spam).
 //
 // NO auto replies and no canned text, with ONE owner-approved
 // exception (Dec 10, 2026): when a user opens a conversation by
@@ -114,13 +125,36 @@ const TEXT = {
   closedLogTitle: '⛧ Modmail closed ⛧',
   headerTitle: '⛧ Modmail ⛧',
   headerHint: 'Type here to reply to them by DM.\nLines starting with // stay in this thread.',
-  openedPing: (ownerId, name) => `<@${ownerId}> New modmail from ${name}.`,
+  openedPing: (ownerId, roleId, name) => (roleId
+    ? `<@${ownerId}> <@&${roleId}> New modmail from ${name}.`
+    : `<@${ownerId}> New modmail from ${name}.`),
   closed: (name) => `Closed the modmail with ${name}.`,
 };
 
 function ownerId() {
   return (config.modmail && config.modmail.ownerUserId) || null;
 }
+
+// The Doorman role: the door-duty ping role the application flow
+// already uses (config.tickets.applyPingRoleId, read cross-section
+// the same way recruit.js reads it). The owner manages its
+// membership by hand; the bot only ever pings it.
+function doormanRoleId() {
+  return (config.tickets && config.tickets.applyPingRoleId) || null;
+}
+
+// Thread-add exclusion (owner ruling, Dec 11, 2026: "Remove nick
+// from mod mail and tickets"): the user IDs in
+// config.modmail.threadAddExcludedUserIds are never added to a
+// modmail thread by the staff auto-add below, even while they hold
+// a staff role. Both of Nick's accounts (itsnickss, nikolai) - he
+// keeps the Chaos Machinist role; this governs only the thread
+// adds, applied by user ID so it holds for both accounts.
+const THREAD_ADD_EXCLUDED_USER_IDS = new Set(
+  (config.modmail && Array.isArray(config.modmail.threadAddExcludedUserIds))
+    ? config.modmail.threadAddExcludedUserIds.map(String)
+    : [],
+);
 
 function parentChannelId() {
   return (config.modmail && config.modmail.parentChannelId)
@@ -401,6 +435,66 @@ async function findParent(client) {
   try { return await client.channels.fetch(id); } catch { return null; }
 }
 
+// Add every current holder of the five staff roles
+// (config.roles.staff) to a freshly created modmail thread, so the
+// opening ping actually reaches them and the thread shows in their
+// unreads (owner ruling, Dec 11, 2026). Same shape as the ticket
+// fix's ensureStaffInTicketThread: role member caches first, one
+// full member fetch as fallback, thread members read first so
+// nobody is added twice, and every failure is caught per holder -
+// a failed add never breaks the open.
+async function ensureStaffInModmailThread(guild, thread) {
+  try {
+    if (!guild || !thread || !thread.members
+      || typeof thread.members.add !== 'function'
+      || typeof thread.members.fetch !== 'function') return;
+    const staffRoleIds = (config.roles && Array.isArray(config.roles.staff)) ? config.roles.staff : [];
+    if (!staffRoleIds.length) return;
+    const holderIds = new Set();
+    let cacheComplete = true;
+    for (const roleId of staffRoleIds) {
+      const role = guild.roles && guild.roles.cache && typeof guild.roles.cache.get === 'function'
+        ? guild.roles.cache.get(roleId)
+        : null;
+      if (role && role.members && typeof role.members.keys === 'function') {
+        for (const id of role.members.keys()) holderIds.add(String(id));
+      } else {
+        cacheComplete = false;
+      }
+    }
+    if (!cacheComplete && guild.members && typeof guild.members.fetch === 'function') {
+      const all = await guild.members.fetch().catch(() => null);
+      if (all && typeof all.forEach === 'function') {
+        all.forEach((m, key) => {
+          if (m && m.roles && m.roles.cache && typeof m.roles.cache.has === 'function'
+            && staffRoleIds.some((r) => m.roles.cache.has(r))) {
+            holderIds.add(String(m.id || key));
+          }
+        });
+      }
+    }
+    // Excluded accounts are never added, staff role or not (owner
+    // ruling, Dec 11, 2026 - see THREAD_ADD_EXCLUDED_USER_IDS).
+    for (const id of THREAD_ADD_EXCLUDED_USER_IDS) holderIds.delete(id);
+    if (!holderIds.size) return;
+    // Who is already in the thread. If that cannot be read, skip the
+    // adds rather than guess - the conversation still opens either way.
+    const fetched = await thread.members.fetch().catch((e) => {
+      console.error(`${TAG} staff thread member fetch failed:`, e.message);
+      return null;
+    });
+    if (!fetched || typeof fetched.forEach !== 'function') return;
+    const inThread = new Set();
+    fetched.forEach((tm, key) => { inThread.add(String((tm && tm.id) || key)); });
+    for (const id of holderIds) {
+      if (inThread.has(id)) continue;
+      await thread.members.add(id).catch((e) => console.error(`${TAG} staff thread add failed for ${id}:`, e.message));
+    }
+  } catch (err) {
+    console.error(`${TAG} staff thread ensure failed:`, err.message);
+  }
+}
+
 // Open (or reuse) the per-user thread under the Modmail channel. One open
 // conversation per user, like every established modmail bot.
 async function openConversation(client, user, openedBy) {
@@ -425,6 +519,16 @@ async function openConversation(client, user, openedBy) {
     reason: 'Modmail conversation',
   });
   await deleteThreadNotification(parent, thread);
+  // Staff are thread members from the moment the thread exists, so
+  // the opening ping below lands and later replies show as unreads
+  // (owner ruling, Dec 11, 2026). Best-effort: the ensure swallows
+  // its own errors and never blocks the open.
+  try {
+    const guild = client.guilds && client.guilds.cache
+      ? client.guilds.cache.get(config.guildId)
+      : null;
+    await ensureStaffInModmailThread(guild, thread);
+  } catch { /* the open proceeds either way */ }
   state.conversations[user.id] = { threadId: thread.id, openedAt: Date.now(), openedBy };
   saveState(state);
   // User-info header embed, like the reference bots open with.
@@ -469,9 +573,16 @@ async function openConversation(client, user, openedBy) {
   if (openedBy === 'user') {
     const owner = ownerId();
     if (owner) {
+      // Owner user ping + Doorman role ping in the same message
+      // (owner ruling, Dec 11, 2026, superseding the Dec 10
+      // owner-only ping). The staff holders were added as thread
+      // members above, so the role ping notifies for real.
+      const roleId = doormanRoleId();
       await thread.send({
-        content: TEXT.openedPing(owner, user.username),
-        allowedMentions: { users: [owner] },
+        content: TEXT.openedPing(owner, roleId, user.username),
+        allowedMentions: roleId
+          ? { users: [owner], roles: [roleId] }
+          : { users: [owner] },
       }).catch(() => {});
     }
     // The one approved system-written user message: tell the user
@@ -847,6 +958,9 @@ module.exports = {
   buildCloseEmbed,
   replaceWithStaffEmbed,
   closeConversation,
+  doormanRoleId,
+  THREAD_ADD_EXCLUDED_USER_IDS,
+  ensureStaffInModmailThread,
   ensureModmailPanel,
   handleModmailButton,
   handleModmailModal,

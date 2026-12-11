@@ -754,7 +754,11 @@
   "modmail": {
     "parentChannelId": "1580754304359211049",
     "ownerUserId": "385447896822054913",
-    "logChannelId": "1558881164452696105"
+    "logChannelId": "1558881164452696105",
+    "threadAddExcludedUserIds": [
+      "1222683261457797121",
+      "102620354731585536"
+    ]
   },
   "rsnLookup": {
     "parentChannelId": "1573498380510826567"
