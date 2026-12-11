@@ -82,25 +82,29 @@ function createDueScheduler({ table, run, runSync, readStatus, now = () => Date.
 // ─── Config id probe (B40) ──────────────────────────────────────────
 const SNOWFLAKE = /^\d{17,20}$/;
 
-// Classify a config path ('.teams.activityRoles.toa') as role or
-// channel by its key names. Emoji, message and guild ids are skipped.
-// Order matters (B40 addendum): anything under `channels` is a channel, and
+// Classify a config path ('.teams.activityRoles.toa') as role,
+// channel or user by its key names. Emoji, message and guild ids are
+// skipped. Order matters (B40 addendum): a *userId(s) key is a user id
+// even when the key also says "thread" (.modmail.threadAddExcludedUserIds
+// holds user ids, not threads); anything under `channels` is a channel, and
 // a threadId / *thread* / *channel* key is a thread/channel even when an
 // earlier segment says "role" (.roleSync.threadId); only then do
 // role/roles/rankIds-style paths count as roles.
 function classifyPath(p) {
   if (/emoji|message|msg|guildid/i.test(p)) return null;
-  if (/^\.channels(\.|$)/.test(p)) return 'channel';
   const last = p.replace(/\[\]$/g, '').split('.').pop().replace(/\[\]/g, '');
+  if (/userid/i.test(last)) return 'user';
+  if (/^\.channels(\.|$)/.test(p)) return 'channel';
   if (/thread|channel|categor/i.test(last) || /thread/i.test(p) || /newmembervisible/i.test(p)) return 'channel';
   if (/role|rankids/i.test(p)) return 'role';
   return null;
 }
 
-// Returns { channels: Map(id -> [where]), roles: Map(id -> [where]) }.
+// Returns { channels, roles, users: Map(id -> [where]) }.
 function collectConfigIds(cfg) {
   const channels = new Map();
   const roles = new Map();
+  const users = new Map();
   const add = (map, id, where) => {
     if (!map.has(id)) map.set(id, []);
     const list = map.get(id);
@@ -114,20 +118,22 @@ function collectConfigIds(cfg) {
       const kind = classifyPath(p);
       if (kind === 'role') add(roles, o, p);
       else if (kind === 'channel') add(channels, o, p);
+      else if (kind === 'user') add(users, o, p);
       return;
     }
     // Ids embedded in copy: <#channel> and <@&role> mentions.
     for (const m of o.matchAll(/<#(\d{17,20})>/g)) add(channels, m[1], `${p} (copy)`);
     for (const m of o.matchAll(/<@&(\d{17,20})>/g)) add(roles, m[1], `${p} (copy)`);
   })(cfg, '');
-  return { channels, roles };
+  return { channels, roles, users };
 }
 
 // Resolves every id against the live guild. Returns the missing ones.
 async function probeConfig(client, guild, cfg) {
-  const { channels, roles } = collectConfigIds(cfg);
+  const { channels, roles, users } = collectConfigIds(cfg);
   const missingRoles = [];
   const missingChannels = [];
+  const missingUsers = [];
   await guild.roles.fetch().catch(() => null);
   for (const [id, where] of roles) {
     if (!guild.roles.cache.has(id)) missingRoles.push({ id, where });
@@ -137,7 +143,12 @@ async function probeConfig(client, guild, cfg) {
     const ch = await client.channels.fetch(id).catch(() => null);
     if (!ch) missingChannels.push({ id, where });
   }
-  return { missingRoles, missingChannels, checked: channels.size + roles.size };
+  for (const [id, where] of users) {
+    if (guild.members.cache.has(id)) continue;
+    const member = await guild.members.fetch(id).catch(() => null);
+    if (!member) missingUsers.push({ id, where });
+  }
+  return { missingRoles, missingChannels, missingUsers, checked: channels.size + roles.size + users.size };
 }
 
 function formatProbe(result) {
@@ -145,13 +156,15 @@ function formatProbe(result) {
   const fmt = (m) => `• ${m.id} (${m.where.join(', ')})`;
   if (result.missingChannels.length) lines.push('Channels / threads that do not resolve:', ...result.missingChannels.map(fmt));
   if (result.missingRoles.length) lines.push('Roles that do not resolve:', ...result.missingRoles.map(fmt));
-  return `Config check at boot: ${result.missingChannels.length + result.missingRoles.length} of ${result.checked} configured ids are missing from the server.\n${lines.join('\n')}`;
+  if (result.missingUsers.length) lines.push('Users that do not resolve:', ...result.missingUsers.map(fmt));
+  const missing = result.missingChannels.length + result.missingRoles.length + result.missingUsers.length;
+  return `Config check at boot: ${missing} of ${result.checked} configured ids are missing from the server.\n${lines.join('\n')}`;
 }
 
 // One Bot Health message, only when something is missing.
 async function runConfigProbe(client, guild, cfg, alertHealth) {
   const result = await probeConfig(client, guild, cfg);
-  if (result.missingChannels.length || result.missingRoles.length) {
+  if (result.missingChannels.length || result.missingRoles.length || result.missingUsers.length) {
     await alertHealth(client, 'config-probe', formatProbe(result));
   }
   return result;
