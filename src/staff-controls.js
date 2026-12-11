@@ -58,6 +58,7 @@ const TEXT = {
   lines: [
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     'Link an RSN - Links a RuneScape name to a member\'s Discord. Their active RSN stays the same.',
+    'Calendar sync - Re-reads the clan Google Calendar and refreshes the Event Calendar post.',
     'Notes - Add or read staff notes on a member.',
   ],
   buttons: {

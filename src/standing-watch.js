@@ -259,6 +259,7 @@ function entryText({ userId, implied, recorded, actorId }) {
     `<@${userId}> — standing roles changed by hand, and the record does not match.`,
     `Roles say: **${label(implied)}** · Record says: **${recorded ? label(recorded) : 'no record'}**`,
     actorId ? `Changed by: <@${actorId}>` : 'Changed by: not named in the audit log.',
+    `Record as ${label(implied)} updates the record to match the roles. Dismiss leaves both as they are.`,
   ];
   return lines.join('\n');
 }

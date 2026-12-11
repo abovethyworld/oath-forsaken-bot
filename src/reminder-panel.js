@@ -32,14 +32,17 @@
 // "Contacted <date>" note, and later stages still ping as normal.
 // Tapping again refreshes the record to the newest stage and date.
 //
-// Presentation spruce (Dec 10, 2026, owner request): the panel now
-// follows the WOM Sync panel's house shape - blood-red colour,
-// sections as separate embed fields (spacing instead of one cramped
-// description block), a short footer, and NO timestamp (the auto
-// timestamp is what made the old footer run on). Stage pings are
-// grouped: one message per sweep mentions the owner once and lists
-// each crossing compactly, instead of one full restatement per
-// person.
+// Presentation (Dec 10, 2026 spruce; Dec 11, 2026 restyle to the
+// CC Updater standard, owner order): the panel is built like the
+// CC Rank Checklist panel (src/cc-checklist.js) - Zamorak red, one
+// description (no fields), each person a numbered entry whose
+// second line opens with the ⛧ marker and carries the relative
+// date, entries separated by blank lines, section headings as bold
+// lines inside the description, the empty state as one ⛧ line, a
+// short instruction footer that names what the Mark contacted
+// button does, and NO timestamp. Stage pings are grouped: one
+// message per sweep mentions the owner once and lists each
+// crossing compactly, instead of one full restatement per person.
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -52,7 +55,7 @@ const path = require('node:path');
 const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
-const { needChannel, deleteThreadNotification } = require('./utils');
+const { needChannel, deleteThreadNotification, ZAMORAK_RED } = require('./utils');
 const { markerRoleId } = require('./not-in-clan');
 const { getOriginalJoinDate } = require('./join-dates');
 
@@ -60,8 +63,8 @@ const TAG = '[reminder-panel]';
 const STATE_FILE = path.join(__dirname, '..', 'data', 'reminder-panel.json');
 const PANEL_THREAD_NAME = 'Reminders';
 const PANEL_TITLE = '⛧ Reminders ⛧';
-const PANEL_COLOR = 0xA31621; // the WOM Sync panel's blood red
-const STYLE_VERSION = 3; // in the panel signature: a restyle re-renders once
+const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
+const STYLE_VERSION = 4; // in the panel signature: a restyle re-renders once
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const DAY_MS = 24 * 3600 * 1000;
 const NOT_APPLIED_STAGES = [1, 3, 7];
@@ -71,10 +74,10 @@ const TEXT = {
   // DRAFT strings (Dec 10, 2026), not yet ruled on by the owner.
   notAppliedHeading: 'Not applied yet',
   guestsHeading: 'Guests to check in with',
-  empty: 'All caught up. Nobody is waiting on a check-in.',
-  notAppliedRow: (n, id, stage, since) => `**${n}.** <@${id}> — day ${stage}${since ? `\nJoined <t:${Math.floor(since / 1000)}:R>` : ''}`,
-  guestRow: (n, id, stage, since) => `**${n}.** <@${id}> — day ${stage}${since ? `\nGuest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
-  footer: 'Nothing is sent to these members.',
+  empty: '⛧ All caught up. Nobody is waiting on a check-in.',
+  notAppliedRow: (n, id, stage, since) => `**${n}.** <@${id}> — day ${stage}${since ? `\n⛧ Joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  guestRow: (n, id, stage, since) => `**${n}.** <@${id}> — day ${stage}${since ? `\n⛧ Guest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  footer: 'Nothing is sent to these members. Hit Mark contacted once you have messaged someone; that stage stops pinging.',
   pingLead: (ownerId) => `<@${ownerId}> New reminders:`,
   pingItem: (name, kind, stage) => `${name} (${kind === 'na' ? 'not applied' : 'guest check-in'}, day ${stage})`,
   contactedNote: (at) => `\nContacted <t:${Math.floor(at / 1000)}:R>`,
@@ -236,6 +239,9 @@ function prunePinged(rows, pinged) {
   return out;
 }
 
+// The CC Rank Checklist shape: one description, no fields. Each
+// section is a bold heading line followed by its entries; entries
+// are separated by blank lines, and sections are too.
 function buildEmbed(rows, contacted) {
   const embed = new EmbedBuilder()
     .setColor(PANEL_COLOR)
@@ -249,18 +255,16 @@ function buildEmbed(rows, contacted) {
     const rec = contacted && typeof contacted === 'object' ? contacted[contactKey(kind, userId)] : null;
     return rec && Number.isFinite(rec.at) ? TEXT.contactedNote(rec.at) : '';
   };
+  const sections = [];
   if (rows.notApplied.length) {
-    embed.addFields({
-      name: TEXT.notAppliedHeading,
-      value: rows.notApplied.map((r, i) => TEXT.notAppliedRow(i + 1, r.userId, Math.max(r.stage, 1), r.since) + noteFor('na', r.userId)).join('\n'),
-    });
+    const entries = rows.notApplied.map((r, i) => TEXT.notAppliedRow(i + 1, r.userId, Math.max(r.stage, 1), r.since) + noteFor('na', r.userId));
+    sections.push(`**${TEXT.notAppliedHeading}**\n${entries.join('\n\n')}`);
   }
   if (rows.guests.length) {
-    embed.addFields({
-      name: TEXT.guestsHeading,
-      value: rows.guests.map((r, i) => TEXT.guestRow(i + 1, r.userId, Math.max(r.stage, 1), r.since) + noteFor('guest', r.userId)).join('\n'),
-    });
+    const entries = rows.guests.map((r, i) => TEXT.guestRow(i + 1, r.userId, Math.max(r.stage, 1), r.since) + noteFor('guest', r.userId));
+    sections.push(`**${TEXT.guestsHeading}**\n${entries.join('\n\n')}`);
   }
+  embed.setDescription(sections.join('\n\n'));
   return embed;
 }
 
