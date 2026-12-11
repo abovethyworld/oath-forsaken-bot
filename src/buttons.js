@@ -19,6 +19,7 @@ const { handleRoleSyncButton } = require('./role-sync-panel');
 const { handleStaffControlsButton } = require('./staff-controls');
 const { handleOwnerControlsButton } = require('./owner-controls');
 const { handleModmailButton } = require('./modmail');
+const { handleNoteButton } = require('./notes');
 const config = require('./config');
 
 function panelRoleIds() {
@@ -44,6 +45,7 @@ async function routeButton(interaction) {
   if (kind === 'sctl') return handleStaffControlsButton(interaction);
   if (kind === 'octl') return handleOwnerControlsButton(interaction);
   if (kind === 'modmail') return handleModmailButton(interaction);
+  if (kind === 'note') return handleNoteButton(interaction);
   if (kind === 'apply') return handleApplyButton(interaction);
   if (kind === 'cc') return handleCcButton(interaction);
   if (kind === 'womsync') return handleWomSyncButton(interaction);

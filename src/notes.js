@@ -16,8 +16,15 @@
 // copy, never the storage: /note view answers from the data file even
 // if a post was deleted by hand. Posts are sent with mentions off —
 // notes never ping anyone.
+//
+// A second door onto the same store: the Notes button on the Staff
+// Controls panel (Dec 11, 2026 — Staff Controls only, nothing in
+// modmail). It reuses this module's resolver, add modal, view embed
+// and removal; see openNotesPicker / handleNoteButton below.
 const path = require('node:path');
 const {
+  ButtonBuilder,
+  ButtonStyle,
   EmbedBuilder,
   ModalBuilder,
   SlashCommandBuilder,
@@ -234,6 +241,51 @@ async function postToModLog(interaction, payload) {
   });
 }
 
+// ─── Shared pieces (slash command + Staff Controls button flow) ────
+// The add modal, built once and shown by both /note add and the
+// button flow's Add action, so both doors submit through the same
+// note:add:<userId> modal and the same handleNoteModal path.
+function buildNoteModal(userId, tag) {
+  return new ModalBuilder()
+    .setCustomId(`note:add:${userId}`)
+    .setTitle(`Note about ${tag}`.slice(0, 45))
+    .addComponents(new ActionRowBuilder().addComponents(
+      new TextInputBuilder()
+        .setCustomId('text')
+        .setLabel('Note (staff only, never sent to them)')
+        .setStyle(TextInputStyle.Paragraph)
+        .setRequired(true)
+        .setMaxLength(NOTE_TEXT_MAX),
+    ));
+}
+
+// The removal itself: drop the note from the store, take its
+// Mod-And-Notes post down with it (best effort — a post deleted by
+// hand never blocks the removal), and leave the one-line audit post.
+// Returns the removed note, or null when there is no such note.
+async function removeNoteEverywhere(interaction, userId, noteId) {
+  const data = loadNotes();
+  const removed = removeNote(data, userId, noteId);
+  if (!removed) return null;
+  saveNotes(data);
+  if (removed.postId) {
+    const channelId = config.channels && config.channels.modLog;
+    const channel = channelId && interaction.guild
+      ? interaction.guild.channels.cache.get(channelId)
+        || await interaction.guild.channels.fetch(channelId).catch(() => null)
+      : null;
+    if (channel) {
+      const msg = await channel.messages.fetch(removed.postId).catch(() => null);
+      if (msg) await msg.delete().catch(() => {});
+    }
+  }
+  const tag = await targetTag(interaction, userId);
+  await postToModLog(interaction, {
+    content: `Note #${removed.id} for ${tag} removed by ${interaction.user.tag}.`,
+  });
+  return removed;
+}
+
 // ─── Handlers ───────────────────────────────────────────────────────
 async function noteCommand(interaction) {
   if (!isStaff(interaction)) {
@@ -261,31 +313,12 @@ async function noteCommand(interaction) {
     const userId = await resolveOrReply(interaction, query);
     if (!userId) return;
     const noteId = interaction.options.getInteger('number', true);
-    const data = loadNotes();
-    const removed = removeNote(data, userId, noteId);
+    const removed = await removeNoteEverywhere(interaction, userId, noteId);
     if (!removed) {
       await interaction.reply({ content: `No note #${noteId} for that member. Run /note view to see the numbers.`, ephemeral: true });
       return;
     }
-    saveNotes(data);
-    // Take the Mod-And-Notes post down with the note, best effort: a
-    // post deleted by hand earlier (or a missing channel) never blocks
-    // the removal itself.
-    if (removed.postId) {
-      const channelId = config.channels && config.channels.modLog;
-      const channel = channelId && interaction.guild
-        ? interaction.guild.channels.cache.get(channelId)
-          || await interaction.guild.channels.fetch(channelId).catch(() => null)
-        : null;
-      if (channel) {
-        const msg = await channel.messages.fetch(removed.postId).catch(() => null);
-        if (msg) await msg.delete().catch(() => {});
-      }
-    }
     const tag = await targetTag(interaction, userId);
-    await postToModLog(interaction, {
-      content: `Note #${removed.id} for ${tag} removed by ${interaction.user.tag}.`,
-    });
     await interaction.reply({ content: `Removed note #${removed.id} for ${tag}.`, ephemeral: true });
     return;
   }
@@ -295,18 +328,7 @@ async function noteCommand(interaction) {
   const userId = await resolveOrReply(interaction, query);
   if (!userId) return;
   const tag = await targetTag(interaction, userId);
-  const modal = new ModalBuilder()
-    .setCustomId(`note:add:${userId}`)
-    .setTitle(`Note about ${tag}`.slice(0, 45))
-    .addComponents(new ActionRowBuilder().addComponents(
-      new TextInputBuilder()
-        .setCustomId('text')
-        .setLabel('Note (staff only, never sent to them)')
-        .setStyle(TextInputStyle.Paragraph)
-        .setRequired(true)
-        .setMaxLength(NOTE_TEXT_MAX),
-    ));
-  await interaction.showModal(modal);
+  await interaction.showModal(buildNoteModal(userId, tag));
 }
 
 async function handleNoteModal(interaction) {
@@ -314,6 +336,45 @@ async function handleNoteModal(interaction) {
   if (parts[0] !== 'note') return false;
   if (!isStaff(interaction)) {
     await interaction.reply({ content: 'This is for staff.', ephemeral: true }).catch(() => {});
+    return true;
+  }
+  // Staff Controls button flow: the member-query modal. Resolve the
+  // typed name/RSN/ID exactly like the slash command does, then hand
+  // back the per-member action buttons (all ephemeral).
+  if (parts[1] === 'pick') {
+    const query = interaction.fields.getTextInputValue('member');
+    const userId = await resolveOrReply(interaction, query);
+    if (!userId) return true;
+    const tag = await targetTag(interaction, userId);
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`note:act:add:${userId}`).setLabel('Add note').setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId(`note:act:view:${userId}`).setLabel('View notes').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(`note:act:remove:${userId}`).setLabel('Remove a note').setStyle(ButtonStyle.Danger),
+    );
+    await interaction.reply({
+      content: `Notes for **${tag}** — pick an action. Remove asks for the note number (shown by View notes).`,
+      components: [row],
+      ephemeral: true,
+    });
+    return true;
+  }
+  // Staff Controls button flow: the remove-by-number modal.
+  if (parts[1] === 'remove') {
+    const userId = parts[2];
+    if (!userId || !ID_RE.test(userId)) return true;
+    const raw = interaction.fields.getTextInputValue('number');
+    const noteId = Number.parseInt(String(raw || '').trim(), 10);
+    if (!Number.isInteger(noteId) || noteId < 1) {
+      await interaction.reply({ content: `"${String(raw || '').trim()}" is not a note number. View the notes to see the numbers.`, ephemeral: true });
+      return true;
+    }
+    const removed = await removeNoteEverywhere(interaction, userId, noteId);
+    if (!removed) {
+      await interaction.reply({ content: `No note #${noteId} for that member. Run /note view to see the numbers.`, ephemeral: true });
+      return true;
+    }
+    const tag = await targetTag(interaction, userId);
+    await interaction.reply({ content: `Removed note #${removed.id} for ${tag}.`, ephemeral: true });
     return true;
   }
   if (parts[1] !== 'add') return true;
@@ -339,6 +400,78 @@ async function handleNoteModal(interaction) {
   return true;
 }
 
+// ─── Staff Controls button flow ─────────────────────────────────────
+// The Notes button on the Staff Controls panel (Gavin's ruling,
+// Dec 11, 2026: button tool on Staff Controls only — nothing in
+// modmail). The panel handler gates isStaff before dispatching, and
+// every step here gates again, exactly like /note: a forwarded
+// component id gains a non-staff member nothing. The flow: tap →
+// member query modal (note:pick, same resolver as the slash command)
+// → per-member action buttons (note:act:…) → Add opens the same
+// note:add modal the slash command uses, View answers with the same
+// notes embed, Remove asks for the note number in a modal and runs
+// the same removal as /note remove.
+async function openNotesPicker(interaction) {
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: 'This is for staff.', ephemeral: true });
+    return;
+  }
+  const modal = new ModalBuilder()
+    .setCustomId('note:pick')
+    .setTitle('Staff notes')
+    .addComponents(new ActionRowBuilder().addComponents(
+      new TextInputBuilder()
+        .setCustomId('member')
+        .setLabel('Member: Discord name, linked RSN, or ID')
+        .setStyle(TextInputStyle.Short)
+        .setRequired(true)
+        .setMaxLength(100),
+    ));
+  await interaction.showModal(modal);
+}
+
+async function handleNoteButton(interaction) {
+  const parts = String(interaction.customId || '').split(':');
+  if (parts[0] !== 'note' || parts[1] !== 'act') return false;
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: 'This is for staff.', ephemeral: true }).catch(() => {});
+    return true;
+  }
+  const action = parts[2];
+  const userId = parts[3];
+  if (!userId || !ID_RE.test(userId)) return true;
+  const tag = await targetTag(interaction, userId);
+  if (action === 'view') {
+    const notes = getNotes(loadNotes(), userId);
+    if (notes.length === 0) {
+      await interaction.reply({ content: `${tag} has no notes.`, ephemeral: true });
+      return true;
+    }
+    await interaction.reply({ embeds: [notesEmbed(tag, notes)], ephemeral: true });
+    return true;
+  }
+  if (action === 'add') {
+    await interaction.showModal(buildNoteModal(userId, tag));
+    return true;
+  }
+  if (action === 'remove') {
+    const modal = new ModalBuilder()
+      .setCustomId(`note:remove:${userId}`)
+      .setTitle(`Remove a note: ${tag}`.slice(0, 45))
+      .addComponents(new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('number')
+          .setLabel('Note number (shown by View notes)')
+          .setStyle(TextInputStyle.Short)
+          .setRequired(true)
+          .setMaxLength(10),
+      ));
+    await interaction.showModal(modal);
+    return true;
+  }
+  return true;
+}
+
 const commands = [
   {
     data: new SlashCommandBuilder()
@@ -358,6 +491,8 @@ const commands = [
 module.exports = {
   commands,
   handleNoteModal,
+  openNotesPicker,
+  handleNoteButton,
   // For tests.
   NOTES_FILE,
   emptyNotes,

@@ -8,6 +8,10 @@
 //  - Link an RSN: opens the staff-link flow (stafflink:open, routed to
 //    src/staff-link.js; this module adds only the button)
 //  - Calendar sync: event-calendar.syncCalendar
+//  - Notes: opens the staff-notes picker (src/notes.js
+//    openNotesPicker; this module adds only the button). Gavin ruled
+//    Dec 11, 2026: the notes button tool lives on Staff Controls
+//    only — nothing in modmail.
 //
 // Posting a bounty contract is NOT here: the button lived here for a
 // day after the /bounty slash command was removed (Dec 10, 2026),
@@ -56,11 +60,13 @@ const TEXT = {
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     'Link an RSN - Links a RuneScape name to a member\'s Discord. Their active RSN stays the same.',
     'Calendar sync - Refresh the event calendar post now.',
+    'Notes - Add or read staff notes on a member.',
   ],
   buttons: {
     pool: 'Reload bounties',
     link: 'Link an RSN',
     calendar: 'Calendar sync',
+    notes: 'Notes',
   },
   staffOnly: 'That button is for staff only.',
   poolDone: 'Bounty pool synced from the sheet.',
@@ -108,6 +114,7 @@ function buildButtons() {
       btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Primary),
       btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Danger),
       btn('sctl:calendar', TEXT.buttons.calendar, ButtonStyle.Primary),
+      btn('sctl:notes', TEXT.buttons.notes, ButtonStyle.Primary),
     ),
   ];
 }
@@ -230,9 +237,9 @@ function refresh(guild) {
 }
 
 // ---- Buttons ----------------------------------------------------------------
-// bounty-sync and event-calendar are required lazily inside the
-// handler: commands.js aggregates this module, so a top-level require
-// could close a cycle.
+// bounty-sync, event-calendar and notes are required lazily inside
+// the handler: commands.js aggregates this module, so a top-level
+// require could close a cycle.
 async function handleStaffControlsButton(interaction) {
   const [, action] = interaction.customId.split(':');
   if (!isStaff(interaction)) {
@@ -252,6 +259,11 @@ async function handleStaffControlsButton(interaction) {
     const { syncCalendar } = require('./event-calendar');
     await syncCalendar(interaction.client);
     await interaction.editReply(TEXT.calendarDone);
+  }
+
+  if (action === 'notes') {
+    const { openNotesPicker } = require('./notes');
+    await openNotesPicker(interaction);
   }
 }
 
