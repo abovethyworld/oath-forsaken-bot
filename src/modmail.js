@@ -125,13 +125,13 @@ const TEXT = {
   panelTitle: '⛧ Modmail ⛧',
   panelBody: 'Message a member through the bot. They see the server, never who typed it.',
   panelHowTitle: 'How it works',
-  panelHow: '• **Start modmail** opens a thread here for that member.\n• Type in the thread - it lands in their DMs.\n• Their replies come back to the same thread.\n• Lines starting with // stay in the thread.',
-  panelFooter: 'Staff only. Replies are anonymous to the member.',
+  panelHow: '• Type in the thread and it goes to their DMs.\n• Their replies come back to the same thread.\n• Lines starting with // stay in the thread.',
+  panelFooter: 'Messages are anonymous to the member.',
   startButton: 'Start modmail',
   closeButton: 'Close',
   modalTitle: 'Start modmail',
-  pickBody: 'Pick the member below. After the pick, one optional first message - then the thread opens under Modmail.',
-  pickPlaceholder: 'Pick the member',
+  pickBody: 'Pick a member below. You can add a first message, then the thread opens under Modmail.',
+  pickPlaceholder: 'Pick a member',
   messageLabel: 'First message (optional)',
   // Internal fallback resolver wording (mirrors the notes system's
   // resolveOrReply text); no shipped door shows these today.
@@ -139,15 +139,15 @@ const TEXT = {
   ambiguous: (lines) => `That name matches more than one member. Run it again with the exact name, or paste their Discord ID:\n${lines}`,
   staffOnly: 'Only staff can use modmail.',
   badUser: 'That user ID does not match a member of this server.',
-  dmFailed: 'Could not DM them - they may have DMs from server members turned off. Nothing was sent.',
+  dmFailed: 'Could not DM them. They may have DMs from server members turned off. Nothing was sent.',
   dmAuthor: 'Oath Forsaken Staff',
   // DRAFT (Dec 10, 2026): the ONE system-written user message, sent
   // only when the user opens the conversation by DMing the bot.
   // Awaiting the owner's wording approval.
-  openedDmBody: 'You are now in a modmail with Oath Forsaken staff.\nReply here in this DM.\nStaff will see it, and their replies will arrive here.',
+  openedDmBody: 'You are now talking to Oath Forsaken staff.\nSend your messages here.\nStaff will see them and reply here.',
   closedLogTitle: '⛧ Modmail closed ⛧',
   headerTitle: '⛧ Modmail ⛧',
-  headerHint: 'Type here to reply to them by DM.\nLines starting with // stay in this thread.',
+  headerHint: 'Type here to message them by DM.\nLines starting with // stay in this thread.',
   openedPing: (ownerId, roleId, name) => (roleId
     ? `<@${ownerId}> <@&${roleId}> New modmail from ${name}.`
     : `<@${ownerId}> New modmail from ${name}.`),
@@ -343,7 +343,7 @@ function buildClosingLogEmbed({ username, userId, openedAt, closedAt, closedBy }
   return new EmbedBuilder()
     .setColor(STAFF_COLOR)
     .setTitle(TEXT.closedLogTitle)
-    .setDescription('The full transcript is attached to this message.')
+    .setDescription('Full transcript attached.')
     .addFields(
       { name: 'Member', value: userId ? `<@${userId}>` : 'Unknown', inline: true },
       { name: 'User ID', value: userId || 'Unknown', inline: true },
@@ -829,7 +829,7 @@ function buildStartedCard({ username, threadId, failed } = {}) {
   if (failed) {
     embed.setDescription(`Could not open the modmail thread for ${username}.`);
   } else if (threadId) {
-    embed.setDescription(`Modmail open with **${username}**: <#${threadId}>`);
+    embed.setDescription(`Modmail started with **${username}**: <#${threadId}>`);
   } else {
     embed.setDescription(`Modmail started with **${username}**. Reply in the thread under Modmail.`);
   }
@@ -1050,7 +1050,7 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('modmail')
-      .setDescription('Start a modmail with a member (Staff only)')
+      .setDescription('Start modmail with a member')
       .addUserOption((o) => o.setName('user').setDescription('Who to message').setRequired(true))
       .addStringOption((o) => o.setName('message').setDescription('First message, sent word for word').setRequired(false).setMaxLength(1900)),
     run: modmailCommand,

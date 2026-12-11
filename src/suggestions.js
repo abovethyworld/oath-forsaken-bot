@@ -213,7 +213,7 @@ function suggestPanelPayload() {
         .setColor(ZAMORAK_RED)
         .setTitle('⛧ Suggestions ⛧')
         .setDescription(
-          'Got an idea for the clan? Events, channels, bots, anything.\n\nClick the button and have the clan vote on it!'
+          'Got an idea for the clan? Events, channels, bots, anything.\n\nThe clan votes on it.'
         ),
     ],
     components: [

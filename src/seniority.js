@@ -400,7 +400,7 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('seniority-hold')
-      .setDescription('Hold/unhold a member\'s seniority rank, or list holds (Manage Roles only)')
+      .setDescription('Hold/unhold a member\'s seniority rank, or list holds')
       .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
       .addUserOption((o) => o.setName('user').setDescription('Who (leave empty to list current holds)'))
       .addBooleanOption((o) => o.setName('hold').setDescription('Hold their rank (true) or release (false)')),

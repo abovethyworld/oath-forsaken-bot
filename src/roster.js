@@ -141,7 +141,7 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('roster')
-      .setDescription('Post an event signup roster (Manage Events only)')
+      .setDescription('Post an event signup roster')
       .setDefaultMemberPermissions(PermissionFlagsBits.ManageEvents)
       .addStringOption((o) => o.setName('event').setDescription('Event name').setRequired(true)),
     run: rosterCommand,

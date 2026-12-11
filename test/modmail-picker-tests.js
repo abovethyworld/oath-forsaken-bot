@@ -162,7 +162,7 @@ async function main() {
     assert.strictEqual(p.embeds.length, 1);
     assert.strictEqual(p.embeds[0].data.title, TEXT.panelTitle);
     assert.strictEqual(p.embeds[0].data.color, modmail.STAFF_COLOR);
-    assert.ok(p.embeds[0].data.description.includes('Pick the member'));
+    assert.ok(p.embeds[0].data.description.includes('Pick a member'));
     assert.strictEqual(p.components.length, 1);
     const menu = p.components[0].components[0];
     assert.strictEqual(menu.data.custom_id, 'modmail:pick');

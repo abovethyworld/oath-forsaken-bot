@@ -55,11 +55,9 @@ const STATE_FILE = path.join(__dirname, '..', 'data', 'staff-controls-panel.json
 // =====================================================================
 const TEXT = {
   title: '⛧ Staff Controls ⛧',
-  intro: 'Only you can see the bot\'s replies to these buttons.',
   lines: [
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     'Link an RSN - Links a RuneScape name to a member\'s Discord. Their active RSN stays the same.',
-    'Calendar sync - Refresh the event calendar post now.',
     'Notes - Add or read staff notes on a member.',
   ],
   buttons: {
@@ -103,7 +101,7 @@ function buildEmbed() {
   return new EmbedBuilder()
     .setTitle(TEXT.title)
     .setColor(ZAMORAK_RED)
-    .setDescription([TEXT.intro, ...TEXT.lines].join('\n\n'));
+    .setDescription(TEXT.lines.join('\n\n'));
 }
 
 function buildButtons() {
