@@ -726,6 +726,9 @@
     "pingUserId": "385447896822054913",
     "excludeUserIds": ["261537945943539712"]
   },
+  "standingWatch": {
+    "logChannelId": "1558881164452696105"
+  },
   "modmail": {
     "parentChannelId": "1580754304359211049",
     "ownerUserId": "385447896822054913",

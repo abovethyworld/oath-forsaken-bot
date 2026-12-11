@@ -75,6 +75,15 @@ const AUDIT_WINDOW_MS = 10 * 60 * 1000;
 const BOT_ACTION_FRESH_MS = 15 * 60 * 1000;
 const OWNER_ONLY = 'Owner only.';
 
+// The real Mod-Log channel, for the Record audit line. This is its
+// own config key on purpose: config.channels.modLog points at
+// Mod-And-Notes (the known trap - notes.js reads it deliberately,
+// note posts belong there) and must never be used here. Same
+// precedent as modmail's config.modmail.logChannelId.
+function auditLogChannelId() {
+  return (config.standingWatch && config.standingWatch.logChannelId) || null;
+}
+
 // Standing roles, all read from config - never hardcoded. A rank
 // role is a member's rank, so holding one implies member standing
 // the same way the checklist reconcile treats it.
@@ -574,7 +583,7 @@ async function handleStandingWatchButton(interaction) {
   const note = reconcile.summaryLine(summary);
   console.log(`${TAG} ${interaction.user.tag} (${interaction.user.id}) recorded ${id} as ${implied} (roles changed by hand${open.actorId ? ` by ${open.actorId}` : ''})`);
   try {
-    const log = guild && guild.channels && guild.channels.cache.get(config.channels.modLog);
+    const log = guild && guild.channels && guild.channels.cache.get(auditLogChannelId());
     if (log) {
       await log.send({
         content: `Standing watch: <@${interaction.user.id}> recorded <@${id}> as ${implied} — their roles had been changed by hand${open.actorId ? ` by <@${open.actorId}>` : ''}.${note ? ` ${note}` : ''}`,
@@ -593,6 +602,7 @@ async function handleStandingWatchButton(interaction) {
 
 module.exports = {
   COALESCE_MS,
+  auditLogChannelId,
   STANDING_ROLE_IDS,
   roleIdsOf,
   standingChanged,
