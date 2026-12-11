@@ -373,13 +373,9 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
   const embed = staffControls.buildEmbed().toJSON();
   assert.strictEqual(embed.title, '⛧ Staff Controls ⛧');
   assert.strictEqual(embed.description, [
-    'Only you can see the bot\'s replies to these buttons.',
-    '',
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     '',
     "Link an RSN - Links a RuneScape name to a member's Discord. Their active RSN stays the same.",
-    '',
-    'Calendar sync - Refresh the event calendar post now.',
     '',
     'Notes - Add or read staff notes on a member.',
   ].join('\n'));
@@ -393,7 +389,7 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
   const embed = ownerControls.buildEmbed().toJSON();
   assert.strictEqual(embed.title, '⛧ Owner Controls ⛧');
   assert.strictEqual(embed.description, [
-    'One-tap owner jobs. These buttons answer only to you, and every reply is private.',
+    'One-tap owner jobs. Every reply is private.',
     '',
     '**Sync seniority** — Assign clan rank roles from join dates.',
     '',

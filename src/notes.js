@@ -469,7 +469,7 @@ function buildNoteModal(userId, tag) {
     .addComponents(new ActionRowBuilder().addComponents(
       new TextInputBuilder()
         .setCustomId('text')
-        .setLabel('Note (staff only, never sent to them)')
+        .setLabel('Note (never sent to them)')
         .setStyle(TextInputStyle.Paragraph)
         .setRequired(true)
         .setMaxLength(NOTE_TEXT_MAX),
@@ -777,7 +777,7 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('note')
-      .setDescription('Staff notes about members (Staff only)')
+      .setDescription('Staff notes about members')
       .addSubcommand((c) => c.setName('add').setDescription('Add a private staff note about a member')
         .addStringOption((o) => o.setName('member').setDescription('Discord name, linked RSN, or Discord ID').setRequired(true))
         .addAttachmentOption((o) => o.setName('photo').setDescription('Optional photo to attach to the note (image files only)').setRequired(false)))

@@ -303,7 +303,7 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('setup')
-      .setDescription('Post or refresh one of the server panels (Admin only)')
+      .setDescription('Post or refresh one of the server panels')
       .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
       .addStringOption((o) => o.setName('panel').setDescription('Which panel').setRequired(true)
         .addChoices(
@@ -319,7 +319,7 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('panel-text')
-      .setDescription('Change panel and guide wording (Staff only)')
+      .setDescription('Change panel and guide wording')
       .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
       .addSubcommand((c) => c.setName('list').setDescription('Show the texts you can change'))
       .addSubcommand((c) => c.setName('get').setDescription('Show the current text')
@@ -333,7 +333,7 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('comp-roster')
-      .setDescription('Get the competition roster file (Staff only)')
+      .setDescription('Get the competition roster file')
       .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
     run: compRosterCommand,
   },

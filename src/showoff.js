@@ -2948,7 +2948,7 @@ async function pbPayload(activity, rsn, userId) {
   // from the plugin's sync, so before launch every lookup is a dead
   // end. The flag is hot-read, so flipping it lights this up as-is.
   if (!loadFlags().pluginLive) {
-    return { content: 'Personal bests come from the clan plugin, which is not live yet.' };
+    return { content: 'Personal bests are not available yet.' };
   }
   const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
@@ -2957,7 +2957,7 @@ async function pbPayload(activity, rsn, userId) {
   const pbs = (record && record.personalBests) || {};
   const all = Object.entries(pbs).filter(([, e]) => e && typeof e === 'object');
   if (!all.length) {
-    return { content: `No personal bests synced for **${rsn}** yet. PBs come from the clan plugin. This feature works when our clan plugin is live.` };
+    return { content: `No personal bests synced for **${rsn}** yet.` };
   }
   if (userId) noteUse(userId, 'pb');
   if (activity) {
@@ -5084,7 +5084,7 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('pb')
-      .setDescription("Show a player's personal best times from the clan plugin")
+      .setDescription("Show a player's personal best times")
       .addStringOption((o) => o.setName('activity').setDescription('One boss (leave empty for all of them)').setAutocomplete(true))
       .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)').setAutocomplete(true)),
     run: async (interaction) => {
@@ -5163,7 +5163,7 @@ const HUB_TAB_LABEL = {
   overview: 'Overview', skills: 'Skills', pvm: 'PvM', clogs: 'Clogs',
   dry: 'Dry', gains: 'Gains', pbs: 'PBs',
 };
-const PLUGIN_LINE = 'This feature works when our clan plugin is live.';
+const PLUGIN_LINE = 'Personal bests are not available yet.';
 
 function hubEncode(st) {
   const f = (v) => (v ? String(v).replace(/ /g, '_') : '-');

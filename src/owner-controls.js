@@ -58,7 +58,7 @@ const STATE_FILE = path.join(__dirname, '..', 'data', 'owner-controls-panel.json
 // =====================================================================
 const TEXT = {
   title: '⛧ Owner Controls ⛧',
-  intro: 'One-tap owner jobs. These buttons answer only to you, and every reply is private.',
+  intro: 'One-tap owner jobs. Every reply is private.',
   lines: [
     '**Sync seniority** — Assign clan rank roles from join dates.',
     '**Bot status** — Jobs, services, and data files at a glance.',
