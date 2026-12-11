@@ -125,7 +125,7 @@ const TEXT = {
   panelTitle: '⛧ Modmail ⛧',
   panelBody: 'Message a member through the bot. They see the server, never who typed it.',
   panelHowTitle: 'How it works',
-  panelHow: '• Type in the thread and it goes to their DMs.\n• Their replies come back to the same thread.\n• Lines starting with // stay in the thread.',
+  panelHow: '⛧ Type in the thread and it goes to their DMs.\n\n⛧ Their replies come back to the same thread.\n\n⛧ Lines starting with // stay in the thread.',
   panelFooter: 'Messages are anonymous to the member.',
   startButton: 'Start modmail',
   closeButton: 'Close',
@@ -765,12 +765,16 @@ async function replaceWithStaffEmbed(message) {
 }
 
 // ---- Panel ----------------------------------------------------------------
+// The CC Rank Checklist / Reminders shape: ONE description, no
+// fields - the body, a bold How-it-works heading, then the points
+// as blank-line-separated ⛧ lines. The colour stays the house
+// blood red: it is the modmail identity colour and matches the
+// member-side DM embeds.
 function panelPayload() {
   const embed = new EmbedBuilder()
     .setColor(STAFF_COLOR)
     .setTitle(TEXT.panelTitle)
-    .setDescription(TEXT.panelBody)
-    .addFields({ name: TEXT.panelHowTitle, value: TEXT.panelHow })
+    .setDescription(`${TEXT.panelBody}\n\n**${TEXT.panelHowTitle}**\n${TEXT.panelHow}`)
     .setFooter({ text: TEXT.panelFooter });
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('modmail:start').setLabel(TEXT.startButton).setStyle(ButtonStyle.Primary),
@@ -1084,6 +1088,7 @@ module.exports = {
   THREAD_ADD_EXCLUDED_USER_IDS,
   ensureStaffInModmailThread,
   ensureModmailPanel,
+  panelPayload,
   pickerPayload,
   buildStartedCard,
   resolveStartTarget,

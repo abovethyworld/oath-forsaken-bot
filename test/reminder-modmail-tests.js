@@ -34,6 +34,7 @@ const {
   buildUserRelayEmbed,
   buildHeaderEmbed,
   replaceWithStaffEmbed,
+  panelPayload,
   TEXT,
   STAFF_COLOR,
   USER_COLOR,
@@ -268,6 +269,32 @@ check('grouped ping: one message, owner mentioned once, tracked people never men
   assert.ok(msg.includes('Fresh (not applied, day 1)'));
   assert.ok(msg.includes('Gamma (guest check-in, day 3)'));
   assert.strictEqual(buildPingMessage([], '999', () => 'x'), null);
+});
+
+// ---- panel restyle (Dec 11, 2026) -------------------------------------------
+check('modmail panel: CC Updater shape - blood red kept, one description, no fields, Start button intact', () => {
+  const p = panelPayload();
+  const e = p.embeds[0].toJSON();
+  assert.strictEqual(e.color, 0xA31621); // house blood red, the modmail identity colour - NOT Zamorak red
+  assert.strictEqual(e.color, STAFF_COLOR);
+  assert.strictEqual(e.title, '⛧ Modmail ⛧');
+  assert.ok(!e.fields || !e.fields.length, 'panel must carry no embed fields');
+  const expected = [
+    TEXT.panelBody,
+    '',
+    `**${TEXT.panelHowTitle}**`,
+    '⛧ Type in the thread and it goes to their DMs.',
+    '',
+    '⛧ Their replies come back to the same thread.',
+    '',
+    '⛧ Lines starting with // stay in the thread.',
+  ].join('\n');
+  assert.strictEqual(e.description, expected);
+  assert.strictEqual(e.footer.text, 'Messages are anonymous to the member.');
+  assert.ok(!e.timestamp, 'panel carries no timestamp, like the family panels');
+  const btn = p.components[0].components[0].toJSON();
+  assert.strictEqual(btn.custom_id, 'modmail:start');
+  assert.strictEqual(btn.label, 'Start modmail');
 });
 
 // ---- four upgrades (Dec 10, 2026) -------------------------------------------
