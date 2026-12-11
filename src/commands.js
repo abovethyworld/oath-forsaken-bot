@@ -28,6 +28,7 @@ const staffControls = require('./staff-controls');
 const modmail = require('./modmail');
 const ownerControls = require('./owner-controls');
 const notes = require('./notes');
+const activity = require('./activity');
 const { postOrEdit, postOrEditMany } = require('./panel-store');
 
 const STYLE_MAP = {
@@ -351,6 +352,7 @@ const commands = [
   ...ownerControls.commands,
   ...modmail.commands,
   ...notes.commands,
+  ...activity.commands,
 ];
 
 async function handleCommand(interaction) {
