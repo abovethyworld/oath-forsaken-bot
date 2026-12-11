@@ -373,17 +373,23 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
   const embed = ownerControls.buildEmbed().toJSON();
   assert.strictEqual(embed.title, '⛧ Owner Controls ⛧');
   assert.strictEqual(embed.description, [
-    'One-tap owner jobs. These buttons run the jobs and answer only to you.',
+    'One-tap owner jobs. These buttons answer only to you, and every reply is private.',
     '',
-    '**Sync seniority** - Assign rank roles from join dates.',
-    '**Bot status** - Jobs, services and data files.',
-    '**Check permissions** - Look for channels new members can see that they should not.',
-    '**Apply stats** - Application decisions for the last 30 days.',
-    "**Set standing** - Fix a member's recorded standing by hand: member, guest, Friend of the Clan, or remove them.",
-    '**Bounty** - Post a contract from the bounty sheet to the bounty board.',
-    '**Repost panels** - Refresh the panels: CC Rank Checklist, Staff Controls, Owner Controls, and this one.',
+    '**Sync seniority** — Assign clan rank roles from join dates.',
+    '',
+    '**Bot status** — Jobs, services, and data files at a glance.',
+    '',
+    "**Check permissions** — Find channels new members can see but shouldn't.",
+    '',
+    '**Apply stats** — Application decisions from the last 30 days.',
+    '',
+    "**Set standing** — Set a member's standing by hand: member, guest, Friend of the Clan, or removed.",
+    '',
+    '**Bounty** — Post and run clan bounties.',
+    '',
+    '**Repost panels** — Refresh the CC Rank Checklist, Staff Controls, and this panel.',
   ].join('\n'));
-  assert.strictEqual(embed.footer.text, 'Owner only. Every answer is private.');
+  assert.strictEqual(embed.footer, undefined);
   const rows = ownerControls.buildButtons().map((r) => r.toJSON());
   assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
     [['octl:seniority', 'Sync seniority', 1], ['octl:status', 'Bot status', 1], ['octl:perms', 'Check permissions', 1]],
