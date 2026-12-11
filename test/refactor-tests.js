@@ -311,16 +311,17 @@ console.log('\nrun async tests...');
     assert.strictEqual(staffControls.commands.length, 0);
   });
 
-  test('staff-controls: embed carries the title and a line per button that needs one', () => {
+  test('staff-controls: embed carries the title and a line per button', () => {
     const embed = staffControls.buildEmbed().toJSON();
     assert.strictEqual(embed.title, staffControls.TEXT.title);
-    for (const label of ['Reload bounties', 'Link an RSN', 'Notes']) {
+    for (const label of ['Reload bounties', 'Link an RSN', 'Calendar sync', 'Notes']) {
       assert.ok(embed.description.includes(label), `embed mentions ${label}`);
     }
-    // Dec 11, 2026 dumb-message audit: the Calendar sync button is
-    // self-explanatory, so the line restating it was cut, and the
-    // intro line went with it - neither appears in the embed now.
-    assert.ok(!embed.description.includes('Calendar sync'), 'calendar line cut (audit, Dec 11, 2026)');
+    // The Dec 11, 2026 dumb-message audit cut the Calendar sync line
+    // as self-explanatory; Gavin's later Dec 11, 2026 order - no
+    // staff panel option without a description - superseded that
+    // cut, so the line is back. The intro line stays cut.
+    assert.ok(embed.description.includes('Calendar sync - Re-reads the clan Google Calendar'), 'calendar line restored (description order, Dec 11, 2026)');
     assert.ok(!embed.description.includes('Only you can see'), 'intro line cut (audit, Dec 11, 2026)');
   });
 
