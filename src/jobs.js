@@ -8,6 +8,8 @@
 //   daily job's clock.
 // - collectConfigIds / probeConfig: boot-time check that every channel
 //   and role id in config (including ids inside copy strings) resolves.
+//   runConfigProbe also flags a diverged legacy guide shadow copy
+//   (data/guide-content.json) in the same Bot Health post.
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -161,11 +163,41 @@ function formatProbe(result) {
   return `Config check at boot: ${missing} of ${result.checked} configured ids are missing from the server.\n${lines.join('\n')}`;
 }
 
-// One Bot Health message, only when something is missing.
+// The legacy guide shadow: a data/guide-content.json left over from the
+// old whole-copy /panel-text writer. Nothing reads it (guide.js serves
+// the bundled guide + sparse overrides), but a stale copy sitting in the
+// data folder invites exactly the silent drift found on Dec 11, 2026,
+// so the boot check reports it whenever its wording no longer matches
+// the effective guide. A shadow that still matches is harmless and
+// stays quiet; deleting the file is the fix either way.
+function guideShadowReport() {
+  try {
+    return require('./panel-text').createPanelText().shadowReport();
+  } catch (e) {
+    console.error('[config-probe] guide shadow check failed:', e.message);
+    return null;
+  }
+}
+
+function formatGuideShadow(shadow) {
+  return `Guide check at boot: a leftover guide-content.json copy in the data folder differs from the bundled guide on: ${shadow.divergentPages.join(', ')}. /help does not read that copy. Fold any wording worth keeping into the bundled guide (or set it with /panel-text), then delete the copy.`;
+}
+
+// One Bot Health message, only when something is missing or the guide
+// shadow has diverged.
 async function runConfigProbe(client, guild, cfg, alertHealth) {
   const result = await probeConfig(client, guild, cfg);
+  const parts = [];
   if (result.missingChannels.length || result.missingRoles.length || result.missingUsers.length) {
-    await alertHealth(client, 'config-probe', formatProbe(result));
+    parts.push(formatProbe(result));
+  }
+  const shadow = guideShadowReport();
+  if (shadow && shadow.exists && shadow.divergentPages.length) {
+    result.guideShadow = shadow;
+    parts.push(formatGuideShadow(shadow));
+  }
+  if (parts.length) {
+    await alertHealth(client, 'config-probe', parts.join('\n'));
   }
   return result;
 }
@@ -181,5 +213,7 @@ module.exports = {
   collectConfigIds,
   probeConfig,
   formatProbe,
+  guideShadowReport,
+  formatGuideShadow,
   runConfigProbe,
 };

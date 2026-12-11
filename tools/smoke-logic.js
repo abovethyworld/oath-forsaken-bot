@@ -1727,6 +1727,75 @@ function sec(name) {
       && !deniedIx.replied.embeds,
     JSON.stringify(deniedIx.replied));
 
+  // Guide source of truth (Dec 11, 2026): the bundled guide is the only
+  // full copy. /panel-text guide edits are sparse overrides in the flat
+  // panel-text.json map; a data/guide-content.json is a legacy shadow
+  // that nothing reads and the boot check flags when it diverges.
+  {
+    const PT = require(path.join(__dirname, '..', 'src', 'panel-text.js'));
+    const os = require('node:os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-guide-'));
+    const pt = PT.createPanelText({ dataDir: tmp });
+    const key = 'guide.getting-started';
+    const before = pt.get(key);
+    ok('panel-text: guide get serves the bundled text before any edit',
+      typeof before === 'string' && before.includes('In three steps:'), String(before).slice(0, 80));
+    const setRes = pt.set(key, 'Officer wording line one\nOfficer line two');
+    const stored = JSON.parse(fs.readFileSync(path.join(tmp, 'panel-text.json'), 'utf8'));
+    ok('panel-text: guide set lands in the flat overrides map, never a guide copy',
+      setRes.ok && stored[key] === 'Officer wording line one\nOfficer line two'
+        && !fs.existsSync(path.join(tmp, 'guide-content.json')));
+    ok('panel-text: guide get + isOverridden reflect the override',
+      pt.get(key) === 'Officer wording line one\nOfficer line two' && pt.isOverridden(key) === true);
+    const bundledDoc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'guide-content.json'), 'utf8'));
+    const merged = pt.guideContent();
+    const mergedPage = merged.pages.find((p) => p.slug === 'getting-started');
+    const othersMatch = merged.pages.filter((p) => p.slug !== 'getting-started')
+      .every((p) => JSON.stringify(p) === JSON.stringify(bundledDoc.pages.find((q) => q.slug === p.slug)));
+    ok('panel-text: merged guide carries the override on that page only',
+      mergedPage.short.join('\n') === 'Officer wording line one\nOfficer line two' && othersMatch);
+    const clrRes = pt.clear(key);
+    ok('panel-text: guide clear restores the bundled text',
+      clrRes.ok && pt.isOverridden(key) === false && pt.get(key) === before);
+    ok('panel-text: no shadow file, no shadow report',
+      pt.shadowReport().exists === false && pt.shadowReport().divergentPages.length === 0);
+    const shadowDoc = JSON.parse(JSON.stringify(pt.guideContent()));
+    fs.writeFileSync(path.join(tmp, 'guide-content.json'), JSON.stringify(shadowDoc));
+    ok('panel-text: a shadow matching the effective guide is not divergent',
+      pt.shadowReport().exists === true && pt.shadowReport().divergentPages.length === 0);
+    shadowDoc.pages.find((p) => p.slug === 'safety').short = ['Tampered line'];
+    fs.writeFileSync(path.join(tmp, 'guide-content.json'), JSON.stringify(shadowDoc));
+    const rep = pt.shadowReport();
+    ok('panel-text: a diverged shadow names the page',
+      rep.exists === true && rep.divergentPages.length === 1 && rep.divergentPages[0] === 'safety',
+      JSON.stringify(rep));
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  {
+    // A shadow dropped into the real data dir must never be served:
+    // fresh-require guide.js with one in place and render the card.
+    const dataDir = path.join(__dirname, '..', 'data');
+    const shadowPath = path.join(dataDir, 'guide-content.json');
+    if (!fs.existsSync(shadowPath)) {
+      const doc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'guide-content.json'), 'utf8'));
+      doc.pages.find((p) => p.slug === 'getting-started').short = ['SHADOW TEXT THAT MUST NEVER SERVE'];
+      fs.writeFileSync(shadowPath, JSON.stringify(doc));
+      const gPath = require.resolve(path.join(__dirname, '..', 'src', 'guide.js'));
+      delete require.cache[gPath];
+      const GD2 = require(gPath);
+      const ix2 = fakeIx('help:setup');
+      ix2.deleteReply = async () => {};
+      await GD2.handleHelpButton(ix2);
+      const desc2 = ix2.replied && ix2.replied.embeds && ix2.replied.embeds[0]
+        && ix2.replied.embeds[0].data.description;
+      ok('help: a data-dir guide shadow is never served',
+        !!desc2 && !desc2.includes('SHADOW TEXT') && desc2.includes('1. Link your RSN.'),
+        desc2 ? desc2.slice(0, 120) : 'no reply');
+      fs.unlinkSync(shadowPath);
+      delete require.cache[gPath];
+    }
+  }
+
   sec('AA. wom sync alerts');
   // WOM sync alerts (Nov 25, 2026): the bot watches for drift
   // between the Wise Old Man group and Discord and posts plain lines
@@ -3539,6 +3608,35 @@ function sec(name) {
       ok('B40: probe resolves exclusion-list user ids as members and still flags a bad channel id', posts3.length === 1 && posts3[0].text.includes('123123123123123123') && !posts3[0].text.includes('1222683261457797121') && !posts3[0].text.includes('102620354731585536') && res3.missingChannels.length === 1 && res3.missingUsers.length === 1 && res3.missingUsers[0].id === '999999999999999999');
     }
     ok('B40: probe runs in the startup sweep', ix.includes("step('config-probe'"));
+    // Guide shadow (Dec 11, 2026): a diverged legacy guide-content.json
+    // in the data dir rides the same Bot Health post; a copy that still
+    // matches the bundled guide stays quiet.
+    {
+      const dataDir = path.join(__dirname, '..', 'data');
+      const shadowPath = path.join(dataDir, 'guide-content.json');
+      if (!fs.existsSync(shadowPath)) {
+        const gGuild = {
+          roles: { fetch: async () => null, cache: new Map() },
+          channels: { cache: new Map([['222222222222222222', {}]]) },
+          members: { cache: new Map(), fetch: async () => { throw new Error('Unknown Member'); } },
+        };
+        const gClient = { channels: { fetch: async () => { throw new Error('nope'); } } };
+        const doc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'guide-content.json'), 'utf8'));
+        doc.pages.find((p) => p.slug === 'safety').short = ['Tampered line'];
+        fs.writeFileSync(shadowPath, JSON.stringify(doc));
+        const gposts = [];
+        await J.runConfigProbe(gClient, gGuild, { channels: { rules: '222222222222222222' } }, async (c, k, t) => { gposts.push(t); });
+        ok('B40: probe flags a diverged guide shadow in the same post',
+          gposts.length === 1 && gposts[0].includes('guide-content.json') && gposts[0].includes('safety'),
+          gposts.join(' | ').slice(0, 200));
+        fs.writeFileSync(shadowPath, fs.readFileSync(path.join(__dirname, '..', 'src', 'guide-content.json'), 'utf8'));
+        const gposts2 = [];
+        await J.runConfigProbe(gClient, gGuild, { channels: { rules: '222222222222222222' } }, async (c, k, t) => { gposts2.push(t); });
+        ok('B40: probe stays quiet when the shadow matches the bundled guide', gposts2.length === 0,
+          gposts2.join(' | ').slice(0, 200));
+        fs.unlinkSync(shadowPath);
+      }
+    }
   }
 
   sec('AUDIT-2. member-facing safety + correctness (B1-B33)');
