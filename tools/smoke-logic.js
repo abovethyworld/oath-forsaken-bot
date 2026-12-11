@@ -1646,7 +1646,7 @@ function sec(name) {
   ok('help: menu has the total row with the approved line',
     !!menuDesc && /(<\/total:\d+>|`\/total`) - Posts the in-game skills tab card for you or another player\.(\n|$)/.test(menuDesc),
     menuDesc ? menuDesc.slice(0, 120) : 'no reply');
-  ok('help: menu has no bounty row (/bounty removed Dec 10, 2026; posting lives in Staff Controls)',
+  ok('help: menu has no bounty row (/bounty removed Dec 10, 2026; posting lives on Owner Controls)',
     !!menuDesc && !menuDesc.includes('Posts the bounty board with the current contracts.')
       && !/<\/bounty:\d+>|`\/bounty`/.test(menuDesc),
     menuDesc ? menuDesc.slice(0, 120) : 'no reply');

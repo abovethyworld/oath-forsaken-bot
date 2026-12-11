@@ -17,6 +17,11 @@
 //    (src/website-controls.js, owner-gated there too)
 //  - Calendar sync: event-calendar.syncCalendar (the /calendar-sync
 //    command retired into this button in the Dec 10, 2026 cleanup)
+//  - Bounty: opens a modal (octl:bounty) collecting the old /bounty
+//    post inputs; the submit runs bounty.postBountyContract. The
+//    /bounty slash command was removed Dec 10, 2026 and the button
+//    sat on Staff Controls for a day; Gavin moved it here
+//    Dec 11, 2026 - posting contracts is an owner job.
 //  - Repost panels: CC Rank Checklist, Staff Controls, Owner Controls
 //
 // The shared job functions are NOT gated: the daily seniority loop and
@@ -31,6 +36,9 @@ const {
   ButtonStyle,
   ChannelType,
   EmbedBuilder,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -56,6 +64,7 @@ const TEXT = {
     '**Apply stats** - Application decisions for the last 30 days.',
     "**Set standing** - Fix a member's recorded standing by hand: member, guest, Friend of the Clan, or remove them.",
     '**Calendar sync** - Refresh the event calendar post now.',
+    '**Bounty** - Post a contract from the bounty sheet to the bounty board.',
     '**Repost panels** - Refresh the panels: CC Rank Checklist, Staff Controls, Owner Controls, and this one.',
   ],
   footer: 'Owner only. Every answer is private.',
@@ -66,9 +75,13 @@ const TEXT = {
     applystats: 'Apply stats',
     standing: 'Set standing',
     calendar: 'Calendar sync',
+    bounty: 'Bounty',
     panels: 'Repost panels',
   },
   ownerOnly: 'Owner only.',
+  bountyBadDays: 'Days must be a whole number from 1 to 90, or left blank. Nothing was posted.',
+  bountyBadAmount: 'Proof amount must be a whole number of 1 or more, or left blank. Nothing was posted.',
+  bountyBadProofType: (v) => `Proof type "${v}" is not one of: drop, kc, xp, clog. Nothing was posted.`,
   seniorityDone: 'Seniority ranks synced.',
   calendarDone: 'Calendar synced.',
   permsFailed: 'Could not run the check. Try again.',
@@ -126,6 +139,7 @@ function buildButtons() {
       btn('octl:applystats', TEXT.buttons.applystats, ButtonStyle.Primary),
       btn('webctl:open', TEXT.buttons.standing, ButtonStyle.Primary),
       btn('octl:calendar', TEXT.buttons.calendar, ButtonStyle.Primary),
+      btn('octl:bounty', TEXT.buttons.bounty, ButtonStyle.Primary),
       btn('octl:panels', TEXT.buttons.panels, ButtonStyle.Secondary),
     ),
   ];
@@ -263,6 +277,29 @@ async function refresh(guild) {
 // Sibling modules are required lazily inside the handlers: commands.js
 // aggregates this module, so a top-level require of it (or of the
 // panels this one refreshes) would close a require cycle.
+function buildBountyModal() {
+  const input = (id, label, required, maxLength, placeholder) => {
+    const b = new TextInputBuilder()
+      .setCustomId(id)
+      .setLabel(label)
+      .setStyle(TextInputStyle.Short)
+      .setRequired(required)
+      .setMaxLength(maxLength);
+    if (placeholder) b.setPlaceholder(placeholder);
+    return new ActionRowBuilder().addComponents(b);
+  };
+  return new ModalBuilder()
+    .setCustomId('octl:bounty')
+    .setTitle('Post bounty contract')
+    .addComponents(
+      input('contract', 'Contract', true, 100, 'Pool contract name, or next:PvM / next:Skilling'),
+      input('days', 'Days override (optional)', false, 3),
+      input('proof_type', 'Proof type (optional): drop, kc, xp, clog', false, 10),
+      input('proof_target', 'Proof target (optional)', false, 100),
+      input('proof_amount', 'Proof amount (optional)', false, 10),
+    );
+}
+
 async function handleOwnerControlsButton(interaction) {
   const [, action] = interaction.customId.split(':');
   if (!isOwner(interaction)) {
@@ -327,6 +364,11 @@ async function handleOwnerControlsButton(interaction) {
     return;
   }
 
+  if (action === 'bounty') {
+    await interaction.showModal(buildBountyModal());
+    return;
+  }
+
   if (action === 'panels') {
     await interaction.deferReply({ ephemeral: true });
     const jobs = [
@@ -344,6 +386,56 @@ async function handleOwnerControlsButton(interaction) {
   }
 }
 
+// ---- Bounty modal submit ------------------------------------------------------
+// The modal carries the old /bounty post inputs as plain text; parse
+// and validate them here (a bad value is an ephemeral error naming
+// the problem, nothing posts), then run the same posting logic the
+// slash command ran - bounty.postBountyContract. Owner-gated exactly
+// like the panel's buttons.
+const PROOF_TYPES = ['drop', 'kc', 'xp', 'clog'];
+async function handleOwnerControlsModal(interaction) {
+  if (interaction.customId !== 'octl:bounty') return;
+  if (!isOwner(interaction)) {
+    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true });
+    return;
+  }
+  const get = (id) => interaction.fields.getTextInputValue(id).trim();
+  const query = get('contract');
+  const daysRaw = get('days');
+  const proofTypeRaw = get('proof_type');
+  const proofTarget = get('proof_target') || null;
+  const amountRaw = get('proof_amount');
+
+  let daysOverride = null;
+  if (daysRaw) {
+    if (!/^\d+$/.test(daysRaw) || Number(daysRaw) < 1 || Number(daysRaw) > 90) {
+      await interaction.reply({ content: TEXT.bountyBadDays, ephemeral: true });
+      return;
+    }
+    daysOverride = Number(daysRaw);
+  }
+  let proofType = null;
+  if (proofTypeRaw) {
+    const v = proofTypeRaw.toLowerCase();
+    if (!PROOF_TYPES.includes(v)) {
+      await interaction.reply({ content: TEXT.bountyBadProofType(proofTypeRaw), ephemeral: true });
+      return;
+    }
+    proofType = v;
+  }
+  let proofAmount = null;
+  if (amountRaw) {
+    if (!/^\d+$/.test(amountRaw) || Number(amountRaw) < 1) {
+      await interaction.reply({ content: TEXT.bountyBadAmount, ephemeral: true });
+      return;
+    }
+    proofAmount = Number(amountRaw);
+  }
+
+  const { postBountyContract } = require('./bounty');
+  await postBountyContract(interaction, { query, daysOverride, proofType, proofTarget, proofAmount });
+}
+
 // ---- Command ----------------------------------------------------------------
 // No slash commands: /setup-owner-controls was retired in the
 // Dec 10, 2026 command cleanup - this panel's own Repost panels
@@ -357,8 +449,10 @@ module.exports = {
   saveState,
   buildEmbed,
   buildButtons,
+  buildBountyModal,
   resolveThread,
   refresh,
   refreshDetailed,
   handleOwnerControlsButton,
+  handleOwnerControlsModal,
 };

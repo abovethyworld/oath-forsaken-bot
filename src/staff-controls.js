@@ -5,12 +5,12 @@
 // there) holding the one-tap staff jobs:
 //
 //  - Bounty pool sync: bounty-sync.syncBountyPool
-//  - Post bounty contract: opens a modal (sctl:bounty) collecting the
-//    old /bounty post inputs; the submit runs bounty.postBountyContract.
-//    The /bounty slash command was removed Dec 10, 2026 (Gavin's
-//    order) - this button is the only door for posting contracts.
 //  - Link an RSN: opens the staff-link flow (stafflink:open, routed to
 //    src/staff-link.js; this module adds only the button)
+//
+// Posting a bounty contract is NOT here: the button lived here for a
+// day after the /bounty slash command was removed (Dec 10, 2026),
+// then Gavin moved it to the Owner Controls panel (Dec 11, 2026).
 //
 // The owner jobs (seniority, bot status, permissions, apply stats,
 // repost panels) live on the Owner Controls panel (src/owner-controls.js).
@@ -28,9 +28,6 @@ const {
   ButtonStyle,
   ChannelType,
   EmbedBuilder,
-  ModalBuilder,
-  TextInputBuilder,
-  TextInputStyle,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -52,16 +49,11 @@ const TEXT = {
   lines: [
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     'Link an RSN - Links a RuneScape name to a member\'s Discord. Their active RSN stays the same.',
-    'Post bounty contract - Posts a contract from the bounty sheet to the bounty board.',
   ],
   buttons: {
     pool: 'Reload bounties',
-    bountyPost: 'Post bounty contract',
     link: 'Link an RSN',
   },
-  bountyBadDays: 'Days must be a whole number from 1 to 90, or left blank. Nothing was posted.',
-  bountyBadAmount: 'Proof amount must be a whole number of 1 or more, or left blank. Nothing was posted.',
-  bountyBadProofType: (v) => `Proof type "${v}" is not one of: drop, kc, xp, clog. Nothing was posted.`,
   staffOnly: 'That button is for staff only.',
   poolDone: 'Bounty pool synced from the sheet.',
   poolFailed: (err) => `Bounty pool sync failed: ${err || 'unknown error'}. The current pool is unchanged.`,
@@ -105,7 +97,6 @@ function buildButtons() {
   return [
     new ActionRowBuilder().addComponents(
       btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Primary),
-      btn('sctl:bounty', TEXT.buttons.bountyPost, ButtonStyle.Primary),
       btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Danger),
     ),
   ];
@@ -229,32 +220,8 @@ function refresh(guild) {
 }
 
 // ---- Buttons ----------------------------------------------------------------
-// bounty-sync and bounty are required lazily inside the handlers:
-// commands.js aggregates this module, so a top-level require could
-// close a cycle.
-function buildBountyModal() {
-  const input = (id, label, required, maxLength, placeholder) => {
-    const b = new TextInputBuilder()
-      .setCustomId(id)
-      .setLabel(label)
-      .setStyle(TextInputStyle.Short)
-      .setRequired(required)
-      .setMaxLength(maxLength);
-    if (placeholder) b.setPlaceholder(placeholder);
-    return new ActionRowBuilder().addComponents(b);
-  };
-  return new ModalBuilder()
-    .setCustomId('sctl:bounty')
-    .setTitle('Post bounty contract')
-    .addComponents(
-      input('contract', 'Contract', true, 100, 'Pool contract name, or next:PvM / next:Skilling'),
-      input('days', 'Days override (optional)', false, 3),
-      input('proof_type', 'Proof type (optional): drop, kc, xp, clog', false, 10),
-      input('proof_target', 'Proof target (optional)', false, 100),
-      input('proof_amount', 'Proof amount (optional)', false, 10),
-    );
-}
-
+// bounty-sync is required lazily inside the handler: commands.js
+// aggregates this module, so a top-level require could close a cycle.
 async function handleStaffControlsButton(interaction) {
   const [, action] = interaction.customId.split(':');
   if (!isStaff(interaction)) {
@@ -267,61 +234,7 @@ async function handleStaffControlsButton(interaction) {
     const { syncBountyPool } = require('./bounty-sync');
     const res = await syncBountyPool(interaction.client);
     await interaction.editReply(res && res.ok ? TEXT.poolDone : TEXT.poolFailed(res && res.error));
-    return;
   }
-
-  if (action === 'bounty') {
-    await interaction.showModal(buildBountyModal());
-  }
-}
-
-// ---- Bounty modal submit ------------------------------------------------------
-// The modal carries the old /bounty post inputs as plain text; parse
-// and validate them here (a bad value is an ephemeral error naming
-// the problem, nothing posts), then run the same posting logic the
-// slash command ran - bounty.postBountyContract.
-const PROOF_TYPES = ['drop', 'kc', 'xp', 'clog'];
-async function handleStaffControlsModal(interaction) {
-  if (interaction.customId !== 'sctl:bounty') return;
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
-    return;
-  }
-  const get = (id) => interaction.fields.getTextInputValue(id).trim();
-  const query = get('contract');
-  const daysRaw = get('days');
-  const proofTypeRaw = get('proof_type');
-  const proofTarget = get('proof_target') || null;
-  const amountRaw = get('proof_amount');
-
-  let daysOverride = null;
-  if (daysRaw) {
-    if (!/^\d+$/.test(daysRaw) || Number(daysRaw) < 1 || Number(daysRaw) > 90) {
-      await interaction.reply({ content: TEXT.bountyBadDays, ephemeral: true });
-      return;
-    }
-    daysOverride = Number(daysRaw);
-  }
-  let proofType = null;
-  if (proofTypeRaw) {
-    const v = proofTypeRaw.toLowerCase();
-    if (!PROOF_TYPES.includes(v)) {
-      await interaction.reply({ content: TEXT.bountyBadProofType(proofTypeRaw), ephemeral: true });
-      return;
-    }
-    proofType = v;
-  }
-  let proofAmount = null;
-  if (amountRaw) {
-    if (!/^\d+$/.test(amountRaw) || Number(amountRaw) < 1) {
-      await interaction.reply({ content: TEXT.bountyBadAmount, ephemeral: true });
-      return;
-    }
-    proofAmount = Number(amountRaw);
-  }
-
-  const { postBountyContract } = require('./bounty');
-  await postBountyContract(interaction, { query, daysOverride, proofType, proofTarget, proofAmount });
 }
 
 // ---- Command ----------------------------------------------------------------
@@ -337,9 +250,7 @@ module.exports = {
   saveState,
   buildEmbed,
   buildButtons,
-  buildBountyModal,
   resolveThread,
   refresh,
   handleStaffControlsButton,
-  handleStaffControlsModal,
 };

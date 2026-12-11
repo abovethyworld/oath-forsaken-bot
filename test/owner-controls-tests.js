@@ -207,7 +207,7 @@ test('the covered slash commands are absent from the registration list and dispa
   }
   // what the bot sends to Discord is exactly these toJSON payloads
   const sent = commands.map((c) => c.data.toJSON());
-  assert.ok(!sent.some((c) => c.name === 'bounty'), '/bounty removed Dec 10, 2026; contract posting lives in Staff Controls');
+  assert.ok(!sent.some((c) => c.name === 'bounty'), '/bounty removed Dec 10, 2026; contract posting lives on Owner Controls (moved there Dec 11, 2026)');
   // The Dec 10, 2026 command cleanup: the ten /setup-* commands are
   // gone (three panels repost from Owner Controls, seven moved into
   // /setup), /calendar-sync became the Owner Controls Calendar sync
@@ -264,52 +264,66 @@ test('an owner (who is also on the staff list) can still run the pool sync', asy
   assert.strictEqual(calls.pool, 1);
 });
 
-// Post bounty contract (moved here from /bounty, Dec 10, 2026) --------
-const modalIx = (roleIds, values) => ixOf('sctl:bounty', roleIds, {
+// Bounty: post a contract (the old /bounty flow; on Owner Controls
+// since Dec 11, 2026 - it sat on Staff Controls for a day) -------------
+const modalIx = (roleIds, values) => ixOf('octl:bounty', roleIds, {
   fields: { getTextInputValue: (id) => values[id] || '' },
 });
-test('staff tap on Post bounty contract opens the modal; nothing posts yet', async () => {
+test('owner tap on Bounty opens the modal; nothing posts yet', async () => {
   reset(); bountyPostArgs.length = 0;
-  const ix = staff('sctl:bounty');
+  const ix = owner('octl:bounty');
   await routeButton(ix);
   assert.strictEqual(ix.log.modals.length, 1);
-  assert.strictEqual(ix.log.modals[0].toJSON().custom_id, 'sctl:bounty');
+  assert.strictEqual(ix.log.modals[0].toJSON().custom_id, 'octl:bounty');
   assert.strictEqual(bountyPostArgs.length, 0);
 });
-test('a non-staff tap on Post bounty contract is refused, no modal', async () => {
+test('a staff tap on Bounty is refused with Owner only., no modal', async () => {
   reset();
-  const ix = nobody('sctl:bounty');
+  const ix = staff('octl:bounty');
   await routeButton(ix);
-  assert.deepStrictEqual(ix.log.replies, [{ content: staffControls.TEXT.staffOnly, ephemeral: true }]);
+  assert.deepStrictEqual(ix.log.replies, [{ content: 'Owner only.', ephemeral: true }]);
+  assert.strictEqual(ix.log.modals.length, 0);
+});
+test('an Administrator without the owner role is refused on Bounty, no modal', async () => {
+  reset();
+  const ix = ixOf('octl:bounty', [NOBODY], { admin: true });
+  await routeButton(ix);
+  assert.deepStrictEqual(ix.log.replies, [{ content: 'Owner only.', ephemeral: true }]);
   assert.strictEqual(ix.log.modals.length, 0);
 });
 test('bounty modal submit runs postBountyContract with the parsed inputs', async () => {
   bountyPostArgs.length = 0;
-  const ix = modalIx([STAFF_ONLY], { contract: 'next:PvM', days: '7', proof_type: 'KC', proof_target: 'Zulrah', proof_amount: '25' });
-  await staffControls.handleStaffControlsModal(ix);
+  const ix = modalIx([OWNER], { contract: 'next:PvM', days: '7', proof_type: 'KC', proof_target: 'Zulrah', proof_amount: '25' });
+  await ownerControls.handleOwnerControlsModal(ix);
   assert.deepStrictEqual(bountyPostArgs, [{ query: 'next:PvM', daysOverride: 7, proofType: 'kc', proofTarget: 'Zulrah', proofAmount: 25 }]);
 });
 test('bounty modal submit with a bad days value errors and posts nothing', async () => {
   bountyPostArgs.length = 0;
-  const ix = modalIx([STAFF_ONLY], { contract: 'next:PvM', days: 'soon' });
-  await staffControls.handleStaffControlsModal(ix);
-  assert.deepStrictEqual(ix.log.replies, [{ content: staffControls.TEXT.bountyBadDays, ephemeral: true }]);
+  const ix = modalIx([OWNER], { contract: 'next:PvM', days: 'soon' });
+  await ownerControls.handleOwnerControlsModal(ix);
+  assert.deepStrictEqual(ix.log.replies, [{ content: ownerControls.TEXT.bountyBadDays, ephemeral: true }]);
   assert.strictEqual(bountyPostArgs.length, 0);
 });
 test('bounty modal submit with a bad proof type errors and posts nothing', async () => {
   bountyPostArgs.length = 0;
-  const ix = modalIx([STAFF_ONLY], { contract: 'next:PvM', proof_type: 'luck' });
-  await staffControls.handleStaffControlsModal(ix);
+  const ix = modalIx([OWNER], { contract: 'next:PvM', proof_type: 'luck' });
+  await ownerControls.handleOwnerControlsModal(ix);
   assert.strictEqual(ix.log.replies.length, 1);
   assert.ok(ix.log.replies[0].content.includes('not one of'));
   assert.strictEqual(bountyPostArgs.length, 0);
 });
-test('a non-staff bounty modal submit is refused and posts nothing', async () => {
+test('a staff bounty modal submit is refused Owner only. and posts nothing', async () => {
   bountyPostArgs.length = 0;
-  const ix = modalIx([NOBODY], { contract: 'next:PvM' });
-  await staffControls.handleStaffControlsModal(ix);
-  assert.deepStrictEqual(ix.log.replies, [{ content: staffControls.TEXT.staffOnly, ephemeral: true }]);
+  const ix = modalIx([STAFF_ONLY], { contract: 'next:PvM' });
+  await ownerControls.handleOwnerControlsModal(ix);
+  assert.deepStrictEqual(ix.log.replies, [{ content: 'Owner only.', ephemeral: true }]);
   assert.strictEqual(bountyPostArgs.length, 0);
+});
+test('Staff Controls no longer carries the bounty posting door', () => {
+  assert.strictEqual(staffControls.handleStaffControlsModal, undefined);
+  assert.strictEqual(staffControls.buildBountyModal, undefined);
+  const ids = staffControls.buildButtons().flatMap((r) => r.toJSON().components.map((c) => c.custom_id));
+  assert.ok(!ids.includes('sctl:bounty'), 'sctl:bounty is gone from Staff Controls');
 });
 
 // Panel copy ------------------------------------------------------------
@@ -322,14 +336,12 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     '',
     "Link an RSN - Links a RuneScape name to a member's Discord. Their active RSN stays the same.",
-    '',
-    'Post bounty contract - Posts a contract from the bounty sheet to the bounty board.',
   ].join('\n'));
   assert.strictEqual(embed.footer, undefined);
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
   assert.strictEqual(rows.length, 1);
   assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
-    [['sctl:pool', 'Reload bounties', 1], ['sctl:bounty', 'Post bounty contract', 1], ['stafflink:open', 'Link an RSN', 4]]);
+    [['sctl:pool', 'Reload bounties', 1], ['stafflink:open', 'Link an RSN', 4]]);
 });
 test('Owner Controls panel: exact copy, buttons and styles', () => {
   const embed = ownerControls.buildEmbed().toJSON();
@@ -343,13 +355,14 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
     '**Apply stats** - Application decisions for the last 30 days.',
     "**Set standing** - Fix a member's recorded standing by hand: member, guest, Friend of the Clan, or remove them.",
     '**Calendar sync** - Refresh the event calendar post now.',
+    '**Bounty** - Post a contract from the bounty sheet to the bounty board.',
     '**Repost panels** - Refresh the panels: CC Rank Checklist, Staff Controls, Owner Controls, and this one.',
   ].join('\n'));
   assert.strictEqual(embed.footer.text, 'Owner only. Every answer is private.');
   const rows = ownerControls.buildButtons().map((r) => r.toJSON());
   assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
     [['octl:seniority', 'Sync seniority', 1], ['octl:status', 'Bot status', 1], ['octl:perms', 'Check permissions', 1]],
-    [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:calendar', 'Calendar sync', 1], ['octl:panels', 'Repost panels', 2]],
+    [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:calendar', 'Calendar sync', 1], ['octl:bounty', 'Bounty', 1], ['octl:panels', 'Repost panels', 2]],
   ]);
 });
 test('config: both panels are threaded under their verified parent channels', () => {

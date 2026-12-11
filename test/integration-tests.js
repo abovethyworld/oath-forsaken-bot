@@ -264,7 +264,8 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     // sync button), /strikes + /clear-strikes (merged into /modrecord).
     // /connect and /lore were removed outright later the same day.
     // /poll was removed entirely Dec 10, 2026 at Gavin's order, and
-    // /bounty the same day (contract posting moved to Staff Controls).
+    // /bounty the same day (contract posting moved to Staff Controls,
+    // then to Owner Controls Dec 11, 2026 at Gavin's ruling).
     for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
       'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
       'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll', 'bounty']) {
