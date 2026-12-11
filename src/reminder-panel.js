@@ -24,6 +24,14 @@
 // Panel wording is DRAFT (Dec 10, 2026), not yet ruled on by the
 // owner; it is a private owner-only surface, kept plain and short.
 //
+// Mark contacted (Dec 11, 2026, owner order): every grouped ping and
+// the standing panel carry a "Mark contacted" button per tracked
+// person. Only the owner can tap one. A tap records { stage, at } in
+// the state file under `contacted`: the stage current at tap time is
+// treated as handled and never pings, the panel row gains a
+// "Contacted <date>" note, and later stages still ping as normal.
+// Tapping again refreshes the record to the newest stage and date.
+//
 // Presentation spruce (Dec 10, 2026, owner request): the panel now
 // follows the WOM Sync panel's house shape - blood-red colour,
 // sections as separate embed fields (spacing instead of one cramped
@@ -33,6 +41,9 @@
 // each crossing compactly, instead of one full restatement per
 // person.
 const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   ChannelType,
   EmbedBuilder,
 } = require('discord.js');
@@ -50,7 +61,8 @@ const STATE_FILE = path.join(__dirname, '..', 'data', 'reminder-panel.json');
 const PANEL_THREAD_NAME = 'Reminders';
 const PANEL_TITLE = '⛧ Reminders ⛧';
 const PANEL_COLOR = 0xA31621; // the WOM Sync panel's blood red
-const STYLE_VERSION = 2; // in the panel signature: a restyle re-renders once
+const STYLE_VERSION = 3; // in the panel signature: a restyle re-renders once
+const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const DAY_MS = 24 * 3600 * 1000;
 const NOT_APPLIED_STAGES = [1, 3, 7];
 const GUEST_STAGES = [3, 7, 14];
@@ -65,6 +77,11 @@ const TEXT = {
   footer: 'Nothing is sent to these members.',
   pingLead: (ownerId) => `<@${ownerId}> New reminders:`,
   pingItem: (name, kind, stage) => `${name} (${kind === 'na' ? 'not applied' : 'guest check-in'}, day ${stage})`,
+  contactedNote: (at) => `\nContacted <t:${Math.floor(at / 1000)}:R>`,
+  contactButtonLabel: 'Mark contacted',
+  ownerOnly: 'These reminder buttons are for the clan owner only.',
+  marked: (name) => `Marked ${name} as contacted.`,
+  gone: 'They are not on the reminders list anymore. Nothing was recorded.',
 };
 
 function ownerId() {
@@ -122,10 +139,73 @@ function computeRows({ members, membership, joinDateFor, now }) {
   return { notApplied, guests };
 }
 
+// ---- Contacted records ----------------------------------------------------
+// State map { "na:<id>": { stage, at }, "guest:<id>": { stage, at } }:
+// the owner tapped "Mark contacted" for that person when their
+// current stage was `stage`, at time `at` (ms). Pure helpers; the
+// button handler and the tests drive these directly.
+function contactKey(kind, userId) {
+  return `${kind}:${userId}`;
+}
+
+function recordContact(contacted, kind, userId, stage, at) {
+  const base = contacted && typeof contacted === 'object' ? contacted : {};
+  return { ...base, [contactKey(kind, userId)]: { stage: Math.max(0, stage || 0), at } };
+}
+
+// The stage the owner has handled for a key, or 0 when never marked.
+function contactedStage(contacted, key) {
+  const rec = contacted && typeof contacted === 'object' ? contacted[key] : null;
+  return rec && Number.isFinite(rec.stage) ? rec.stage : 0;
+}
+
+// Drop contacted records for people no longer tracked, keep the rest.
+function pruneContacted(rows, contacted) {
+  const live = new Set();
+  for (const r of rows.notApplied) live.add(`na:${r.userId}`);
+  for (const r of rows.guests) live.add(`guest:${r.userId}`);
+  const out = {};
+  for (const [key, rec] of Object.entries(contacted || {})) {
+    if (live.has(key) && rec && Number.isFinite(rec.at)) out[key] = rec;
+  }
+  return out;
+}
+
+// Only the owner the pings go to can mark someone contacted.
+function canMarkContact(userId) {
+  const owner = ownerId();
+  return !!owner && userId === owner;
+}
+
+function contactButtonId(kind, userId) {
+  return `remind:contact:${kind}:${userId}`;
+}
+
+// One "Mark contacted" button per person, in the order given
+// ([{ kind, userId }]), packed five to a row up to Discord's cap.
+// Pure: callers pass the people, tests inspect the built rows.
+function buildContactRows(people) {
+  const rows = [];
+  const list = (people || []).slice(0, MAX_CONTACT_BUTTONS);
+  for (let i = 0; i < list.length; i += 5) {
+    const row = new ActionRowBuilder();
+    for (const p of list.slice(i, i + 5)) {
+      row.addComponents(new ButtonBuilder()
+        .setCustomId(contactButtonId(p.kind, p.userId))
+        .setLabel(TEXT.contactButtonLabel)
+        .setStyle(ButtonStyle.Secondary));
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
 // Stages newly crossed since the last sweep, per tracked person.
 // `pinged` is the state map { "na:<id>": [stages], "guest:<id>": [stages] }.
+// `contacted` suppresses every stage at or below the stage the owner
+// marked handled for that person; later stages still ping.
 // Returns [{ key, kind, userId, stage }] for stages >= 1 never sent.
-function newStagePings(rows, pinged) {
+function newStagePings(rows, pinged, contacted) {
   const out = [];
   const sent = pinged && typeof pinged === 'object' ? pinged : {};
   const scan = (list, kind, stages) => {
@@ -133,8 +213,9 @@ function newStagePings(rows, pinged) {
       if (!row.stage) continue;
       const key = `${kind}:${row.userId}`;
       const done = new Set(Array.isArray(sent[key]) ? sent[key] : []);
+      const handled = contactedStage(contacted, key);
       for (const s of stages) {
-        if (row.stage >= s && !done.has(s)) out.push({ key, kind, userId: row.userId, stage: s });
+        if (row.stage >= s && s > handled && !done.has(s)) out.push({ key, kind, userId: row.userId, stage: s });
       }
     }
   };
@@ -155,7 +236,7 @@ function prunePinged(rows, pinged) {
   return out;
 }
 
-function buildEmbed(rows) {
+function buildEmbed(rows, contacted) {
   const embed = new EmbedBuilder()
     .setColor(PANEL_COLOR)
     .setTitle(PANEL_TITLE)
@@ -164,16 +245,20 @@ function buildEmbed(rows) {
     embed.setDescription(TEXT.empty);
     return embed;
   }
+  const noteFor = (kind, userId) => {
+    const rec = contacted && typeof contacted === 'object' ? contacted[contactKey(kind, userId)] : null;
+    return rec && Number.isFinite(rec.at) ? TEXT.contactedNote(rec.at) : '';
+  };
   if (rows.notApplied.length) {
     embed.addFields({
       name: TEXT.notAppliedHeading,
-      value: rows.notApplied.map((r, i) => TEXT.notAppliedRow(i + 1, r.userId, Math.max(r.stage, 1), r.since)).join('\n'),
+      value: rows.notApplied.map((r, i) => TEXT.notAppliedRow(i + 1, r.userId, Math.max(r.stage, 1), r.since) + noteFor('na', r.userId)).join('\n'),
     });
   }
   if (rows.guests.length) {
     embed.addFields({
       name: TEXT.guestsHeading,
-      value: rows.guests.map((r, i) => TEXT.guestRow(i + 1, r.userId, Math.max(r.stage, 1), r.since)).join('\n'),
+      value: rows.guests.map((r, i) => TEXT.guestRow(i + 1, r.userId, Math.max(r.stage, 1), r.since) + noteFor('guest', r.userId)).join('\n'),
     });
   }
   return embed;
@@ -198,10 +283,11 @@ function loadState() {
         messageId: raw.messageId || null,
         sig: raw.sig || null,
         pinged: raw.pinged && typeof raw.pinged === 'object' ? raw.pinged : {},
+        contacted: raw.contacted && typeof raw.contacted === 'object' ? raw.contacted : {},
       };
     }
   } catch { /* first run or unreadable: start empty */ }
-  return { threadId: null, messageId: null, sig: null, pinged: {} };
+  return { threadId: null, messageId: null, sig: null, pinged: {}, contacted: {} };
 }
 
 function saveState(state) {
@@ -211,7 +297,17 @@ function saveState(state) {
     messageId: state.messageId || null,
     sig: state.sig || null,
     pinged: state.pinged || {},
+    contacted: state.contacted || {},
   });
+}
+
+// Everyone currently tracked, in panel order (not applied, then
+// guests): the people the standing panel shows a button for.
+function trackedPeople(rows) {
+  return [
+    ...rows.notApplied.map((r) => ({ kind: 'na', userId: r.userId })),
+    ...rows.guests.map((r) => ({ kind: 'guest', userId: r.userId })),
+  ];
 }
 
 // The "Reminders" thread under Bot-Commands-Staff, found the same way
@@ -262,10 +358,14 @@ async function findPanelThread(client, state) {
   return found;
 }
 
-async function updatePanel(thread, state, rows) {
-  const sig = JSON.stringify({ v: STYLE_VERSION, rows });
-  const embed = buildEmbed(rows);
-  const payload = { embeds: [embed], allowedMentions: { parse: [] } };
+async function updatePanel(thread, state, rows, contacted) {
+  const sig = JSON.stringify({ v: STYLE_VERSION, rows, contacted: contacted || {} });
+  const embed = buildEmbed(rows, contacted);
+  const payload = {
+    embeds: [embed],
+    components: buildContactRows(trackedPeople(rows)),
+    allowedMentions: { parse: [] },
+  };
   if (state.messageId) {
     try {
       const msg = await thread.messages.fetch(state.messageId);
@@ -277,22 +377,18 @@ async function updatePanel(thread, state, rows) {
   state.messageId = msg.id;
 }
 
-// One sweep: recompute the rows, post any stage pings owed (owner
-// only), refresh the panel, and persist the ping memory. Safe to run
-// on a timer and at boot.
-async function sweepReminders(client) {
+// Recompute the tracked rows from live guild state. Returns
+// { guild, members, rows }, or null when the guild or its member
+// list is unavailable this pass (getMembers' caller-skip contract:
+// a failed fetch with no fresh cache means skip, the next sweep
+// retries). Shared by the sweep and the Mark contacted handler, so
+// both read a person's current stage the same way.
+async function loadRows(client) {
   const guild = client.guilds.cache.get(config.guildId);
-  if (!guild) return false;
-  const state = loadState();
-  const thread = await findPanelThread(client, state);
-  if (!thread) { saveState(state); return false; }
-
+  if (!guild) return null;
   const { getMembers } = require('./guild-cache');
   const members = await getMembers(guild);
-  // getMembers returns null when the fetch failed and no fresh
-  // enough cache exists (its documented caller-skip contract): skip
-  // this sweep instead of throwing, the next one retries.
-  if (!members) { saveState(state); return false; }
+  if (!members) return null;
   const membership = store.getMembership(guild.id);
   const rows = computeRows({
     members: [...members.values()].map((m) => ({
@@ -308,19 +404,42 @@ async function sweepReminders(client) {
     },
     now: Date.now(),
   });
+  return { guild, members, rows };
+}
+
+// One sweep: recompute the rows, post any stage pings owed (owner
+// only), refresh the panel, and persist the ping memory. Safe to run
+// on a timer and at boot.
+async function sweepReminders(client) {
+  const state = loadState();
+  const thread = await findPanelThread(client, state);
+  if (!thread) { saveState(state); return false; }
+
+  const loaded = await loadRows(client);
+  if (!loaded) { saveState(state); return false; }
+  const { members, rows } = loaded;
 
   const owner = ownerId();
-  const pings = owner ? newStagePings(rows, state.pinged) : [];
+  const pings = owner ? newStagePings(rows, state.pinged, state.contacted) : [];
   if (pings.length) {
     // One grouped message per sweep, owner mentioned once. Stages
     // are only marked sent when the message actually lands, so a
-    // failed send retries on the next sweep.
+    // failed send retries on the next sweep. The message carries a
+    // Mark contacted button per person pinged (first mention of a
+    // person wins; several stages for one person share one button).
     const content = buildPingMessage(pings, owner, (id) => {
       const member = members.get(id);
       return member ? (member.displayName || member.user.username) : id;
     });
+    const seen = new Set();
+    const people = [];
+    for (const ping of pings) {
+      if (seen.has(ping.key)) continue;
+      seen.add(ping.key);
+      people.push({ kind: ping.kind, userId: ping.userId });
+    }
     try {
-      await thread.send({ content, allowedMentions: { users: [owner] } });
+      await thread.send({ content, components: buildContactRows(people), allowedMentions: { users: [owner] } });
       for (const ping of pings) {
         const done = new Set(Array.isArray(state.pinged[ping.key]) ? state.pinged[ping.key] : []);
         done.add(ping.stage);
@@ -331,11 +450,47 @@ async function sweepReminders(client) {
     }
   }
   state.pinged = prunePinged(rows, state.pinged);
+  state.contacted = pruneContacted(rows, state.contacted);
 
-  await updatePanel(thread, state, rows);
-  state.sig = JSON.stringify({ v: STYLE_VERSION, rows });
+  await updatePanel(thread, state, rows, state.contacted);
+  state.sig = JSON.stringify({ v: STYLE_VERSION, rows, contacted: state.contacted });
   saveState(state);
   return true;
+}
+
+// "Mark contacted" tap (customId remind:contact:<kind>:<userId>),
+// from the grouped ping or the standing panel. Owner only. Records
+// the person's current stage as handled, answers ephemerally, then
+// refreshes the panel through a normal sweep so the row gains its
+// Contacted note. Nothing is ever sent to the tracked person.
+async function handleReminderButton(interaction) {
+  const parts = String(interaction.customId || '').split(':');
+  if (parts[1] !== 'contact') return;
+  const kind = parts[2];
+  const userId = parts[3];
+  if ((kind !== 'na' && kind !== 'guest') || !/^\d+$/.test(userId || '')) return;
+  if (!canMarkContact(interaction.user.id)) {
+    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true }).catch(() => {});
+    return;
+  }
+  const loaded = await loadRows(interaction.client);
+  const list = loaded ? (kind === 'na' ? loaded.rows.notApplied : loaded.rows.guests) : [];
+  const row = list.find((r) => r.userId === userId);
+  if (!row) {
+    await interaction.reply({ content: TEXT.gone, ephemeral: true }).catch(() => {});
+    return;
+  }
+  const state = loadState();
+  state.contacted = recordContact(state.contacted, kind, userId, row.stage, Date.now());
+  saveState(state);
+  const member = loaded.members.get(userId);
+  const name = member ? (member.displayName || member.user.username) : userId;
+  await interaction.reply({ content: TEXT.marked(name), ephemeral: true }).catch(() => {});
+  try {
+    await sweepReminders(interaction.client);
+  } catch (err) {
+    console.error(`${TAG} post-mark sweep failed:`, err.message);
+  }
 }
 
 // Boot entry: post/refresh the panel once. The hourly timer in
@@ -354,8 +509,17 @@ module.exports = {
   computeRows,
   newStagePings,
   prunePinged,
+  contactKey,
+  recordContact,
+  contactedStage,
+  pruneContacted,
+  canMarkContact,
+  contactButtonId,
+  buildContactRows,
+  trackedPeople,
   buildEmbed,
   buildPingMessage,
   sweepReminders,
   ensureReminderPanel,
+  handleReminderButton,
 };

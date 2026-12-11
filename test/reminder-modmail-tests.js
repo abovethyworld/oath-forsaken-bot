@@ -9,6 +9,13 @@ const {
   computeRows,
   newStagePings,
   prunePinged,
+  recordContact,
+  contactedStage,
+  pruneContacted,
+  canMarkContact,
+  contactButtonId,
+  buildContactRows,
+  trackedPeople,
   NOT_APPLIED_STAGES,
   GUEST_STAGES,
 } = require('../src/reminder-panel');
@@ -326,6 +333,90 @@ check('closing log embed carries member, times and closer', () => {
   assert.strictEqual(byName.Member, '<@42>');
   assert.strictEqual(byName['Closed by'], 'Louie');
   assert.ok(byName.Opened.includes('<t:1700000000:R>'));
+});
+
+// ---- Mark contacted (Dec 11, 2026) ------------------------------------------
+check('recordContact stores stage and date under the track key; a re-tap updates both', () => {
+  const first = recordContact({}, 'na', 'u1', 1, NOW - DAY);
+  assert.deepStrictEqual(first, { 'na:u1': { stage: 1, at: NOW - DAY } });
+  const second = recordContact(first, 'na', 'u1', 3, NOW);
+  assert.deepStrictEqual(second['na:u1'], { stage: 3, at: NOW });
+  assert.strictEqual(contactedStage(second, 'na:u1'), 3);
+  assert.strictEqual(contactedStage(second, 'guest:u1'), 0);
+  assert.strictEqual(contactedStage(null, 'na:u1'), 0);
+  assert.strictEqual(contactedStage({}, 'na:nobody'), 0);
+});
+
+check('a contacted stage never pings, even when it had not fired yet', () => {
+  const rows = { notApplied: [{ userId: 'u1', stage: 3 }], guests: [] };
+  const contacted = recordContact({}, 'na', 'u1', 3, NOW);
+  assert.deepStrictEqual(newStagePings(rows, {}, contacted), []);
+  // The tap also covers the earlier unsent stage below the handled one.
+  assert.deepStrictEqual(newStagePings(rows, { 'na:u1': [] }, contacted), []);
+});
+
+check('later stages still ping after a contact mark', () => {
+  const contacted = recordContact({}, 'na', 'u1', 3, NOW);
+  const later = newStagePings({ notApplied: [{ userId: 'u1', stage: 7 }], guests: [] }, {}, contacted);
+  assert.deepStrictEqual(later.map((p) => p.stage), [7]);
+  const guestContacted = recordContact({}, 'guest', 'g1', 3, NOW);
+  const guestLater = newStagePings({ notApplied: [], guests: [{ userId: 'g1', stage: 14 }] }, {}, guestContacted);
+  assert.deepStrictEqual(guestLater.map((p) => p.stage), [7, 14]);
+});
+
+check('contact marks compose with the pinged memory, not instead of it', () => {
+  const contacted = recordContact({}, 'na', 'u1', 1, NOW);
+  const out = newStagePings({ notApplied: [{ userId: 'u1', stage: 7 }], guests: [] }, { 'na:u1': [3] }, contacted);
+  assert.deepStrictEqual(out.map((p) => p.stage), [7]);
+});
+
+check('pruneContacted drops people no longer tracked', () => {
+  const rows = { notApplied: [{ userId: 'u1', stage: 1 }], guests: [] };
+  const out = pruneContacted(rows, { 'na:u1': { stage: 1, at: NOW }, 'guest:gone': { stage: 3, at: NOW } });
+  assert.deepStrictEqual(out, { 'na:u1': { stage: 1, at: NOW } });
+});
+
+check('only the owner the pings go to can mark contacted', () => {
+  const REMINDER_OWNER = config.reminders.pingUserId;
+  assert.ok(REMINDER_OWNER);
+  assert.strictEqual(canMarkContact(REMINDER_OWNER), true);
+  assert.strictEqual(canMarkContact('123456789'), false);
+  assert.strictEqual(canMarkContact(ALT), false);
+  assert.strictEqual(canMarkContact(null), false);
+});
+
+check('contact buttons carry kind and userId, label is exactly Mark contacted, five to a row', () => {
+  assert.strictEqual(contactButtonId('guest', '42'), 'remind:contact:guest:42');
+  const people = [
+    { kind: 'na', userId: '1' }, { kind: 'na', userId: '2' }, { kind: 'guest', userId: '3' },
+    { kind: 'guest', userId: '4' }, { kind: 'guest', userId: '5' }, { kind: 'guest', userId: '6' },
+  ];
+  const rows = buildContactRows(people).map((r) => r.toJSON());
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0].components.length, 5);
+  assert.strictEqual(rows[1].components.length, 1);
+  const first = rows[0].components[0];
+  assert.strictEqual(first.custom_id, 'remind:contact:na:1');
+  assert.strictEqual(first.label, 'Mark contacted');
+  assert.deepStrictEqual(buildContactRows([]), []);
+});
+
+check('trackedPeople lists not-applied then guests, in panel order', () => {
+  const rows = { notApplied: [{ userId: 'a' }, { userId: 'b' }], guests: [{ userId: 'c' }] };
+  assert.deepStrictEqual(trackedPeople(rows), [
+    { kind: 'na', userId: 'a' }, { kind: 'na', userId: 'b' }, { kind: 'guest', userId: 'c' },
+  ]);
+});
+
+check('panel rows gain a Contacted note only for marked people', () => {
+  const contacted = recordContact({}, 'guest', '222', 3, NOW - 2 * DAY);
+  const e = buildEmbed({
+    notApplied: [{ userId: '111', stage: 1, since: NOW - DAY }],
+    guests: [{ userId: '222', stage: 3, since: NOW - 3 * DAY }],
+  }, contacted).toJSON();
+  const [naField, guestField] = e.fields;
+  assert.ok(!naField.value.includes('Contacted'));
+  assert.ok(guestField.value.includes(`Contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
 });
 
 // Async mirror checks (kept out of the sync check() flow above)
