@@ -569,7 +569,7 @@ client.on(Events.MessageCreate, async (message) => {
 });
 
 // Modmail relay: user DMs to the bot and owner replies inside
-// Mod-And-Notes threads (src/modmail.js). The handler ignores
+// Modmail channel threads (src/modmail.js). The handler ignores
 // everything that is not part of an open modmail conversation.
 client.on(Events.MessageCreate, async (message) => {
   await handleModmailMessage(message);
