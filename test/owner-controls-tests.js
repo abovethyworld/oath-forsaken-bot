@@ -212,13 +212,15 @@ test('the covered slash commands are absent from the registration list and dispa
   // /setup), /calendar-sync became a Calendar sync button (Owner
   // Controls that day; moved to Staff Controls Dec 11, 2026),
   // /poll-close the Close poll button, and /strikes +
-  // /clear-strikes merged into /modrecord.
+  // /clear-strikes merged into /modrecord (itself removed with the
+  // strike system Dec 11, 2026, along with /warn).
   for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
     'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
-    'setup-tickets', 'calendar-sync', 'poll-close', 'strikes', 'clear-strikes', 'connect', 'lore']) {
+    'setup-tickets', 'calendar-sync', 'poll-close', 'strikes', 'clear-strikes', 'connect', 'lore',
+    'warn', 'modrecord']) {
     assert.ok(!names.includes(gone), `${gone} retired in the command cleanup`);
   }
-  for (const kept of ['seniority-hold', 'force-unlink', 'panel-text', 'setup', 'modrecord']) {
+  for (const kept of ['seniority-hold', 'force-unlink', 'panel-text', 'setup']) {
     assert.ok(names.includes(kept), `${kept} is untouched`);
   }
   // reset-application retired Dec 9, 2026 (owner ruling: applications
@@ -238,7 +240,8 @@ test('removed slash run functions are gone from source; guide names no removed c
   for (const gone of ['sync-seniority', 'apply-stats', 'check-permissions', 'link-rsn-panel', 'website-controls-panel', 'bot-status', 'setup-role-sync',
     'setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks', 'setup-roles',
     'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel', 'setup-tickets',
-    'calendar-sync', 'poll-close', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll', 'bounty']) {
+    'calendar-sync', 'poll-close', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll', 'bounty',
+    'warn', 'modrecord']) {
     assert.ok(!guide.includes(`'${gone}'`), `guide.js still names ${gone}`);
   }
 });

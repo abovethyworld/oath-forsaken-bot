@@ -1616,7 +1616,6 @@ function sec(name) {
     ['dry', '105'], ['skills', '106'], ['gains', '107'], ['profile', '108'],
     ['pb', '109'], ['leaderboard', '110'], ['compare', '111'], ['events', '112'],
     ['poll', '113'], ['lore', '115'], ['help', '116'],
-    ['warn', '117'], ['modrecord', '118'],
     ['seniority-hold', '120'],
     ['reset-application', '123'], ['force-unlink', '124'],
     ['event-create', '126'], ['event-cancel', '127'], ['roster', '128'],
@@ -1711,10 +1710,9 @@ function sec(name) {
   ok('staff-help: renders staff commands as pills for a permitted member',
     !!staffDesc && staffPayload.ephemeral === true
       && staffEmbedData.title === 'Staff Help'
-      && staffDesc.includes('</warn:117> - Gives a member a strike and logs the reason.')
       && staffDesc.includes('</seniority-hold:120>')
-      && staffDesc.includes('</modrecord:118> - Shows a member\'s strike record, and can remove one strike or clear them all.')
-      && staffDesc.includes('</setup:131> - Posts or refreshes one of the server panels: applications, ranks, roles, rules, strikes, team panel or tickets.')
+      && staffDesc.includes('</setup:131> - Posts or refreshes one of the server panels: applications, ranks, roles, rules, team panel or tickets.')
+      && !staffDesc.includes('warn') && !staffDesc.includes('modrecord') && !staffDesc.includes('Strikes')
       && !/setup-(roles|rules|ranks|strikes|tickets|cc-checklist|applications|team-panel|staff-controls|owner-controls)|poll-close|calendar-sync|clear-strikes/.test(staffDesc)
       && !/sync-seniority|apply-stats|check-permissions|link-rsn-panel|website-controls-panel|bot-status/.test(staffDesc)
       && !(staffPayload.components || []).length,
@@ -3465,7 +3463,7 @@ function sec(name) {
       ok('B12: scheduler runs due jobs only (old, never, sync) and skips fresh', JSON.stringify(ran) === JSON.stringify(['old', 'never', 'syncjob']) && ranJobs.length === 3);
     }
     const ix = src('index.js');
-    ok('B12: leaver-close and housekeeping are in the due table with boot run', ix.includes("name: 'leaver-close'") && ix.includes("name: 'housekeeping'") && ix.includes('await scheduler.runDue()') && ix.includes('scheduler.start()'));
+    ok('B12: leaver-close is in the due table with boot run (housekeeping was the strike prune, removed with the strike system Dec 11, 2026)', ix.includes("name: 'leaver-close'") && !ix.includes("name: 'housekeeping'") && ix.includes('await scheduler.runDue()') && ix.includes('scheduler.start()'));
     ok('B12: daily bare 24h setIntervals are gone for due jobs', !/setInterval\(\(\) => run(Sync)?\('(seniority|leaver-close|friends|total-roles|wom-group|comp-roster|champions|competitions|wom-warm|profiles|drift|calendar|thread-keepawake|rename-watch|housekeeping)'/.test(ix));
     // B10, B11, B34, B36c
     const regAt = ix.indexOf('rest.put(');
@@ -3607,7 +3605,6 @@ function sec(name) {
       ['comp-results.json', () => require(path.join(SRC3, 'champions.js')).loadResults(), (v) => Array.isArray(v) && v.length === 0],
       ['player-vault.json', () => require(path.join(SRC3, 'wom.js')).loadVault(), (v) => Object.keys(v).length === 0],
       ['user-defaults.json', () => require(path.join(SRC3, 'teams.js')).getUserDefaults('123456789012345678'), (v) => v && Object.keys(v).length === 0],
-      ['strikes.json', () => store3.getStrikes('g', 'u'), (v) => Array.isArray(v) && v.length === 0],
     ];
     const origErr3 = console.error; console.error = () => {};
     store3.setHealthClient(null); // earlier sections registered fake clients; queue alerts instead of sending

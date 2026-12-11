@@ -213,7 +213,6 @@ client.once(Events.ClientReady, async (c) => {
     { name: 'calendar', fn: () => syncCalendar(client) },
     { name: 'thread-keepawake', fn: () => keepThreadAwake(client) },
     { name: 'rename-watch', fn: () => watchRenames(client), label: 'Rename watch failed' },
-    { name: 'housekeeping', sync: true, fn: () => { store.pruneStrikes(); }, label: 'Housekeeping prune failed' },
   ].map((j) => ({ ...j, periodMs: jobs.DAY_MS }));
   const scheduler = jobs.createDueScheduler({ table: DAILY, run, runSync, readStatus: jobStatus.readStatus });
 

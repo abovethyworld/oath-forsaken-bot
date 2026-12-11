@@ -1,9 +1,10 @@
-// Tiny JSON-file store for strikes. No database needed for a clan-sized bot.
-// Data lives in data/strikes.json: { guildId: { userId: [ {reason, modId, at} ] } }
+// Tiny JSON-file store. No database needed for a clan-sized bot.
+// (The strike store that used to head this file was removed with the
+// strike system on Dec 11, 2026; data/strikes.json stays on disk,
+// unreferenced, as history.)
 const fs = require('node:fs');
 const path = require('node:path');
 
-const FILE = path.join(__dirname, '..', 'data', 'strikes.json');
 const TICKETS_FILE = path.join(__dirname, '..', 'data', 'tickets.json');
 const APPS_FILE = path.join(__dirname, '..', 'data', 'applications.json');
 const APP_STATS_FILE = path.join(__dirname, '..', 'data', 'application-stats.json');
@@ -12,8 +13,6 @@ const ROSTERS_FILE = path.join(__dirname, '..', 'data', 'rosters.json');
 const HOLDS_FILE = path.join(__dirname, '..', 'data', 'seniority-holds.json');
 const ASSIGNED_FILE = path.join(__dirname, '..', 'data', 'seniority-assigned.json');
 const MEMBERSHIP_FILE = path.join(__dirname, '..', 'data', 'membership.json');
-
-const STRIKE_EXPIRY_DAYS = 90;
 
 // B20: one policy for every loader that would otherwise read a corrupt file
 // as "empty" and let the next save write over the real data. On a non-ENOENT
@@ -75,10 +74,6 @@ function loadJsonSafe(file, fallback, validate) {
   }
 }
 
-function load() {
-  return loadJsonSafe(FILE, () => ({}));
-}
-
 // Atomic write: temp file + rename so a crash mid-write never corrupts the data file.
 function atomicWrite(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -93,10 +88,6 @@ function atomicWrite(file, data) {
     fs.closeSync(fd);
   }
   fs.renameSync(tmp, file);
-}
-
-function save(data) {
-  atomicWrite(FILE, data);
 }
 
 function loadJson(file) {
@@ -143,50 +134,6 @@ module.exports = {
   setHealthClient,
   _pendingHealthAlerts: pendingHealthAlerts,
   flushHealthAlerts,
-  addStrike(guildId, userId, reason, modId) {
-    const data = load();
-    data[guildId] ??= {};
-    data[guildId][userId] ??= [];
-    data[guildId][userId].push({ reason, modId, at: new Date().toISOString() });
-    save(data);
-    // Match getStrikes: expired strikes don't count toward the total.
-    const cutoff = Date.now() - STRIKE_EXPIRY_DAYS * 24 * 3600 * 1000;
-    return data[guildId][userId].filter((s) => new Date(s.at).getTime() > cutoff).length;
-  },
-
-  getStrikes(guildId, userId) {
-    const data = load();
-    const all = (data[guildId] && data[guildId][userId]) || [];
-    // Strikes expire after 90 days — the system is about recent behavior
-    const cutoff = Date.now() - STRIKE_EXPIRY_DAYS * 24 * 3600 * 1000;
-    return all.filter((s) => new Date(s.at).getTime() > cutoff);
-  },
-
-  clearStrikes(guildId, userId) {
-    const data = load();
-    if (data[guildId]) delete data[guildId][userId];
-    save(data);
-  },
-
-  // Remove the most recent unexpired strike (the /modrecord view's
-  // remove-one action). Returns the removed strike, or null when the
-  // member has no unexpired strikes. Expired entries stay in the file;
-  // getStrikes already ignores them everywhere they are read.
-  removeLastStrike(guildId, userId) {
-    const data = load();
-    const all = data[guildId] && data[guildId][userId];
-    if (!all || !all.length) return null;
-    const cutoff = Date.now() - STRIKE_EXPIRY_DAYS * 24 * 3600 * 1000;
-    for (let i = all.length - 1; i >= 0; i--) {
-      if (new Date(all[i].at).getTime() > cutoff) {
-        const [removed] = all.splice(i, 1);
-        save(data);
-        return removed;
-      }
-    }
-    return null;
-  },
-
   // ---- Tickets: { guildId: { byUser: { userId: channelId }, byChannel: { channelId: userId } } } ----
   // Dual index: forward for "does this user have a ticket", reverse for "who owns this channel".
   // Old format { guildId: { userId: channelId } } migrates automatically on first write.
@@ -372,28 +319,6 @@ module.exports = {
     const data = loadJson(MEMBERSHIP_FILE);
     if (data[guildId]) delete data[guildId][userId];
     saveJson(MEMBERSHIP_FILE, data);
-  },
-
-  // Physically drop expired strikes (getStrikes only filters on read,
-  // so without this the file grows forever).
-  pruneStrikes() {
-    const data = load();
-    const cutoff = Date.now() - STRIKE_EXPIRY_DAYS * 24 * 3600 * 1000;
-    let changed = false;
-    for (const guildId of Object.keys(data)) {
-      const guild = data[guildId];
-      if (!guild || typeof guild !== 'object') continue;
-      for (const userId of Object.keys(guild)) {
-        if (!Array.isArray(guild[userId])) continue;
-        const kept = guild[userId].filter((s) => new Date(s.at).getTime() > cutoff);
-        if (kept.length !== guild[userId].length) {
-          changed = true;
-          if (kept.length) guild[userId] = kept;
-          else delete guild[userId];
-        }
-      }
-    }
-    if (changed) save(data);
   },
 
   // ---- Polls: { pollId: poll } ----

@@ -254,7 +254,7 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     const dupes = names.filter((n, i) => names.indexOf(n) !== i);
     assert.strictEqual(dupes.length, 0, `duplicate command names: ${dupes.join(',')}`);
     // Key commands present
-    for (const expected of ['setup', 'modrecord']) {
+    for (const expected of ['setup']) {
       assert.ok(names.includes(expected), `missing command: ${expected}`);
     }
     // Retired in the Dec 10, 2026 command cleanup: the ten /setup-*
@@ -268,16 +268,20 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     // /poll was removed entirely Dec 10, 2026 at Gavin's order, and
     // /bounty the same day (contract posting moved to Staff Controls,
     // then to Owner Controls Dec 11, 2026 at Gavin's ruling).
+    // /warn and /modrecord were removed Dec 11, 2026 with the whole
+    // strike system (Gavin's order); the /setup strikes panel went
+    // with them.
     for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
       'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
-      'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll', 'bounty']) {
+      'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll', 'bounty',
+      'warn', 'modrecord']) {
       assert.ok(!names.includes(gone), `${gone} must not be registered`);
     }
-    // /setup carries exactly the seven panels Repost panels does not cover.
+    // /setup carries exactly the six panels Repost panels does not cover.
     const setup = commands.find((c) => c.data.name === 'setup').data.toJSON();
     assert.deepStrictEqual(
       setup.options[0].choices.map((ch) => ch.value),
-      ['applications', 'ranks', 'roles', 'rules', 'strikes', 'team-panel', 'tickets'],
+      ['applications', 'ranks', 'roles', 'rules', 'team-panel', 'tickets'],
     );
   });
 

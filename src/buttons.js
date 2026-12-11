@@ -10,7 +10,6 @@ const { handleBountyButton } = require('./bounty');
 const { handleTeamButton } = require('./teams');
 const { handleCompareButton, handleCompareSwapButton, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLbSwapButton, handleLbBackButton, handleGainsButton, handleBridgeButton, handleRefreshButton, handleDryCatButton, handleDryViewButton, handleHubButton, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton } = require('./showoff');
 const { handleWipeButton } = require('./wipe');
-const { handleStrikesButton, handleModRecordButton } = require('./commands');
 const { handleHelpButton } = require('./guide');
 const { handleStaffLinkButton } = require('./staff-link');
 const { handleBumpButton } = require('./bump-tool');
@@ -48,8 +47,6 @@ async function routeButton(interaction) {
   if (kind === 'apply') return handleApplyButton(interaction);
   if (kind === 'cc') return handleCcButton(interaction);
   if (kind === 'womsync') return handleWomSyncButton(interaction);
-  if (kind === 'strikes') return handleStrikesButton(interaction);
-  if (kind === 'modrecord') return handleModRecordButton(interaction);
   if (kind === 'roster') return handleRosterButton(interaction);
   if (kind === 'suggest') return handleSuggestButton(interaction);
   if (kind === 'bounty') return handleBountyButton(interaction);

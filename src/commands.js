@@ -1,5 +1,5 @@
 // All slash commands: definitions + handlers.
-// Setup commands need Administrator. Warn/strike commands need Moderate Members.
+// Setup commands need Administrator.
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -12,7 +12,6 @@ const {
   SlashCommandBuilder,
 } = require('discord.js');
 const config = require('./config');
-const store = require('./store');
 const { ZAMORAK_RED, isStaff } = require('./utils');
 const tickets = require('./tickets');
 const eventCalendar = require('./event-calendar');
@@ -122,27 +121,6 @@ async function postRules(interaction) {
   await interaction.editReply(`Rules posted/refreshed in ${channel}.`);
 }
 
-async function postStrikes(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
-    await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  const channel = interaction.guild.channels.cache.get(config.channels.rules);
-  if (!channel) {
-    await interaction.editReply('Rules channel not found. Tell staff.');
-    return;
-  }
-  const s = config.strikeSystem;
-  const embed = new EmbedBuilder()
-    .setTitle(s.title)
-    .setDescription(sectionsToDescription(s.intro, s.levels, s.footer))
-    .setColor(s.color ?? ZAMORAK_RED);
-  if (s.banner) embed.setImage(s.banner);
-  await postOrEdit(channel, 'strikes', { embeds: [embed] });
-  await interaction.editReply(`Strike system posted/refreshed in ${channel}.`);
-}
-
 async function postRanks(interaction) {
   if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
     await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
@@ -170,13 +148,13 @@ async function postRanks(interaction) {
 // Staff Controls, Owner Controls) are covered by the Owner Controls
 // "Repost panels" button, so they are not choices here. The other
 // seven dispatch to the same handlers the old commands ran, with
-// their own gates and replies intact.
+// their own gates and replies intact. The strikes panel was one of
+// the seven until the strike system was removed Dec 11, 2026.
 const SETUP_PANELS = {
   applications: (interaction) => recruit.setupApplications(interaction),
   ranks: (interaction) => postRanks(interaction),
   roles: (interaction) => postRolePanels(interaction),
   rules: (interaction) => postRules(interaction),
-  strikes: (interaction) => postStrikes(interaction),
   'team-panel': (interaction) => teams.postTeamPanel(interaction),
   tickets: (interaction) => tickets.setupTickets(interaction),
 };
@@ -188,214 +166,6 @@ async function setupDispatch(interaction) {
     return;
   }
   await run(interaction);
-}
-
-async function warnUser(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
-    await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
-    return;
-  }
-  const user = interaction.options.getUser('user');
-  const reason = interaction.options.getString('reason');
-  const count = store.addStrike(interaction.guildId, user.id, reason, interaction.user.id);
-
-  await interaction.reply({
-    content: `⚠️ ${user} has been warned (strike ${count}/3).\nReason: ${reason}`,
-    ephemeral: true,
-    allowedMentions: { users: [user.id] },
-  });
-
-  const log = interaction.guild.channels.cache.get(config.channels.modLog);
-  if (log) {
-    const embed = new EmbedBuilder()
-      .setTitle(`Strike ${count}/3: ${user.tag}`)
-      .setDescription(`**Reason:** ${reason}\n**Warned by:** ${interaction.user.tag}`)
-      .setColor(count >= 3 ? ZAMORAK_RED : 0xffa500)
-      .setTimestamp();
-    await log.send({ embeds: [embed] }).catch((e) => console.error("[commands.js] Non-fatal error:", e.message));
-  }
-
-  if (count < 3) {
-    // Tell the member at every strike, not just the third - a warning
-    // they never hear about cannot change anything (approved DM,
-    // ruling 2026-11-21). A failed DM is not an error.
-    await user.send(`You've been warned in Oath Forsaken. That's strike ${count} of 3.\nReason: ${reason}`)
-      .catch((e) => console.error('[commands.js] Non-fatal error:', e.message));
-  }
-
-  if (count === 3) {
-    const strikes = store.getStrikes(interaction.guildId, user.id);
-    const list = strikes.map((s, i) => `${i + 1}. ${s.reason}`).join('\n');
-    const appealEmail = process.env.APPEAL_EMAIL;
-    const closing = appealEmail
-      ? `Staff review the ban before it lands, and bans are final. Think it was a mistake? Email ${appealEmail} and staff will look at it.`
-      : 'Staff review the ban before it lands, and bans are final.';
-    const dm = [
-      "You've reached 3 strikes in Oath Forsaken.",
-      '',
-      list,
-      '',
-      closing,
-    ].join('\n');
-    await user.send(dm).catch((e) => console.error('[commands.js] Non-fatal error:', e.message));
-  }
-
-  if (count >= 3) {
-    await interaction.followUp({
-      content: `🚨 ${user} has reached 3 strikes. Review them for a ban under the strike system.`,
-      ephemeral: true,
-    });
-  }
-}
-
-// ─── /modrecord: the member's strike record ─────────────────────────
-// /strikes and /clear-strikes merged into this one view in the
-// Dec 10, 2026 command cleanup. The record shows the strikes exactly
-// as /strikes did; the buttons under it remove the latest strike or
-// clear them all, under the same Moderate Members gate both commands
-// had. Clearing keeps the old confirm step first, and the clear
-// leaves a mod log line - wiping a record should itself be on the
-// record (ruling 2026-11-21); removing one strike logs the same way.
-function modRecordEmbed(user, strikes) {
-  const lines = strikes.map((s, i) => {
-    const date = new Date(s.at).toLocaleDateString();
-    return `**${i + 1}.** ${s.reason}, by <@${s.modId}> (${date})`;
-  });
-  return new EmbedBuilder()
-    .setTitle(`Strikes for ${user.tag} (${strikes.length}/3)`)
-    .setDescription(lines.join('\n'))
-    .setColor(strikes.length >= 3 ? ZAMORAK_RED : 0xffa500);
-}
-
-function modRecordButtons(userId) {
-  return [new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`modrecord:removeone:${userId}`)
-      .setLabel('Remove latest strike')
-      .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(`modrecord:clear:${userId}`)
-      .setLabel('Clear all strikes')
-      .setStyle(ButtonStyle.Danger),
-  )];
-}
-
-async function showModRecord(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
-    await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
-    return;
-  }
-  const user = interaction.options.getUser('user');
-  const strikes = store.getStrikes(interaction.guildId, user.id);
-  if (strikes.length === 0) {
-    await interaction.reply({ content: `${user} has no strikes.`, ephemeral: true });
-    return;
-  }
-  await interaction.reply({
-    embeds: [modRecordEmbed(user, strikes)],
-    components: modRecordButtons(user.id),
-    ephemeral: true,
-  });
-}
-
-async function handleModRecordButton(interaction) {
-  const parts = interaction.customId.split(':');
-  if (parts[0] !== 'modrecord') return false;
-  const action = parts[1];
-  const userId = parts[2];
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
-    await interaction.reply({ content: 'You do not have permission to use this.', ephemeral: true }).catch(() => {});
-    return true;
-  }
-  if (action === 'clear') {
-    const count = store.getStrikes(interaction.guildId, userId).length;
-    if (count === 0) {
-      await interaction.update({ content: `<@${userId}> has no strikes recorded.`, embeds: [], components: [] });
-      return true;
-    }
-    // The confirm step /clear-strikes had, unchanged: the confirm and
-    // cancel buttons are the strikes: pair handleStrikesButton runs.
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`strikes:clearconfirm:${userId}`)
-        .setLabel('Clear strikes')
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId(`strikes:clearcancel:${userId}`)
-        .setLabel('Cancel')
-        .setStyle(ButtonStyle.Secondary)
-    );
-    await interaction.update({
-      content: `Clear all ${count} strike${count === 1 ? '' : 's'} for <@${userId}>? This cannot be undone.`,
-      embeds: [],
-      components: [row],
-    });
-    return true;
-  }
-  if (action === 'removeone') {
-    const removed = store.removeLastStrike(interaction.guildId, userId);
-    if (!removed) {
-      await interaction.update({ content: `<@${userId}> has no strikes recorded.`, embeds: [], components: [] });
-      return true;
-    }
-    const target = await interaction.client.users.fetch(userId).catch(() => null);
-    const log = interaction.guild.channels.cache.get(config.channels.modLog);
-    if (log) {
-      const embed = new EmbedBuilder()
-        .setTitle(`Strike removed: ${target ? target.tag : userId}`)
-        .setDescription(`**Removed:** ${removed.reason}\n**Removed by:** ${interaction.user.tag}`)
-        .setColor(0xffa500)
-        .setTimestamp();
-      await log.send({ embeds: [embed] }).catch((e) => console.error("[commands.js] Non-fatal error:", e.message));
-    }
-    const strikes = store.getStrikes(interaction.guildId, userId);
-    if (strikes.length === 0) {
-      await interaction.update({
-        content: `Removed the last strike. <@${userId}> has no strikes now.`,
-        embeds: [],
-        components: [],
-      });
-    } else {
-      await interaction.update({
-        embeds: [modRecordEmbed(target || { tag: userId }, strikes)],
-        components: modRecordButtons(userId),
-      });
-    }
-    return true;
-  }
-  return true;
-}
-
-async function handleStrikesButton(interaction) {
-  const parts = interaction.customId.split(':');
-  if (parts[0] !== 'strikes') return false;
-  const action = parts[1];
-  const userId = parts[2];
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
-    await interaction.reply({ content: 'You do not have permission to use this.', ephemeral: true }).catch(() => {});
-    return true;
-  }
-  if (action === 'clearcancel') {
-    await interaction.update({ content: 'Kept the strikes. Nothing was cleared.', components: [] });
-    return true;
-  }
-  if (action === 'clearconfirm') {
-    const count = store.getStrikes(interaction.guildId, userId).length;
-    store.clearStrikes(interaction.guildId, userId);
-    const target = await interaction.client.users.fetch(userId).catch(() => null);
-    const log = interaction.guild.channels.cache.get(config.channels.modLog);
-    if (log) {
-      const embed = new EmbedBuilder()
-        .setTitle(`Strikes cleared: ${target ? target.tag : userId}`)
-        .setDescription(`**Cleared:** ${count} strike${count === 1 ? '' : 's'}\n**Cleared by:** ${interaction.user.tag}`)
-        .setColor(0xffa500)
-        .setTimestamp();
-      await log.send({ embeds: [embed] }).catch((e) => console.error('[commands.js] Non-fatal error:', e.message));
-    }
-    await interaction.update({ content: `Cleared all strikes for <@${userId}>.`, components: [] });
-    return true;
-  }
-  return true;
 }
 
 // ─── /panel-text (staff) ────────────────────────────────────────────
@@ -540,28 +310,10 @@ const commands = [
           { name: 'Clan ranks', value: 'ranks' },
           { name: 'Roles', value: 'roles' },
           { name: 'Rules', value: 'rules' },
-          { name: 'Strikes', value: 'strikes' },
           { name: 'Team panel', value: 'team-panel' },
           { name: 'Tickets', value: 'tickets' },
         )),
     run: setupDispatch,
-  },
-  {
-    data: new SlashCommandBuilder()
-      .setName('warn')
-      .setDescription('Give a user a strike (Timeout Members only)')
-      .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
-      .addUserOption((o) => o.setName('user').setDescription('Who to warn').setRequired(true))
-      .addStringOption((o) => o.setName('reason').setDescription('Why').setRequired(true).setMaxLength(1000)),
-    run: warnUser,
-  },
-  {
-    data: new SlashCommandBuilder()
-      .setName('modrecord')
-      .setDescription("Show a member's strike record (Timeout Members only)")
-      .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
-      .addUserOption((o) => o.setName('user').setDescription('Who to check').setRequired(true)),
-    run: showModRecord,
   },
   {
     data: new SlashCommandBuilder()
@@ -605,4 +357,4 @@ async function handleCommand(interaction) {
   await cmd.run(interaction);
 }
 
-module.exports = { commands, handleCommand, handleStrikesButton, handleModRecordButton, buildBotStatusEmbed };
+module.exports = { commands, handleCommand, buildBotStatusEmbed };
