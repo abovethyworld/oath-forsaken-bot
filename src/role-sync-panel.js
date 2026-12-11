@@ -155,6 +155,20 @@ function openFlag(action, userId, since = nowS()) {
   return true;
 }
 
+// Remove one named flag for a person. The standing watcher
+// (src/standing-watch.js) uses this when its Bot Health entry
+// supersedes the panel's passive norecord / friend row for the
+// same case. Returns true when the flag was open.
+function clearFlag(action, userId) {
+  if (!FLAG_ACTIONS.includes(action)) return false;
+  const key = `${action}:${userId}`;
+  const state = loadState();
+  if (!state.open[key]) return false;
+  delete state.open[key];
+  saveState(state);
+  return true;
+}
+
 // Remove one flag (either kind) for a person. Returns true when
 // anything was removed.
 function clearFlagsFor(userId) {
@@ -323,6 +337,7 @@ module.exports = {
   trimRecent,
   recordAction,
   openFlag,
+  clearFlag,
   clearFlagsFor,
   pruneOpen,
   buildEmbed,

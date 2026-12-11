@@ -643,6 +643,12 @@ client.on(Events.GuildMemberUpdate, (oldMember, newMember) => {
   // records up behind the move (src/role-watch.js).
   const { onMemberUpdate: onRoleWatchUpdate } = require('./role-watch');
   onRoleWatchUpdate(client, oldMember, newMember).catch((e) => console.error('[role-watch] update failed:', e.message));
+  // Standing watch: the hand changes role watch cannot settle on
+  // its own (a standing role with no matching record) are tracked
+  // in Bot Health with the actor named and a one-tap record
+  // button (src/standing-watch.js).
+  const { onMemberUpdate: onStandingWatchUpdate } = require('./standing-watch');
+  onStandingWatchUpdate(client, oldMember, newMember).catch((e) => console.error('[standing-watch] update failed:', e.message));
 });
 
 client.on(Events.GuildMemberAdd, async (member) => {
