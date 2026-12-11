@@ -58,17 +58,16 @@ const STATE_FILE = path.join(__dirname, '..', 'data', 'owner-controls-panel.json
 // =====================================================================
 const TEXT = {
   title: '⛧ Owner Controls ⛧',
-  intro: 'One-tap owner jobs. These buttons run the jobs and answer only to you.',
+  intro: 'One-tap owner jobs. These buttons answer only to you, and every reply is private.',
   lines: [
-    '**Sync seniority** - Assign rank roles from join dates.',
-    '**Bot status** - Jobs, services and data files.',
-    '**Check permissions** - Look for channels new members can see that they should not.',
-    '**Apply stats** - Application decisions for the last 30 days.',
-    "**Set standing** - Fix a member's recorded standing by hand: member, guest, Friend of the Clan, or remove them.",
-    '**Bounty** - Post a contract from the bounty sheet to the bounty board.',
-    '**Repost panels** - Refresh the panels: CC Rank Checklist, Staff Controls, Owner Controls, and this one.',
+    '**Sync seniority** — Assign clan rank roles from join dates.',
+    '**Bot status** — Jobs, services, and data files at a glance.',
+    "**Check permissions** — Find channels new members can see but shouldn't.",
+    '**Apply stats** — Application decisions from the last 30 days.',
+    "**Set standing** — Set a member's standing by hand: member, guest, Friend of the Clan, or removed.",
+    '**Bounty** — Post and run clan bounties.',
+    '**Repost panels** — Refresh the CC Rank Checklist, Staff Controls, and this panel.',
   ],
-  footer: 'Owner only. Every answer is private.',
   buttons: {
     seniority: 'Sync seniority',
     status: 'Bot status',
@@ -121,8 +120,7 @@ function buildEmbed() {
   return new EmbedBuilder()
     .setTitle(TEXT.title)
     .setColor(ZAMORAK_RED)
-    .setDescription([TEXT.intro, '', ...TEXT.lines].join('\n'))
-    .setFooter({ text: TEXT.footer });
+    .setDescription([TEXT.intro, ...TEXT.lines].join('\n\n'));
 }
 
 function buildButtons() {
