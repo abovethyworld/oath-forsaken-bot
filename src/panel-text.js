@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const MAX_LEN = 4000;
 const ROOT = path.join(__dirname, '..');
-const PANEL_ROOTS = ['rules', 'strikeSystem', 'rankInfo'];
+const PANEL_ROOTS = ['rules', 'rankInfo'];
 const PANEL_FLAT = ['tickets.title', 'tickets.description', 'tickets.buttonLabel',
   'tickets.introMessage', 'welcome.title', 'welcome.message'];
 

@@ -4,7 +4,7 @@
     "dotenv": "^16.4.0",
     "luxon": "^3.5.0"
   },
-  "description": "Custom Discord bot for an OSRS clan: button roles, rules/strike embeds, welcome messages, strike tracking.",
+  "description": "Custom Discord bot for an OSRS clan: button roles, rules embeds, welcome messages.",
   "license": "MIT",
   "main": "src/index.js",
   "name": "oath-forsaken-bot",

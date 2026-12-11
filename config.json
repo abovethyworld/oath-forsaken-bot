@@ -433,38 +433,13 @@
       {
         "heading": "\u26e7 Jagex rules apply",
         "body": "All of Jagex's rules apply here as well."
+      },
+      {
+        "heading": "\u26e7 Enforcement",
+        "body": "Staff deal with rule-breaking as it comes up, and consequences are at staff discretion, up to removal from the server and the in-game clan. Hate speech, doxxing, and scamming get an immediate permanent ban."
       }
     ],
     "title": "\u26e7 Rules \u26e7"
-  },
-  "strikeSystem": {
-    "banner": "",
-    "color": 7015950,
-    "footer": "Strikes expire after 90 days of good behavior. We're all here to enjoy the game together.",
-    "intro": "We use a three-strike system to keep things fair.",
-    "levels": [
-      {
-        "heading": "Strike 1: Warning",
-        "body": "A staff member will reach out to discuss what happened."
-      },
-      {
-        "heading": "Strike 2: 24-hour mute",
-        "body": "This is your final warning."
-      },
-      {
-        "heading": "Strike 3: Ban",
-        "body": "Removal from the server and the in-game clan."
-      },
-      {
-        "heading": "Immediate ban (no strikes):",
-        "body": "Hate speech, doxxing, or scamming will result in an immediate permanent ban."
-      },
-      {
-        "heading": "Appeals",
-        "body": "Think a strike was unfair? Open a ticket in <#1558399103757717518>.\n\u26e7 A successful appeal removes the strike. Earlier strikes stay on record.\n\u26e7 Strike 3 is a ban, and bans are final."
-      }
-    ],
-    "title": "\u26e7 Strike System \u26e7"
   },
   "tickets": {
     "panelChannelId": "1558399103757717518",

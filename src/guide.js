@@ -93,10 +93,6 @@ const MEMBER_GROUPS = [
 ];
 
 const STAFF_GROUPS = [
-  ['Strikes', [
-    ['warn', 'Gives a member a strike and logs the reason.'],
-    ['modrecord', "Shows a member's strike record, and can remove one strike or clear them all."],
-  ]],
   ['Members', [
     ['seniority-hold', "Puts a hold on a member's seniority rank, or releases it."],
     ['force-unlink', 'Clears an RSN link for a member.'],
@@ -105,7 +101,7 @@ const STAFF_GROUPS = [
     ['roster', 'Posts a signup roster for an event.'],
   ]],
   ['Server setup', [
-    ['setup', 'Posts or refreshes one of the server panels: applications, ranks, roles, rules, strikes, team panel or tickets.'],
+    ['setup', 'Posts or refreshes one of the server panels: applications, ranks, roles, rules, team panel or tickets.'],
   ]],
 ];
 
