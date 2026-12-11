@@ -16,6 +16,12 @@
 //   the clan, which opens a cleanup case (src/leaver-cleanup.js).
 //   Standing buttons never touch roles; standing and roles are
 //   separate on purpose.
+// - A completed swap propagates in the same action (Dec 11, 2026):
+//   src/standing-reconcile.js closes the checklist work and WOM
+//   Sync cases the new standing makes stale, and files the Remove
+//   CC rank entry a still-ranked non-member leaves behind. The
+//   Remove from clan path needs none of it - the cleanup case
+//   machinery already reconciles everything it touches.
 // - Every change posts one line to the mod-log and logs to the
 //   journal. Failures log with the [website-controls] tag,
 //   never swallowed.
@@ -143,8 +149,14 @@ async function handleWebsiteControlsButton(interaction) {
   } catch (e) {
     console.error(`${TAG} comp roster refresh failed:`, e.message);
   }
-  console.log(`${TAG} ${interaction.user.tag} (${interaction.user.id}) set standing for ${targetId} to ${choice}`);
-  await postModLog(interaction, `Website controls: <@${interaction.user.id}> set the standing for <@${targetId}> to ${choice}.`);
+  // And the dependent systems reconcile in the same action
+  // (src/standing-reconcile.js): checklist work and WOM Sync cases
+  // the new standing makes stale are closed, not left for a sweep.
+  const reconcile = require('./standing-reconcile');
+  const summary = await reconcile.reconcileStandingSwap(interaction.client, interaction.guild, targetId, choice);
+  const note = reconcile.summaryLine(summary);
+  console.log(`${TAG} ${interaction.user.tag} (${interaction.user.id}) set standing for ${targetId} to ${choice}${note ? ` (${note})` : ''}`);
+  await postModLog(interaction, `Website controls: <@${interaction.user.id}> set the standing for <@${targetId}> to ${choice}.${note ? ` ${note}` : ''}`);
   await interaction.reply({ content: `Standing for <@${targetId}> is now ${choice}.`, ephemeral: true });
 }
 
@@ -152,7 +164,11 @@ async function handleWebsiteControlsButton(interaction) {
 // record button did - the website then shows them as a Friend of
 // the Clan while they hold the Friend role (published from roles
 // by src/friends.js). Deliberately NOT the cleanup case: a Friend
-// keeps their link, their checklist state, and their plugin code.
+// keeps their link and their plugin code, and no departure is
+// recorded. Their checklist state does NOT carry over any more
+// (Dec 11, 2026): the reconcile below closes their grant entries
+// and files the Remove CC rank entry if they still hold a rank,
+// like any other swap away from member.
 async function handleFriendMove(interaction, targetId) {
   const guildId = interaction.guildId;
   if (!currentStanding(guildId, targetId)) {
@@ -178,8 +194,11 @@ async function handleFriendMove(interaction, targetId) {
   } catch (e) {
     console.error(`${TAG} comp roster refresh failed:`, e.message);
   }
-  console.log(`${TAG} ${interaction.user.tag} (${interaction.user.id}) moved ${targetId} to Friend of the Clan (record cleared)`);
-  await postModLog(interaction, `Website controls: <@${interaction.user.id}> moved <@${targetId}> to Friend of the Clan (record cleared).`);
+  const reconcile = require('./standing-reconcile');
+  const summary = await reconcile.reconcileStandingSwap(interaction.client, interaction.guild, targetId, 'friend');
+  const note = reconcile.summaryLine(summary);
+  console.log(`${TAG} ${interaction.user.tag} (${interaction.user.id}) moved ${targetId} to Friend of the Clan (record cleared)${note ? ` (${note})` : ''}`);
+  await postModLog(interaction, `Website controls: <@${interaction.user.id}> moved <@${targetId}> to Friend of the Clan (record cleared).${note ? ` ${note}` : ''}`);
   await interaction.reply({
     content: `The record for <@${targetId}> was cleared. They show as a Friend of the Clan while they hold the Friend role.`,
     ephemeral: true,

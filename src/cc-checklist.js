@@ -522,39 +522,77 @@ async function cleanupBatchPosts(guild, removed, remaining) {
   }
 }
 
-// Close every open entry for one member and delete their ping
-// messages, the same cleanup the Done button does per entry. The
-// leaver cleanup uses it twice: at case open (their pending rank
-// jobs are moot) and at restore (the removal job is moot). Returns
-// how many entries were closed. `rsns` (the member's names, any
-// case) also closes RSN-keyed entries - a winner with no linked
-// account is filed by RSN, so a userId-only sweep would leave
-// their title entries behind as dead work (Dec 9, 2026).
-async function removeEntriesForUser(guild, userId, rsns = []) {
-  const keys = new Set((Array.isArray(rsns) ? rsns : []).map(rsnKey).filter(Boolean));
-  const isTheirs = (e) => e.userId === userId || (!e.userId && !!e.rsnKey && keys.has(e.rsnKey));
+// Delete the ping messages of entries that just closed. Shared by
+// every close-out below; a ping already gone is simply skipped.
+async function deleteEntryPings(guild, removed) {
+  const pingIds = removed.map((e) => e.pingMsgId).filter(Boolean);
+  if (!pingIds.length) return;
+  try {
+    const thread = await getChecklistThread(guild);
+    if (!thread) return;
+    for (const pid of pingIds) {
+      const pingMsg = await safeFetch(thread.messages.fetch(pid), 'cc-checklist ping cleanup');
+      if (pingMsg) await pingMsg.delete().catch((e) => console.error('[cc-checklist.js] Non-fatal error:', e.message));
+    }
+  } catch {}
+}
+
+// The shared close-out: drop every open entry matching `isTheirs`
+// from the panel, delete their ping messages, and clean up batch
+// posts whose last entry went - the same cleanup the Done button
+// does per entry. Returns the entries that were closed.
+async function closeEntriesWhere(guild, isTheirs) {
   const data = load();
   const removed = data.entries.filter(isTheirs);
-  if (!removed.length) return 0;
+  if (!removed.length) return [];
   data.entries = data.entries.filter((e) => !isTheirs(e));
   const totalPages = Math.ceil(data.entries.length / PER_PAGE);
   if (data.page >= totalPages && data.page > 0) data.page = Math.max(0, totalPages - 1);
   save(data);
   await refreshChecklist(guild);
-  const pingIds = removed.map((e) => e.pingMsgId).filter(Boolean);
-  if (pingIds.length) {
-    try {
-      const thread = await getChecklistThread(guild);
-      if (thread) {
-        for (const pid of pingIds) {
-          const pingMsg = await safeFetch(thread.messages.fetch(pid), 'cc-checklist ping cleanup');
-          if (pingMsg) await pingMsg.delete().catch((e) => console.error('[cc-checklist.js] Non-fatal error:', e.message));
-        }
-      }
-    } catch {}
-  }
+  await deleteEntryPings(guild, removed);
   await cleanupBatchPosts(guild, removed, data.entries);
+  return removed;
+}
+
+// Identity match for one member's entries: their userId entries,
+// plus RSN-keyed entries for their names (`rsns`, any case) - a
+// winner with no linked account is filed by RSN, so a userId-only
+// sweep would leave their title entries behind as dead work
+// (Dec 9, 2026).
+function entriesOfUser(userId, rsns) {
+  const keys = new Set((Array.isArray(rsns) ? rsns : []).map(rsnKey).filter(Boolean));
+  return (e) => e.userId === userId || (!e.userId && !!e.rsnKey && keys.has(e.rsnKey));
+}
+
+// Close every open entry for one member. The leaver cleanup uses
+// it twice: at case open (their pending rank jobs are moot) and at
+// restore (the removal job is moot). Returns how many entries were
+// closed.
+async function removeEntriesForUser(guild, userId, rsns = []) {
+  const removed = await closeEntriesWhere(guild, entriesOfUser(userId, rsns));
   return removed.length;
+}
+
+// Standing swaps (Dec 11, 2026): a member who stops being a member
+// (guest / Friend of the Clan) holds no clan rank, so their open
+// grant entries - rank-ups, first ranks, title pushes - are moot
+// and close. A 'Remove' entry is NOT a grant: it is the remaining
+// work, and it stays. Returns the entries that were closed, so the
+// caller can clear the champions guards a swept title entry held.
+async function closeGrantEntriesForUser(guild, userId, rsns = []) {
+  const theirs = entriesOfUser(userId, rsns);
+  return closeEntriesWhere(guild, (e) => theirs(e) && e.newRank !== 'Remove');
+}
+
+// The mirror: a member who IS a member again (a swap back) must not
+// keep a pending 'Remove CC rank' order - it went stale the moment
+// their standing did. Grant entries are untouched (nothing is
+// resurrected; seniority re-files what is owed through its sync).
+// Returns the entries that were closed.
+async function closeRemoveEntriesForUser(guild, userId, rsns = []) {
+  const theirs = entriesOfUser(userId, rsns);
+  return closeEntriesWhere(guild, (e) => theirs(e) && e.newRank === 'Remove');
 }
 
 // One-time cleanup (Dec 3, 2026): drop every open WOM-kind entry
@@ -570,18 +608,7 @@ async function dropWomEntries(guild) {
   if (data.page >= totalPages && data.page > 0) data.page = Math.max(0, totalPages - 1);
   save(data);
   await refreshChecklist(guild);
-  const pingIds = removed.map((e) => e.pingMsgId).filter(Boolean);
-  if (pingIds.length) {
-    try {
-      const thread = await getChecklistThread(guild);
-      if (thread) {
-        for (const pid of pingIds) {
-          const pingMsg = await safeFetch(thread.messages.fetch(pid), 'cc-checklist ping cleanup');
-          if (pingMsg) await pingMsg.delete().catch((e) => console.error('[cc-checklist.js] Non-fatal error:', e.message));
-        }
-      }
-    } catch {}
-  }
+  await deleteEntryPings(guild, removed);
   await cleanupBatchPosts(guild, removed, data.entries);
   return removed.length;
 }
@@ -759,4 +786,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, removeEntriesForUser, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread };
+module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread };
