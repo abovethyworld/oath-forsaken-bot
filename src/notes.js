@@ -21,8 +21,24 @@
 // Controls panel (Dec 11, 2026 — Staff Controls only, nothing in
 // modmail). It reuses this module's resolver, add modal, view embed
 // and removal; see openNotesPicker / handleNoteButton below.
+//
+// Photos (Gavin approved Dec 11, 2026, both doors): a note can carry
+// ONE photo. The slash door takes it as the command's optional photo
+// attachment — the modal submit is a separate interaction, so the
+// attachment is stashed when the modal opens and consumed when it
+// submits. Modals cannot take uploads, so the button door instead
+// prompts after the note saves: the staffer posts the photo as their
+// next message in the Staff Controls thread within two minutes, and
+// the bot takes it, deletes their message, and attaches the file to
+// the note. Either way the file itself is RE-UPLOADED onto the
+// note's own Mod-And-Notes post — never the original upload's CDN
+// link, which expires — so the photo lives and dies with that post,
+// and /note remove takes it down with the note as before. The note
+// record keeps only the file's name, so /note view can say a photo
+// is attached and point at the post.
 const path = require('node:path');
 const {
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
@@ -42,9 +58,23 @@ const LINKS_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
 const NOTE_TEXT_MAX = 1500;
 const ID_RE = /^\d{17,20}$/;
 
+// Photo support: image attachments only, and Discord's own upload
+// ceiling (25 MB) is the size limit — anything bigger is refused
+// with the reason, and the note still saves text-only.
+const IMAGE_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp'];
+const MAX_PHOTO_BYTES = 25 * 1024 * 1024;
+// How long a stashed slash-door attachment (or door marker) waits
+// for its modal submit before it is dropped as abandoned.
+const PENDING_ADD_TTL_MS = 15 * 60 * 1000;
+// The button door's photo prompt window.
+const PHOTO_PROMPT_WINDOW_MS = 2 * 60 * 1000;
+
 // ─── Storage ────────────────────────────────────────────────────────
 // Shape: { nextId: 1, byUser: { [userId]: [note, ...] } } with note =
-// { id, authorId, authorTag, text, at, postId }. Notes are stored
+// { id, authorId, authorTag, text, at, postId, attachmentName }.
+// attachmentName is the file name of the note's photo, or null — the
+// photo bytes live only on the note's Mod-And-Notes post. Notes are stored
 // oldest first; ids are global and never reused, so the number a
 // staffer sees in /note view is the number /note remove takes.
 function emptyNotes() {
@@ -65,7 +95,7 @@ function saveNotes(data) {
   store.atomicWrite(NOTES_FILE, data);
 }
 
-function addNote(data, { userId, authorId, authorTag, text, at }) {
+function addNote(data, { userId, authorId, authorTag, text, at, attachmentName }) {
   const note = {
     id: data.nextId,
     authorId,
@@ -73,6 +103,7 @@ function addNote(data, { userId, authorId, authorTag, text, at }) {
     text: String(text || '').trim(),
     at: at || Date.now(),
     postId: null,
+    attachmentName: attachmentName || null,
   };
   data.nextId += 1;
   if (!Array.isArray(data.byUser[userId])) data.byUser[userId] = [];
@@ -101,6 +132,15 @@ function setNotePostId(data, userId, noteId, postId) {
   const note = list.find((n) => n && n.id === noteId);
   if (!note) return false;
   note.postId = postId;
+  return true;
+}
+
+function setNoteAttachmentName(data, userId, noteId, attachmentName) {
+  const list = data.byUser && data.byUser[userId];
+  if (!Array.isArray(list)) return false;
+  const note = list.find((n) => n && n.id === noteId);
+  if (!note) return false;
+  note.attachmentName = attachmentName || null;
   return true;
 }
 
@@ -172,7 +212,12 @@ function noteDate(at) {
 // left off; the data file always holds the full list.
 function notesEmbed(targetTag, notes) {
   const sorted = notes.slice().sort((a, b) => b.id - a.id);
-  const blocks = sorted.map((n) => `**#${n.id}** — ${n.authorTag || 'unknown'} · ${noteDate(n.at)}\n${n.text}`);
+  const blocks = sorted.map((n) => {
+    const photo = n.attachmentName
+      ? `\nPhoto attached: ${n.attachmentName} — on the note's post in Mod-And-Notes.`
+      : '';
+    return `**#${n.id}** — ${n.authorTag || 'unknown'} · ${noteDate(n.at)}\n${n.text}${photo}`;
+  });
   let hidden = 0;
   let body = '';
   for (const b of blocks) {
@@ -188,13 +233,17 @@ function notesEmbed(targetTag, notes) {
 }
 
 function notePostEmbed(targetTag, userId, note) {
-  return new EmbedBuilder()
+  const embed = new EmbedBuilder()
     .setTitle(`Note #${note.id}: ${targetTag}`)
     .setDescription(note.text)
     .addFields({ name: 'About', value: `<@${userId}>`, inline: true },
       { name: 'By', value: note.authorTag || 'unknown', inline: true })
     .setColor(ZAMORAK_RED)
     .setTimestamp(new Date(note.at));
+  // The photo rides on this same post as a file; pointing the embed
+  // at it renders it inline instead of as a bare attachment.
+  if (note.attachmentName) embed.setImage(`attachment://${note.attachmentName}`);
+  return embed;
 }
 
 async function targetTag(interaction, userId) {
@@ -239,6 +288,174 @@ async function postToModLog(interaction, payload) {
     console.error('[notes] mod log post failed:', e.message);
     return null;
   });
+}
+
+// ─── Photos ─────────────────────────────────────────────────────────
+// The pending-add stash: /note add and the button flow's Add both
+// know things the shared note:add modal submit cannot see (the slash
+// command's attachment; which door opened the modal), so the opener
+// stashes them under author + target and the submit consumes them.
+// An abandoned modal's stash just expires.
+const pendingAdds = new Map();
+
+function pendingAddKey(authorId, userId) {
+  return `${authorId}:${userId}`;
+}
+
+function setPendingAdd(authorId, userId, entry) {
+  const at = entry && Number.isFinite(entry.at) ? entry.at : Date.now();
+  pendingAdds.set(pendingAddKey(authorId, userId), { ...entry, at });
+}
+
+function takePendingAdd(authorId, userId) {
+  const key = pendingAddKey(authorId, userId);
+  const entry = pendingAdds.get(key);
+  if (!entry) return null;
+  pendingAdds.delete(key);
+  if (Date.now() - entry.at > PENDING_ADD_TTL_MS) return null;
+  return entry;
+}
+
+function clearPendingAdds() {
+  pendingAdds.clear();
+}
+
+// Keep only the plain fields the submit needs — the live Attachment
+// object belongs to an interaction that is already over.
+function snapshotAttachment(att) {
+  if (!att) return null;
+  return {
+    name: att.name || 'photo.png',
+    url: att.url || null,
+    size: att.size || 0,
+    contentType: att.contentType || null,
+  };
+}
+
+function isImageAttachment(att) {
+  if (!att) return false;
+  const ct = String(att.contentType || '').toLowerCase();
+  if (ct) return IMAGE_CONTENT_TYPES.some((t) => ct.startsWith(t));
+  const name = String(att.name || '').toLowerCase();
+  return IMAGE_EXTENSIONS.some((ext) => name.endsWith(ext));
+}
+
+async function downloadAttachment(att) {
+  if (!att || !att.url || typeof fetch !== 'function') return null;
+  const res = await fetch(att.url).catch(() => null);
+  if (!res || !res.ok) return null;
+  return Buffer.from(await res.arrayBuffer());
+}
+
+async function fetchModLogChannel(guild) {
+  const channelId = config.channels && config.channels.modLog;
+  if (!channelId || !guild) return null;
+  return guild.channels.cache.get(channelId)
+    || await guild.channels.fetch(channelId).catch(() => null);
+}
+
+// Attach an already-downloaded photo to a saved note: re-upload it
+// onto the note's own Mod-And-Notes post (editing that post), then
+// record the file name on the note. Returns true only when the post
+// actually carries the file — the record never claims a photo that
+// is not there.
+async function attachPhotoToNote(interaction, userId, noteId, photo) {
+  const data = loadNotes();
+  const note = getNotes(data, userId).find((n) => n && n.id === noteId);
+  if (!note || !note.postId) return false;
+  const channel = await fetchModLogChannel(interaction.guild);
+  if (!channel) return false;
+  const msg = await channel.messages.fetch(note.postId).catch(() => null);
+  if (!msg || typeof msg.edit !== 'function') return false;
+  const tag = await targetTag(interaction, userId);
+  const edited = await msg.edit({
+    embeds: [notePostEmbed(tag, userId, { ...note, attachmentName: photo.name })],
+    files: [new AttachmentBuilder(photo.buffer, { name: photo.name })],
+  }).catch(() => null);
+  if (!edited) return false;
+  const fresh = loadNotes();
+  if (setNoteAttachmentName(fresh, userId, noteId, photo.name)) saveNotes(fresh);
+  return true;
+}
+
+// The button door's photo prompt: watch the Staff Controls thread
+// for the staffer's next message carrying a file. One pending
+// prompt per staffer — starting a new one supersedes the old, whose
+// watcher then stands down without acting. A timeout is silent: the
+// note simply stands text-only.
+const pendingPhotoPrompts = new Map();
+let photoPromptSeq = 0;
+
+function hasPendingPhotoPrompt(authorId) {
+  return pendingPhotoPrompts.has(authorId);
+}
+
+function clearPendingPhotoPrompts() {
+  pendingPhotoPrompts.clear();
+}
+
+function firstAttachmentOf(msg) {
+  const atts = msg && msg.attachments;
+  if (!atts) return null;
+  if (typeof atts.first === 'function') return atts.first() || null;
+  if (typeof atts.values === 'function') return atts.values().next().value || null;
+  return null;
+}
+
+function startPhotoPrompt({ interaction, userId, noteId, windowMs }) {
+  const channel = interaction && interaction.channel;
+  const authorId = interaction && interaction.user && interaction.user.id;
+  if (!channel || typeof channel.awaitMessages !== 'function' || !authorId) return false;
+  const token = (photoPromptSeq += 1);
+  pendingPhotoPrompts.set(authorId, { token });
+  const followUp = async (content) => {
+    if (typeof interaction.followUp === 'function') {
+      await interaction.followUp({ content, ephemeral: true }).catch(() => {});
+    }
+  };
+  (async () => {
+    try {
+      const collected = await channel.awaitMessages({
+        filter: (m) => Boolean(m && m.author && m.author.id === authorId
+          && m.attachments && m.attachments.size > 0),
+        max: 1,
+        time: windowMs || PHOTO_PROMPT_WINDOW_MS,
+      }).catch(() => null);
+      const current = pendingPhotoPrompts.get(authorId);
+      if (!current || current.token !== token) return; // superseded
+      pendingPhotoPrompts.delete(authorId);
+      const msg = collected && typeof collected.first === 'function' ? collected.first() : null;
+      if (!msg) return; // window closed with no photo: no noise
+      const att = firstAttachmentOf(msg);
+      if (!att) return;
+      if (!isImageAttachment(att)) {
+        await followUp(`That file is not an image, so note #${noteId} stays text-only. Photos need to be png, jpg, gif or webp.`);
+        return;
+      }
+      if (att.size && att.size > MAX_PHOTO_BYTES) {
+        await followUp(`That photo is over Discord's 25 MB upload limit, so note #${noteId} stays text-only.`);
+        return;
+      }
+      const buffer = await downloadAttachment(snapshotAttachment(att));
+      if (!buffer) {
+        await followUp(`I could not fetch that photo, so note #${noteId} stays text-only.`);
+        return;
+      }
+      // The file is in hand: take the staffer's message down, then
+      // put the photo on the note's own post.
+      if (typeof msg.delete === 'function') await msg.delete().catch(() => {});
+      const attached = await attachPhotoToNote(interaction, userId, noteId, {
+        name: att.name || 'photo.png',
+        buffer,
+      });
+      await followUp(attached
+        ? `Photo attached to note #${noteId}.`
+        : `I could not attach that photo to note #${noteId} — the note itself is saved.`);
+    } catch (e) {
+      console.error('[notes] photo prompt failed:', e.message);
+    }
+  })();
+  return true;
 }
 
 // ─── Shared pieces (slash command + Staff Controls button flow) ────
@@ -324,10 +541,17 @@ async function noteCommand(interaction) {
   }
 
   // sub === 'add': the note text goes in a modal (long notes need the
-  // room, and the modal keeps the text out of the command line).
+  // room, and the modal keeps the text out of the command line). The
+  // optional photo rides the command itself — the modal submit is a
+  // separate interaction that cannot see it, so it is stashed here
+  // and consumed by the submit.
   const userId = await resolveOrReply(interaction, query);
   if (!userId) return;
   const tag = await targetTag(interaction, userId);
+  const att = typeof interaction.options.getAttachment === 'function'
+    ? interaction.options.getAttachment('photo')
+    : null;
+  setPendingAdd(interaction.user.id, userId, { door: 'slash', attachment: snapshotAttachment(att) });
   await interaction.showModal(buildNoteModal(userId, tag));
 }
 
@@ -380,8 +604,45 @@ async function handleNoteModal(interaction) {
   if (parts[1] !== 'add') return true;
   const userId = parts[2];
   if (!userId || !ID_RE.test(userId)) return true;
+  await submitNoteAdd(interaction, userId);
+  return true;
+}
+
+// The note:add modal submit, shared by both doors: save the note,
+// post its copy (with the slash door's photo re-uploaded onto it
+// when one was stashed), and — for the button door — offer the
+// post-the-photo prompt.
+async function submitNoteAdd(interaction, userId) {
   const text = interaction.fields.getTextInputValue('text');
   const tag = await targetTag(interaction, userId);
+  // Whatever the opening door stashed for this submit: the slash
+  // door's photo attachment, or the button door's marker.
+  const pending = takePendingAdd(interaction.user.id, userId);
+
+  // Slash door: settle the photo before anything is saved, so a bad
+  // file never leaves a half-claim behind. Any failure leaves the
+  // note text-only and is explained in the reply.
+  let photoFile = null;
+  let photoProblem = '';
+  let deferred = false;
+  if (pending && pending.attachment) {
+    const att = pending.attachment;
+    if (!isImageAttachment(att)) {
+      photoProblem = ' The photo was not attached: only image files (png, jpg, gif, webp) work.';
+    } else if (att.size && att.size > MAX_PHOTO_BYTES) {
+      photoProblem = " The photo was not attached: it is over Discord's 25 MB upload limit.";
+    } else {
+      // The download can outlast the modal's answer window, so the
+      // reply is deferred first when the door supports it.
+      if (typeof interaction.deferReply === 'function') {
+        deferred = Boolean(await interaction.deferReply({ ephemeral: true }).then(() => true).catch(() => false));
+      }
+      const buffer = await downloadAttachment(att);
+      if (buffer) photoFile = { name: att.name || 'photo.png', buffer };
+      else photoProblem = ' The photo was not attached: I could not fetch the file.';
+    }
+  }
+
   const data = loadNotes();
   const note = addNote(data, {
     userId,
@@ -389,15 +650,51 @@ async function handleNoteModal(interaction) {
     authorTag: interaction.user.tag,
     text,
     at: Date.now(),
+    attachmentName: photoFile ? photoFile.name : null,
   });
   saveNotes(data);
-  const posted = await postToModLog(interaction, { embeds: [notePostEmbed(tag, userId, note)] });
-  if (posted && posted.id) {
-    const fresh = loadNotes();
-    if (setNotePostId(fresh, userId, note.id, posted.id)) saveNotes(fresh);
+  const payload = { embeds: [notePostEmbed(tag, userId, note)] };
+  if (photoFile) payload.files = [new AttachmentBuilder(photoFile.buffer, { name: photoFile.name })];
+  let posted = await postToModLog(interaction, payload);
+  if (!posted && photoFile) {
+    // The upload itself was refused (e.g. the file is still too
+    // large for the channel): the note stands, the photo does not.
+    photoFile = null;
+    photoProblem = ' The photo was not attached: Discord refused the upload.';
+    posted = await postToModLog(interaction, {
+      embeds: [notePostEmbed(tag, userId, { ...note, attachmentName: null })],
+    });
   }
-  await interaction.reply({ content: `Note #${note.id} saved for ${tag}.`, ephemeral: true });
-  return true;
+  {
+    const fresh = loadNotes();
+    let dirty = false;
+    if (posted && posted.id) dirty = setNotePostId(fresh, userId, note.id, posted.id);
+    // If a photo was attempted but did not land on a post, the
+    // record must not claim one.
+    if (pending && pending.attachment && !photoFile) {
+      dirty = setNoteAttachmentName(fresh, userId, note.id, null) || dirty;
+    }
+    if (dirty) saveNotes(fresh);
+  }
+
+  // Button door: no attachment can ride a modal, so after the save
+  // the staffer is prompted to post the photo in this thread.
+  let promptText = '';
+  if (!photoFile && !photoProblem && pending && pending.door === 'button') {
+    promptText = ' To add a photo, post it as your next message here within 2 minutes'
+      + ' — I will attach it to the note and take your message down.';
+  }
+  const replyContent = `Note #${note.id} saved for ${tag}.`
+    + (photoFile ? ` Photo attached: ${photoFile.name}.` : '')
+    + photoProblem + promptText;
+  if (deferred && typeof interaction.editReply === 'function') {
+    await interaction.editReply({ content: replyContent });
+  } else {
+    await interaction.reply({ content: replyContent, ephemeral: true });
+  }
+  if (promptText) {
+    startPhotoPrompt({ interaction, userId, noteId: note.id });
+  }
 }
 
 // ─── Staff Controls button flow ─────────────────────────────────────
@@ -451,6 +748,10 @@ async function handleNoteButton(interaction) {
     return true;
   }
   if (action === 'add') {
+    // Mark the door before the modal opens: the shared submit reads
+    // it and, with no photo stashed, offers the post-the-photo
+    // prompt this flow uses instead (modals cannot take uploads).
+    setPendingAdd(interaction.user.id, userId, { door: 'button', attachment: null });
     await interaction.showModal(buildNoteModal(userId, tag));
     return true;
   }
@@ -478,7 +779,8 @@ const commands = [
       .setName('note')
       .setDescription('Staff notes about members (Staff only)')
       .addSubcommand((c) => c.setName('add').setDescription('Add a private staff note about a member')
-        .addStringOption((o) => o.setName('member').setDescription('Discord name, linked RSN, or Discord ID').setRequired(true)))
+        .addStringOption((o) => o.setName('member').setDescription('Discord name, linked RSN, or Discord ID').setRequired(true))
+        .addAttachmentOption((o) => o.setName('photo').setDescription('Optional photo to attach to the note (image files only)').setRequired(false)))
       .addSubcommand((c) => c.setName('view').setDescription("See a member's staff notes")
         .addStringOption((o) => o.setName('member').setDescription('Discord name, linked RSN, or Discord ID').setRequired(true)))
       .addSubcommand((c) => c.setName('remove').setDescription('Remove one staff note by its number')
@@ -501,8 +803,21 @@ module.exports = {
   getNotes,
   removeNote,
   setNotePostId,
+  setNoteAttachmentName,
   resolveMemberQuery,
   notesEmbed,
   notePostEmbed,
   noteCommand,
+  MAX_PHOTO_BYTES,
+  PENDING_ADD_TTL_MS,
+  PHOTO_PROMPT_WINDOW_MS,
+  setPendingAdd,
+  takePendingAdd,
+  clearPendingAdds,
+  snapshotAttachment,
+  isImageAttachment,
+  attachPhotoToNote,
+  startPhotoPrompt,
+  hasPendingPhotoPrompt,
+  clearPendingPhotoPrompts,
 };
