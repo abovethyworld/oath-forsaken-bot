@@ -317,19 +317,21 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
   const embed = staffControls.buildEmbed().toJSON();
   assert.strictEqual(embed.title, '⛧ Staff Controls ⛧');
   assert.strictEqual(embed.description, [
-    'One-tap staff jobs. These buttons run the jobs and answer only to you.',
+    'Only you can see the bot\'s replies to these buttons.',
     '',
-    '**Bounty pool sync** - Re-read the bounty sheet into the pool.',
-    '**Post bounty contract** - Post a contract from the bounty pool to the board.',
-    "**Link an RSN** - Link a RuneScape name to a member's Discord for them. Their active RSN does not change.",
-    '**Start modmail** - Message a member through the bot.',
-    'The thread opens under Mod-And-Notes. They never see who typed it.',
+    'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
+    '',
+    "Link an RSN - Links a RuneScape name to a member's Discord. Their active RSN stays the same.",
+    '',
+    'Start modmail - Messages a member through the bot. The thread opens in Mod-And-Notes, and they never see who typed it.',
+    '',
+    'Post bounty contract - Posts a contract from the bounty sheet to the bounty board.',
   ].join('\n'));
-  assert.strictEqual(embed.footer.text, 'Staff only. Every answer is private to the person who tapped.');
+  assert.strictEqual(embed.footer, undefined);
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
   assert.strictEqual(rows.length, 1);
   assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
-    [['sctl:pool', 'Bounty pool sync', 1], ['sctl:bounty', 'Post bounty contract', 1], ['stafflink:open', 'Link an RSN', 4], ['modmail:start', 'Start modmail', 2]]);
+    [['sctl:pool', 'Reload bounties', 1], ['sctl:bounty', 'Post bounty contract', 1], ['stafflink:open', 'Link an RSN', 4], ['modmail:start', 'Start modmail', 2]]);
 });
 test('Owner Controls panel: exact copy, buttons and styles', () => {
   const embed = ownerControls.buildEmbed().toJSON();
