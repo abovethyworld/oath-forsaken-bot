@@ -320,11 +320,11 @@ console.log('\nrun async tests...');
     assert.ok(!embed.description.includes('calendar'), 'no calendar line (Event Calendar is frozen)');
   });
 
-  test('staff-controls: three buttons in one row (pool sync, Post bounty contract, Link an RSN); the owner jobs moved out, modmail has its own channel', () => {
+  test('staff-controls: two buttons in one row (pool sync, Link an RSN); the owner jobs moved out, modmail has its own channel, bounty posting moved to Owner Controls Dec 11, 2026', () => {
     const rows = staffControls.buildButtons().map((r) => r.toJSON());
     assert.strictEqual(rows.length, 1);
     const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
-    assert.deepStrictEqual(ids, ['sctl:pool', 'sctl:bounty', 'stafflink:open']);
+    assert.deepStrictEqual(ids, ['sctl:pool', 'stafflink:open']);
   });
 
   await atest('staff-controls: resolveThread returns the stored thread', async () => {
