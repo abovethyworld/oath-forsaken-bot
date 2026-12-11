@@ -15,8 +15,10 @@
 //  - Apply stats: recruit.buildApplyStatsEmbed (30 days)
 //  - Set standing: webctl:open, routed to the Website Controls flow
 //    (src/website-controls.js, owner-gated there too)
-//  - Calendar sync: event-calendar.syncCalendar (the /calendar-sync
-//    command retired into this button in the Dec 10, 2026 cleanup)
+// Calendar sync is NOT here anymore: the /calendar-sync command
+// retired into a button here in the Dec 10, 2026 cleanup, then
+// Gavin moved the button to the Staff Controls panel on
+// Dec 11, 2026 - the calendar refresh is a staff command.
 //  - Bounty: opens a modal (octl:bounty) collecting the old /bounty
 //    post inputs; the submit runs bounty.postBountyContract. The
 //    /bounty slash command was removed Dec 10, 2026 and the button
@@ -63,7 +65,6 @@ const TEXT = {
     '**Check permissions** - Look for channels new members can see that they should not.',
     '**Apply stats** - Application decisions for the last 30 days.',
     "**Set standing** - Fix a member's recorded standing by hand: member, guest, Friend of the Clan, or remove them.",
-    '**Calendar sync** - Refresh the event calendar post now.',
     '**Bounty** - Post a contract from the bounty sheet to the bounty board.',
     '**Repost panels** - Refresh the panels: CC Rank Checklist, Staff Controls, Owner Controls, and this one.',
   ],
@@ -74,7 +75,6 @@ const TEXT = {
     perms: 'Check permissions',
     applystats: 'Apply stats',
     standing: 'Set standing',
-    calendar: 'Calendar sync',
     bounty: 'Bounty',
     panels: 'Repost panels',
   },
@@ -83,7 +83,6 @@ const TEXT = {
   bountyBadAmount: 'Proof amount must be a whole number of 1 or more, or left blank. Nothing was posted.',
   bountyBadProofType: (v) => `Proof type "${v}" is not one of: drop, kc, xp, clog. Nothing was posted.`,
   seniorityDone: 'Seniority ranks synced.',
-  calendarDone: 'Calendar synced.',
   permsFailed: 'Could not run the check. Try again.',
   permsClear: 'All clear. New members can only see the expected channels.',
   permsDrift: (names) => `**Drift found:** ${names.length} channel(s) visible to new members that should not be:\n${names.map((n) => `• #${n}`).join('\n')}`,
@@ -138,7 +137,6 @@ function buildButtons() {
     new ActionRowBuilder().addComponents(
       btn('octl:applystats', TEXT.buttons.applystats, ButtonStyle.Primary),
       btn('webctl:open', TEXT.buttons.standing, ButtonStyle.Primary),
-      btn('octl:calendar', TEXT.buttons.calendar, ButtonStyle.Primary),
       btn('octl:bounty', TEXT.buttons.bounty, ButtonStyle.Primary),
       btn('octl:panels', TEXT.buttons.panels, ButtonStyle.Secondary),
     ),
@@ -353,14 +351,6 @@ async function handleOwnerControlsButton(interaction) {
     } else {
       await interaction.reply({ embeds: [embed], ephemeral: true });
     }
-    return;
-  }
-
-  if (action === 'calendar') {
-    await interaction.deferReply({ ephemeral: true });
-    const { syncCalendar } = require('./event-calendar');
-    await syncCalendar(interaction.client);
-    await interaction.editReply(TEXT.calendarDone);
     return;
   }
 

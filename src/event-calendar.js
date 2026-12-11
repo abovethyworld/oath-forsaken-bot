@@ -1,9 +1,11 @@
 // Google Calendar → Discord event embed (bot idea #11).
 // Reads the public "Oath Forsaken Event Calendar" via API key,
 // posts a Zamorak-themed 2-week agenda embed in #event-calendar.
-// Refreshes daily + on the Owner Controls "Calendar sync" button
+// Refreshes daily + on the Staff Controls "Calendar sync" button
 // (the /calendar-sync command was retired in the Dec 10, 2026
-// command cleanup; syncCalendar below is what the button runs).
+// command cleanup; the button sat on Owner Controls for a day,
+// then Gavin moved it to Staff Controls on Dec 11, 2026;
+// syncCalendar below is what the button runs).
 const {
   EmbedBuilder,
   ActionRowBuilder,
@@ -252,7 +254,7 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
 }
 
 // No slash commands: /calendar-sync was retired in the Dec 10, 2026
-// command cleanup. The manual refresh lives on the Owner Controls
+// command cleanup. The manual refresh lives on the Staff Controls
 // panel as the "Calendar sync" button, which runs syncCalendar.
 const commands = [];
 

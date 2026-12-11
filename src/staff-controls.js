@@ -7,6 +7,7 @@
 //  - Bounty pool sync: bounty-sync.syncBountyPool
 //  - Link an RSN: opens the staff-link flow (stafflink:open, routed to
 //    src/staff-link.js; this module adds only the button)
+//  - Calendar sync: event-calendar.syncCalendar
 //
 // Posting a bounty contract is NOT here: the button lived here for a
 // day after the /bounty slash command was removed (Dec 10, 2026),
@@ -16,8 +17,13 @@
 // repost panels) live on the Owner Controls panel (src/owner-controls.js).
 // There are no slash twins for these jobs: the buttons are the only door.
 //
-// No calendar button: Gavin froze the Event Calendar panel on
-// Dec 4, 2026, so nothing here touches it.
+// The Calendar sync button is the one exception to the Dec 4, 2026
+// freeze: Gavin froze the Event Calendar panel that day and this
+// panel touched nothing calendar-shaped under it, but on
+// Dec 11, 2026 he ruled the calendar refresh is a staff command and
+// moved the button here from Owner Controls. The freeze is
+// superseded for this one button only; everything else it covers
+// stands.
 //
 // State lives in data/staff-controls-panel.json: the thread id, the
 // panel message id and channel id (mirroring the thread id), like
@@ -49,13 +55,16 @@ const TEXT = {
   lines: [
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     'Link an RSN - Links a RuneScape name to a member\'s Discord. Their active RSN stays the same.',
+    'Calendar sync - Refresh the event calendar post now.',
   ],
   buttons: {
     pool: 'Reload bounties',
     link: 'Link an RSN',
+    calendar: 'Calendar sync',
   },
   staffOnly: 'That button is for staff only.',
   poolDone: 'Bounty pool synced from the sheet.',
+  calendarDone: 'Calendar synced.',
   poolFailed: (err) => `Bounty pool sync failed: ${err || 'unknown error'}. The current pool is unchanged.`,
 };
 
@@ -98,6 +107,7 @@ function buildButtons() {
     new ActionRowBuilder().addComponents(
       btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Primary),
       btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Danger),
+      btn('sctl:calendar', TEXT.buttons.calendar, ButtonStyle.Primary),
     ),
   ];
 }
@@ -220,8 +230,9 @@ function refresh(guild) {
 }
 
 // ---- Buttons ----------------------------------------------------------------
-// bounty-sync is required lazily inside the handler: commands.js
-// aggregates this module, so a top-level require could close a cycle.
+// bounty-sync and event-calendar are required lazily inside the
+// handler: commands.js aggregates this module, so a top-level require
+// could close a cycle.
 async function handleStaffControlsButton(interaction) {
   const [, action] = interaction.customId.split(':');
   if (!isStaff(interaction)) {
@@ -234,6 +245,13 @@ async function handleStaffControlsButton(interaction) {
     const { syncBountyPool } = require('./bounty-sync');
     const res = await syncBountyPool(interaction.client);
     await interaction.editReply(res && res.ok ? TEXT.poolDone : TEXT.poolFailed(res && res.error));
+  }
+
+  if (action === 'calendar') {
+    await interaction.deferReply({ ephemeral: true });
+    const { syncCalendar } = require('./event-calendar');
+    await syncCalendar(interaction.client);
+    await interaction.editReply(TEXT.calendarDone);
   }
 }
 

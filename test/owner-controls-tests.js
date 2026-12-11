@@ -142,7 +142,6 @@ const OWNER_JOBS = [
   ['bot status', 'octl:status', 'status'],
   ['check permissions', 'octl:perms', 'perms'],
   ['apply stats', 'octl:applystats', 'applystats'],
-  ['calendar sync', 'octl:calendar', 'calendar'],
   ['repost panels', 'octl:panels', 'cc'],
 ];
 
@@ -210,8 +209,9 @@ test('the covered slash commands are absent from the registration list and dispa
   assert.ok(!sent.some((c) => c.name === 'bounty'), '/bounty removed Dec 10, 2026; contract posting lives on Owner Controls (moved there Dec 11, 2026)');
   // The Dec 10, 2026 command cleanup: the ten /setup-* commands are
   // gone (three panels repost from Owner Controls, seven moved into
-  // /setup), /calendar-sync became the Owner Controls Calendar sync
-  // button, /poll-close the Close poll button, and /strikes +
+  // /setup), /calendar-sync became a Calendar sync button (Owner
+  // Controls that day; moved to Staff Controls Dec 11, 2026),
+  // /poll-close the Close poll button, and /strikes +
   // /clear-strikes merged into /modrecord.
   for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
     'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
@@ -262,6 +262,30 @@ test('an owner (who is also on the staff list) can still run the pool sync', asy
   reset();
   await routeButton(owner('sctl:pool'));
   assert.strictEqual(calls.pool, 1);
+});
+
+// 6. Calendar sync lives on Staff Controls (moved Dec 11, 2026) -------
+test('staff tap on Calendar sync runs it under the staff gate', async () => {
+  reset();
+  const ix = staff('sctl:calendar');
+  await routeButton(ix);
+  assert.strictEqual(calls.calendar, 1);
+  assert.strictEqual(ix.log.edits[0], staffControls.TEXT.calendarDone);
+});
+test('a non-staff tap on Calendar sync is refused and nothing runs', async () => {
+  reset();
+  const ix = nobody('sctl:calendar');
+  await routeButton(ix);
+  assert.deepStrictEqual(ix.log.replies, [{ content: staffControls.TEXT.staffOnly, ephemeral: true }]);
+  assert.deepStrictEqual(calls, {});
+});
+test('the Owner Controls calendar button is gone: an owner tap on octl:calendar runs nothing', async () => {
+  reset();
+  const ix = owner('octl:calendar');
+  await routeButton(ix);
+  assert.deepStrictEqual(calls, {}, 'no job spy ran');
+  assert.deepStrictEqual(ix.log.replies, []);
+  assert.strictEqual(ix.log.defers, 0);
 });
 
 // Bounty: post a contract (the old /bounty flow; on Owner Controls
@@ -336,12 +360,14 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     '',
     "Link an RSN - Links a RuneScape name to a member's Discord. Their active RSN stays the same.",
+    '',
+    'Calendar sync - Refresh the event calendar post now.',
   ].join('\n'));
   assert.strictEqual(embed.footer, undefined);
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
   assert.strictEqual(rows.length, 1);
   assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
-    [['sctl:pool', 'Reload bounties', 1], ['stafflink:open', 'Link an RSN', 4]]);
+    [['sctl:pool', 'Reload bounties', 1], ['stafflink:open', 'Link an RSN', 4], ['sctl:calendar', 'Calendar sync', 1]]);
 });
 test('Owner Controls panel: exact copy, buttons and styles', () => {
   const embed = ownerControls.buildEmbed().toJSON();
@@ -354,7 +380,6 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
     '**Check permissions** - Look for channels new members can see that they should not.',
     '**Apply stats** - Application decisions for the last 30 days.',
     "**Set standing** - Fix a member's recorded standing by hand: member, guest, Friend of the Clan, or remove them.",
-    '**Calendar sync** - Refresh the event calendar post now.',
     '**Bounty** - Post a contract from the bounty sheet to the bounty board.',
     '**Repost panels** - Refresh the panels: CC Rank Checklist, Staff Controls, Owner Controls, and this one.',
   ].join('\n'));
@@ -362,7 +387,7 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
   const rows = ownerControls.buildButtons().map((r) => r.toJSON());
   assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
     [['octl:seniority', 'Sync seniority', 1], ['octl:status', 'Bot status', 1], ['octl:perms', 'Check permissions', 1]],
-    [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:calendar', 'Calendar sync', 1], ['octl:bounty', 'Bounty', 1], ['octl:panels', 'Repost panels', 2]],
+    [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:bounty', 'Bounty', 1], ['octl:panels', 'Repost panels', 2]],
   ]);
 });
 test('config: both panels are threaded under their verified parent channels', () => {

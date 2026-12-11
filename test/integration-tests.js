@@ -260,8 +260,10 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     // Retired in the Dec 10, 2026 command cleanup: the ten /setup-*
     // commands (three live on as the Owner Controls Repost panels
     // button, seven as /setup choices), /poll-close (now the Close
-    // poll button), /calendar-sync (now the Owner Controls Calendar
-    // sync button), /strikes + /clear-strikes (merged into /modrecord).
+    // poll button), /calendar-sync (now the Staff Controls Calendar
+    // sync button; it sat on Owner Controls for a day before Gavin
+    // moved it Dec 11, 2026), /strikes + /clear-strikes (merged
+    // into /modrecord).
     // /connect and /lore were removed outright later the same day.
     // /poll was removed entirely Dec 10, 2026 at Gavin's order, and
     // /bounty the same day (contract posting moved to Staff Controls,

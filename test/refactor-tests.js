@@ -317,14 +317,17 @@ console.log('\nrun async tests...');
     for (const label of Object.values(staffControls.TEXT.buttons)) {
       assert.ok(embed.description.includes(label.replace(/^./, (c) => c)), `embed mentions ${label}`);
     }
-    assert.ok(!embed.description.includes('calendar'), 'no calendar line (Event Calendar is frozen)');
+    // Dec 11, 2026: Gavin moved the Calendar sync button here from
+    // Owner Controls, superseding the Dec 4, 2026 Event Calendar
+    // freeze for this one button - the embed carries its line now.
+    assert.ok(embed.description.includes('Calendar sync'), 'calendar line present (button moved here Dec 11, 2026)');
   });
 
-  test('staff-controls: two buttons in one row (pool sync, Link an RSN); the owner jobs moved out, modmail has its own channel, bounty posting moved to Owner Controls Dec 11, 2026', () => {
+  test('staff-controls: three buttons in one row (pool sync, Link an RSN, calendar sync); the owner jobs moved out, modmail has its own channel, bounty posting moved to Owner Controls Dec 11, 2026, calendar sync moved here the same day', () => {
     const rows = staffControls.buildButtons().map((r) => r.toJSON());
     assert.strictEqual(rows.length, 1);
     const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
-    assert.deepStrictEqual(ids, ['sctl:pool', 'stafflink:open']);
+    assert.deepStrictEqual(ids, ['sctl:pool', 'stafflink:open', 'sctl:calendar']);
   });
 
   await atest('staff-controls: resolveThread returns the stored thread', async () => {
