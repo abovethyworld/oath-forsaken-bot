@@ -44,8 +44,8 @@
 // message (reference-bot style); closing posts a closing embed plus
 // the full transcript to the real Mod-Log channel
 // (config.modmail.logChannelId - NOT config.channels.modLog, which
-// points at Mod-And-Notes); the header shows the user's past
-// modmail count and most recent close date.
+// points at Mod-And-Notes); the header shows the user's standing
+// and past modmail count.
 //
 // ANONYMOUS on the user side (owner ruling, Dec 10, 2026): outgoing
 // DMs present only as the bot. relayToUser sends the typed text and
@@ -82,8 +82,8 @@
 // Forsaken Staff" + guild icon, the reference bots' anonymous
 // pattern), the staff member's typed words as the body. User ->
 // thread: gold embed (classic ModMail's recipient colour), author
-// is the user with their avatar. Thread open posts a user-info
-// header embed (avatar, account/join dates, roles, standing).
+// is the user with their avatar. Thread open posts a trimmed
+// header embed (member, standing, past modmail count).
 // Direction reads at a glance from the colour alone.
 const {
   ActionRowBuilder,
@@ -355,10 +355,10 @@ function buildClosingLogEmbed({ username, userId, openedAt, closedAt, closedBy }
 }
 
 // The thread-open header: who this conversation is with, at a
-// glance. Pure: callers pass plain user/member/standing shapes.
-function buildHeaderEmbed({ user, member, standing, openedBy, history } = {}) {
-  const roles = (member && member.roleMentions) || [];
-  const shown = roles.slice(0, 15);
+// glance. Trimmed to the essentials (owner ruling, Dec 11, 2026):
+// the member, their standing, and the past modmail count - no
+// user ID, dates, or role list. Pure: callers pass plain shapes.
+function buildHeaderEmbed({ user, standing, history } = {}) {
   const embed = new EmbedBuilder()
     .setColor(USER_COLOR)
     .setTitle(TEXT.headerTitle)
@@ -366,10 +366,6 @@ function buildHeaderEmbed({ user, member, standing, openedBy, history } = {}) {
     .setDescription(TEXT.headerHint)
     .addFields(
       { name: 'Member', value: user ? `<@${user.id}>` : 'Unknown', inline: true },
-      { name: 'User ID', value: user ? user.id : 'Unknown', inline: true },
-      { name: 'Opened by', value: openedBy === 'user' ? 'Their DM' : 'Staff', inline: true },
-      { name: 'Account created', value: tsField(user && user.createdTimestamp), inline: true },
-      { name: 'Joined server', value: tsField(member && member.joinedTimestamp), inline: true },
       {
         name: 'Standing',
         value: standing && standing.standing
@@ -379,13 +375,8 @@ function buildHeaderEmbed({ user, member, standing, openedBy, history } = {}) {
       },
       {
         name: 'Past modmails',
-        value: history && history.count > 0
-          ? `${history.count}${history.lastClosedAt ? `\nMost recent closed ${tsField(history.lastClosedAt)}` : ''}`
-          : 'None',
-      },
-      {
-        name: 'Roles',
-        value: shown.length ? `${shown.join(' ')}${roles.length > shown.length ? ` +${roles.length - shown.length} more` : ''}` : 'None',
+        value: history && history.count > 0 ? `${history.count}` : 'None',
+        inline: true,
       },
     )
     .setTimestamp(new Date());
@@ -599,23 +590,13 @@ async function openConversation(client, user, openedBy) {
   } catch { /* the open proceeds either way */ }
   state.conversations[user.id] = { threadId: thread.id, openedAt: Date.now(), openedBy };
   saveState(state);
-  // User-info header embed, like the reference bots open with.
-  // Member/standing lookups are best-effort: the header still posts
-  // with whatever could be found.
-  let memberInfo = null;
+  // Thread-open header embed: member, standing, past modmail
+  // count. The standing lookup is best-effort: the header still
+  // posts with whatever could be found.
   let standing = null;
   try {
     const guild = client.guilds.cache.get(config.guildId);
     if (guild) {
-      const m = await guild.members.fetch(user.id).catch(() => null);
-      if (m) {
-        memberInfo = {
-          joinedTimestamp: m.joinedTimestamp,
-          roleMentions: [...m.roles.cache.values()]
-            .filter((r) => r.id !== guild.id)
-            .map((r) => `<@&${r.id}>`),
-        };
-      }
       try {
         const { getMembership } = require('./store');
         standing = (getMembership(guild.id) || {})[user.id] || null;
@@ -627,11 +608,8 @@ async function openConversation(client, user, openedBy) {
       id: user.id,
       username: user.username,
       avatarUrl: typeof user.displayAvatarURL === 'function' ? user.displayAvatarURL() : undefined,
-      createdTimestamp: user.createdTimestamp,
     },
-    member: memberInfo,
     standing,
-    openedBy,
     history: modmailHistory(loadLog(), user.id),
   });
   const row = new ActionRowBuilder().addComponents(

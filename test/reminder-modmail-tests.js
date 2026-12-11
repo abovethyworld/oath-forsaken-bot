@@ -218,7 +218,7 @@ check('relay embed: first image attachment becomes the embed image, url not dupl
   assert.strictEqual(e.description, 'look');
 });
 
-check('header embed carries the user info the reference bots show', () => {
+check('header embed is the trimmed card: member, standing, past modmails only', () => {
   const e = buildHeaderEmbed({
     user: { id: '42', username: 'someone', avatarUrl: 'https://x/a.png', createdTimestamp: 1700000000000 },
     member: { joinedTimestamp: 1790000000000, roleMentions: ['<@&1>'] },
@@ -226,8 +226,9 @@ check('header embed carries the user info the reference bots show', () => {
     openedBy: 'staff',
   }).toJSON();
   const names = e.fields.map((f) => f.name);
-  for (const want of ['Member', 'User ID', 'Account created', 'Joined server', 'Roles', 'Standing']) {
-    assert.ok(names.includes(want), `missing field ${want}`);
+  assert.deepStrictEqual(names, ['Member', 'Standing', 'Past modmails']);
+  for (const gone of ['User ID', 'Opened by', 'Account created', 'Joined server', 'Roles']) {
+    assert.ok(!names.includes(gone), `dropped field ${gone} is still present`);
   }
   assert.strictEqual(e.thumbnail.url, 'https://x/a.png');
   assert.strictEqual(e.author.name, 'someone');
@@ -334,8 +335,7 @@ check('header embed shows past modmails when history is passed', () => {
   }).toJSON();
   const field = withHistory.fields.find((f) => f.name === 'Past modmails');
   assert.ok(field, 'missing Past modmails field');
-  assert.ok(field.value.startsWith('2'));
-  assert.ok(field.value.includes('<t:1796000000:R>'));
+  assert.strictEqual(field.value, '2');
   const none = buildHeaderEmbed({
     user: { id: '42', username: 'someone' }, openedBy: 'user',
     history: { count: 0, lastClosedAt: null },
