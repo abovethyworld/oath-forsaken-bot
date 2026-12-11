@@ -311,16 +311,17 @@ console.log('\nrun async tests...');
     assert.strictEqual(staffControls.commands.length, 0);
   });
 
-  test('staff-controls: embed carries the title and one line per button', () => {
+  test('staff-controls: embed carries the title and a line per button that needs one', () => {
     const embed = staffControls.buildEmbed().toJSON();
     assert.strictEqual(embed.title, staffControls.TEXT.title);
-    for (const label of Object.values(staffControls.TEXT.buttons)) {
-      assert.ok(embed.description.includes(label.replace(/^./, (c) => c)), `embed mentions ${label}`);
+    for (const label of ['Reload bounties', 'Link an RSN', 'Notes']) {
+      assert.ok(embed.description.includes(label), `embed mentions ${label}`);
     }
-    // Dec 11, 2026: Gavin moved the Calendar sync button here from
-    // Owner Controls, superseding the Dec 4, 2026 Event Calendar
-    // freeze for this one button - the embed carries its line now.
-    assert.ok(embed.description.includes('Calendar sync'), 'calendar line present (button moved here Dec 11, 2026)');
+    // Dec 11, 2026 dumb-message audit: the Calendar sync button is
+    // self-explanatory, so the line restating it was cut, and the
+    // intro line went with it - neither appears in the embed now.
+    assert.ok(!embed.description.includes('Calendar sync'), 'calendar line cut (audit, Dec 11, 2026)');
+    assert.ok(!embed.description.includes('Only you can see'), 'intro line cut (audit, Dec 11, 2026)');
   });
 
   test('staff-controls: four buttons in one row (pool sync, Link an RSN, calendar sync, notes); the owner jobs moved out, modmail has its own channel, bounty posting moved to Owner Controls Dec 11, 2026, calendar sync moved here the same day, the notes button tool added the same day (Staff Controls only)', () => {
