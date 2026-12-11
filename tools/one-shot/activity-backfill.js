@@ -28,11 +28,22 @@ const HOUR_MS = 3600 * 1000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// One page fetch with a hard timeout: a wedged request on one
+// channel must not stall the whole sweep (first run, Dec 11, 2026,
+// hung silently on a thread fetch and had to be killed).
+function fetchPage(ch, before) {
+  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('page fetch timed out')), 25000));
+  return Promise.race([ch.messages.fetch({ limit: 100, before }), timeout]).catch(() => null);
+}
+
 async function walkChannel(ch, section) {
   let before = undefined;
+  let pages = 0;
   for (;;) {
-    const page = await ch.messages.fetch({ limit: 100, before }).catch(() => null);
+    const page = await fetchPage(ch, before);
     if (!page || page.size === 0) break;
+    pages++;
+    if (pages % 20 === 0) console.log(`backfill: …#${ch.name || ch.id} page ${pages} (${section.messages} so far)`);
     let oldest = null;
     for (const msg of page.values()) {
       oldest = msg;
@@ -59,6 +70,11 @@ async function main() {
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
   });
   await client.login(process.env.DISCORD_TOKEN);
+  // login() resolves before the gateway finishes the initial guild
+  // sync; enumerating channels before READY would see an empty cache.
+  if (!client.isReady()) {
+    await new Promise((resolve) => client.once('clientReady', resolve));
+  }
   const guild = await client.guilds.fetch(config.guildId);
   console.log(`backfill: guild ${guild.name} (${guild.id})`);
 
@@ -92,6 +108,10 @@ async function main() {
   const imp = { mergeId: Date.now(), generatedAt: new Date().toISOString(), channels: {} };
   let total = 0;
   for (const ch of sources.values()) {
+    if (!ch.messages) { // forums carry no messages of their own; their posts are threads, walked separately
+      console.log(`backfill: #${ch.name || ch.id} skipped (no message history of its own)`);
+      continue;
+    }
     const section = { oldestId: null, messages: 0, hours: {} };
     try {
       await walkChannel(ch, section);
