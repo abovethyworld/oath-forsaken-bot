@@ -80,17 +80,66 @@ function newRankDisplay(newRank) {
   return rankDisplay(newRank || '');
 }
 
-// Who an entry is about. userId entries render as a mention, exactly as
-// before. An RSN entry (a winner with no linked Discord account) renders
+// Who an entry is about. A userId entry renders the member's server
+// display name as plain text alongside the mention (Dec 12, 2026,
+// Gavin's ruling): a phone client that cannot resolve the mention
+// shows @unknown-user, but the line still names the person. The name
+// is recorded on the entry at filing time and refreshed by the
+// resolution reconcile in refreshChecklist. A userId entry with an
+// RSN link prints the active RSN in brackets after the mention.
+// `links` is the loaded link map; whoOf loads it when not given.
+// An entry whose member no longer resolves (flagged `unresolvable`
+// by the reconcile) falls back to a recorded name - the stored
+// display name, else the RSN as the name, else the raw ID as text -
+// so it never renders as a bare mention with no name.
+// An RSN entry (a winner with no linked Discord account) renders
 // the RSN text and says so.
-// A userId entry with an RSN link prints the active RSN in brackets after
-// the mention. `links` is the loaded link map; whoOf loads it when not given.
 function whoOf(e, links) {
   if (e.userId) {
     const rsn = activeRsnOf(e.userId, links || loadLinks());
+    const name = typeof e.name === 'string' && e.name.trim() ? e.name.trim() : null;
+    if (name) return `**${name}** <@${e.userId}>${rsn ? ` [${rsn}]` : ''}`;
+    if (e.unresolvable) {
+      if (rsn) return `**${rsn}** <@${e.userId}>`;
+      return `**${e.userId}**`;
+    }
     return rsn ? `<@${e.userId}> [${rsn}]` : `<@${e.userId}>`;
   }
   return `**${e.rsn}** (no Discord account linked)`;
+}
+
+// The display name to record for a member object, or null when the
+// object carries none. Markdown bold markers are stripped: a stray
+// ** in a nickname would corrupt every line the name appears on.
+function displayNameOf(member) {
+  if (!member) return null;
+  const raw = member.displayName || (member.user && member.user.username) || member.username || null;
+  if (typeof raw !== 'string') return null;
+  const name = raw.replace(/[*`]/g, '').trim();
+  return name || null;
+}
+
+// Resolve a member for the name / resolution bookkeeping, the same
+// three-state shape as actionable.presenceOf: 'ok' with the member,
+// 'gone' only on positive evidence (an Unknown Member answer), and
+// 'unknown' when nothing can be told (no accessor, transient error) -
+// callers leave recorded state untouched on 'unknown', so a Discord
+// blip never flags a healthy entry or drops a recorded name.
+async function resolveMember(guild, userId) {
+  if (!guild || !guild.members) return { state: 'unknown', member: null };
+  const cache = guild.members.cache;
+  if (cache && typeof cache.get === 'function') {
+    const m = cache.get(userId);
+    if (m) return { state: 'ok', member: m };
+  }
+  if (typeof guild.members.fetch !== 'function') return { state: 'unknown', member: null };
+  try {
+    const m = await guild.members.fetch(userId);
+    return m ? { state: 'ok', member: m } : { state: 'gone', member: null };
+  } catch (err) {
+    if (err && err.code === 10007) return { state: 'gone', member: null };
+    return { state: 'unknown', member: null };
+  }
 }
 
 const LINKS_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
@@ -296,7 +345,83 @@ async function ensureCcUpdatersInThread(guild, thread) {
   }
 }
 
+// ---- Entry resolution check (Dec 12, 2026, Gavin's ask) ------------
+// Rides refreshChecklist - the pass that already runs at boot, on
+// every filing / clear / hold, and inside the daily seniority and
+// leaver flows - so no new timer exists for it. For every OPEN entry
+// with a userId it asks the guild whether the member still resolves:
+// - resolves: the recorded display name refreshes, and a stale
+//   unresolvable flag (a rejoin) clears.
+// - provably gone (Unknown Member): the entry is flagged
+//   `unresolvable` - whoOf then renders the recorded name fallback -
+//   and ONE line posts to Bot Health naming the entry, so staff see
+//   it instead of discovering an @unknown-user on the panel. The
+//   flag is stored on the entry, so the post fires once per
+//   unresolvable spell, never once per pass; a rejoin clears it and
+//   a later departure flags (and posts) again.
+// - cannot tell (transient error): the entry is left exactly as it
+//   was.
+// The check never clears or edits an entry's work state - flagging
+// only; clearing stays a staff action. Never throws.
+// The mutations follow the file's lost-update rule (N4): resolutions
+// are gathered with awaits first, then applied in a fresh
+// load -> mutate -> save stretch with no await inside it.
+async function reconcileEntryResolution(guild) {
+  try {
+    if (!guild || !guild.members) return;
+    const snapshot = load();
+    const targets = (snapshot.entries || []).filter((e) => e.userId);
+    if (!targets.length) return;
+    const links = loadLinks();
+    const results = new Map();
+    for (const e of targets) {
+      results.set(e.id, await resolveMember(guild, e.userId));
+    }
+    const fresh = load();
+    let changed = false;
+    const toAlert = [];
+    for (const e of fresh.entries || []) {
+      if (!e.userId) continue;
+      const res = results.get(e.id);
+      if (!res) continue;
+      if (res.state === 'ok') {
+        const dn = displayNameOf(res.member);
+        if (dn && e.name !== dn) { e.name = dn; changed = true; }
+        if (e.unresolvable) { delete e.unresolvable; changed = true; }
+        if (e.resolveAlerted) { delete e.resolveAlerted; changed = true; }
+      } else if (res.state === 'gone') {
+        if (!e.unresolvable) { e.unresolvable = true; changed = true; }
+        if (!e.resolveAlerted) toAlert.push(e);
+      }
+    }
+    if (changed) save(fresh);
+    // Bot Health posts land after the save, one per newly flagged
+    // entry; the entry is stamped resolveAlerted only when a post
+    // actually went out, so a failed post retries on the next pass
+    // instead of being swallowed.
+    for (const e of toAlert) {
+      const rsn = activeRsnOf(e.userId, links);
+      const who = e.name
+        ? `**${e.name}**${rsn ? ` [${rsn}]` : ''}`
+        : (rsn ? `**${rsn}**` : `**${e.userId}**`);
+      const sent = await require('./bot-health').alertHealth(
+        guild.client,
+        `cc-unresolvable:${e.id}`,
+        `CC checklist entry no longer resolves: ${who} - ${oldRankDisplay(e.oldRank)} → **${newRankDisplay(e.newRank)}**. The member has left the server; the entry is still open and the panel shows the recorded name.`
+      ).catch(() => false);
+      if (sent) {
+        const d2 = load();
+        const cur = (d2.entries || []).find((x) => x.id === e.id);
+        if (cur && !cur.resolveAlerted) { cur.resolveAlerted = true; save(d2); }
+      }
+    }
+  } catch (err) {
+    console.error('[cc-checklist] resolution reconcile failed:', err.message);
+  }
+}
+
 async function refreshChecklist(guild) {
+  await reconcileEntryResolution(guild);
   const data = load();
   const channel = await getChecklistThread(guild);
   if (!channel) return;
@@ -338,18 +463,25 @@ async function addEntry(guild, userId, oldRank, newRank) {
   // landing during the guard's presence fetch is overwritten by
   // this older snapshot and the cleared entry reappears.
   if (!(await guardAllows(guild, { userId }, newRank))) return;
+  // Record the member's display name on the entry (Dec 12, 2026), so
+  // the line names them even when a client cannot resolve the
+  // mention. Resolved here, before load(), per the same N4 rule.
+  const res = await resolveMember(guild, userId);
+  const entryName = res.state === 'ok' ? displayNameOf(res.member) : null;
   const data = load();
   // Don't add duplicates
   if (data.entries.some(e => e.userId === userId && e.newRank === newRank)) return;
   const at = Math.floor(Date.now() / 1000);
-  data.entries.push({
+  const entry = {
     id: `${userId}:${newRank}:${at}`,
     userId,
     oldRank: normalizedOld,
     newRank,
     at,
     held: false,
-  });
+  };
+  if (entryName) entry.name = entryName;
+  data.entries.push(entry);
   save(data);
   await refreshChecklist(guild);
   // Ping CC Updaters about the new entry
@@ -358,7 +490,7 @@ async function addEntry(guild, userId, oldRank, newRank) {
     if (channel) {
       await ensureCcUpdatersInThread(guild, channel);
       const pingMsg = await channel.send({
-        content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: <@${userId}> - ${oldRankDisplay(oldRank)} → **${newRankDisplay(newRank)}**`,
+        content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: ${whoOf(entry)} - ${oldRankDisplay(normalizedOld)} → **${newRankDisplay(newRank)}**`,
         allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
       }).catch((e) => { console.error('[cc-checklist] Ping send failed:', e.message); return null; });
       if (pingMsg) {
@@ -438,9 +570,18 @@ async function addEntriesBatch(guild, items) {
   // clear or sweep cannot be overwritten by this snapshot.
   const gone = buildGoneIndex();
   const allowed = [];
+  // Display names for userId items, resolved in the same pre-load
+  // stretch as the guard (Dec 12, 2026) and recorded on the entries
+  // created below, so batch lines name their people like any other.
+  const names = new Map();
   for (const it of list) {
     if (await guardAllows(guild, { userId: it.userId || null, rsn: it.rsn || null }, it.newRank, gone)) {
       allowed.push(it);
+      if (it.userId && !names.has(String(it.userId))) {
+        const res = await resolveMember(guild, it.userId);
+        const dn = res.state === 'ok' ? displayNameOf(res.member) : null;
+        if (dn) names.set(String(it.userId), dn);
+      }
     }
   }
   const data = load();
@@ -450,7 +591,10 @@ async function addEntriesBatch(guild, items) {
     if (it.userId) {
       if (!data.entries.some((e) => e.userId === it.userId && e.newRank === newRank)) {
         const id = `${it.userId}:${newRank}:${at}`;
-        data.entries.push({ id, userId: it.userId, oldRank, newRank, at, held: false });
+        const created = { id, userId: it.userId, oldRank, newRank, at, held: false };
+        const nm = names.get(String(it.userId));
+        if (nm) created.name = nm;
+        data.entries.push(created);
         createdIds.push(id);
         added.push(it);
       }
@@ -475,7 +619,10 @@ async function addEntriesBatch(guild, items) {
     if (channel) {
       await ensureCcUpdatersInThread(guild, channel);
       const links = loadLinks();
-      const rows = added.map((it) => `- ${whoOf(it, links)} - ${it.what || newRankDisplay(it.newRank)}`);
+      const rows = added.map((it) => {
+        const nm = it.userId ? names.get(String(it.userId)) : null;
+        return `- ${whoOf(nm ? { ...it, name: nm } : it, links)} - ${it.what || newRankDisplay(it.newRank)}`;
+      });
       const head = `<@&${CC_UPDATER_ROLE_ID}> ${added.length} new CC update${added.length === 1 ? '' : 's'} needed:\n`;
       let body = rows.join('\n');
       if (head.length + body.length > 1900) {
@@ -786,4 +933,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread };
+module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread };
