@@ -277,11 +277,13 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
       'warn', 'modrecord']) {
       assert.ok(!names.includes(gone), `${gone} must not be registered`);
     }
-    // /setup carries exactly the six panels Repost panels does not cover.
+    // /setup carries exactly the five panels Repost panels does not cover
+    // (the team panel was retired Dec 12, 2026 - Find-A-Team keeps only
+    // its header photo).
     const setup = commands.find((c) => c.data.name === 'setup').data.toJSON();
     assert.deepStrictEqual(
       setup.options[0].choices.map((ch) => ch.value),
-      ['applications', 'ranks', 'roles', 'rules', 'team-panel', 'tickets'],
+      ['applications', 'ranks', 'roles', 'rules', 'tickets'],
     );
   });
 
@@ -292,10 +294,9 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     const setupCmd = commands.find((c) => c.data.name === 'setup');
     const seen = [];
     const before = {
-      app: recruit.setupApplications, team: teams.postTeamPanel, tick: tickets.setupTickets,
+      app: recruit.setupApplications, tick: tickets.setupTickets,
     };
     recruit.setupApplications = async () => { seen.push('applications'); };
-    teams.postTeamPanel = async () => { seen.push('team-panel'); };
     tickets.setupTickets = async () => { seen.push('tickets'); };
     const fakeIx = (panel) => ({
       options: { getString: (n) => (n === 'panel' ? panel : null) },
@@ -308,6 +309,8 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     });
     try {
       await setupCmd.run(fakeIx('applications'));
+      // The retired team-panel choice no longer dispatches anywhere:
+      // it answers Unknown panel and reaches no handler.
       await setupCmd.run(fakeIx('team-panel'));
       await setupCmd.run(fakeIx('tickets'));
       // 'roles' runs the local handler: with no roles channel in the
@@ -316,10 +319,9 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
       await setupCmd.run(fakeIx('roles'));
     } finally {
       recruit.setupApplications = before.app;
-      teams.postTeamPanel = before.team;
       tickets.setupTickets = before.tick;
     }
-    assert.deepStrictEqual(seen.slice(0, 3), ['applications', 'team-panel', 'tickets']);
+    assert.deepStrictEqual(seen.slice(0, 2), ['applications', 'tickets']);
     assert.ok(seen.some((s) => s === 'edit:Roles channel not found. Tell staff.'), `roles dispatch, got: ${seen.join(' | ')}`);
   });
 
