@@ -55,7 +55,7 @@ const path = require('node:path');
 const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
-const { needChannel, deleteThreadNotification, ZAMORAK_RED } = require('./utils');
+const { needChannel, deleteThreadNotification, safeFetchResult, ZAMORAK_RED } = require('./utils');
 const { markerRoleId } = require('./not-in-clan');
 const { getOriginalJoinDate } = require('./join-dates');
 
@@ -323,7 +323,15 @@ async function findPanelThread(client, state) {
     || (config.womSync && config.womSync.panelChannelId);
   if (state.threadId) {
     let existing = null;
-    try { existing = await client.channels.fetch(state.threadId); } catch { existing = null; }
+    let fetchErr = null;
+    try { existing = await client.channels.fetch(state.threadId); } catch (err) { fetchErr = err; }
+    if (!existing && fetchErr && fetchErr.code !== 10003 && fetchErr.code !== 10008) {
+      // Transient Discord error: keep every stored id and skip
+      // this pass. Wiping them here posted a duplicate panel
+      // (Dec 12, 2026, the panel class fix).
+      console.error(`${TAG} panel thread fetch failed (transient), stored ids kept:`, fetchErr.message);
+      return null;
+    }
     if (existing && parentId && existing.parentId !== parentId) existing = null;
     if (existing) return existing;
     state.threadId = null;
@@ -371,11 +379,19 @@ async function updatePanel(thread, state, rows, contacted) {
     allowedMentions: { parse: [] },
   };
   if (state.messageId) {
-    try {
-      const msg = await thread.messages.fetch(state.messageId);
-      if (state.sig !== sig) await msg.edit(payload);
+    const res = await safeFetchResult(thread.messages.fetch(state.messageId), 'reminder panel');
+    if (res.error && !res.gone) {
+      // Transient fetch failure: keep the stored id and skip the
+      // update - treating it as deleted posted a fresh panel and
+      // orphaned the original (Dec 12, 2026).
+      console.warn(`${TAG} panel update skipped (fetch failed, not Unknown Message).`);
       return;
-    } catch { state.messageId = null; /* deleted: post a fresh one */ }
+    }
+    if (res.value) {
+      if (state.sig !== sig) await res.value.edit(payload);
+      return;
+    }
+    state.messageId = null; /* proven gone (10008): post a fresh one */
   }
   const msg = await thread.send(payload);
   state.messageId = msg.id;
@@ -526,4 +542,6 @@ module.exports = {
   sweepReminders,
   ensureReminderPanel,
   handleReminderButton,
+  findPanelThread,
+  updatePanel,
 };

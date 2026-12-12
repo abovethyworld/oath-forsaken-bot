@@ -240,17 +240,32 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       const remove = rankIds.filter((id) => id !== want.roleId);
       // Role failures are NOT swallowed (Dec 9, 2026): the assigned
       // record, the count and the queued story/entry all assert the
-      // role change happened. A failed add/remove marks nothing,
-      // queues nothing, and is reported to Bot Health after the run
-      // - the next sync retries the person from their real state.
+      // role change happened. A failed swap marks nothing new, queues
+      // nothing, and is reported to Bot Health after the run - the
+      // next sync retries the person from their real state.
+      // The swap ADDS before it removes (Dec 12, 2026, audit
+      // must-fix): the old order removed first, so a failed add left
+      // the member holding no rank at all - and because the assigned
+      // record is written from the pre-swap observation, every later
+      // sync read the empty slot as a staff removal and never
+      // retried. Add-first leaves a failed attempt exactly where it
+      // started; if the remove then fails, the add is rolled back
+      // to the same end, so the member always keeps a rank and the
+      // retry stays possible.
       let roleOk = true;
-      if (remove.length) {
-        roleOk = await m.roles.remove(remove, 'Seniority sync').then(() => true)
-          .catch((e) => { console.error("[seniority.js] Non-fatal error:", e.message); return false; });
-      }
-      if (roleOk && !has) {
+      if (!has) {
         roleOk = await m.roles.add(want.roleId, 'Seniority sync').then(() => true)
           .catch((e) => { console.error("[seniority.js] Non-fatal error:", e.message); return false; });
+      }
+      if (roleOk && remove.length) {
+        roleOk = await m.roles.remove(remove, 'Seniority sync').then(() => true)
+          .catch((e) => { console.error("[seniority.js] Non-fatal error:", e.message); return false; });
+        if (!roleOk && !has) {
+          // Roll the add back: the member keeps exactly the rank
+          // they held, so the next sync retries the swap cleanly.
+          await m.roles.remove(want.roleId, 'Seniority sync rollback')
+            .catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
+        }
       }
       if (!roleOk) {
         roleFailures.push({ id: m.id, tag: (m.user && m.user.tag) || m.id, rank: newRankName });
