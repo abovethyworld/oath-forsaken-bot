@@ -151,13 +151,15 @@ async function postRanks(interaction) {
 // "Repost panels" button, so they are not choices here. The other
 // seven dispatch to the same handlers the old commands ran, with
 // their own gates and replies intact. The strikes panel was one of
-// the seven until the strike system was removed Dec 11, 2026.
+// the seven until the strike system was removed Dec 11, 2026. The
+// team panel was retired Dec 12, 2026 (Gavin's ruling: Find-A-Team
+// keeps only its header photo, no panel); teams.postTeamPanel stays
+// in src/teams.js, dormant and undispatched.
 const SETUP_PANELS = {
   applications: (interaction) => recruit.setupApplications(interaction),
   ranks: (interaction) => postRanks(interaction),
   roles: (interaction) => postRolePanels(interaction),
   rules: (interaction) => postRules(interaction),
-  'team-panel': (interaction) => teams.postTeamPanel(interaction),
   tickets: (interaction) => tickets.setupTickets(interaction),
 };
 
@@ -312,7 +314,6 @@ const commands = [
           { name: 'Clan ranks', value: 'ranks' },
           { name: 'Roles', value: 'roles' },
           { name: 'Rules', value: 'rules' },
-          { name: 'Team panel', value: 'team-panel' },
           { name: 'Tickets', value: 'tickets' },
         )),
     run: setupDispatch,
