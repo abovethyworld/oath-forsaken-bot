@@ -17,7 +17,7 @@ const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
 
-const { ZAMORAK_RED, safeFetch, clampDesc, needChannel } = require('./utils');
+const { ZAMORAK_RED, safeFetch, safeFetchResult, clampDesc, needChannel } = require('./utils');
 const EVENT_CALENDAR_CHANNEL_ID = config.eventCalendar?.channelId; // #event-calendar
 const BOT_COMMANDS_CHANNEL_ID = config.eventCalendar?.botCommandsChannelId; // #bot-commands
 const CALENDAR_ID = process.env.GCAL_CALENDAR_ID || '';
@@ -223,7 +223,17 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
   let existing = null;
   const storedId = loadPostedMessageId(channel.id);
   if (storedId) {
-    const m = await safeFetch(channel.messages.fetch(storedId), 'event-calendar fetch');
+    const res = await safeFetchResult(channel.messages.fetch(storedId), 'event-calendar fetch');
+    if (res.error && !res.gone) {
+      // Transient Discord error: the stored message may still be
+      // there. Falling through to the scan/post path here posted a
+      // duplicate calendar and overwrote the stored id (Dec 12,
+      // 2026, the panel class fix). Leave the existing embed
+      // untouched; the next sync retries.
+      console.error('Calendar: stored message fetch failed (transient), leaving the existing embed untouched');
+      return;
+    }
+    const m = res.value;
     if (m && m.author.id === client.user.id) existing = m;
   }
   if (!existing) {

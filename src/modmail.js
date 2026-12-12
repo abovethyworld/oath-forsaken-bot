@@ -413,6 +413,20 @@ function saveState(state) {
   });
 }
 
+// Serializes conversation opens (same pattern as bounty's
+// mutateBounty): one open runs to completion before the next starts.
+// Two DMs from the same person landing inside one open's thread
+// creation used to race - both saw "no conversation", both created
+// a thread, and the second save overwrote the first, orphaning a
+// thread whose staff replies then failed the lookup and vanished
+// (Dec 12, 2026, audit must-fix).
+let openQueue = Promise.resolve();
+function mutateModmail(fn) {
+  const run = openQueue.then(() => fn());
+  openQueue = run.catch(() => {});
+  return run;
+}
+
 function loadLog() {
   try {
     const raw = JSON.parse(fs.readFileSync(LOG_FILE, 'utf8'));
@@ -555,18 +569,32 @@ async function ensureStaffInModmailThread(guild, thread) {
 }
 
 // Open (or reuse) the per-user thread under the Modmail channel. One open
-// conversation per user, like every established modmail bot.
+// conversation per user, like every established modmail bot. Opens are
+// serialized through mutateModmail (above): the check-then-create below
+// is only race-free because no second open can interleave with it.
 async function openConversation(client, user, openedBy) {
+  return mutateModmail(() => openConversationInner(client, user, openedBy));
+}
+
+async function openConversationInner(client, user, openedBy) {
   const state = loadState();
   const existing = state.conversations[user.id];
   if (existing && existing.threadId) {
-    try {
-      const thread = await client.channels.fetch(existing.threadId);
-      if (thread) {
-        if (thread.archived) { try { await thread.setArchived(false); } catch { /* ignore */ } }
-        return { thread, state, fresh: false };
-      }
-    } catch { /* thread gone: fall through and open a new one */ }
+    let thread = null;
+    let fetchErr = null;
+    try { thread = await client.channels.fetch(existing.threadId); } catch (err) { fetchErr = err; }
+    if (thread) {
+      if (thread.archived) { try { await thread.setArchived(false); } catch { /* ignore */ } }
+      return { thread, state, fresh: false };
+    }
+    if (fetchErr && fetchErr.code !== 10003) {
+      // Transient Discord error, not a proven-gone thread: keep the
+      // recorded conversation and open nothing. Dropping the record
+      // here would create a second thread for the same person and
+      // orphan the real one (Dec 12, 2026).
+      console.error(`${TAG} existing thread fetch failed for ${user.id} (transient), conversation kept:`, fetchErr.message);
+      return { thread: null, state, fresh: false };
+    }
     delete state.conversations[user.id];
   }
   const parent = await findParent(client);
@@ -772,7 +800,17 @@ async function ensureModmailPanel(client) {
       const existing = await parent.messages.fetch(state.panelMessageId);
       await existing.edit(panelPayload());
       return true;
-    } catch { state.panelMessageId = null; }
+    } catch (err) {
+      // Only a 10008 (Unknown Message) proves the panel is gone. A
+      // transient error keeps the stored id and posts nothing -
+      // treating it as gone duplicated the panel (Dec 12, 2026,
+      // the panel class fix).
+      if (!err || err.code !== 10008) {
+        console.error(`${TAG} panel fetch failed (transient), stored id kept:`, err && err.message);
+        return false;
+      }
+      state.panelMessageId = null;
+    }
   }
   const msg = await parent.send(panelPayload());
   state.panelMessageId = msg.id;
@@ -956,7 +994,22 @@ async function handleModmailMessage(message) {
     if (message.channel.parentId !== parentChannelId()) return;
     const state = loadState();
     const found = conversationForThread(state, message.channel.id);
-    if (!found) return;
+    if (!found) {
+      // A staff message in a thread no open conversation points at
+      // (an orphaned duplicate, or a closed conversation): it relays
+      // nowhere. Say so IN the thread instead of dropping it
+      // silently - the staffer can copy their words into the live
+      // thread (Dec 12, 2026, audit must-fix).
+      const orphanText = relayText(message.content, [...message.attachments.values()]);
+      if (orphanText && canUse(message.member)) {
+        console.error(`${TAG} relay dropped: no conversation recorded for thread ${message.channel.id}`);
+        await message.channel.send({
+          content: '⚠️ This thread is not the recorded modmail thread for anyone — the message above was **not** sent to the member. If this is a duplicate thread, copy your message into the live one.',
+          allowedMentions: { parse: [] },
+        }).catch((e) => console.error(`${TAG} orphan notice failed:`, e.message));
+      }
+      return;
+    }
     const attachments = [...message.attachments.values()];
     const text = relayText(message.content, attachments);
     if (!text) return;

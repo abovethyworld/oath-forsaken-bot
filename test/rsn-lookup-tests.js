@@ -121,7 +121,7 @@ const mkChannel = (over = {}) => {
   const channel = {
     id: 'T1',
     send: async (p) => { log.sent.push(p); return { id: 'NEW1', pin: async () => { log.pins++; } }; },
-    messages: { fetch: async (id) => { if (id === 'S1') return standing; throw new Error('Unknown Message'); } },
+    messages: { fetch: async (id) => { if (id === 'S1') return standing; const e = new Error('Unknown Message'); e.code = 10008; throw e; } },
     setArchived: async (v) => { log.archived.push(v); },
     ...over,
   };

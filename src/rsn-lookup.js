@@ -5,7 +5,7 @@
 const { EmbedBuilder, ChannelType } = require('discord.js');
 const path = require('node:path');
 const config = require('./config');
-const { ZAMORAK_RED, deleteThreadNotification } = require('./utils');
+const { ZAMORAK_RED, deleteThreadNotification, safeFetchResult } = require('./utils');
 const store = require('./store');
 
 const PARENT_ID = (config.rsnLookup || {}).parentChannelId;
@@ -148,7 +148,16 @@ async function refreshPanel(thread, state) {
   const embed = buildPanelEmbed();
   let msg = null;
   if (state.messageId) {
-    try { msg = await thread.messages.fetch(state.messageId); } catch { msg = null; }
+    const res = await safeFetchResult(thread.messages.fetch(state.messageId), 'rsn-lookup panel');
+    if (res.error && !res.gone) {
+      // Transient fetch failure: keep the stored id and post
+      // nothing - treating it as gone posted a second standing
+      // message and orphaned the original (Dec 12, 2026, the
+      // panel class fix).
+      console.warn('[rsn-lookup] panel refresh skipped (fetch failed, not Unknown Message).');
+      return;
+    }
+    msg = res.value;
   }
   if (msg) {
     await msg.edit({ embeds: [embed] });
@@ -165,7 +174,15 @@ async function ensureLookupThread(client) {
     const state = loadState();
     let thread = null;
     if (state.threadId) {
-      thread = await client.channels.fetch(state.threadId).catch(() => null);
+      let fetchErr = null;
+      try { thread = await client.channels.fetch(state.threadId); } catch (err) { fetchErr = err; }
+      if (!thread && fetchErr && fetchErr.code !== 10003 && fetchErr.code !== 10008) {
+        // Transient error: the stored thread may still exist.
+        // Searching/creating here would fork a second lookup
+        // thread and overwrite the stored ids (Dec 12, 2026).
+        console.error('[rsn-lookup] thread fetch failed (transient), stored ids kept:', fetchErr.message);
+        return null;
+      }
       if (thread && thread.archived) await thread.setArchived(false);
     }
     if (!thread) {
@@ -234,13 +251,21 @@ async function handleLookupMessage(message) {
     }
     let standing = null;
     if (state.messageId) {
-      try { standing = await message.channel.messages.fetch(state.messageId); } catch { standing = null; }
+      const res = await safeFetchResult(message.channel.messages.fetch(state.messageId), 'rsn-lookup standing message');
+      if (res.error && !res.gone) {
+        // Transient failure: the standing message may still be
+        // there. Healing here would post a duplicate and orphan
+        // the original; skip this lookup instead (Dec 12, 2026).
+        console.warn('[rsn-lookup] standing message fetch failed (transient), lookup skipped.');
+        return;
+      }
+      standing = res.value;
     }
     if (standing) {
       await standing.edit({ embeds: [embed] });
       return;
     }
-    // Heal: the standing message is gone. This is the only send the handler ever does.
+    // Heal: the standing message is proven gone (10008). This is the only send the handler ever does.
     const sent = await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
     try { await sent.pin(); } catch { /* best effort */ }
     // Reload before saving, same pattern as refreshPanel's state handling.
@@ -266,4 +291,4 @@ async function handleThreadUpdate(oldThread, newThread) {
   }
 }
 
-module.exports = { ensureLookupThread, handleLookupMessage, handleThreadUpdate, findMatches, replyFor, buildPanelEmbed, buildResultEmbed };
+module.exports = { ensureLookupThread, handleLookupMessage, handleThreadUpdate, findMatches, replyFor, buildPanelEmbed, buildResultEmbed, refreshPanel };

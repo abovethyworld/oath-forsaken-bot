@@ -58,7 +58,7 @@ const crypto = require('crypto');
 const config = require('./config');
 const store = require('./store');
 const { atomicWrite } = require('./store');
-const { safeFetch, needChannel, isStaff, deleteThreadNotification } = require('./utils');
+const { safeFetch, safeFetchResult, needChannel, isStaff, deleteThreadNotification } = require('./utils');
 const { normName, entryRsns, loadLinks } = require('./membership');
 const { loadSettled, settleRsns } = require('./sync-settled');
 const { loadDeparted, saveDeparted, recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('./departed');
@@ -760,7 +760,17 @@ async function findPanelThread(client, state) {
   let id = null;
   if (state.threadId) {
     let existing = null;
-    try { existing = await client.channels.fetch(state.threadId); } catch { existing = null; }
+    let fetchErr = null;
+    try { existing = await client.channels.fetch(state.threadId); } catch (err) { fetchErr = err; }
+    if (!existing && fetchErr && fetchErr.code !== 10003 && fetchErr.code !== 10008) {
+      // Transient Discord error (network, 5xx, rate limit): the
+      // thread may well still exist. Leave every stored id
+      // untouched and skip this pass - wiping them here posted a
+      // duplicate panel and orphaned the old pings (Dec 12, 2026,
+      // the panel class fix; cc-checklist's rule).
+      console.error('[wom-sync] panel thread fetch failed (transient), stored ids kept:', fetchErr.message);
+      return null;
+    }
     if (existing && parentId && existing.parentId !== parentId) existing = null;
     if (existing) id = existing.id;
     else {
@@ -883,7 +893,15 @@ async function updatePanel(client, state, cases, { force = false } = {}) {
   try {
     let msg = null;
     if (state.messageId) {
-      msg = await safeFetch(channel.messages.fetch(state.messageId), 'wom-sync panel');
+      const res = await safeFetchResult(channel.messages.fetch(state.messageId), 'wom-sync panel');
+      if (res.error && !res.gone) {
+        // Temporary Discord error (not 10008): skip this update
+        // rather than post a duplicate panel. Nothing was changed,
+        // so the caller's pings stay owed (Dec 12, 2026).
+        console.warn('[wom-sync] panel update skipped (fetch failed, not Unknown Message).');
+        return null;
+      }
+      msg = res.value;
     }
     const payload = buildPanelPayload(list, state.page);
     if (!msg) {

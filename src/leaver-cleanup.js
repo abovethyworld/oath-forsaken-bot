@@ -321,8 +321,23 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
     if (sweptEntries.length) {
       try { require('./champions').clearFiledGuardsForRemoved(sweptEntries); } catch { /* best-effort */ }
     }
-    await addCcEntry(guild, userId, theCase.priorRank || 'None', 'Remove')
-      .catch((e) => console.error(`${TAG} checklist entry failed:`, e.message));
+    // File-time re-check (Dec 12, 2026, audit must-fix): a rejoin
+    // landing while this open was mid-flight restores the member
+    // and closes the case behind us - and the checklist guard
+    // exempts 'Remove' entries by design (a departure is their
+    // whole purpose), so without this check the Remove still filed
+    // and pinged CC Updaters to strip a present, restored member.
+    // File only while THIS case is still the open one and the
+    // record still says left; a newer case (the member left again)
+    // files its own Remove from its own open.
+    const caseNow = getCase(userId);
+    const standingNow = store.getMembership(guildId)[userId];
+    if (caseNow && caseNow.openedAt === theCase.openedAt && standingNow && standingNow.standing === 'left') {
+      await addCcEntry(guild, userId, theCase.priorRank || 'None', 'Remove')
+        .catch((e) => console.error(`${TAG} checklist entry failed:`, e.message));
+    } else {
+      console.log(`${TAG} Remove CC rank filing skipped for ${userId}: the case was restored while the open was in flight`);
+    }
     refreshCompRoster(guild);
     refreshWomPanel(client);
 
