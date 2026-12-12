@@ -11,7 +11,6 @@ const assert = require('node:assert');
 const config = require('../src/config');
 const activity = require('../src/activity');
 const T = activity._test;
-const { renderActivityCard } = require('../src/party-board');
 
 const NOW = Date.UTC(2026, 11, 11, 15, 0, 0); // Dec 11, 2026 15:00 UTC
 const H = 3600 * 1000;
@@ -199,26 +198,31 @@ async function run() {
     assert.strictEqual(T.windowTotals(U1, 28 * 24, NOW).m, 4, 'counts unchanged after a re-merge attempt');
   }
 
-  // ---- Card render smoke -------------------------------------------------
+  // ---- Channel name sanitizing (the card font cannot draw the
+  // server's emoji / mathematical-bold channel names) -------------------
   {
-    const base = {
-      name: 'Some Member', createdLabel: 'January 19, 2017', joinedLabel: 'February 9, 2025',
-      avatarImg: null, msgRank: '#4', voiceRank: '#2',
-      msgRows: [['1d', '11'], ['7d', '154'], ['28d', '154']],
-      voiceRows: [['1d', '5.1 hours'], ['7d', '25.5 hours'], ['28d', '25.5 hours']],
-      topText: { label: '#general', value: '105 messages' },
-      topVoice: { label: 'General', value: '25.5 hours' },
-      series: Array.from({ length: 7 }, (_, i) => ({ m: i * 3, v: i })),
-      metric: 'both', periodLabel: 'Last 7 days',
-    };
-    const png = renderActivityCard(base);
-    assert.ok(Buffer.isBuffer(png) && png.length > 2000, 'card renders a real PNG');
-    assert.deepStrictEqual([...png.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'PNG magic bytes');
-    const empty = renderActivityCard({
-      ...base, msgRank: 'No data', voiceRank: 'No data', topText: null, topVoice: null,
-      series: Array.from({ length: 28 }, () => ({ m: 0, v: 0 })), metric: 'messages', periodLabel: 'Last 28 days',
+    assert.strictEqual(T.sanitizeChannelName('💬-𝐆𝐞𝐧𝐞𝐫𝐚𝐥'), 'General', 'emoji + styled letters fold to the readable name');
+    assert.strictEqual(T.sanitizeChannelName('⌨️-Bot-Commands'), 'Bot-Commands', 'leading emoji and separator are stripped');
+    assert.strictEqual(T.sanitizeChannelName('🎙️ · 𝐆𝐄𝐍𝐄𝐑𝐀𝐋'), 'GENERAL', 'voice channel names sanitize too');
+    assert.strictEqual(T.sanitizeChannelName('general'), 'general', 'plain names pass through');
+    assert.strictEqual(T.sanitizeChannelName('🔥'), 'Unknown channel', 'an all-symbol name falls back');
+    assert.strictEqual(T.sanitizeChannelName(''), 'Unknown channel');
+  }
+
+  // ---- Top channel pick: current channels headline, deleted do not -----
+  {
+    const list = T.topChannels({ [CH_A]: 50, [CH_B]: 200, [CH_C]: 100 });
+    assert.deepStrictEqual(list.map((c) => c.ch), [CH_B, CH_C, CH_A], 'candidates come out highest first');
+    const guildWith = (ids) => ({
+      channels: { cache: { get: (id) => (ids.includes(id) ? { name: '💬-𝐆𝐞𝐧𝐞𝐫𝐚𝐥' } : undefined) } },
     });
-    assert.ok(empty.length > 2000, 'the empty card renders too');
+    const onlyC = T.pickTopChannel(guildWith([CH_C]), list);
+    assert.strictEqual(onlyC.n, 100, 'a deleted top channel is skipped for the top current one');
+    assert.strictEqual(onlyC.name, 'General', 'the picked name is sanitized');
+    const noneLeft = T.pickTopChannel(guildWith([]), list);
+    assert.strictEqual(noneLeft.name, 'Deleted channel', 'all channels gone: clean label, top count kept');
+    assert.strictEqual(noneLeft.n, 200);
+    assert.strictEqual(T.pickTopChannel(guildWith([CH_A]), []), null, 'no counts: no headline');
   }
 
   // ---- Payload + button toggles -------------------------------------------

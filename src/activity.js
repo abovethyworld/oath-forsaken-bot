@@ -1,5 +1,8 @@
 // Member activity: our own version of Statbot's /me card (Gavin,
 // Dec 11, 2026), with the counts kept in OUR data on the bot VM.
+// The card image is drawn by the website card service in the house
+// style (same renderer as /profile and /skills); if it is down, the
+// command answers with a plain embed instead.
 //
 // WHAT IS COUNTED — counts only, never content:
 // - Messages: every non-bot member message in guild channels and
@@ -32,11 +35,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-  AttachmentBuilder, SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  AttachmentBuilder, EmbedBuilder, SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
 } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
-const { renderActivityCard, decodePng, fmtNum } = require('./party-board');
+const { fmtNum } = require('./party-board');
 
 const FILE = path.join(__dirname, '..', 'data', 'activity.json');
 const MERGE_FILE = path.join(__dirname, '..', 'data', 'activity-merge.json');
@@ -299,6 +302,15 @@ function topChannel(chanMap) {
   return best;
 }
 
+// The same ranking as a list, highest first, so the card can walk
+// past channels that no longer exist (see pickTopChannel).
+function topChannels(chanMap, limit = 5) {
+  return Object.entries(chanMap || {})
+    .map(([ch, n]) => ({ ch, n }))
+    .sort((a, b) => b.n - a.n)
+    .slice(0, limit);
+}
+
 function fmtHours(seconds) {
   const h = (seconds || 0) / 3600;
   if (h > 0 && h < 0.05) return '<0.1 hours';
@@ -324,8 +336,8 @@ function cardData(userId, metric, periodDays, now = Date.now()) {
     voiceRank: vr ? `#${vr}` : 'No data',
     msgRows: [['1d', fmtNum(w1.m)], ['7d', fmtNum(w7.m)], ['28d', fmtNum(w28.m)]],
     voiceRows: [['1d', fmtHours(w1.v)], ['7d', fmtHours(w7.v)], ['28d', fmtHours(w28.v)]],
-    topTextId: topChannel(period.mc),
-    topVoiceId: topChannel(period.vc),
+    topTextList: topChannels(period.mc),
+    topVoiceList: topChannels(period.vc),
     series: dailySeries(userId, periodDays, now).map((p) => ({ m: p.m, v: Math.round((p.v / 3600) * 10) / 10 })),
     metric,
     periodLabel: periodDays === 28 ? 'Last 28 days' : 'Last 7 days',
@@ -376,21 +388,76 @@ function onMemberRemove(member) {
 }
 
 // ─── Card payload (command + buttons share it) ──────────────────────
+//
+// The card itself is drawn by the website card service (the same
+// renderer as /profile and /skills: POST the numbers, post the PNG
+// that comes back). When the service is down the payload falls back
+// to a plain embed with the same numbers — never to a local render.
 
-const avatarCache = new Map(); // userId -> { img, at }
-async function avatarImage(user) {
-  const hit = avatarCache.get(user.id);
-  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.img;
-  let img = null;
+const CARD_API = process.env.CARD_API_URL || 'https://oathforsaken.cc/api/cards';
+
+async function fetchCardOnce(path, body) {
   try {
-    const url = user.displayAvatarURL({ extension: 'png', size: 128 });
-    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    if (res.ok) img = decodePng(Buffer.from(await res.arrayBuffer()));
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    const res = await fetch(CARD_API + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'OathForsaken-Bot/1.0 (https://oathforsaken.cc)' },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (res.ok) return { buf: Buffer.from(await res.arrayBuffer()) };
+    return { status: res.status, retryAfter: res.headers.get('retry-after') };
   } catch {
-    img = null; // avatar is decoration; the card draws fine without it
+    return { status: 0 };
   }
-  avatarCache.set(user.id, { img, at: Date.now() });
-  return img;
+}
+
+// Same retry shape as showoff's fetchCard: a burst of card commands
+// can trip the renderer's rate limit (429); retry those twice with
+// backoff before giving up, everything else fails at once.
+async function fetchActivityCard(body) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const r = await fetchCardOnce('/activity', body);
+    if (r.buf) return r.buf;
+    if (r.status !== 429 || attempt === 2) return null;
+    const retryAfter = Number(r.retryAfter);
+    const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+      ? Math.min(retryAfter * 1000, 10000)
+      : 1000 * (attempt + 1);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+  return null;
+}
+
+// Channel names in this server carry emoji and mathematical-bold
+// unicode (e.g. "💬-𝐆𝐞𝐧𝐞𝐫𝐚𝐥"). NFKC folds the styled letters back
+// to plain ones; everything that is not a letter, digit, or simple
+// separator is dropped, and separator runs at the edges are trimmed,
+// leaving the readable name ("General", "Bot-Commands").
+function sanitizeChannelName(name) {
+  let s = String(name || '').normalize('NFKC');
+  s = s.replace(/[^\p{L}\p{N}\s\-_·/]/gu, '');
+  s = s.replace(/^[\s\-_·/]+|[\s\-_·/]+$/g, '');
+  s = s.replace(/\s{2,}/g, ' ').trim();
+  return s || 'Unknown channel';
+}
+
+// Pick the headline channel for a top list: the highest-counted
+// channel that still exists in the guild. Deleted channels (the
+// join-to-create temp rooms, mostly) never headline the card; only
+// when every counted channel is gone does the top one appear, under
+// the clean label "Deleted channel".
+function pickTopChannel(guild, list) {
+  if (!list || !list.length) return null;
+  if (guild) {
+    for (const cand of list) {
+      const ch = guild.channels.cache.get(cand.ch);
+      if (ch) return { name: sanitizeChannelName(ch.name), n: cand.n };
+    }
+  }
+  return { name: 'Deleted channel', n: list[0].n };
 }
 
 const METRIC_LABEL = { both: 'Chart: Both', messages: 'Chart: Messages', voice: 'Chart: Voice' };
@@ -404,6 +471,23 @@ function buttonsFor(userId, metric, periodDays) {
   )];
 }
 
+// The plain-embed fallback for a card-service outage: the same
+// numbers, no image. Mirrors showoff's cardDownEmbed.
+function activityFallbackEmbed(name, cd, body) {
+  const lines = [
+    `**Message rank:** ${cd.msgRank} · **Voice rank:** ${cd.voiceRank}`,
+    `**Messages:** ${cd.msgRows.map(([k, v]) => `${v} (${k})`).join(' · ')}`,
+    `**Voice:** ${cd.voiceRows.map(([k, v]) => `${v} (${k})`).join(' · ')}`,
+  ];
+  if (body.topText) lines.push(`**Top text channel:** # ${body.topText.name} — ${body.topText.value}`);
+  if (body.topVoice) lines.push(`**Top voice channel:** ${body.topVoice.name} — ${body.topVoice.value}`);
+  return new EmbedBuilder()
+    .setColor(0x6b0e0e)
+    .setTitle(`${name} — Activity`)
+    .setDescription(lines.join('\n'))
+    .setFooter({ text: 'The card service is down right now, so this is the plain version.' });
+}
+
 async function activityPayload(guild, user, metric = 'both', periodDays = 7) {
   const cd = cardData(user.id, metric, periodDays);
   let member = null;
@@ -411,28 +495,35 @@ async function activityPayload(guild, user, metric = 'both', periodDays = 7) {
     member = guild.members.cache.get(user.id)
       || await guild.members.fetch(user.id).catch(() => null);
   }
-  const chanName = (id) => {
-    const ch = guild ? guild.channels.cache.get(id) : null;
-    return ch ? ch.name : 'a deleted channel';
-  };
-  const card = renderActivityCard({
-    name: (member && member.displayName) || user.username,
+  const name = (member && member.displayName) || user.username;
+  const topText = pickTopChannel(guild, cd.topTextList);
+  const topVoice = pickTopChannel(guild, cd.topVoiceList);
+  const body = {
+    name,
     createdLabel: fmtDate(user.createdAt),
     joinedLabel: fmtDate(member ? member.joinedAt : null),
-    avatarImg: await avatarImage(user),
     msgRank: cd.msgRank,
     voiceRank: cd.voiceRank,
-    msgRows: cd.msgRows,
-    voiceRows: cd.voiceRows,
-    topText: cd.topTextId ? { label: `#${chanName(cd.topTextId.ch)}`, value: `${fmtNum(cd.topTextId.n)} messages` } : null,
-    topVoice: cd.topVoiceId ? { label: chanName(cd.topVoiceId.ch), value: fmtHours(cd.topVoiceId.n) } : null,
+    messages: { d1: cd.msgRows[0][1], d7: cd.msgRows[1][1], d28: cd.msgRows[2][1] },
+    voice: { d1: cd.voiceRows[0][1], d7: cd.voiceRows[1][1], d28: cd.voiceRows[2][1] },
+    topText: topText ? { name: topText.name, value: `${fmtNum(topText.n)} messages` } : null,
+    topVoice: topVoice ? { name: topVoice.name, value: fmtHours(topVoice.n) } : null,
     series: cd.series,
     metric,
     periodLabel: cd.periodLabel,
-  });
+  };
+  const card = await fetchActivityCard(body);
+  if (card) {
+    return {
+      files: [new AttachmentBuilder(card, { name: 'activity.png' })],
+      components: buttonsFor(user.id, metric, periodDays),
+    };
+  }
   return {
-    files: [new AttachmentBuilder(card, { name: 'activity.png' })],
-    components: buttonsFor(user.id, metric, periodDays),
+    embeds: [activityFallbackEmbed(name, cd, body)],
+    files: [],
+    attachments: [],
+    components: [],
   };
 }
 
@@ -532,8 +623,9 @@ module.exports = {
   // Engine internals, exported for the test suite.
   _test: {
     FILE, MERGE_FILE, hourKey, dayKey, emptyData, ensureLoaded, recordMessage, accrueVoice,
-    onVoiceTransition, tickVoice, windowTotals, dailySeries, rankOf, topChannel,
+    onVoiceTransition, tickVoice, windowTotals, dailySeries, rankOf, topChannel, topChannels,
     fmtHours, cardData, mergeBackfill, checkMerge, rollup,
+    sanitizeChannelName, pickTopChannel,
     sessions,
     reset() { data = null; dirty = false; sessions.clear(); },
     isDirty: () => dirty,
