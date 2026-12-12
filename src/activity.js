@@ -899,10 +899,12 @@ async function serverBody(client, guild, periodDays, now = Date.now()) {
   };
 }
 
-async function buildBody(client, guild, user, state) {
-  if (state.view === 'top') return topBody(client, guild, state.periodDays);
-  if (state.view === 'server') return serverBody(client, guild, state.periodDays);
-  return mineBody(client, guild, user, state.metric, state.periodDays);
+// `now` is an optional clock seam for tests (every body builder below
+// already takes one); live callers omit it and get Date.now().
+async function buildBody(client, guild, user, state, now) {
+  if (state.view === 'top') return topBody(client, guild, state.periodDays, now);
+  if (state.view === 'server') return serverBody(client, guild, state.periodDays, now);
+  return mineBody(client, guild, user, state.metric, state.periodDays, now);
 }
 
 // ─── Buttons ────────────────────────────────────────────────────────
