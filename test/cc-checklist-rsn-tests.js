@@ -7,6 +7,7 @@ const LINKS = {
   '1': { rsns: ['RuneReap3r'], active: 'RuneReap3r' },
   '3': { rsns: ['Alt One', 'Main Two'], active: 'Main Two' },
   '4': { rsn: 'Legacy' },
+  '9': { rsns: ['aqui'], active: 'aqui' },
 };
 const storePath = require.resolve('../src/store');
 const realStore = require('../src/store');
@@ -64,6 +65,39 @@ test('RSN entry rendering unchanged', async () => {
   await cc.addRsEntry(guild, 'Zezima', 'None', 'SOTW Winner');
   const t = panelText();
   assert.ok(t.includes('**Zezima** (no Discord account linked)'), t);
+});
+// A guild whose member cache resolves user '9' as display name
+// 'chris'; every other fetch answers Unknown Member. Used by the
+// Dec 12, 2026 display-name cases below.
+const namedGuild = {
+  id: 'g',
+  client: {},
+  members: {
+    cache: new Map([['9', { id: '9', displayName: 'chris' }]]),
+    fetch: async (id) => {
+      if (id === '9') return { id: '9', displayName: 'chris' };
+      const e = new Error('Unknown Member'); e.code = 10007; throw e;
+    },
+  },
+};
+test('panel entry for a resolvable member leads with the recorded display name (Dec 12, 2026)', async () => {
+  reset();
+  await cc.addEntry(namedGuild, '9', 'None', 'Initiate');
+  const t = panelText();
+  assert.ok(t.includes('**chris** <@9> [aqui] - New'), t);
+  assert.strictEqual(disk.entries[0].name, 'chris', 'name recorded on the entry');
+  const ping = sends.find((s) => s.content && s.content.includes('New CC update needed'));
+  assert.ok(ping && ping.content.includes('**chris** <@9> [aqui] - New'), ping && ping.content);
+});
+test('batch message rows lead with the display name for resolvable winners', async () => {
+  reset();
+  await cc.addEntriesBatch(namedGuild, [
+    { userId: '9', oldRank: 'None', newRank: 'SOTW Winner', what: 'title set (SOTW Winner)' },
+  ]);
+  const ping = sends.find((s) => s.content && s.content.includes('new CC update'));
+  assert.ok(ping, 'ping message sent');
+  assert.ok(ping.content.includes('- **chris** <@9> [aqui] - title set'), ping.content);
+  assert.strictEqual(disk.entries[0].name, 'chris', 'name recorded on the batched entry');
 });
 test('batch message rows include [ActiveRSN] for linked winners', async () => {
   reset();
