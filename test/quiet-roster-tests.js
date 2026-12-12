@@ -138,7 +138,7 @@ test('rosterStats: windows — 20-day-old activity is in All-time and 28d but no
   assert.strictEqual(s.users[U].d14.v, 0);
 });
 test('rosterStats: an empty store reports null coverage and no users', () => {
-  T.reset(); T.ensureLoaded(NOW);
+  T.wipe();
   const s = T.rosterStats(NOW);
   assert.strictEqual(s.coverage.messagesSince, null);
   assert.strictEqual(s.coverage.voiceSince, null);
@@ -340,6 +340,165 @@ test('the wired handler branch routes an owner octl:quiet tap to the roster post
   } finally {
     qr.postQuietRoster = before;
   }
+});
+
+// ---- Clan chat: the relay parser --------------------------------------
+test('parseCcRsn: the full relay shape gives the speaker', () => {
+  assert.strictEqual(T.parseCcRsn('<:rank_owner:1540562272139616416> <:ironman:1555909692172148917> **PTstud**: 118 kc bruh'), 'PTstud');
+  assert.strictEqual(T.parseCcRsn('<:rank_blood:1540564804962361366> <:group_ironman:1555909688711716904> **Ben Lad Iron**: On the solo'), 'Ben Lad Iron');
+});
+test('parseCcRsn: one emoji, no emoji, and animated emoji prefixes all parse', () => {
+  assert.strictEqual(T.parseCcRsn('<:rank_necromancer:1540565033132490844> **le ranarr**: Gz'), 'le ranarr');
+  assert.strictEqual(T.parseCcRsn('**Alkyne**: Lfg'), 'Alkyne');
+  assert.strictEqual(T.parseCcRsn('<a:rank_x:123> **muuz**: hi'), 'muuz');
+});
+test('parseCcRsn: broadcasts in the same channel never parse', () => {
+  assert.strictEqual(T.parseCcRsn('<:combat_achievement:1555909685142626414> <:ironman:1555909692172148917> Whuki has completed a medium combat task: Mad Angel Adept.'), null);
+  assert.strictEqual(T.parseCcRsn('<:skill_hitpoints:1561702109353877544> <:ironman:1555909692172148917> Whuki has reached Hitpoints level 91.'), null);
+  assert.strictEqual(T.parseCcRsn('<:collection_log:1555909684224073808> mambaa4 received a new collection log item: Rune defender (24/1738)'), null);
+  // A bold name on a LATER line of a multi-line broadcast is not a chat line.
+  assert.strictEqual(T.parseCcRsn('<:npc_royal_titans:1541633479291179129> Bax da boy has achieved a new personal best: 4:17.40\n<:rank_x:1> **Bax da boy**: gg'), null);
+  assert.strictEqual(T.parseCcRsn(''), null);
+  assert.strictEqual(T.parseCcRsn(null), null);
+  assert.strictEqual(T.parseCcRsn('**not closed: hi'), null);
+});
+
+// ---- Clan chat: counting, windows, coverage -----------------------------
+test('recordCcLine + rosterStats cc: totals, day windows, last-active, floor', () => {
+  T.reset(); T.ensureLoaded(NOW);
+  T.recordCcLine('PTstud', NOW - 20 * D); // Nov 22: in d28, not d14
+  T.recordCcLine('PTstud', NOW - 1 * D); // Dec 11
+  T.recordCcLine('PTstud', NOW); // Dec 12
+  T.recordCcLine('PT is Free', NOW - 2 * D); // an alt is its own RSN at this layer
+  const s = T.rosterStats(NOW);
+  const pt = s.cc.byRsn.ptstud;
+  assert.strictEqual(pt.all, 3);
+  assert.strictEqual(pt.d28, 3);
+  assert.strictEqual(pt.d14, 2, 'the 20-day-old line is outside the 14-day window');
+  assert.strictEqual(pt.lastActive, dayOf(NOW));
+  assert.strictEqual(s.cc.byRsn['pt is free'].all, 1);
+  assert.strictEqual(s.coverage.ccSince, dayOf(NOW - 20 * D), 'the floor is the first counted day');
+});
+test('recordCcLine: RSN keys fold case, underscores and spacing (normName)', () => {
+  T.reset(); T.ensureLoaded(NOW);
+  T.recordCcLine('Le_Ranarr', NOW);
+  T.recordCcLine('le  ranarr', NOW);
+  const s = T.rosterStats(NOW);
+  assert.strictEqual(s.cc.byRsn['le ranarr'].all, 2);
+});
+test('rosterStats: an empty store reports a null CC floor and no RSNs', () => {
+  T.wipe();
+  const s = T.rosterStats(NOW);
+  assert.strictEqual(s.coverage.ccSince, null);
+  assert.deepStrictEqual(s.cc.byRsn, {});
+});
+
+// ---- Clan chat: the one-time backfill merge ------------------------------
+test('mergeCcBackfill: imports only days before live CC counting started, exactly once', () => {
+  T.wipe(); T.raw().cc.startedAt = NOW; // live CC counting starts today: start day 2026-12-12
+  const imp = {
+    generatedAt: '2026-12-12T17:00:00.000Z',
+    days: {
+      '2026-11-16': { ptstud: 5, mambaa4: 2 },
+      '2026-12-11': { ptstud: 1 },
+      '2026-12-12': { ptstud: 99 }, // the start day itself: live counting owns it
+      '2026-12-13': { ptstud: 99 }, // the future: never imported
+    },
+  };
+  const res = T.mergeCcBackfill(imp, NOW);
+  assert.strictEqual(res.lines, 8);
+  assert.strictEqual(res.days, 2);
+  const s = T.rosterStats(NOW);
+  assert.strictEqual(s.cc.byRsn.ptstud.all, 6);
+  assert.strictEqual(s.coverage.ccSince, '2026-11-16');
+  const again = T.mergeCcBackfill(imp, NOW);
+  assert.deepStrictEqual(again, { days: 0, lines: 0 }, 'a second merge changes nothing');
+  assert.strictEqual(T.rosterStats(NOW).cc.byRsn.ptstud.all, 6);
+});
+
+// ---- Clan chat: the live message gate -------------------------------------
+const CLAN_CHAT = config.channels.clanChat;
+const relayMsg = (content, extra = {}) => ({
+  guild: { id: config.guildId },
+  author: { id: T.DROPTRACKER_BOT_ID, bot: true },
+  channelId: CLAN_CHAT,
+  content,
+  ...extra,
+});
+test('onMessage: a relayed chat line tallies under its RSN and is not a member message', () => {
+  T.wipe();
+  activity.onMessage(relayMsg('<:rank_owner:1> <:ironman:2> **PTstud**: hello clan'));
+  const s = T.rosterStats(Date.now());
+  assert.strictEqual(s.cc.byRsn.ptstud.all, 1);
+  assert.deepStrictEqual(s.users, {}, 'the relay post counts for no Discord user');
+});
+test('onMessage: broadcasts, other channels, and other bots never tally as CC', () => {
+  T.wipe();
+  activity.onMessage(relayMsg('<:collection_log:1> PTstud received a new collection log item: Shark'));
+  activity.onMessage(relayMsg('**PTstud**: wrong channel', { channelId: '999999999999999999' }));
+  activity.onMessage(relayMsg('**PTstud**: wrong bot', { author: { id: '1558391167413129216', bot: true } }));
+  const s = T.rosterStats(Date.now());
+  assert.deepStrictEqual(s.cc.byRsn, {});
+});
+
+// ---- Clan chat: folding RSNs onto people -----------------------------------
+test('ccByUserFromStats: every linked RSN folds onto its owner; unlinked RSNs drop', () => {
+  const stats = {
+    cc: {
+      byRsn: {
+        ptstud: { all: 10, d14: 4, d28: 8, lastActive: '2026-12-12' },
+        'pt is free': { all: 3, d14: 3, d28: 3, lastActive: '2026-12-10' },
+        'in-game guest': { all: 7, d14: 7, d28: 7, lastActive: '2026-12-12' },
+      },
+    },
+  };
+  const links = { U1: { rsns: ['PTstud', 'PT is Free'] }, U2: { rsns: ['Someone Else'] } };
+  const out = qr.ccByUserFromStats(stats, links);
+  assert.deepStrictEqual(out.U1, { all: 13, d14: 7, d28: 11, lastActive: '2026-12-12' });
+  assert.strictEqual(out.U2, undefined, 'a person with no CC lines gets no entry');
+  assert.strictEqual(Object.keys(out).length, 1, 'the unlinked guest RSN folds onto nobody');
+});
+test('buildRoster: CC lines rescue a Discord-silent person from never-active', () => {
+  const people = [person('M1', 'Cc Only'), person('M2', 'Truly Quiet')];
+  const membership = { M1: { standing: 'member' }, M2: { standing: 'member' } };
+  const stats = { users: {} };
+  const ccByUser = { M1: { all: 9, d14: 2, d28: 5, lastActive: '2026-12-09' } };
+  const r = qr.buildRoster({ people, membership, friendRoleId: FRIEND_ROLE, stats, ccByUser });
+  const m1 = r.members.find((e) => e.userId === 'M1');
+  assert.strictEqual(m1.all.c, 9);
+  assert.strictEqual(m1.d14.c, 2);
+  assert.strictEqual(m1.lastActive, '2026-12-09', 'last-active is the CC day when Discord is silent');
+  const sorted = qr.sortEntries(r.members, 'all');
+  assert.strictEqual(sorted[0].userId, 'M2', 'the truly quiet person still sorts first');
+});
+test('buildRoster: last-active is the newest of message, voice and CC days', () => {
+  const people = [person('M1', 'Mixed')];
+  const membership = { M1: { standing: 'member' } };
+  const stats = { users: { M1: { m: 3, v: 0, lastActive: '2026-12-01', d28: { m: 3, v: 0 }, d14: { m: 0, v: 0 } } } };
+  const ccByUser = { M1: { all: 1, d14: 1, d28: 1, lastActive: '2026-12-11' } };
+  const r = qr.buildRoster({ people, membership, friendRoleId: FRIEND_ROLE, stats, ccByUser });
+  assert.strictEqual(r.members[0].lastActive, '2026-12-11');
+});
+test('sortEntries: CC breaks a tie after messages, before voice', () => {
+  const rows = [
+    entry('ChattyCc', '2026-12-01', { m: 2, v: 0, c: 9 }),
+    entry('QuietCc', '2026-12-01', { m: 2, v: 0, c: 1 }),
+  ];
+  assert.deepStrictEqual(qr.sortEntries(rows, 'all').map((e) => e.name), ['QuietCc', 'ChattyCc']);
+});
+test('buildCardBody: rows carry CC, ccSince formats, and CC alone defeats the zero flag', () => {
+  const roster = {
+    friends: [], guests: [],
+    members: [entry('Cc Only', '2026-12-09', { m: 0, v: 0, c: 9 })],
+  };
+  const body = qr.buildCardBody({
+    guildName: 'G', section: 'members', window: 'all', page: 1,
+    roster, coverage: { messagesSince: '2026-11-20', voiceSince: '2026-12-11', ccSince: '2026-11-16' },
+  });
+  assert.strictEqual(body.rows[0].cc, 9);
+  assert.strictEqual(body.rows[0].zero, false);
+  assert.strictEqual(body.rows[0].never, false);
+  assert.strictEqual(body.ccSince, 'November 16, 2026');
 });
 
 (async () => {
