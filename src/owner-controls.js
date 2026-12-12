@@ -357,6 +357,16 @@ async function handleOwnerControlsButton(interaction) {
     return;
   }
 
+  if (action === 'quiet') {
+    // Quiet roster (src/quiet-roster.js): the handler is wired and
+    // owner-gated here like every other job, but the panel button
+    // itself is NOT added yet — Dec 12, 2026, Gavin sees a rendered
+    // proof first and the button joins TEXT/buttons only on his go.
+    const { postQuietRoster } = require('./quiet-roster');
+    await postQuietRoster(interaction);
+    return;
+  }
+
   if (action === 'panels') {
     await interaction.deferReply({ ephemeral: true });
     const jobs = [

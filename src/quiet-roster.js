@@ -1,0 +1,385 @@
+// Quiet roster: an Owner Controls card listing every Friend, Guest
+// and Member by how quiet they have been — one pass over the roster
+// to spot dead weight, instead of running /activity person by person
+// (Gavin, Dec 12, 2026). The card is drawn by the website card
+// service in the house style, same renderer as /activity; the
+// controls ride on the card as buttons (section switch, window flip,
+// paging), like /activity's.
+//
+// STANDING IS READ FROM THE RECORD, never inferred from roles:
+// store.getMembership is the only standing source. 'member' records
+// are Members, 'guest' records are Guests, 'left' records are
+// departed and excluded. The one role-read is the system's own rule
+// for Friends: Friend of the Clan state IS the Friend role (a
+// Move-to-Friend writes no record — it clears it), so a person with
+// NO record who holds the Friend role is a Friend. Anyone else in
+// the guild (no record, no Friend role — newcomers who never
+// applied, bots) is not on the roster; there is no fourth section.
+//
+// Numbers come from the activity store (counts only, never content)
+// via activity.rosterStats: all-time totals, trailing 14d / 28d
+// windows, and each person's last active day. The card prints the
+// store's real coverage floors — messages counted since the backfill
+// floor, voice only since tracking started — so a zero is never
+// overstated. The report names people only: no channel names appear
+// anywhere in it, by construction.
+//
+// The door is owner-only (isOwner: Lord of Chaos, no Administrator
+// bypass) on the post and on every card button. The Owner Controls
+// panel button that opens it is added only on Gavin's go — the
+// handler is wired and waiting (see owner-controls.js).
+const {
+  AttachmentBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+} = require('discord.js');
+const config = require('./config');
+const store = require('./store');
+const activity = require('./activity');
+const { isOwner } = require('./utils');
+
+const TAG = '[quiet-roster]';
+
+const TEXT = {
+  ownerOnly: 'Owner only.',
+  posted: 'Quiet roster posted.',
+  emptySection: 'No one is in this section.',
+};
+
+const SECTIONS = ['friends', 'guests', 'members'];
+const SECTION_LABEL = {
+  friends: 'Friends of the Clan',
+  guests: 'Guests',
+  members: 'Members',
+};
+// Window flip order: all-time (totals since coverage start) is the
+// default, then the trailing windows the store supports.
+const WINDOWS = ['all', 'd28', 'd14'];
+const NEXT_WINDOW = { all: 'd28', d28: 'd14', d14: 'all' };
+const WINDOW_LABEL = { all: 'All-time', d28: 'Last 28 days', d14: 'Last 14 days' };
+const PAGE_SIZE = 10;
+
+// ---- Standing + grouping (pure) --------------------------------------
+// person: { id, name, bot, roles: [roleId, ...] } — the Discord
+// adapter below builds this shape from guild members; tests build it
+// by hand. Returns 'friends' | 'guests' | 'members' | null.
+function resolveSection(person, membership, friendRoleId) {
+  if (!person || person.bot) return null;
+  const rec = membership ? membership[person.id] : null;
+  if (rec) {
+    if (rec.standing === 'member') return 'members';
+    if (rec.standing === 'guest') return 'guests';
+    return null; // 'left' (departed) or anything else: not on the roster
+  }
+  if (friendRoleId && Array.isArray(person.roles) && person.roles.includes(friendRoleId)) {
+    return 'friends';
+  }
+  return null;
+}
+
+// Group the guild's people into the three sections, each entry
+// carrying the person's activity aggregates (zeros when the store
+// has never counted them).
+function buildRoster({ people, membership, friendRoleId, stats }) {
+  const sections = { friends: [], guests: [], members: [] };
+  const users = (stats && stats.users) || {};
+  for (const person of people || []) {
+    const section = resolveSection(person, membership, friendRoleId);
+    if (!section) continue;
+    const st = users[person.id] || null;
+    sections[section].push({
+      userId: person.id,
+      name: person.name || 'Unknown member',
+      lastActive: st ? st.lastActive : null,
+      all: st ? { m: st.m || 0, v: st.v || 0 } : { m: 0, v: 0 },
+      d28: st && st.d28 ? { m: st.d28.m || 0, v: st.d28.v || 0 } : { m: 0, v: 0 },
+      d14: st && st.d14 ? { m: st.d14.m || 0, v: st.d14.v || 0 } : { m: 0, v: 0 },
+    });
+  }
+  return sections;
+}
+
+// Quietest first: never-active (no last active day) at the very top,
+// then least-recently active; ties break on the window's own totals
+// (fewest messages, then least voice), then name, so the order is
+// stable across renders.
+function sortEntries(entries, window) {
+  const w = WINDOWS.includes(window) ? window : 'all';
+  return [...(entries || [])].sort((a, b) => {
+    const la = a.lastActive || '';
+    const lb = b.lastActive || '';
+    if (la !== lb) return la < lb ? -1 : 1;
+    const wa = a[w] || a.all;
+    const wb = b[w] || b.all;
+    if (wa.m !== wb.m) return wa.m - wb.m;
+    if (wa.v !== wb.v) return wa.v - wb.v;
+    return String(a.name).toLowerCase().localeCompare(String(b.name).toLowerCase());
+  });
+}
+
+function paginate(entries, page, pageSize = PAGE_SIZE) {
+  const total = (entries || []).length;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  let p = Number.isFinite(Number(page)) ? Math.trunc(Number(page)) : 1;
+  if (p < 1) p = 1;
+  if (p > pages) p = pages;
+  const start = (p - 1) * pageSize;
+  return { rows: (entries || []).slice(start, start + pageSize), page: p, pages, total };
+}
+
+// 'YYYY-MM-DD' -> 'November 20, 2026' (the card family's date style).
+function fmtDay(day) {
+  if (!day) return null;
+  const dt = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt.toLocaleDateString('en-US', {
+    month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+  });
+}
+
+function fmtVoice(seconds) {
+  const h = (seconds || 0) / 3600;
+  if (h > 0 && h < 0.05) return '<0.1 hours';
+  return `${h.toFixed(1)} hours`;
+}
+
+// ---- Card body (what the card service draws) --------------------------
+function buildCardBody({ guildName, section, window, page, roster, coverage }) {
+  const sec = SECTIONS.includes(section) ? section : 'friends';
+  const win = WINDOWS.includes(window) ? window : 'all';
+  const sorted = sortEntries((roster && roster[sec]) || [], win);
+  const pg = paginate(sorted, page);
+  const rows = pg.rows.map((e) => {
+    const w = e[win] || e.all;
+    return {
+      name: e.name,
+      messages: w.m || 0,
+      voiceSeconds: Math.round(w.v || 0),
+      lastActive: fmtDay(e.lastActive),
+      never: !e.lastActive,
+      zero: (w.m || 0) === 0 && (w.v || 0) === 0,
+    };
+  });
+  return {
+    view: 'quiet-roster',
+    guildName: guildName || 'Oath Forsaken',
+    section: sec,
+    sectionLabel: SECTION_LABEL[sec],
+    window: win,
+    windowLabel: WINDOW_LABEL[win],
+    page: pg.page,
+    pages: pg.pages,
+    total: pg.total,
+    pageSize: PAGE_SIZE,
+    rows,
+    messagesSince: fmtDay(coverage && coverage.messagesSince),
+    voiceSince: fmtDay(coverage && coverage.voiceSince),
+  };
+}
+
+// ---- Buttons ------------------------------------------------------------
+// State rides in the customId: quiet:<kind>:<section>:<window>:<page>
+// kind: s = switch section (section slot is the target, page resets
+// to 1), w = cycle the window, p = previous page, n = next page,
+// r = refresh. Every press is owner-gated in the handler below.
+function buttonsFor(state) {
+  const { section, window, page, pages } = state;
+  const sectionRow = new ActionRowBuilder().addComponents(
+    SECTIONS.map((s) => new ButtonBuilder()
+      .setCustomId(`quiet:s:${s}:${window}:1`)
+      .setLabel(SECTION_LABEL[s])
+      .setStyle(s === section ? ButtonStyle.Primary : ButtonStyle.Secondary)),
+  );
+  const navRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`quiet:w:${section}:${window}:${page}`)
+      .setLabel(WINDOW_LABEL[window])
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(`quiet:p:${section}:${window}:${page}`)
+      .setLabel('◀ Prev')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(page <= 1),
+    new ButtonBuilder()
+      .setCustomId(`quiet:n:${section}:${window}:${page}`)
+      .setLabel('Next ▶')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(page >= pages),
+    new ButtonBuilder()
+      .setCustomId(`quiet:r:${section}:${window}:${page}`)
+      .setLabel('Refresh')
+      .setStyle(ButtonStyle.Secondary),
+  );
+  return [sectionRow, navRow];
+}
+
+function parseButtonState(parts) {
+  // parts[0] is 'quiet'.
+  const kind = parts[1];
+  let section = SECTIONS.includes(parts[2]) ? parts[2] : 'friends';
+  let window = WINDOWS.includes(parts[3]) ? parts[3] : 'all';
+  let page = Number.isFinite(Number(parts[4])) ? Math.trunc(Number(parts[4])) : 1;
+  if (kind === 's') page = 1;
+  if (kind === 'w') window = NEXT_WINDOW[window] || 'all';
+  if (kind === 'p') page = Math.max(1, page - 1);
+  if (kind === 'n') page = page + 1;
+  return { section, window, page };
+}
+
+// ---- Card service fetch (same shape as activity's) ----------------------
+const CARD_API = process.env.CARD_API_URL || 'https://oathforsaken.cc/api/cards';
+
+async function fetchCardOnce(path, body) {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    const res = await fetch(CARD_API + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'OathForsaken-Bot/1.0 (https://oathforsaken.cc)' },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (res.ok) return { buf: Buffer.from(await res.arrayBuffer()) };
+    return { status: res.status, retryAfter: res.headers.get('retry-after') };
+  } catch {
+    return { status: 0 };
+  }
+}
+
+async function fetchQuietCard(body) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const r = await fetchCardOnce('/quiet-roster', body);
+    if (r.buf) return r.buf;
+    if (r.status !== 429 || attempt === 2) return null;
+    const retryAfter = Number(r.retryAfter);
+    const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+      ? Math.min(retryAfter * 1000, 10000)
+      : 1000 * (attempt + 1);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+  return null;
+}
+
+// The plain-embed fallback for a card-service outage: the same page
+// of the same roster, as text. Mirrors activity's fallback habit.
+function quietFallbackEmbed(body) {
+  const e = new EmbedBuilder().setColor(0x6b0e0e);
+  const lines = [
+    `**${body.sectionLabel}** · ${body.windowLabel} · Page ${body.page} of ${body.pages} · ${body.total} people, quietest first`,
+    `Messages counted since ${body.messagesSince || '—'} · Voice counted since ${body.voiceSince || '—'}`,
+    '',
+  ];
+  if (!body.rows.length) {
+    lines.push(TEXT.emptySection);
+  } else {
+    for (const r of body.rows) {
+      lines.push(`• ${r.name} — ${r.messages} messages · ${fmtVoice(r.voiceSeconds)} · last active ${r.never ? 'never' : r.lastActive}`);
+    }
+  }
+  return e
+    .setTitle(`${body.guildName} — Quiet roster`)
+    .setDescription(lines.join('\n'))
+    .setFooter({ text: 'The card service is down right now, so this is the plain version.' });
+}
+
+// ---- Discord adapters ---------------------------------------------------
+function peopleOf(guild) {
+  return [...guild.members.cache.values()].map((m) => ({
+    id: m.id,
+    name: m.displayName,
+    bot: !!(m.user && m.user.bot),
+    roles: m.roles && m.roles.cache ? [...m.roles.cache.keys()] : [],
+  }));
+}
+
+async function quietRosterPayload(guild, state) {
+  await guild.members.fetch();
+  const stats = activity.rosterStats();
+  const roster = buildRoster({
+    people: peopleOf(guild),
+    membership: store.getMembership(guild.id),
+    friendRoleId: config.roles.friend,
+    stats,
+  });
+  const body = buildCardBody({
+    guildName: guild.name,
+    section: state.section,
+    window: state.window,
+    page: state.page,
+    roster,
+    coverage: stats.coverage,
+  });
+  const btnState = { section: body.section, window: body.window, page: body.page, pages: body.pages };
+  const card = await fetchQuietCard(body);
+  if (card) {
+    return {
+      files: [new AttachmentBuilder(card, { name: 'quiet-roster.png' })],
+      embeds: [],
+      components: buttonsFor(btnState),
+    };
+  }
+  return {
+    embeds: [quietFallbackEmbed(body)],
+    files: [],
+    attachments: [],
+    components: buttonsFor(btnState),
+  };
+}
+
+const DEFAULT_STATE = { section: 'friends', window: 'all', page: 1 };
+
+// The Owner Controls door: posts the card as a fresh message in the
+// panel thread (the thread is the private surface, so the card is a
+// normal message there, not an ephemeral). Owner-gated here as well
+// as in owner-controls.js, so the function is safe to call from
+// either door.
+async function postQuietRoster(interaction) {
+  if (!isOwner(interaction)) {
+    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true });
+    return;
+  }
+  await interaction.deferReply({ ephemeral: true });
+  try {
+    const payload = await quietRosterPayload(interaction.guild, DEFAULT_STATE);
+    await interaction.channel.send(payload);
+    await interaction.editReply(TEXT.posted);
+  } catch (err) {
+    console.error(`${TAG} post failed:`, err.message);
+    await interaction.editReply('The quiet roster could not be built. Check the bot log.');
+  }
+}
+
+// Card buttons: re-render the same card in place. Owner-only — the
+// card lives in the owner thread, and its buttons stay owner-only
+// even if the message is ever quoted elsewhere.
+async function handleQuietRosterButton(interaction) {
+  if (!isOwner(interaction)) {
+    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true });
+    return;
+  }
+  const state = parseButtonState(interaction.customId.split(':'));
+  const payload = await quietRosterPayload(interaction.guild, state);
+  await interaction.update(payload);
+}
+
+module.exports = {
+  TEXT,
+  SECTIONS,
+  SECTION_LABEL,
+  WINDOWS,
+  NEXT_WINDOW,
+  WINDOW_LABEL,
+  PAGE_SIZE,
+  resolveSection,
+  buildRoster,
+  sortEntries,
+  paginate,
+  fmtDay,
+  fmtVoice,
+  buildCardBody,
+  buttonsFor,
+  parseButtonState,
+  quietFallbackEmbed,
+  quietRosterPayload,
+  postQuietRoster,
+  handleQuietRosterButton,
+};
