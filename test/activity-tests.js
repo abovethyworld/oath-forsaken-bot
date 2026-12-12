@@ -305,17 +305,17 @@ async function run() {
       channels: { cache: { get: (id) => chans[id] } },
     };
     const client = { users: { fetch: async () => user } };
-    const mine = await T.buildBody(client, guild, user, { view: 'mine', metric: 'both', periodDays: 14 });
+    const mine = await T.buildBody(client, guild, user, { view: 'mine', metric: 'both', periodDays: 14 }, NOW);
     assert.strictEqual(mine.messages.d14, 8, 'message totals still count the staff channel');
     assert.deepStrictEqual(mine.topText, [{ name: 'General', value: 3 }],
       'Mine top channels: staff channel gone, the public one promoted');
     assert.strictEqual(mine.topVoice.name, 'GENERAL', 'Mine top voice: the public voice channel headlines');
     assert.strictEqual(mine.topVoice.value, 3600);
     assert.ok(!JSON.stringify(mine).includes('Staff-Chat'), 'no staff name anywhere in the Mine body');
-    const top = await T.buildBody(client, guild, user, { view: 'top', metric: 'both', periodDays: 14 });
+    const top = await T.buildBody(client, guild, user, { view: 'top', metric: 'both', periodDays: 14 }, NOW);
     assert.deepStrictEqual(top.channelsMsg.map((r) => r.name), ['General'], 'Top view message channels filtered');
     assert.deepStrictEqual(top.channelsVoice.map((r) => r.name), ['GENERAL'], 'Top view voice channels filtered');
-    const server = await T.buildBody(client, guild, user, { view: 'server', metric: 'both', periodDays: 14 });
+    const server = await T.buildBody(client, guild, user, { view: 'server', metric: 'both', periodDays: 14 }, NOW);
     assert.deepStrictEqual(server.topChannels.map((r) => r.name), ['General'], 'Server view channels filtered');
     assert.strictEqual(server.topVoiceChannel.name, 'GENERAL', 'Server view voice channel filtered');
 
@@ -500,7 +500,7 @@ async function run() {
       channels: { cache: { get: (id) => (id === CH_A ? { name: '💬-𝐆𝐞𝐧𝐞𝐫𝐚𝐥' } : undefined) } },
     };
     const client = { users: { fetch: async () => user } };
-    const mine = await T.buildBody(client, guild, user, { view: 'mine', metric: 'both', periodDays: 14 });
+    const mine = await T.buildBody(client, guild, user, { view: 'mine', metric: 'both', periodDays: 14 }, NOW);
     assert.strictEqual(mine.view, 'mine');
     assert.strictEqual(mine.messages.d14, 1);
     assert.strictEqual(mine.messages.d1, 1);
@@ -509,10 +509,10 @@ async function run() {
     assert.strictEqual(mine.emojis[0].count, 1);
     assert.strictEqual(mine.hours.m.reduce((a, n) => a + n, 0), 1, 'chart hours sum to the member total');
     assert.strictEqual(mine.dayLabels.length, 14);
-    const top = await T.buildBody(client, guild, user, { view: 'top', metric: 'both', periodDays: 7 });
+    const top = await T.buildBody(client, guild, user, { view: 'top', metric: 'both', periodDays: 7 }, NOW);
     assert.strictEqual(top.membersMsg.length, 2, 'top view ranks both members');
     assert.strictEqual(top.channelsMsg[0].value, 2);
-    const server = await T.buildBody(client, guild, user, { view: 'server', metric: 'both', periodDays: 7 });
+    const server = await T.buildBody(client, guild, user, { view: 'server', metric: 'both', periodDays: 7 }, NOW);
     assert.strictEqual(server.messages.d7, 2, 'server totals sum the guild');
     assert.strictEqual(server.contributors.d7, 2, 'server contributors counted');
     assert.strictEqual(server.contribDays.length, 7);
