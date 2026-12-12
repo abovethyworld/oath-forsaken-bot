@@ -24,6 +24,25 @@
 //   Emoji counting starts at this deploy — it is NOT backfilled (the
 //   message backfill recorded no emojis and old reactions are
 //   unrecoverable), so early windows simply show what has accrued.
+// - Clan chat (CC): the DropTracker bridge relays in-game clan chat
+//   into #clan-chat as the DropTracker bot account, in the shape
+//   "[rank emoji] [account-type emoji] **RSN**: text". Only posts in
+//   that one channel, from that one account, matching that chat
+//   shape tally — per RSN, per UTC day, into the store's `cc`
+//   section. The same channel also carries game-event broadcasts
+//   (level-ups, drops, clog items) in a different shape; those never
+//   count. The speaker name is the only thing read from the text,
+//   and it is never stored beyond the normalized key. CC history
+//   before this deploy is filled in once by
+//   tools/one-shot/cc-backfill.js (the relay has run since
+//   Nov 16, 2026). Coverage is relay-dependent by nature: a CC zero
+//   means the member was not heard while a relay client was online,
+//   not that they never spoke — the quiet roster prints exactly
+//   that next to its CC numbers. The same store feeds /activity:
+//   a member's card shows their CC lines folded over their linked
+//   RSNs (no linked RSN, no CC stat — never a guessed zero), the
+//   server card shows CC totals and speaker counts next to the
+//   message/voice totals, and the Top view stays Discord-only.
 // - NOT tracked: presence/status and game/application activity.
 //   Deliberate, permanent exclusion (Gavin, Dec 11, 2026).
 // - STAFF LOCATIONS ARE NEVER NAMED on a card (Gavin, Dec 12, 2026:
@@ -57,10 +76,18 @@ const {
 } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
+const { normName, loadLinks, entryRsns, computeOwnerMap } = require('./membership');
 const { fmtNum } = require('./party-board');
 
 const FILE = path.join(__dirname, '..', 'data', 'activity.json');
 const MERGE_FILE = path.join(__dirname, '..', 'data', 'activity-merge.json');
+const CC_MERGE_FILE = path.join(__dirname, '..', 'data', 'activity-cc-merge.json');
+// The DropTracker.io bot account (config.droptrackerUserId): the
+// only author whose posts in #clan-chat are the clan-chat relay
+// (verified live Dec 12, 2026 — every relayed line and broadcast
+// in the channel is posted by this account, directly, not via
+// webhook).
+const DROPTRACKER_BOT_ID = config.droptrackerUserId;
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const KEEP_HOURS_MS = 35 * DAY_MS; // hourly buckets older than this fold into the daily rollup
@@ -75,7 +102,10 @@ const hourKey = (ms) => Math.floor(ms / HOUR_MS);
 const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 function emptyData() {
-  return { v: 1, startedAt: 0, hours: {}, days: {}, totals: {}, backfill: {}, emojiNames: {} };
+  return {
+    v: 1, startedAt: 0, hours: {}, days: {}, totals: {}, backfill: {}, emojiNames: {},
+    cc: { days: {}, totals: {}, startedAt: 0, backfilledThrough: null },
+  };
 }
 
 function validShape(d) {
@@ -95,6 +125,16 @@ function ensureLoaded(now = Date.now()) {
   data = store.loadJsonSafe(FILE, emptyData, validShape);
   if (!data.startedAt) { data.startedAt = now; dirty = true; }
   if (!data.emojiNames) data.emojiNames = {};
+  // CC section: files written before clan-chat counting have none.
+  // cc.startedAt is the moment live CC counting began on this store;
+  // the one-time backfill only imports days before it, so the two
+  // can never double-count (same rule as the message backfill).
+  if (!data.cc || typeof data.cc !== 'object') {
+    data.cc = { days: {}, totals: {}, startedAt: 0, backfilledThrough: null };
+  }
+  if (!data.cc.days) data.cc.days = {};
+  if (!data.cc.totals) data.cc.totals = {};
+  if (!data.cc.startedAt) { data.cc.startedAt = now; dirty = true; }
   return data;
 }
 
@@ -169,6 +209,44 @@ function recordEmojis(userId, emojis, now = Date.now()) {
     b.e[e.key] = 1;
   }
   dirty = true;
+}
+
+// ─── Clan-chat relay counting (counts only; text never kept) ───────
+// A relayed clan-chat line looks like:
+//   <:rank_owner:…> <:ironman:…> **PTstud**: 118 kc bruh
+// The leading clan-rank / account-type emoji codes are optional (a
+// few lines arrive with one or none); the speaker is the bold name
+// at the start of what remains, followed by a colon. Game-event
+// broadcasts in the same channel never take that shape (they read
+// "Whuki has completed a medium combat task: …"), and a bold name
+// appearing later in a multi-line post is part of a broadcast, not
+// its start — so the match is anchored at the start of the content.
+// Validated against the channel's full history Dec 12, 2026: 728
+// lines, 32 speakers, zero broadcasts matched.
+function parseCcRsn(content) {
+  if (!content || typeof content !== 'string') return null;
+  const s = content.replace(/^\s*(?:<a?:[A-Za-z0-9_]+:\d+>\s*)*/, '');
+  const m = /^\*\*([^*]+)\*\*:/.exec(s);
+  if (!m) return null;
+  const rsn = m[1].trim();
+  return rsn || null;
+}
+
+// One relayed clan-chat line: bump the speaker's day bucket and
+// all-time total under their normalized RSN. Day grain is the
+// store's CC grain — enough for the roster's 14d / 28d / all-time
+// windows, and the section stays tiny (a few dozen speakers).
+function recordCcLine(rsn, now = Date.now()) {
+  const key = normName(rsn);
+  if (!key) return false;
+  const d = ensureLoaded(now);
+  const cc = d.cc;
+  const dk = dayKey(now);
+  const day = cc.days[dk] || (cc.days[dk] = {});
+  day[key] = (day[key] || 0) + 1;
+  cc.totals[key] = (cc.totals[key] || 0) + 1;
+  dirty = true;
+  return true;
 }
 
 // Add `seconds` of voice in `channelId` for `userId`, split across
@@ -331,6 +409,169 @@ function checkMerge(now = Date.now()) {
   return res;
 }
 
+// ─── CC backfill merge (one-time relay-history merge) ──────────────
+// Import shape (from tools/one-shot/cc-backfill.js):
+//   { mergeId, generatedAt,
+//     days: { 'YYYY-MM-DD': { [normalizedRsn]: count } } }
+// Only days BEFORE the day live CC counting started on this store
+// are imported — live counting owns that day onward, so the two can
+// never double-count (the message backfill's rule, at day grain).
+// The merge runs at most once: backfilledThrough records the import,
+// and re-running the sweep afterwards changes nothing.
+function mergeCcBackfill(imp, now = Date.now()) {
+  const d = ensureLoaded(now);
+  const out = { days: 0, lines: 0 };
+  if (!imp || !imp.days || typeof imp.days !== 'object') return out;
+  const cc = d.cc;
+  if (cc.backfilledThrough) return out;
+  const startDay = dayKey(cc.startedAt || now);
+  for (const [dk, speakers] of Object.entries(imp.days)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dk) || dk >= startDay) continue;
+    let added = 0;
+    const day = cc.days[dk] || (cc.days[dk] = {});
+    for (const [rawKey, n] of Object.entries(speakers || {})) {
+      const key = normName(rawKey);
+      if (!key || !(n > 0)) continue;
+      day[key] = (day[key] || 0) + n;
+      cc.totals[key] = (cc.totals[key] || 0) + n;
+      added += n;
+    }
+    if (added > 0) { out.days++; out.lines += added; }
+  }
+  cc.backfilledThrough = imp.generatedAt || now;
+  dirty = true;
+  return out;
+}
+
+// Pick up data/activity-cc-merge.json if the one-shot sweep dropped
+// one. Same consumption contract as the message merge: the file is
+// deleted either way so a bad file cannot loop forever.
+function checkCcMerge(now = Date.now()) {
+  let raw;
+  try {
+    raw = fs.readFileSync(CC_MERGE_FILE, 'utf8');
+  } catch {
+    return null; // no merge file waiting: the normal case
+  }
+  let imp = null;
+  try {
+    imp = JSON.parse(raw);
+  } catch (e) {
+    console.error('[activity] cc backfill file is not valid JSON; dropping it:', e.message);
+  }
+  try { fs.unlinkSync(CC_MERGE_FILE); } catch { /* already gone */ }
+  if (!imp) return null;
+  const res = mergeCcBackfill(imp, now);
+  console.log(`[activity] cc backfill merged: ${res.lines} clan-chat lines across ${res.days} days`);
+  return res;
+}
+
+// ─── Clan-chat aggregates (shared by the roster and /activity) ─────
+// Per-normalized-RSN counts from the CC day buckets: all-time, the
+// calendar-day windows (d1 is today so far at day grain; d7 / d14 /
+// d28 are today plus the 6 / 13 / 27 UTC days before it), each
+// RSN's last counted day, and the store's CC floor — the first day
+// any line was counted (the relay floor, Nov 16, 2026, once the
+// backfill has landed).
+function ccAggregates(now = Date.now()) {
+  const d = ensureLoaded(now);
+  const byRsn = {};
+  let since = null;
+  const todayStart = Math.floor(now / DAY_MS) * DAY_MS;
+  const inWindow = (dk, daysBack) => {
+    const dayStart = Date.parse(`${dk}T00:00:00Z`);
+    return Number.isFinite(dayStart) && dayStart > todayStart - daysBack * DAY_MS && dayStart <= todayStart;
+  };
+  for (const [dk, speakers] of Object.entries((d.cc && d.cc.days) || {})) {
+    for (const [key, n] of Object.entries(speakers || {})) {
+      if (!(n > 0)) continue;
+      if (since === null || dk < since) since = dk;
+      const e = byRsn[key] || (byRsn[key] = { all: 0, d1: 0, d7: 0, d14: 0, d28: 0, lastActive: null });
+      e.all += n;
+      if (inWindow(dk, 1)) e.d1 += n;
+      if (inWindow(dk, 7)) e.d7 += n;
+      if (inWindow(dk, 14)) e.d14 += n;
+      if (inWindow(dk, 28)) e.d28 += n;
+      if (e.lastActive === null || dk > e.lastActive) e.lastActive = dk;
+    }
+  }
+  return { byRsn, since };
+}
+
+// One member's clan-chat counts, folded over every RSN they have
+// linked (alts included). Null when the member has NO linked RSN
+// at all — the cards show no CC stat then, never a guessed zero
+// (Gavin, Dec 12, 2026). A linked-but-silent member gets real zeros.
+function ccForUser(userId, links, now = Date.now(), agg) {
+  const rsns = [...new Set(entryRsns((links || {})[userId]).map(normName).filter(Boolean))];
+  if (!rsns.length) return null;
+  const { byRsn } = agg || ccAggregates(now);
+  const out = { d1: 0, d7: 0, d14: 0, d28: 0, all: 0, lastActive: null };
+  for (const key of rsns) {
+    const a = byRsn[key];
+    if (!a) continue;
+    out.d1 += a.d1; out.d7 += a.d7; out.d14 += a.d14; out.d28 += a.d28; out.all += a.all;
+    if (a.lastActive && (out.lastActive === null || a.lastActive > out.lastActive)) {
+      out.lastActive = a.lastActive;
+    }
+  }
+  return out;
+}
+
+// Server-wide clan-chat totals per window, plus the speaker count:
+// distinct people heard, folding each RSN onto its linked owner
+// where a link exists (an unlinked RSN counts as its own speaker).
+function ccServerTotals(links, now = Date.now(), agg) {
+  const { byRsn, since } = agg || ccAggregates(now);
+  const owners = computeOwnerMap(links || {});
+  const totals = { d1: 0, d7: 0, d14: 0 };
+  const heard = { d1: new Set(), d7: new Set(), d14: new Set() };
+  for (const [key, a] of Object.entries(byRsn)) {
+    totals.d1 += a.d1; totals.d7 += a.d7; totals.d14 += a.d14;
+    const who = owners.get(key) || `rsn:${key}`;
+    if (a.d1 > 0) heard.d1.add(who);
+    if (a.d7 > 0) heard.d7.add(who);
+    if (a.d14 > 0) heard.d14.add(who);
+  }
+  return {
+    totals,
+    speakers: { d1: heard.d1.size, d7: heard.d7.size, d14: heard.d14.size },
+    since,
+  };
+}
+
+// A member's last Discord-active day (messages or voice), from the
+// hour buckets and the day rollup — the rosterStats derivation,
+// scoped to one member for the Mine card's last-active line.
+function lastActiveDay(userId, now = Date.now()) {
+  const d = ensureLoaded(now);
+  let last = null;
+  const noteDay = (day, m, v) => {
+    if ((m > 0 || v > 0) && (last === null || day > last)) last = day;
+  };
+  for (const [hk, members] of Object.entries(d.hours)) {
+    const b = members[userId];
+    if (!b) continue;
+    let m = 0;
+    let v = 0;
+    for (const n of Object.values(b.m || {})) m += n;
+    for (const s of Object.values(b.v || {})) v += s;
+    noteDay(dayKey(Number(hk) * HOUR_MS), m, v);
+  }
+  for (const [day, members] of Object.entries(d.days)) {
+    const du = members[userId];
+    if (du) noteDay(day, du.m || 0, du.v || 0);
+  }
+  return last;
+}
+
+// 'YYYY-MM-DD' -> the card family's date label, or null.
+function fmtDayKey(dk) {
+  if (!dk) return null;
+  const dt = new Date(`${dk}T00:00:00Z`);
+  return Number.isNaN(dt.getTime()) ? null : fmtDate(dt);
+}
+
 // ─── Aggregation (pure reads over the store) ────────────────────────
 
 function mergeEmojiInto(out, b) {
@@ -454,9 +695,10 @@ function contributorsDaily(days, now = Date.now()) {
 
 // ─── Roster aggregates (Owner Controls quiet roster) ────────────────
 // Per-member totals for the quiet roster card: all-time totals, the
-// trailing 14d / 28d windows, each member's last active day, and the
+// trailing 14d / 28d windows, each member's last active day, the
 // store's real coverage floors — the first day any message and the
-// first day any voice was counted. Messages reach back to the
+// first day any voice was counted — and the clan-chat aggregates
+// (per RSN; see the CC block at the end of this function). Messages reach back to the
 // backfill floor; voice exists only since tracking started, so the
 // two floors differ, and the card prints both so a voice zero is
 // never read as "never been in voice, ever". Days are UTC day keys
@@ -505,7 +747,13 @@ function rosterStats(now = Date.now()) {
     users[userId].d14 = { m: w14.m, v: w14.v };
     users[userId].d28 = { m: w28.m, v: w28.v };
   }
-  return { coverage: { messagesSince, voiceSince }, users };
+  // Clan chat, per normalized RSN (the roster folds RSNs onto
+  // people through the link records — this layer stays RSN-keyed).
+  // coverage.ccSince is the first day any CC line was counted —
+  // the relay floor (Nov 16, 2026 once the backfill has landed),
+  // printed on the card so a CC zero is read honestly.
+  const ccAgg = ccAggregates(now);
+  return { coverage: { messagesSince, voiceSince, ccSince: ccAgg.since }, users, cc: { byRsn: ccAgg.byRsn } };
 }
 
 // 1-based rank by all-time tracked total; null when the member has
@@ -573,7 +821,20 @@ function fmtDate(date) {
 function onMessage(message) {
   try {
     if (!message || !message.guild || message.guild.id !== config.guildId) return;
-    if (!message.author || message.author.bot) return;
+    if (!message.author) return;
+    // Clan-chat relay: DropTracker's posts in #clan-chat are the
+    // in-game clan chat mirrored. A chat-shaped one tallies into
+    // the CC store under the speaker's RSN (see parseCcRsn); the
+    // broadcasts in the same channel do not parse and drop here.
+    // These posts are never a member's Discord message, so the
+    // relay check runs before the bot-author return below.
+    if (message.channelId === (config.channels || {}).clanChat
+      && message.author.id === DROPTRACKER_BOT_ID) {
+      const rsn = parseCcRsn(message.content);
+      if (rsn) recordCcLine(rsn, Date.now());
+      return;
+    }
+    if (message.author.bot) return;
     recordMessage(message.author.id, message.channelId, Date.now());
     // Emoji counts only: the text is scanned for emoji tokens and
     // never stored.
@@ -878,7 +1139,7 @@ function windowsOf(userId, now) {
   return { w1, w7, w14, byPeriod: { 1: w1, 7: w7, 14: w14 } };
 }
 
-async function mineBody(client, guild, user, metric, periodDays, now = Date.now()) {
+async function mineBody(client, guild, user, metric, periodDays, now = Date.now(), linksOverride) {
   const { w1, w7, w14, byPeriod } = windowsOf(user.id, now);
   const period = byPeriod[periodDays];
   let member = null;
@@ -889,6 +1150,19 @@ async function mineBody(client, guild, user, metric, periodDays, now = Date.now(
   const mr = rankOf(user.id, 'm');
   const vr = rankOf(user.id, 'v');
   const series = hourlySeries(user.id, periodDays, now);
+  // Clan chat for this member, folded over their linked RSNs.
+  // No linked RSN -> no CC stat on the card at all (never a
+  // guessed zero). The last-active line takes the newest of the
+  // Discord days and the CC days.
+  const links = linksOverride !== undefined ? linksOverride : loadLinks();
+  const ccAgg = ccAggregates(now);
+  const ccUser = ccForUser(user.id, links, now, ccAgg);
+  let lastActiveLabel = null;
+  if (ccUser) {
+    const discordDay = lastActiveDay(user.id, now);
+    const newest = [discordDay, ccUser.lastActive].filter(Boolean).sort().pop() || null;
+    lastActiveLabel = fmtDayKey(newest);
+  }
   return {
     view: 'mine',
     guildName: (guild && guild.name) || 'Oath Forsaken',
@@ -901,6 +1175,9 @@ async function mineBody(client, guild, user, metric, periodDays, now = Date.now(
     voiceRank: vr ? `#${vr}` : 'No data',
     messages: { d1: w1.m, d7: w7.m, d14: w14.m },
     voice: { d1: w1.v, d7: w7.v, d14: w14.v },
+    cc: ccUser ? { d1: ccUser.d1, d7: ccUser.d7, d14: ccUser.d14 } : null,
+    ccSince: ccUser ? fmtDayKey(ccAgg.since) : null,
+    lastActiveLabel,
     topText: resolveChannelList(guild, topChannels(period.mc), 2),
     topVoice: resolveChannelList(guild, topChannels(period.vc), 1)[0] || null,
     emojis: await emojiRows(period.e, period.eo, 5),
@@ -926,7 +1203,7 @@ async function topBody(client, guild, periodDays, now = Date.now()) {
   };
 }
 
-async function serverBody(client, guild, periodDays, now = Date.now()) {
+async function serverBody(client, guild, periodDays, now = Date.now(), linksOverride) {
   const s1 = serverWindow(24, now);
   const s7 = serverWindow(7 * 24, now);
   const s14 = serverWindow(14 * 24, now);
@@ -935,12 +1212,20 @@ async function serverBody(client, guild, periodDays, now = Date.now()) {
   const series = hourlySeries(null, periodDays, now);
   const topMsgMembers = await memberRows(client, guild, topUsers(period.users, 'm', 3));
   const topVoiceMember = (await memberRows(client, guild, topUsers(period.users, 'v', 1)))[0] || null;
+  // Clan chat next to the message/voice totals: relayed lines per
+  // window and the distinct speakers heard (RSNs folded onto their
+  // linked owners). No rankings — the Top view stays Discord-only.
+  const links = linksOverride !== undefined ? linksOverride : loadLinks();
+  const ccSrv = ccServerTotals(links, now);
   return {
     view: 'server',
     guildName: (guild && guild.name) || 'Oath Forsaken',
     createdLabel: fmtDate(guild ? guild.createdAt : null),
     messages: { d1: s1.m, d7: s7.m, d14: s14.m },
     voice: { d1: s1.v, d7: s7.v, d14: s14.v },
+    cc: ccSrv.totals,
+    ccSpeakers: ccSrv.speakers,
+    ccSince: fmtDayKey(ccSrv.since),
     contributors: { d1: s1.contributors, d7: s7.contributors, d14: s14.contributors },
     topMembers: topMsgMembers,
     topVoiceMember,
@@ -957,10 +1242,12 @@ async function serverBody(client, guild, periodDays, now = Date.now()) {
 
 // `now` is an optional clock seam for tests (every body builder below
 // already takes one); live callers omit it and get Date.now().
-async function buildBody(client, guild, user, state, now) {
+// `linksOverride` is the same kind of seam for the RSN-link records
+// the clan-chat folds read; live callers omit it and the file loads.
+async function buildBody(client, guild, user, state, now, linksOverride) {
   if (state.view === 'top') return topBody(client, guild, state.periodDays, now);
-  if (state.view === 'server') return serverBody(client, guild, state.periodDays, now);
-  return mineBody(client, guild, user, state.metric, state.periodDays, now);
+  if (state.view === 'server') return serverBody(client, guild, state.periodDays, now, linksOverride);
+  return mineBody(client, guild, user, state.metric, state.periodDays, now, linksOverride);
 }
 
 // ─── Buttons ────────────────────────────────────────────────────────
@@ -1025,6 +1312,14 @@ function parseButtonState(parts) {
   return { userId, state: { view, metric, periodDays } };
 }
 
+// The clan-chat coverage line, shared by both fallback embeds (the
+// card draws its own copy): the floor, and the relay honesty rule.
+function ccCoverageLine(ccSinceLabel) {
+  return ccSinceLabel
+    ? `Clan chat counted since ${ccSinceLabel} — relayed lines; a zero means not heard, not inactive.`
+    : 'Clan chat: no relayed lines counted yet.';
+}
+
 // The plain-embed fallback for a card-service outage: the same
 // numbers, no image. Mirrors showoff's cardDownEmbed.
 function activityFallbackEmbed(body) {
@@ -1041,18 +1336,29 @@ function activityFallbackEmbed(body) {
         `**Top channels — Voice**\n${list(body.channelsVoice, fmtHours)}`,
       ].join('\n\n'));
   } else if (body.view === 'server') {
+    const lines = [
+      `**Messages:** ${fmtNum(body.messages.d1)} (1d) · ${fmtNum(body.messages.d7)} (7d) · ${fmtNum(body.messages.d14)} (14d)`,
+      `**Voice:** ${fmtHours(body.voice.d1)} (1d) · ${fmtHours(body.voice.d7)} (7d) · ${fmtHours(body.voice.d14)} (14d)`,
+      `**Contributors:** ${fmtNum(body.contributors.d1)} (1d) · ${fmtNum(body.contributors.d7)} (7d) · ${fmtNum(body.contributors.d14)} (14d)`,
+    ];
+    if (body.cc) {
+      lines.push(`**Clan chat:** ${fmtNum(body.cc.d1)} (1d) · ${fmtNum(body.cc.d7)} (7d) · ${fmtNum(body.cc.d14)} (14d) lines`);
+      lines.push(`**Clan chat speakers:** ${fmtNum(body.ccSpeakers.d1)} (1d) · ${fmtNum(body.ccSpeakers.d7)} (7d) · ${fmtNum(body.ccSpeakers.d14)} (14d)`);
+      lines.push(ccCoverageLine(body.ccSince));
+    }
     e.setTitle(`${body.guildName} — Server activity`)
-      .setDescription([
-        `**Messages:** ${fmtNum(body.messages.d1)} (1d) · ${fmtNum(body.messages.d7)} (7d) · ${fmtNum(body.messages.d14)} (14d)`,
-        `**Voice:** ${fmtHours(body.voice.d1)} (1d) · ${fmtHours(body.voice.d7)} (7d) · ${fmtHours(body.voice.d14)} (14d)`,
-        `**Contributors:** ${fmtNum(body.contributors.d1)} (1d) · ${fmtNum(body.contributors.d7)} (7d) · ${fmtNum(body.contributors.d14)} (14d)`,
-      ].join('\n'));
+      .setDescription(lines.join('\n'));
   } else {
     const lines = [
       `**Message rank:** ${body.msgRank} · **Voice rank:** ${body.voiceRank}`,
       `**Messages:** ${fmtNum(body.messages.d1)} (1d) · ${fmtNum(body.messages.d7)} (7d) · ${fmtNum(body.messages.d14)} (14d)`,
       `**Voice:** ${fmtHours(body.voice.d1)} (1d) · ${fmtHours(body.voice.d7)} (7d) · ${fmtHours(body.voice.d14)} (14d)`,
     ];
+    if (body.cc) {
+      lines.push(`**Clan chat:** ${fmtNum(body.cc.d1)} (1d) · ${fmtNum(body.cc.d7)} (7d) · ${fmtNum(body.cc.d14)} (14d) lines`);
+      if (body.lastActiveLabel) lines.push(`**Last active:** ${body.lastActiveLabel}`);
+      lines.push(ccCoverageLine(body.ccSince));
+    }
     if (body.topText && body.topText.length) {
       lines.push(`**Top text channel:** # ${body.topText[0].name} — ${fmtNum(body.topText[0].value)} messages`);
     }
@@ -1137,11 +1443,13 @@ function start(client) {
   started = true;
   ensureLoaded();
   checkMerge();
+  checkCcMerge();
   rollup();
   flush();
   seedVoiceSessions(client);
   const loop = setInterval(() => {
     try { checkMerge(); } catch (e) { console.error('[activity] merge check failed:', e.message); }
+    try { checkCcMerge(); } catch (e) { console.error('[activity] cc merge check failed:', e.message); }
     try { tickVoice(); } catch (e) { console.error('[activity] tick failed:', e.message); }
     try { flush(); } catch (e) { console.error('[activity] flush failed:', e.message); }
   }, FLUSH_MS);
@@ -1169,7 +1477,9 @@ module.exports = {
   activityPayload,
   // Engine internals, exported for the test suite.
   _test: {
-    FILE, MERGE_FILE, hourKey, dayKey, emptyData, ensureLoaded, recordMessage, recordEmojis,
+    FILE, MERGE_FILE, CC_MERGE_FILE, DROPTRACKER_BOT_ID, hourKey, dayKey, emptyData, ensureLoaded, recordMessage, recordEmojis,
+    parseCcRsn, recordCcLine, mergeCcBackfill, checkCcMerge,
+    ccAggregates, ccForUser, ccServerTotals, lastActiveDay, fmtDayKey,
     extractEmojis, accrueVoice,
     onVoiceTransition, tickVoice, windowTotals, serverWindow, hourlySeries, dailySeries,
     contributorsDaily, rankOf, topChannel, topChannels, topUsers, topEmojis,
@@ -1180,6 +1490,11 @@ module.exports = {
     buildBody, emojiRows, EMOJI_HOUR_CAP,
     sessions,
     reset() { data = null; dirty = false; sessions.clear(); iconCache.clear(); },
+    // Replace the in-memory store with a pristine one WITHOUT
+    // reloading from disk: test files share one sandbox data dir,
+    // and another file's flushed store must not leak into a test
+    // that asserts on global state (empty-store, merge, CC tests).
+    wipe() { data = emptyData(); dirty = false; sessions.clear(); },
     isDirty: () => dirty,
     raw: () => data,
     setFile(f) { /* tests sandbox the whole tree, so FILE is already the copy's */ void f; },

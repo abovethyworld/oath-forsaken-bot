@@ -519,6 +519,75 @@ async function run() {
     assert.strictEqual(server.emojis.length, 1, 'server emoji rows aggregate across members');
   }
 
+  // ---- Clan chat on the /activity cards ----------------------------------
+  {
+    T.wipe();
+    // CC lines at day grain: today (Dec 11), yesterday, and Nov 22.
+    T.recordCcLine('PTstud', NOW);
+    T.recordCcLine('PTstud', NOW);
+    T.recordCcLine('PT is Free', NOW - 1 * D);
+    T.recordCcLine('PTstud', NOW - 19 * D); // Nov 22: outside every card window
+    T.recordCcLine('Unlinked Guest', NOW);
+    const links = {
+      [U1]: { rsns: ['PTstud', 'PT is Free'] },
+      [U2]: { rsns: [] },
+    };
+    const ccU1 = T.ccForUser(U1, links, NOW);
+    assert.strictEqual(ccU1.d1, 2, 'ccForUser: today at day grain');
+    assert.strictEqual(ccU1.d7, 3, 'ccForUser: alts fold together');
+    assert.strictEqual(ccU1.d14, 3);
+    assert.strictEqual(ccU1.all, 4, 'ccForUser: all-time includes the Nov 22 line');
+    assert.strictEqual(ccU1.lastActive, '2026-12-11');
+    assert.strictEqual(T.ccForUser(U2, links, NOW), null, 'no linked RSN -> no CC stat');
+    assert.strictEqual(T.ccForUser(U3, links, NOW), null, 'no link record -> no CC stat');
+    const srv = T.ccServerTotals(links, NOW);
+    assert.deepStrictEqual(srv.totals, { d1: 3, d7: 4, d14: 4 }, 'server CC totals per window');
+    assert.deepStrictEqual(srv.speakers, { d1: 2, d7: 2, d14: 2 },
+      'speakers: linked RSNs fold to their owner, an unlinked RSN is its own speaker');
+    assert.strictEqual(srv.since, '2026-11-22');
+
+    const user = {
+      id: U1, bot: false, username: 'gavin',
+      createdAt: new Date(Date.UTC(2017, 0, 19)),
+      displayAvatarURL: () => 'http://127.0.0.1:1/avatar.png',
+    };
+    const guild = {
+      name: 'Oath Forsaken', createdAt: new Date(Date.UTC(2026, 9, 10)),
+      members: {
+        cache: {
+          get: () => ({
+            displayName: 'Gavin [PTstud]', joinedAt: new Date(Date.UTC(2025, 1, 9)),
+            user: { displayAvatarURL: () => 'http://127.0.0.1:1/a.png' },
+          }),
+        },
+        fetch: async () => null,
+      },
+      channels: { cache: { get: () => undefined } },
+    };
+    const client = { users: { fetch: async () => user } };
+    const mine = await T.buildBody(client, guild, user, { view: 'mine', metric: 'both', periodDays: 14 }, NOW, links);
+    assert.deepStrictEqual(mine.cc, { d1: 2, d7: 3, d14: 3 }, 'Mine body carries the member CC windows');
+    assert.strictEqual(mine.ccSince, 'November 22, 2026');
+    assert.strictEqual(mine.lastActiveLabel, 'December 11, 2026', 'Mine last-active considers CC');
+    const mine2 = await T.buildBody(client, guild, { ...user, id: U2 }, { view: 'mine', metric: 'both', periodDays: 14 }, NOW, links);
+    assert.strictEqual(mine2.cc, null, 'unlinked member: no CC stat on the Mine card');
+    assert.strictEqual(mine2.lastActiveLabel, null);
+    const server = await T.buildBody(client, guild, user, { view: 'server', metric: 'both', periodDays: 7 }, NOW, links);
+    assert.deepStrictEqual(server.cc, { d1: 3, d7: 4, d14: 4 }, 'Server body carries CC totals');
+    assert.deepStrictEqual(server.ccSpeakers, { d1: 2, d7: 2, d14: 2 }, 'Server body carries CC speakers');
+    assert.strictEqual(server.ccSince, 'November 22, 2026');
+    const top = await T.buildBody(client, guild, user, { view: 'top', metric: 'both', periodDays: 7 }, NOW, links);
+    assert.ok(!('cc' in top), 'the Top view carries no CC ranking');
+    const fbMine = T.activityFallbackEmbed(mine).toJSON();
+    assert.ok(fbMine.description.includes('**Clan chat:**'), 'Mine fallback names clan chat');
+    assert.ok(fbMine.description.includes('November 22, 2026'), 'Mine fallback prints the CC floor');
+    assert.ok(fbMine.description.includes('**Last active:** December 11, 2026'), 'Mine fallback last-active considers CC');
+    const fbServer = T.activityFallbackEmbed(server).toJSON();
+    assert.ok(fbServer.description.includes('**Clan chat speakers:**'), 'Server fallback names CC speakers');
+    const fbMine2 = T.activityFallbackEmbed(mine2).toJSON();
+    assert.ok(!fbMine2.description.includes('Clan chat'), 'unlinked member fallback has no CC lines');
+  }
+
   // ---- Payload + button toggles -------------------------------------------
   {
     fresh();

@@ -18,11 +18,20 @@
 //
 // Numbers come from the activity store (counts only, never content)
 // via activity.rosterStats: all-time totals, trailing 14d / 28d
-// windows, and each person's last active day. The card prints the
-// store's real coverage floors — messages counted since the backfill
-// floor, voice only since tracking started — so a zero is never
-// overstated. The report names people only: no channel names appear
-// anywhere in it, by construction.
+// windows, and each person's last active day. A third signal rides
+// alongside Discord messages and voice: clan-chat (CC) lines, counted
+// by the activity engine from the DropTracker relay in #clan-chat
+// under each speaker's RSN and folded onto people here through the
+// RSN-link records (membership.computeOwnerMap — the same identity
+// resolution the checklist uses). A person's last-active is the
+// newest of the three signals, so someone silent on Discord but
+// talking in the clan chat does not read as dead weight. The card
+// prints the store's real coverage floors — messages counted since
+// the backfill floor, voice only since tracking started, CC since
+// the relay floor with its honesty rule (a CC zero means not heard
+// while a relay was online, not proven inactive) — so a zero is
+// never overstated. The report names people only: no channel names
+// appear anywhere in it, by construction.
 //
 // The door is owner-only (isOwner: Lord of Chaos, no Administrator
 // bypass) on the post and on every card button. The Owner Controls
@@ -34,6 +43,7 @@ const {
 const config = require('./config');
 const store = require('./store');
 const activity = require('./activity');
+const { loadLinks, computeOwnerMap } = require('./membership');
 const { isOwner } = require('./utils');
 
 const TAG = '[quiet-roster]';
@@ -75,23 +85,64 @@ function resolveSection(person, membership, friendRoleId) {
   return null;
 }
 
+// Fold the store's per-RSN clan-chat aggregates onto Discord user
+// ids through the link records: every RSN a person has linked
+// counts toward that person (alts included). RSNs nobody on the
+// roster has linked — in-game guests, unlinked speakers — are
+// simply not folded; standing is never inferred from a CC line.
+function ccByUserFromStats(stats, links) {
+  const byRsn = (stats && stats.cc && stats.cc.byRsn) || {};
+  const owners = computeOwnerMap(links || {});
+  const out = {};
+  for (const [key, agg] of Object.entries(byRsn)) {
+    const userId = owners.get(key);
+    if (!userId || !agg) continue;
+    const u = out[userId] || (out[userId] = { all: 0, d14: 0, d28: 0, lastActive: null });
+    u.all += agg.all || 0;
+    u.d14 += agg.d14 || 0;
+    u.d28 += agg.d28 || 0;
+    if (agg.lastActive && (u.lastActive === null || agg.lastActive > u.lastActive)) {
+      u.lastActive = agg.lastActive;
+    }
+  }
+  return out;
+}
+
 // Group the guild's people into the three sections, each entry
 // carrying the person's activity aggregates (zeros when the store
-// has never counted them).
-function buildRoster({ people, membership, friendRoleId, stats }) {
+// has never counted them). ccByUser is ccByUserFromStats' output;
+// a person's lastActive is the newest day any of the three signals
+// (Discord message, voice, clan-chat line) was counted.
+function buildRoster({ people, membership, friendRoleId, stats, ccByUser }) {
   const sections = { friends: [], guests: [], members: [] };
   const users = (stats && stats.users) || {};
+  const cc = ccByUser || {};
   for (const person of people || []) {
     const section = resolveSection(person, membership, friendRoleId);
     if (!section) continue;
     const st = users[person.id] || null;
+    const cu = cc[person.id] || null;
+    let lastActive = st ? st.lastActive : null;
+    if (cu && cu.lastActive && (lastActive === null || cu.lastActive > lastActive)) {
+      lastActive = cu.lastActive;
+    }
     sections[section].push({
       userId: person.id,
       name: person.name || 'Unknown member',
-      lastActive: st ? st.lastActive : null,
-      all: st ? { m: st.m || 0, v: st.v || 0 } : { m: 0, v: 0 },
-      d28: st && st.d28 ? { m: st.d28.m || 0, v: st.d28.v || 0 } : { m: 0, v: 0 },
-      d14: st && st.d14 ? { m: st.d14.m || 0, v: st.d14.v || 0 } : { m: 0, v: 0 },
+      lastActive,
+      all: {
+        m: st ? st.m || 0 : 0, v: st ? st.v || 0 : 0, c: cu ? cu.all || 0 : 0,
+      },
+      d28: {
+        m: st && st.d28 ? st.d28.m || 0 : 0,
+        v: st && st.d28 ? st.d28.v || 0 : 0,
+        c: cu ? cu.d28 || 0 : 0,
+      },
+      d14: {
+        m: st && st.d14 ? st.d14.m || 0 : 0,
+        v: st && st.d14 ? st.d14.v || 0 : 0,
+        c: cu ? cu.d14 || 0 : 0,
+      },
     });
   }
   return sections;
@@ -99,8 +150,8 @@ function buildRoster({ people, membership, friendRoleId, stats }) {
 
 // Quietest first: never-active (no last active day) at the very top,
 // then least-recently active; ties break on the window's own totals
-// (fewest messages, then least voice), then name, so the order is
-// stable across renders.
+// (fewest messages, then fewest clan-chat lines, then least voice),
+// then name, so the order is stable across renders.
 function sortEntries(entries, window) {
   const w = WINDOWS.includes(window) ? window : 'all';
   return [...(entries || [])].sort((a, b) => {
@@ -110,6 +161,7 @@ function sortEntries(entries, window) {
     const wa = a[w] || a.all;
     const wb = b[w] || b.all;
     if (wa.m !== wb.m) return wa.m - wb.m;
+    if ((wa.c || 0) !== (wb.c || 0)) return (wa.c || 0) - (wb.c || 0);
     if (wa.v !== wb.v) return wa.v - wb.v;
     return String(a.name).toLowerCase().localeCompare(String(b.name).toLowerCase());
   });
@@ -152,10 +204,11 @@ function buildCardBody({ guildName, section, window, page, roster, coverage }) {
     return {
       name: e.name,
       messages: w.m || 0,
+      cc: w.c || 0,
       voiceSeconds: Math.round(w.v || 0),
       lastActive: fmtDay(e.lastActive),
       never: !e.lastActive,
-      zero: (w.m || 0) === 0 && (w.v || 0) === 0,
+      zero: (w.m || 0) === 0 && (w.c || 0) === 0 && (w.v || 0) === 0,
     };
   });
   return {
@@ -172,6 +225,7 @@ function buildCardBody({ guildName, section, window, page, roster, coverage }) {
     rows,
     messagesSince: fmtDay(coverage && coverage.messagesSince),
     voiceSince: fmtDay(coverage && coverage.voiceSince),
+    ccSince: fmtDay(coverage && coverage.ccSince),
   };
 }
 
@@ -266,13 +320,14 @@ function quietFallbackEmbed(body) {
   const lines = [
     `**${body.sectionLabel}** · ${body.windowLabel} · Page ${body.page} of ${body.pages} · ${body.total} people, quietest first`,
     `Messages counted since ${body.messagesSince || '—'} · Voice counted since ${body.voiceSince || '—'}`,
+    `Clan chat counted since ${body.ccSince || '—'} — a clan-chat zero means not heard while a relay was online, not proof of inactivity`,
     '',
   ];
   if (!body.rows.length) {
     lines.push(TEXT.emptySection);
   } else {
     for (const r of body.rows) {
-      lines.push(`• ${r.name} — ${r.messages} messages · ${fmtVoice(r.voiceSeconds)} · last active ${r.never ? 'never' : r.lastActive}`);
+      lines.push(`• ${r.name} — ${r.messages} messages · ${r.cc || 0} clan chat · ${fmtVoice(r.voiceSeconds)} · last active ${r.never ? 'never' : r.lastActive}`);
     }
   }
   return e
@@ -299,6 +354,7 @@ async function quietRosterPayload(guild, state) {
     membership: store.getMembership(guild.id),
     friendRoleId: config.roles.friend,
     stats,
+    ccByUser: ccByUserFromStats(stats, loadLinks()),
   });
   const body = buildCardBody({
     guildName: guild.name,
@@ -370,6 +426,7 @@ module.exports = {
   WINDOW_LABEL,
   PAGE_SIZE,
   resolveSection,
+  ccByUserFromStats,
   buildRoster,
   sortEntries,
   paginate,
