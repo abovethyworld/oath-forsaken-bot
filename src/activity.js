@@ -1,8 +1,10 @@
-// Member activity: our own version of Statbot's /me card (Gavin,
-// Dec 11, 2026), with the counts kept in OUR data on the bot VM.
-// The card image is drawn by the website card service in the house
-// style (same renderer as /profile and /skills); if it is down, the
-// command answers with a plain embed instead.
+// Member activity: our own Statbot-shaped card (Gavin, Dec 11, 2026:
+// "Just copy stat bot"), with the counts kept in OUR data on the bot
+// VM. One command, three views — Mine / Top / Server — switched by
+// buttons on a single card. The card image is drawn by the website
+// card service in the house style (same renderer as /profile and
+// /skills); if it is down, the command answers with a plain embed
+// instead.
 //
 // WHAT IS COUNTED — counts only, never content:
 // - Messages: every non-bot member message in guild channels and
@@ -13,8 +15,17 @@
 // - Voice: voice-channel presence time, bucketed per member per
 //   channel per hour, stored as seconds. Muted/deafened still counts
 //   (presence, like Statbot). The guild's AFK channel does not count.
-// - NOT tracked: presence/status, game activity, emoji use. (v1
-//   exclusions, deliberate.)
+// - Emoji: per member per hour, which emojis a member used — in
+//   message text (custom guild emojis by id, unicode emojis by
+//   glyph) and in reactions they add. The message text is scanned
+//   for emoji tokens only and never stored. A member-hour holds at
+//   most EMOJI_HOUR_CAP distinct emojis; anything past the cap folds
+//   into an "other" count, so the store cannot grow without bound.
+//   Emoji counting starts at this deploy — it is NOT backfilled (the
+//   message backfill recorded no emojis and old reactions are
+//   unrecoverable), so early windows simply show what has accrued.
+// - NOT tracked: presence/status and game/application activity.
+//   Deliberate, permanent exclusion (Gavin, Dec 11, 2026).
 //
 // STORAGE: data/activity.json — hourly buckets for the last 35 days,
 // a daily rollup that keeps per-day totals beyond that, and running
@@ -47,12 +58,17 @@ const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const KEEP_HOURS_MS = 35 * DAY_MS; // hourly buckets older than this fold into the daily rollup
 const FLUSH_MS = 60 * 1000;
+// Emoji growth guard: at most this many distinct emojis are kept per
+// member per hour bucket (and per member per day in the rollup);
+// further distinct emojis fold into the bucket's `eo` "other" count.
+const EMOJI_HOUR_CAP = 50;
+const EMOJI_DAY_CAP = 50;
 
 const hourKey = (ms) => Math.floor(ms / HOUR_MS);
 const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 function emptyData() {
-  return { v: 1, startedAt: 0, hours: {}, days: {}, totals: {}, backfill: {} };
+  return { v: 1, startedAt: 0, hours: {}, days: {}, totals: {}, backfill: {}, emojiNames: {} };
 }
 
 function validShape(d) {
@@ -71,17 +87,49 @@ function ensureLoaded(now = Date.now()) {
   if (data) return data;
   data = store.loadJsonSafe(FILE, emptyData, validShape);
   if (!data.startedAt) { data.startedAt = now; dirty = true; }
+  if (!data.emojiNames) data.emojiNames = {};
   return data;
 }
 
 function hourBucket(d, hk, userId) {
   const h = d.hours[hk] || (d.hours[hk] = {});
-  return h[userId] || (h[userId] = { m: {}, v: {} });
+  return h[userId] || (h[userId] = { m: {}, v: {}, e: {}, eo: 0 });
 }
 
 function bumpTotals(d, userId, dm, dv) {
   const t = d.totals[userId] || (d.totals[userId] = { m: 0, v: 0 });
   t.m += dm; t.v += dv;
+}
+
+// ─── Emoji extraction (counts only; the text itself is never kept) ──
+
+const CUSTOM_EMOJI_RE = /<(a)?:([A-Za-z0-9_]+):(\d+)>/g;
+// Unicode emoji sequences: pictographs with optional skin-tone /
+// variation-selector and ZWJ chains, regional-indicator flags, and
+// keycap sequences. Plain '#', '*' and digits are Extended_Pictographic
+// too, so a bare one of those is filtered out after matching (only a
+// real keycap sequence, which the first alternative consumes whole,
+// counts).
+const UNICODE_EMOJI_RE = /([#*0-9]\uFE0F?\u20E3)|(\p{Extended_Pictographic}(?:\uFE0F|[\u{1F3FB}-\u{1F3FF}])?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|[\u{1F3FB}-\u{1F3FF}])?)*)|([\u{1F1E6}-\u{1F1FF}]{2})/gu;
+
+// Returns [{ key, id?, name?, glyph? }]. Custom keys are 'c:<id>',
+// unicode keys are 'u:<glyph with variation selectors stripped>'.
+function extractEmojis(content) {
+  const out = [];
+  if (!content || typeof content !== 'string') return out;
+  let m;
+  CUSTOM_EMOJI_RE.lastIndex = 0;
+  while ((m = CUSTOM_EMOJI_RE.exec(content)) !== null) {
+    out.push({ key: `c:${m[3]}`, id: m[3], name: m[2], animated: !!m[1] });
+  }
+  const rest = content.replace(CUSTOM_EMOJI_RE, ' ');
+  for (const match of rest.matchAll(UNICODE_EMOJI_RE)) {
+    const raw = match[0];
+    if (/^[#*0-9]$/.test(raw)) continue; // a bare hash/star/digit is not an emoji
+    const glyph = raw.replace(/\uFE0F/g, '');
+    if (glyph) out.push({ key: `u:${glyph}`, glyph });
+  }
+  return out;
 }
 
 // ─── Counting engine (pure over the store; `now` injected) ──────────
@@ -92,6 +140,27 @@ function recordMessage(userId, channelId, now = Date.now()) {
   const b = hourBucket(d, hourKey(now), userId);
   b.m[channelId] = (b.m[channelId] || 0) + 1;
   bumpTotals(d, userId, 1, 0);
+  dirty = true;
+}
+
+// Count emoji uses into the member's hour bucket, honouring the
+// distinct-emoji cap; overflow folds into the bucket's `eo` count.
+function recordEmojis(userId, emojis, now = Date.now()) {
+  if (!userId || !emojis || !emojis.length) return;
+  const d = ensureLoaded(now);
+  const b = hourBucket(d, hourKey(now), userId);
+  if (!b.e) { b.e = {}; b.eo = 0; }
+  for (const e of emojis) {
+    if (e.id && e.name) {
+      const prev = d.emojiNames[e.id];
+      if (!prev || prev.name !== e.name || prev.animated !== !!e.animated) {
+        d.emojiNames[e.id] = { name: e.name, animated: !!e.animated };
+      }
+    }
+    if (b.e[e.key]) { b.e[e.key]++; continue; }
+    if (Object.keys(b.e).length >= EMOJI_HOUR_CAP) { b.eo = (b.eo || 0) + 1; continue; }
+    b.e[e.key] = 1;
+  }
   dirty = true;
 }
 
@@ -153,7 +222,9 @@ function tickVoice(now = Date.now()) {
 
 // Fold hour buckets older than 35 days into the daily rollup and
 // drop them. Totals are already counted at accrual time, so ranks
-// never move here; the rollup is the long-term per-day record.
+// never move here; the rollup is the long-term per-day record. The
+// day's emoji map is trimmed to the EMOJI_DAY_CAP most-used keys;
+// the trimmed remainder folds into the day's `eo` count.
 function rollup(now = Date.now()) {
   const d = ensureLoaded(now);
   const cutoff = hourKey(now - KEEP_HOURS_MS);
@@ -163,14 +234,27 @@ function rollup(now = Date.now()) {
     const dk = dayKey(Number(hk) * HOUR_MS);
     const day = d.days[dk] || (d.days[dk] = {});
     for (const [userId, b] of Object.entries(d.hours[hk])) {
-      const du = day[userId] || (day[userId] = { m: 0, v: 0, mc: {}, vc: {} });
+      const du = day[userId] || (day[userId] = { m: 0, v: 0, mc: {}, vc: {}, e: {}, eo: 0 });
       for (const [ch, n] of Object.entries(b.m || {})) { du.m += n; du.mc[ch] = (du.mc[ch] || 0) + n; }
       for (const [ch, s] of Object.entries(b.v || {})) { du.v += s; du.vc[ch] = (du.vc[ch] || 0) + s; }
+      for (const [k, n] of Object.entries(b.e || {})) { du.e[k] = (du.e[k] || 0) + n; }
+      du.eo = (du.eo || 0) + (b.eo || 0);
     }
     delete d.hours[hk];
     changed = true;
   }
-  if (changed) dirty = true;
+  if (changed) {
+    for (const day of Object.values(d.days)) {
+      for (const du of Object.values(day)) {
+        if (!du.e) continue;
+        const keys = Object.keys(du.e);
+        if (keys.length <= EMOJI_DAY_CAP) continue;
+        keys.sort((a, b2) => du.e[b2] - du.e[a]);
+        for (const k of keys.slice(EMOJI_DAY_CAP)) { du.eo = (du.eo || 0) + du.e[k]; delete du.e[k]; }
+      }
+    }
+    dirty = true;
+  }
   return changed;
 }
 
@@ -188,7 +272,8 @@ function flush() {
 //                   hours: { [hourKey]: { [userId]: count } } } } }
 // A channel merges only if it has no marker yet, and only its hours
 // before tracking started — live counting owns the rest. Re-running
-// the sweep therefore changes nothing.
+// the sweep therefore changes nothing. (The sweep predates emoji
+// tracking; merged hours carry no emoji counts, by design.)
 function mergeBackfill(imp, now = Date.now()) {
   const d = ensureLoaded(now);
   const out = { channels: 0, messages: 0 };
@@ -241,22 +326,79 @@ function checkMerge(now = Date.now()) {
 
 // ─── Aggregation (pure reads over the store) ────────────────────────
 
+function mergeEmojiInto(out, b) {
+  for (const [k, n] of Object.entries(b.e || {})) out.e[k] = (out.e[k] || 0) + n;
+  out.eo += b.eo || 0;
+}
+
 // Trailing window: the last `hoursBack` hours, from the hourly buckets.
 function windowTotals(userId, hoursBack, now = Date.now()) {
   const d = ensureLoaded(now);
   const from = hourKey(now - hoursBack * HOUR_MS);
-  const out = { m: 0, v: 0, mc: {}, vc: {} };
+  const out = { m: 0, v: 0, mc: {}, vc: {}, e: {}, eo: 0 };
   for (const [hk, users] of Object.entries(d.hours)) {
     if (Number(hk) < from) continue;
     const b = users[userId];
     if (!b) continue;
     for (const [ch, n] of Object.entries(b.m || {})) { out.m += n; out.mc[ch] = (out.mc[ch] || 0) + n; }
     for (const [ch, s] of Object.entries(b.v || {})) { out.v += s; out.vc[ch] = (out.vc[ch] || 0) + s; }
+    mergeEmojiInto(out, b);
   }
   return out;
 }
 
-// Per-UTC-day series for the chart, oldest first, today last.
+// The same window summed over every member: server totals, per-user
+// and per-channel breakdowns, the contributor count (members with
+// any counted activity), and the server's emoji map.
+function serverWindow(hoursBack, now = Date.now()) {
+  const d = ensureLoaded(now);
+  const from = hourKey(now - hoursBack * HOUR_MS);
+  const out = { m: 0, v: 0, mc: {}, vc: {}, e: {}, eo: 0, users: new Map(), contributors: 0 };
+  for (const [hk, users] of Object.entries(d.hours)) {
+    if (Number(hk) < from) continue;
+    for (const [userId, b] of Object.entries(users)) {
+      let um = 0, uv = 0;
+      for (const [ch, n] of Object.entries(b.m || {})) { out.m += n; um += n; out.mc[ch] = (out.mc[ch] || 0) + n; }
+      for (const [ch, s] of Object.entries(b.v || {})) { out.v += s; uv += s; out.vc[ch] = (out.vc[ch] || 0) + s; }
+      mergeEmojiInto(out, b);
+      if (um > 0 || uv > 0) {
+        const u = out.users.get(userId) || { m: 0, v: 0 };
+        u.m += um; u.v += uv;
+        out.users.set(userId, u);
+      }
+    }
+  }
+  out.contributors = out.users.size;
+  return out;
+}
+
+// Hourly series for the chart booth, aligned to UTC calendar days:
+// `days` whole days ending today (today is partial). userId null
+// sums the whole server. Voice comes out in hours.
+function hourlySeries(userId, days, now = Date.now()) {
+  const d = ensureLoaded(now);
+  const todayStart = Math.floor(now / DAY_MS) * DAY_MS;
+  const startMs = todayStart - (days - 1) * DAY_MS;
+  const count = Math.floor((now - startMs) / HOUR_MS) + 1;
+  const m = new Array(count).fill(0);
+  const v = new Array(count).fill(0);
+  for (let i = 0; i < count; i++) {
+    const users = d.hours[hourKey(startMs + i * HOUR_MS)] || {};
+    const buckets = userId ? (users[userId] ? [users[userId]] : []) : Object.values(users);
+    for (const b of buckets) {
+      for (const n of Object.values(b.m || {})) m[i] += n;
+      for (const s of Object.values(b.v || {})) v[i] += s / 3600;
+    }
+  }
+  const dayLabels = [];
+  for (let k = 0; k < days; k++) {
+    dayLabels.push(new Date(startMs + k * DAY_MS)
+      .toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }));
+  }
+  return { m, v, dayLabels, days };
+}
+
+// Per-UTC-day series for one member, oldest first, today last.
 function dailySeries(userId, days, now = Date.now()) {
   const d = ensureLoaded(now);
   const out = [];
@@ -277,6 +419,28 @@ function dailySeries(userId, days, now = Date.now()) {
       v = d.days[dk][userId].v || 0;
     }
     out.push({ day: dk, m, v });
+  }
+  return out;
+}
+
+// Distinct active members per UTC day (the chart's contributor bars
+// and a cross-check on the Contributors tiles).
+function contributorsDaily(days, now = Date.now()) {
+  const d = ensureLoaded(now);
+  const todayStart = Math.floor(now / DAY_MS) * DAY_MS;
+  const out = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const dayStart = todayStart - i * DAY_MS;
+    const seen = new Set();
+    for (let h = 0; h < 24; h++) {
+      const users = d.hours[hourKey(dayStart + h * HOUR_MS)] || {};
+      for (const [userId, b] of Object.entries(users)) {
+        const m = Object.values(b.m || {}).reduce((a, n) => a + n, 0);
+        const v = Object.values(b.v || {}).reduce((a, s) => a + s, 0);
+        if (m > 0 || v > 0) seen.add(userId);
+      }
+    }
+    out.push(seen.size);
   }
   return out;
 }
@@ -311,6 +475,22 @@ function topChannels(chanMap, limit = 5) {
     .slice(0, limit);
 }
 
+function topUsers(userMap, kind, limit = 5) {
+  return [...userMap.entries()]
+    .map(([userId, t]) => ({ userId, n: t[kind] || 0 }))
+    .filter((r) => r.n > 0)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, limit);
+}
+
+// An emoji map as a ranked list: [{ key, count }], highest first.
+function topEmojis(emojiMap, limit = 5) {
+  return Object.entries(emojiMap || {})
+    .map(([key, count]) => ({ key, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit);
+}
+
 function fmtHours(seconds) {
   const h = (seconds || 0) / 3600;
   if (h > 0 && h < 0.05) return '<0.1 hours';
@@ -322,28 +502,6 @@ function fmtDate(date) {
   return date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
 
-// Everything the card draws, minus display names (the caller resolves
-// channel names from the guild). metric/periodDays are the view state.
-function cardData(userId, metric, periodDays, now = Date.now()) {
-  const w1 = windowTotals(userId, 24, now);
-  const w7 = windowTotals(userId, 7 * 24, now);
-  const w28 = windowTotals(userId, 28 * 24, now);
-  const period = periodDays === 28 ? w28 : w7;
-  const mr = rankOf(userId, 'm');
-  const vr = rankOf(userId, 'v');
-  return {
-    msgRank: mr ? `#${mr}` : 'No data',
-    voiceRank: vr ? `#${vr}` : 'No data',
-    msgRows: [['1d', fmtNum(w1.m)], ['7d', fmtNum(w7.m)], ['28d', fmtNum(w28.m)]],
-    voiceRows: [['1d', fmtHours(w1.v)], ['7d', fmtHours(w7.v)], ['28d', fmtHours(w28.v)]],
-    topTextList: topChannels(period.mc),
-    topVoiceList: topChannels(period.vc),
-    series: dailySeries(userId, periodDays, now).map((p) => ({ m: p.m, v: Math.round((p.v / 3600) * 10) / 10 })),
-    metric,
-    periodLabel: periodDays === 28 ? 'Last 28 days' : 'Last 7 days',
-  };
-}
-
 // ─── Discord adapters ───────────────────────────────────────────────
 
 function onMessage(message) {
@@ -351,8 +509,35 @@ function onMessage(message) {
     if (!message || !message.guild || message.guild.id !== config.guildId) return;
     if (!message.author || message.author.bot) return;
     recordMessage(message.author.id, message.channelId, Date.now());
+    // Emoji counts only: the text is scanned for emoji tokens and
+    // never stored.
+    const emojis = extractEmojis(message.content);
+    if (emojis.length) recordEmojis(message.author.id, emojis, Date.now());
   } catch (e) {
     console.error('[activity] message count failed:', e.message);
+  }
+}
+
+// One reaction added. Counts for the member who reacted (never the
+// message author), in this guild only, bots excluded.
+function onReaction(reaction, user) {
+  try {
+    if (!reaction || !user || user.bot) return;
+    const guildId = (reaction.message && (reaction.message.guildId
+      || (reaction.message.guild && reaction.message.guild.id))) || null;
+    if (guildId !== config.guildId) return;
+    const emoji = reaction.emoji;
+    if (!emoji) return;
+    let entry = null;
+    if (emoji.id) {
+      entry = { key: `c:${emoji.id}`, id: emoji.id, name: emoji.name, animated: !!emoji.animated };
+    } else if (emoji.name) {
+      const glyph = emoji.name.replace(/\uFE0F/g, '');
+      if (glyph) entry = { key: `u:${glyph}`, glyph };
+    }
+    if (entry) recordEmojis(user.id, [entry], Date.now());
+  } catch (e) {
+    console.error('[activity] reaction count failed:', e.message);
   }
 }
 
@@ -460,70 +645,319 @@ function pickTopChannel(guild, list) {
   return { name: 'Deleted channel', n: list[0].n };
 }
 
-const METRIC_LABEL = { both: 'Chart: Both', messages: 'Chart: Messages', voice: 'Chart: Voice' };
-const NEXT_METRIC = { both: 'messages', messages: 'voice', voice: 'both' };
-
-function buttonsFor(userId, metric, periodDays) {
-  return [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`act:m:${userId}:${metric}:${periodDays}`).setLabel(METRIC_LABEL[metric]).setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`act:p:${userId}:${metric}:${periodDays}`).setLabel(periodDays === 28 ? 'Last 28 days' : 'Last 7 days').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`act:r:${userId}:${metric}:${periodDays}`).setLabel('Refresh').setStyle(ButtonStyle.Secondary),
-  )];
+// A ranked channel list with display names resolved: channels that
+// still exist get their sanitized name; gone ones (join-to-create
+// temp rooms) keep their count under the "Deleted channel" label.
+function resolveChannelList(guild, list) {
+  return (list || []).map((c) => {
+    const ch = guild ? guild.channels.cache.get(c.ch) : null;
+    return { name: ch ? sanitizeChannelName(ch.name) : 'Deleted channel', value: c.n };
+  });
 }
 
-// The plain-embed fallback for a card-service outage: the same
-// numbers, no image. Mirrors showoff's cardDownEmbed.
-function activityFallbackEmbed(name, cd, body) {
-  const lines = [
-    `**Message rank:** ${cd.msgRank} · **Voice rank:** ${cd.voiceRank}`,
-    `**Messages:** ${cd.msgRows.map(([k, v]) => `${v} (${k})`).join(' · ')}`,
-    `**Voice:** ${cd.voiceRows.map(([k, v]) => `${v} (${k})`).join(' · ')}`,
-  ];
-  if (body.topText) lines.push(`**Top text channel:** # ${body.topText.name} — ${body.topText.value}`);
-  if (body.topVoice) lines.push(`**Top voice channel:** ${body.topVoice.name} — ${body.topVoice.value}`);
-  return new EmbedBuilder()
-    .setColor(0x6b0e0e)
-    .setTitle(`${name} — Activity`)
-    .setDescription(lines.join('\n'))
-    .setFooter({ text: 'The card service is down right now, so this is the plain version.' });
+// ─── Icon fetches (avatars + emoji images for the card service) ─────
+// The card service is a pure renderer, so images ride in the payload
+// as base64, the same way item icons do for the other cards. Fetches
+// are cached per URL for the life of the process (bounded); a failed
+// fetch caches null and the card draws its text fallback instead.
+
+const iconCache = new Map();
+
+async function fetchIconB64(url) {
+  if (!url) return null;
+  if (process.env.SMOKE_OFFLINE) return null; // the smoke suites run offline by design
+  if (iconCache.has(url)) return iconCache.get(url);
+  let b64 = null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'OathForsaken-Bot/1.0 (https://oathforsaken.cc)' },
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (res.ok) b64 = Buffer.from(await res.arrayBuffer()).toString('base64');
+  } catch { /* the card falls back to text */ }
+  if (iconCache.size >= 400) iconCache.clear();
+  iconCache.set(url, b64);
+  return b64;
 }
 
-async function activityPayload(guild, user, metric = 'both', periodDays = 7) {
-  const cd = cardData(user.id, metric, periodDays);
+async function avatarB64(userLike) {
+  try {
+    if (!userLike || typeof userLike.displayAvatarURL !== 'function') return null;
+    return await fetchIconB64(userLike.displayAvatarURL({ extension: 'png', size: 128 }));
+  } catch {
+    return null;
+  }
+}
+
+// Twemoji file name for a unicode glyph: codepoints joined with '-',
+// dropping FE0F unless a ZWJ sequence needs it (the twemoji rule).
+function twemojiCodepoints(glyph) {
+  const cps = [...glyph].map((c) => c.codePointAt(0).toString(16));
+  if (!cps.includes('200d')) return cps.filter((c) => c !== 'fe0f').join('-');
+  return cps.join('-');
+}
+
+// Ranked emoji map -> card rows: [{ name, count, icon }]. Custom
+// emojis draw from the Discord CDN by id; unicode emojis from the
+// twemoji CDN by codepoint; the folded "other" count rides last
+// with no icon (the service labels it).
+async function emojiRows(emojiMap, otherCount, limit = 5) {
+  const d = ensureLoaded();
+  const rows = [];
+  for (const { key, count } of topEmojis(emojiMap, limit)) {
+    if (key.startsWith('c:')) {
+      const id = key.slice(2);
+      const meta = d.emojiNames[id] || {};
+      const ext = meta.animated ? 'gif' : 'png';
+      const icon = await fetchIconB64(`https://cdn.discordapp.com/emojis/${id}.${ext}?size=64`);
+      rows.push({ name: meta.name || 'emoji', count, icon });
+    } else {
+      const glyph = key.slice(2);
+      const icon = await fetchIconB64(
+        `https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/${twemojiCodepoints(glyph)}.png`);
+      rows.push({ name: glyph, count, icon, glyph });
+    }
+  }
+  if (otherCount > 0) rows.push({ name: 'Other emojis', count: otherCount, icon: null, other: true });
+  return rows;
+}
+
+// Resolve a ranked user list to card rows with names and avatars.
+async function memberRows(client, guild, ranked) {
+  const rows = [];
+  for (const r of ranked) {
+    let member = null;
+    if (guild) {
+      member = guild.members.cache.get(r.userId)
+        || await guild.members.fetch(r.userId).catch(() => null);
+    }
+    let name = null;
+    let avatar = null;
+    if (member) {
+      name = member.displayName;
+      avatar = await avatarB64(member.user);
+    } else if (client) {
+      const u = await client.users.fetch(r.userId).catch(() => null);
+      if (u) { name = u.username; avatar = await avatarB64(u); }
+    }
+    rows.push({ name: name || 'Unknown member', avatar, value: r.n });
+  }
+  return rows;
+}
+
+// ─── View bodies (what the card service draws) ──────────────────────
+
+const PERIODS = [1, 7, 14];
+const NEXT_PERIOD = { 1: 7, 7: 14, 14: 1 };
+const periodLabel = (days) => (days === 1 ? 'Last 24 hours' : `Last ${days} days`);
+
+function windowsOf(userId, now) {
+  const w1 = windowTotals(userId, 24, now);
+  const w7 = windowTotals(userId, 7 * 24, now);
+  const w14 = windowTotals(userId, 14 * 24, now);
+  return { w1, w7, w14, byPeriod: { 1: w1, 7: w7, 14: w14 } };
+}
+
+async function mineBody(client, guild, user, metric, periodDays, now = Date.now()) {
+  const { w1, w7, w14, byPeriod } = windowsOf(user.id, now);
+  const period = byPeriod[periodDays];
   let member = null;
   if (guild) {
     member = guild.members.cache.get(user.id)
       || await guild.members.fetch(user.id).catch(() => null);
   }
-  const name = (member && member.displayName) || user.username;
-  const topText = pickTopChannel(guild, cd.topTextList);
-  const topVoice = pickTopChannel(guild, cd.topVoiceList);
-  const body = {
-    name,
+  const mr = rankOf(user.id, 'm');
+  const vr = rankOf(user.id, 'v');
+  const series = hourlySeries(user.id, periodDays, now);
+  return {
+    view: 'mine',
+    guildName: (guild && guild.name) || 'Oath Forsaken',
+    name: (member && member.displayName) || user.username,
+    username: user.username,
+    avatar: await avatarB64(user),
     createdLabel: fmtDate(user.createdAt),
     joinedLabel: fmtDate(member ? member.joinedAt : null),
-    msgRank: cd.msgRank,
-    voiceRank: cd.voiceRank,
-    messages: { d1: cd.msgRows[0][1], d7: cd.msgRows[1][1], d28: cd.msgRows[2][1] },
-    voice: { d1: cd.voiceRows[0][1], d7: cd.voiceRows[1][1], d28: cd.voiceRows[2][1] },
-    topText: topText ? { name: topText.name, value: `${fmtNum(topText.n)} messages` } : null,
-    topVoice: topVoice ? { name: topVoice.name, value: fmtHours(topVoice.n) } : null,
-    series: cd.series,
+    msgRank: mr ? `#${mr}` : 'No data',
+    voiceRank: vr ? `#${vr}` : 'No data',
+    messages: { d1: w1.m, d7: w7.m, d14: w14.m },
+    voice: { d1: w1.v, d7: w7.v, d14: w14.v },
+    topText: resolveChannelList(guild, topChannels(period.mc, 2)),
+    topVoice: resolveChannelList(guild, topChannels(period.vc, 1))[0] || null,
+    emojis: await emojiRows(period.e, period.eo, 5),
+    hours: { m: series.m, v: series.v.map((x) => Math.round(x * 1000) / 1000) },
+    dayLabels: series.dayLabels,
     metric,
-    periodLabel: cd.periodLabel,
+    periodDays,
+    periodLabel: periodLabel(periodDays),
   };
+}
+
+async function topBody(client, guild, periodDays, now = Date.now()) {
+  const sw = serverWindow(periodDays * 24, now);
+  return {
+    view: 'top',
+    guildName: (guild && guild.name) || 'Oath Forsaken',
+    membersMsg: await memberRows(client, guild, topUsers(sw.users, 'm', 5)),
+    channelsMsg: resolveChannelList(guild, topChannels(sw.mc, 5)),
+    membersVoice: await memberRows(client, guild, topUsers(sw.users, 'v', 5)),
+    channelsVoice: resolveChannelList(guild, topChannels(sw.vc, 5)),
+    periodDays,
+    periodLabel: periodLabel(periodDays),
+  };
+}
+
+async function serverBody(client, guild, periodDays, now = Date.now()) {
+  const s1 = serverWindow(24, now);
+  const s7 = serverWindow(7 * 24, now);
+  const s14 = serverWindow(14 * 24, now);
+  const byPeriod = { 1: s1, 7: s7, 14: s14 };
+  const period = byPeriod[periodDays];
+  const series = hourlySeries(null, periodDays, now);
+  const topMsgMembers = await memberRows(client, guild, topUsers(period.users, 'm', 3));
+  const topVoiceMember = (await memberRows(client, guild, topUsers(period.users, 'v', 1)))[0] || null;
+  return {
+    view: 'server',
+    guildName: (guild && guild.name) || 'Oath Forsaken',
+    createdLabel: fmtDate(guild ? guild.createdAt : null),
+    messages: { d1: s1.m, d7: s7.m, d14: s14.m },
+    voice: { d1: s1.v, d7: s7.v, d14: s14.v },
+    contributors: { d1: s1.contributors, d7: s7.contributors, d14: s14.contributors },
+    topMembers: topMsgMembers,
+    topVoiceMember,
+    topChannels: resolveChannelList(guild, topChannels(period.mc, 3)),
+    topVoiceChannel: resolveChannelList(guild, topChannels(period.vc, 1))[0] || null,
+    emojis: await emojiRows(period.e, period.eo, 5),
+    hours: { m: series.m, v: series.v.map((x) => Math.round(x * 1000) / 1000) },
+    contribDays: contributorsDaily(periodDays, now),
+    dayLabels: series.dayLabels,
+    periodDays,
+    periodLabel: periodLabel(periodDays),
+  };
+}
+
+async function buildBody(client, guild, user, state) {
+  if (state.view === 'top') return topBody(client, guild, state.periodDays);
+  if (state.view === 'server') return serverBody(client, guild, state.periodDays);
+  return mineBody(client, guild, user, state.metric, state.periodDays);
+}
+
+// ─── Buttons ────────────────────────────────────────────────────────
+// State rides in the customId:
+//   act:<kind>:<userId>:<view>:<metric>:<days>
+// kind: v = switch view (view field is the target), m = cycle the
+// chart metric, p = cycle the period (1 -> 7 -> 14), r = refresh.
+// Anyone may press them (it is a public flex card); they only ever
+// re-render the same card in place. Pre-upgrade cards carry the old
+// five-part form (act:<kind>:<userId>:<metric>:<days>); those parse
+// as the Mine view.
+
+const METRIC_LABEL = { both: 'Chart: Both', messages: 'Chart: Messages', voice: 'Chart: Voice' };
+const NEXT_METRIC = { both: 'messages', messages: 'voice', voice: 'both' };
+const VIEWS = ['mine', 'top', 'server'];
+const VIEW_LABEL = { mine: 'Mine', top: 'Top', server: 'Server' };
+
+function buttonsFor(userId, state) {
+  const { view, metric, periodDays } = state;
+  const viewRow = new ActionRowBuilder().addComponents(
+    VIEWS.map((v) => new ButtonBuilder()
+      .setCustomId(`act:v:${userId}:${v}:${metric}:${periodDays}`)
+      .setLabel(VIEW_LABEL[v])
+      .setStyle(v === view ? ButtonStyle.Primary : ButtonStyle.Secondary)),
+  );
+  const row2 = [];
+  if (view === 'mine') {
+    row2.push(new ButtonBuilder()
+      .setCustomId(`act:m:${userId}:${view}:${metric}:${periodDays}`)
+      .setLabel(METRIC_LABEL[metric])
+      .setStyle(ButtonStyle.Secondary));
+  }
+  row2.push(new ButtonBuilder()
+    .setCustomId(`act:p:${userId}:${view}:${metric}:${periodDays}`)
+    .setLabel(periodLabel(periodDays))
+    .setStyle(ButtonStyle.Secondary));
+  row2.push(new ButtonBuilder()
+    .setCustomId(`act:r:${userId}:${view}:${metric}:${periodDays}`)
+    .setLabel('Refresh')
+    .setStyle(ButtonStyle.Secondary));
+  return [viewRow, new ActionRowBuilder().addComponents(...row2)];
+}
+
+function parseButtonState(parts) {
+  // parts[0] is 'act'. Legacy form has 5 parts, the new form 6.
+  const kind = parts[1];
+  const userId = parts[2];
+  let view = 'mine';
+  let metric = 'both';
+  let periodDays = 7;
+  if (parts.length >= 6) {
+    view = VIEWS.includes(parts[3]) ? parts[3] : 'mine';
+    metric = NEXT_METRIC[parts[4]] ? parts[4] : 'both';
+    periodDays = PERIODS.includes(Number(parts[5])) ? Number(parts[5]) : 7;
+  } else {
+    metric = NEXT_METRIC[parts[3]] ? parts[3] : 'both';
+    periodDays = Number(parts[4]) === 28 ? 14 : 7;
+  }
+  if (kind === 'v' && parts.length >= 6) view = VIEWS.includes(parts[3]) ? parts[3] : 'mine';
+  if (kind === 'm') metric = NEXT_METRIC[metric] || 'both';
+  if (kind === 'p') periodDays = NEXT_PERIOD[periodDays] || 7;
+  return { userId, state: { view, metric, periodDays } };
+}
+
+// The plain-embed fallback for a card-service outage: the same
+// numbers, no image. Mirrors showoff's cardDownEmbed.
+function activityFallbackEmbed(body) {
+  const e = new EmbedBuilder().setColor(0x6b0e0e);
+  if (body.view === 'top') {
+    const list = (rows, fmt) => (rows.length
+      ? rows.map((r, i) => `${i + 1}. ${r.name} — ${fmt(r.value)}`).join('\n')
+      : 'No data yet');
+    e.setTitle(`${body.guildName} — Top activity`)
+      .setDescription([
+        `**Top members — Messages**\n${list(body.membersMsg, (n) => `${fmtNum(n)} messages`)}`,
+        `**Top channels — Messages**\n${list(body.channelsMsg, (n) => `${fmtNum(n)} messages`)}`,
+        `**Top members — Voice**\n${list(body.membersVoice, fmtHours)}`,
+        `**Top channels — Voice**\n${list(body.channelsVoice, fmtHours)}`,
+      ].join('\n\n'));
+  } else if (body.view === 'server') {
+    e.setTitle(`${body.guildName} — Server activity`)
+      .setDescription([
+        `**Messages:** ${fmtNum(body.messages.d1)} (1d) · ${fmtNum(body.messages.d7)} (7d) · ${fmtNum(body.messages.d14)} (14d)`,
+        `**Voice:** ${fmtHours(body.voice.d1)} (1d) · ${fmtHours(body.voice.d7)} (7d) · ${fmtHours(body.voice.d14)} (14d)`,
+        `**Contributors:** ${fmtNum(body.contributors.d1)} (1d) · ${fmtNum(body.contributors.d7)} (7d) · ${fmtNum(body.contributors.d14)} (14d)`,
+      ].join('\n'));
+  } else {
+    const lines = [
+      `**Message rank:** ${body.msgRank} · **Voice rank:** ${body.voiceRank}`,
+      `**Messages:** ${fmtNum(body.messages.d1)} (1d) · ${fmtNum(body.messages.d7)} (7d) · ${fmtNum(body.messages.d14)} (14d)`,
+      `**Voice:** ${fmtHours(body.voice.d1)} (1d) · ${fmtHours(body.voice.d7)} (7d) · ${fmtHours(body.voice.d14)} (14d)`,
+    ];
+    if (body.topText && body.topText.length) {
+      lines.push(`**Top text channel:** # ${body.topText[0].name} — ${fmtNum(body.topText[0].value)} messages`);
+    }
+    if (body.topVoice) lines.push(`**Top voice channel:** ${body.topVoice.name} — ${fmtHours(body.topVoice.value)}`);
+    e.setTitle(`${body.name} — Activity`).setDescription(lines.join('\n'));
+  }
+  return e.setFooter({ text: 'The card service is down right now, so this is the plain version.' });
+}
+
+async function activityPayload(client, guild, user, state = { view: 'mine', metric: 'both', periodDays: 7 }) {
+  const body = await buildBody(client, guild, user, state);
   const card = await fetchActivityCard(body);
   if (card) {
     return {
       files: [new AttachmentBuilder(card, { name: 'activity.png' })],
-      components: buttonsFor(user.id, metric, periodDays),
+      embeds: [],
+      components: buttonsFor(user.id, state),
     };
   }
   return {
-    embeds: [activityFallbackEmbed(name, cd, body)],
+    embeds: [activityFallbackEmbed(body)],
     files: [],
     attachments: [],
-    components: [],
+    components: buttonsFor(user.id, state),
   };
 }
 
@@ -534,27 +968,18 @@ async function handleActivityCommand(interaction) {
     return;
   }
   await interaction.deferReply();
-  const payload = await activityPayload(interaction.guild, user);
+  const payload = await activityPayload(interaction.client, interaction.guild, user);
   await interaction.editReply(payload);
 }
 
-// Button state rides in the customId: act:<kind>:<userId>:<metric>:<days>.
-// Anyone may press them (it is a public flex card); they only ever
-// re-render the same member's card in place.
 async function handleActivityButton(interaction) {
-  const parts = interaction.customId.split(':');
-  const kind = parts[1];
-  const userId = parts[2];
-  let metric = parts[3] || 'both';
-  let periodDays = Number(parts[4]) === 28 ? 28 : 7;
-  if (kind === 'm') metric = NEXT_METRIC[metric] || 'both';
-  if (kind === 'p') periodDays = periodDays === 28 ? 7 : 28;
+  const { userId, state } = parseButtonState(interaction.customId.split(':'));
   const user = await interaction.client.users.fetch(userId).catch(() => null);
   if (!user) {
     await interaction.reply({ content: 'That member could not be loaded anymore.', ephemeral: true });
     return;
   }
-  const payload = await activityPayload(interaction.guild, user, metric, periodDays);
+  const payload = await activityPayload(interaction.client, interaction.guild, user, state);
   await interaction.update(payload);
 }
 
@@ -562,7 +987,7 @@ const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('activity')
-      .setDescription('Your Discord activity card: messages, voice time, and server ranks')
+      .setDescription('Discord activity cards: your stats, the leaderboards, and the server overview')
       .addUserOption((o) => o.setName('member').setDescription('Whose card (default: you)').setRequired(false)),
     run: handleActivityCommand,
   },
@@ -615,19 +1040,24 @@ module.exports = {
   commands,
   handleActivityButton,
   onMessage,
+  onReaction,
   onVoiceStateUpdate,
   onMemberRemove,
   start,
   rollup,
   flush,
+  activityPayload,
   // Engine internals, exported for the test suite.
   _test: {
-    FILE, MERGE_FILE, hourKey, dayKey, emptyData, ensureLoaded, recordMessage, accrueVoice,
-    onVoiceTransition, tickVoice, windowTotals, dailySeries, rankOf, topChannel, topChannels,
-    fmtHours, cardData, mergeBackfill, checkMerge, rollup,
-    sanitizeChannelName, pickTopChannel,
+    FILE, MERGE_FILE, hourKey, dayKey, emptyData, ensureLoaded, recordMessage, recordEmojis,
+    extractEmojis, accrueVoice,
+    onVoiceTransition, tickVoice, windowTotals, serverWindow, hourlySeries, dailySeries,
+    contributorsDaily, rankOf, topChannel, topChannels, topUsers, topEmojis,
+    fmtHours, mergeBackfill, checkMerge, rollup,
+    sanitizeChannelName, pickTopChannel, parseButtonState, buttonsFor,
+    buildBody, emojiRows, EMOJI_HOUR_CAP,
     sessions,
-    reset() { data = null; dirty = false; sessions.clear(); },
+    reset() { data = null; dirty = false; sessions.clear(); iconCache.clear(); },
     isDirty: () => dirty,
     raw: () => data,
     setFile(f) { /* tests sandbox the whole tree, so FILE is already the copy's */ void f; },
