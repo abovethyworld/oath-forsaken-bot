@@ -452,6 +452,62 @@ function contributorsDaily(days, now = Date.now()) {
   return out;
 }
 
+// ─── Roster aggregates (Owner Controls quiet roster) ────────────────
+// Per-member totals for the quiet roster card: all-time totals, the
+// trailing 14d / 28d windows, each member's last active day, and the
+// store's real coverage floors — the first day any message and the
+// first day any voice was counted. Messages reach back to the
+// backfill floor; voice exists only since tracking started, so the
+// two floors differ, and the card prints both so a voice zero is
+// never read as "never been in voice, ever". Days are UTC day keys
+// ('YYYY-MM-DD'), the store's own grain. The windows read the hourly
+// buckets only: buckets are kept 35 days, so 14d and 28d are always
+// fully covered.
+function rosterStats(now = Date.now()) {
+  const d = ensureLoaded(now);
+  const users = {};
+  const get = (id) => users[id] || (users[id] = {
+    m: 0, v: 0, lastActive: null, d14: { m: 0, v: 0 }, d28: { m: 0, v: 0 },
+  });
+  for (const [userId, t] of Object.entries(d.totals)) {
+    const u = get(userId);
+    u.m = t.m || 0;
+    u.v = t.v || 0;
+  }
+  let messagesSince = null;
+  let voiceSince = null;
+  const note = (day, userId, m, v) => {
+    if (m > 0 && (messagesSince === null || day < messagesSince)) messagesSince = day;
+    if (v > 0 && (voiceSince === null || day < voiceSince)) voiceSince = day;
+    if (m > 0 || v > 0) {
+      const u = get(userId);
+      if (u.lastActive === null || day > u.lastActive) u.lastActive = day;
+    }
+  };
+  for (const [hk, members] of Object.entries(d.hours)) {
+    const day = dayKey(Number(hk) * HOUR_MS);
+    for (const [userId, b] of Object.entries(members)) {
+      let m = 0;
+      let v = 0;
+      for (const n of Object.values(b.m || {})) m += n;
+      for (const s of Object.values(b.v || {})) v += s;
+      note(day, userId, m, v);
+    }
+  }
+  for (const [day, members] of Object.entries(d.days)) {
+    for (const [userId, du] of Object.entries(members)) {
+      note(day, userId, du.m || 0, du.v || 0);
+    }
+  }
+  for (const userId of Object.keys(users)) {
+    const w14 = windowTotals(userId, 14 * 24, now);
+    const w28 = windowTotals(userId, 28 * 24, now);
+    users[userId].d14 = { m: w14.m, v: w14.v };
+    users[userId].d28 = { m: w28.m, v: w28.v };
+  }
+  return { coverage: { messagesSince, voiceSince }, users };
+}
+
 // 1-based rank by all-time tracked total; null when the member has
 // no tracked total of that kind. Ties share the better rank.
 function rankOf(userId, kind) {
@@ -1109,6 +1165,7 @@ module.exports = {
   start,
   rollup,
   flush,
+  rosterStats,
   activityPayload,
   // Engine internals, exported for the test suite.
   _test: {
@@ -1116,6 +1173,7 @@ module.exports = {
     extractEmojis, accrueVoice,
     onVoiceTransition, tickVoice, windowTotals, serverWindow, hourlySeries, dailySeries,
     contributorsDaily, rankOf, topChannel, topChannels, topUsers, topEmojis,
+    rosterStats,
     fmtHours, mergeBackfill, checkMerge, rollup,
     sanitizeChannelName, pickTopChannel, resolveChannelList, channelVisibleToMembers,
     activityFallbackEmbed, parseButtonState, buttonsFor,

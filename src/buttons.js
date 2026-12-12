@@ -23,6 +23,7 @@ const { handleModmailButton } = require('./modmail');
 const { handleNoteButton } = require('./notes');
 const { handleReminderButton } = require('./reminder-panel');
 const { handleActivityButton } = require('./activity');
+const { handleQuietRosterButton } = require('./quiet-roster');
 const config = require('./config');
 
 function panelRoleIds() {
@@ -52,6 +53,7 @@ async function routeButton(interaction) {
   if (kind === 'note') return handleNoteButton(interaction);
   if (kind === 'remind') return handleReminderButton(interaction);
   if (kind === 'act') return handleActivityButton(interaction);
+  if (kind === 'quiet') return handleQuietRosterButton(interaction);
   if (kind === 'apply') return handleApplyButton(interaction);
   if (kind === 'cc') return handleCcButton(interaction);
   if (kind === 'womsync') return handleWomSyncButton(interaction);
