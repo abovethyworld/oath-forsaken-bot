@@ -26,6 +26,12 @@
 //   unrecoverable), so early windows simply show what has accrued.
 // - NOT tracked: presence/status and game/application activity.
 //   Deliberate, permanent exclusion (Gavin, Dec 11, 2026).
+// - STAFF LOCATIONS ARE NEVER NAMED on a card (Gavin, Dec 12, 2026:
+//   "Don't show staff"). The card posts publicly, so a channel only
+//   appears in a top-channels list if a base Member can view it.
+//   Staff channels and staff threads are dropped from every list on
+//   every view; the next public channel is promoted into the slot.
+//   Totals and ranks still count everything — only names are hidden.
 //
 // STORAGE: data/activity.json — hourly buckets for the last 35 days,
 // a daily rollup that keeps per-day totals beyond that, and running
@@ -47,6 +53,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   AttachmentBuilder, EmbedBuilder, SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  PermissionFlagsBits,
 } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
@@ -467,12 +474,15 @@ function topChannel(chanMap) {
 }
 
 // The same ranking as a list, highest first, so the card can walk
-// past channels that no longer exist (see pickTopChannel).
-function topChannels(chanMap, limit = 5) {
-  return Object.entries(chanMap || {})
+// past channels that may not be named (see resolveChannelList).
+// Without an explicit limit the full ranking comes back: the card
+// filters first and limits after, so a dropped channel's slot is
+// filled by the next public one.
+function topChannels(chanMap, limit) {
+  const ranked = Object.entries(chanMap || {})
     .map(([ch, n]) => ({ ch, n }))
-    .sort((a, b) => b.n - a.n)
-    .slice(0, limit);
+    .sort((a, b) => b.n - a.n);
+  return limit ? ranked.slice(0, limit) : ranked;
 }
 
 function topUsers(userMap, kind, limit = 5) {
@@ -629,30 +639,81 @@ function sanitizeChannelName(name) {
   return s || 'Unknown channel';
 }
 
+// ─── Privacy filter: staff locations are never named on a card ─────
+// The card posts publicly, whoever it is about and whoever ran the
+// command. A channel may be NAMED on it only if it is viewable by
+// the base Member role (config.roles.member) — i.e. its effective
+// View permission for a plain member, which is @everyone's view as
+// modified by the channel's overwrites for @everyone and for the
+// Member role. Staff-Chat, Bot-Commands-Staff, the mod channels,
+// Owner-Notes, ticket threads and the like all fail that check and
+// are excluded from every channel list on every view. A thread is
+// judged by its PARENT channel's visibility. Totals, ranks and the
+// chart still count those channels — only their names are hidden.
+function channelVisibleToMembers(guild, channel) {
+  if (!guild || !channel) return false;
+  let ch = channel;
+  if (typeof ch.isThread === 'function' && ch.isThread()) {
+    ch = ch.parent
+      || (ch.parentId && guild.channels && guild.channels.cache
+        ? guild.channels.cache.get(ch.parentId)
+        : null)
+      || ch;
+  }
+  if (typeof ch.permissionsFor !== 'function') {
+    // Real guild channels always expose permissionsFor. A bare
+    // object without one is a test double, treated as visible.
+    return true;
+  }
+  try {
+    const perms = ch.permissionsFor(config.roles.member);
+    return !!(perms && perms.has(PermissionFlagsBits.ViewChannel));
+  } catch {
+    return false; // unresolvable: fail closed, never name it
+  }
+}
+
 // Pick the headline channel for a top list: the highest-counted
-// channel that still exists in the guild. Deleted channels (the
-// join-to-create temp rooms, mostly) never headline the card; only
-// when every counted channel is gone does the top one appear, under
-// the clean label "Deleted channel".
+// channel the card may name. Deleted channels (the join-to-create
+// temp rooms, mostly) never headline the card while a nameable one
+// exists; only when every nameable channel is gone does a deleted
+// one appear, under the clean label "Deleted channel". When every
+// counted channel still exists but is staff-only, there is nothing
+// the card may show and the pick is null.
 function pickTopChannel(guild, list) {
   if (!list || !list.length) return null;
   if (guild) {
     for (const cand of list) {
       const ch = guild.channels.cache.get(cand.ch);
-      if (ch) return { name: sanitizeChannelName(ch.name), n: cand.n };
+      if (ch && channelVisibleToMembers(guild, ch)) {
+        return { name: sanitizeChannelName(ch.name), n: cand.n };
+      }
     }
+    const gone = list.find((cand) => !guild.channels.cache.get(cand.ch));
+    if (gone) return { name: 'Deleted channel', n: gone.n };
+    return null;
   }
   return { name: 'Deleted channel', n: list[0].n };
 }
 
-// A ranked channel list with display names resolved: channels that
-// still exist get their sanitized name; gone ones (join-to-create
-// temp rooms) keep their count under the "Deleted channel" label.
-function resolveChannelList(guild, list) {
-  return (list || []).map((c) => {
+// A ranked channel list with display names resolved, privacy
+// filtered (see channelVisibleToMembers): existing channels a base
+// Member cannot view are dropped entirely, and the limit applies
+// AFTER the drop, so the next public channel is promoted into the
+// freed slot. Channels that no longer exist keep their count under
+// the "Deleted channel" label — there is no name left to leak.
+// Every card body (and therefore the plain-embed fallback, which is
+// built from the same body) goes through this one function.
+function resolveChannelList(guild, list, limit = 5) {
+  const rows = [];
+  for (const c of list || []) {
+    if (rows.length >= limit) break;
     const ch = guild ? guild.channels.cache.get(c.ch) : null;
-    return { name: ch ? sanitizeChannelName(ch.name) : 'Deleted channel', value: c.n };
-  });
+    if (!ch) { rows.push({ name: 'Deleted channel', value: c.n }); continue; }
+    if (!channelVisibleToMembers(guild, ch)) continue;
+    rows.push({ name: sanitizeChannelName(ch.name), value: c.n });
+  }
+  return rows;
 }
 
 // ─── Icon fetches (avatars + emoji images for the card service) ─────
@@ -784,8 +845,8 @@ async function mineBody(client, guild, user, metric, periodDays, now = Date.now(
     voiceRank: vr ? `#${vr}` : 'No data',
     messages: { d1: w1.m, d7: w7.m, d14: w14.m },
     voice: { d1: w1.v, d7: w7.v, d14: w14.v },
-    topText: resolveChannelList(guild, topChannels(period.mc, 2)),
-    topVoice: resolveChannelList(guild, topChannels(period.vc, 1))[0] || null,
+    topText: resolveChannelList(guild, topChannels(period.mc), 2),
+    topVoice: resolveChannelList(guild, topChannels(period.vc), 1)[0] || null,
     emojis: await emojiRows(period.e, period.eo, 5),
     hours: { m: series.m, v: series.v.map((x) => Math.round(x * 1000) / 1000) },
     dayLabels: series.dayLabels,
@@ -801,9 +862,9 @@ async function topBody(client, guild, periodDays, now = Date.now()) {
     view: 'top',
     guildName: (guild && guild.name) || 'Oath Forsaken',
     membersMsg: await memberRows(client, guild, topUsers(sw.users, 'm', 5)),
-    channelsMsg: resolveChannelList(guild, topChannels(sw.mc, 5)),
+    channelsMsg: resolveChannelList(guild, topChannels(sw.mc), 5),
     membersVoice: await memberRows(client, guild, topUsers(sw.users, 'v', 5)),
-    channelsVoice: resolveChannelList(guild, topChannels(sw.vc, 5)),
+    channelsVoice: resolveChannelList(guild, topChannels(sw.vc), 5),
     periodDays,
     periodLabel: periodLabel(periodDays),
   };
@@ -827,8 +888,8 @@ async function serverBody(client, guild, periodDays, now = Date.now()) {
     contributors: { d1: s1.contributors, d7: s7.contributors, d14: s14.contributors },
     topMembers: topMsgMembers,
     topVoiceMember,
-    topChannels: resolveChannelList(guild, topChannels(period.mc, 3)),
-    topVoiceChannel: resolveChannelList(guild, topChannels(period.vc, 1))[0] || null,
+    topChannels: resolveChannelList(guild, topChannels(period.mc), 3),
+    topVoiceChannel: resolveChannelList(guild, topChannels(period.vc), 1)[0] || null,
     emojis: await emojiRows(period.e, period.eo, 5),
     hours: { m: series.m, v: series.v.map((x) => Math.round(x * 1000) / 1000) },
     contribDays: contributorsDaily(periodDays, now),
@@ -1054,7 +1115,8 @@ module.exports = {
     onVoiceTransition, tickVoice, windowTotals, serverWindow, hourlySeries, dailySeries,
     contributorsDaily, rankOf, topChannel, topChannels, topUsers, topEmojis,
     fmtHours, mergeBackfill, checkMerge, rollup,
-    sanitizeChannelName, pickTopChannel, parseButtonState, buttonsFor,
+    sanitizeChannelName, pickTopChannel, resolveChannelList, channelVisibleToMembers,
+    activityFallbackEmbed, parseButtonState, buttonsFor,
     buildBody, emojiRows, EMOJI_HOUR_CAP,
     sessions,
     reset() { data = null; dirty = false; sessions.clear(); iconCache.clear(); },

@@ -225,6 +225,109 @@ async function run() {
     assert.strictEqual(T.pickTopChannel(guildWith([CH_A]), []), null, 'no counts: no headline');
   }
 
+  // ---- Privacy filter: staff locations are never named on a card --------
+  // Gavin, Dec 12, 2026: his own public card named Staff-Chat in Top
+  // channels. A channel is nameable only when the base Member role
+  // can view it (permissionsFor(memberRole) says so); staff channels
+  // drop out of every list and the next public channel is promoted.
+  {
+    const CH_STAFF = '444444444444444444';
+    const pubChan = (name) => ({ name, permissionsFor: () => ({ has: () => true }) });
+    const staffChan = (name) => ({ name, permissionsFor: () => ({ has: () => false }) });
+
+    // The check is run for the Member role from the config.
+    {
+      let askedFor = null;
+      const ch = { name: 'x', permissionsFor: (roleId) => { askedFor = roleId; return { has: () => true }; } };
+      const guild = { channels: { cache: { get: () => ch } } };
+      assert.strictEqual(T.channelVisibleToMembers(guild, ch), true, 'a member-viewable channel is nameable');
+      assert.strictEqual(askedFor, config.roles.member, 'visibility is judged for the base Member role');
+      assert.strictEqual(T.channelVisibleToMembers(guild, staffChan('🛡️-Staff-Chat')), false,
+        'a channel members cannot view is not nameable');
+    }
+
+    // Threads are judged by their parent channel.
+    {
+      const guild = { channels: { cache: { get: (id) => (id === CH_STAFF ? staffChan('staff-parent') : undefined) } } };
+      const threadOfStaff = { name: 'ticket-1', isThread: () => true, parent: staffChan('staff-parent'), parentId: CH_STAFF };
+      const threadOfPublic = { name: 'goal-thread', isThread: () => true, parent: pubChan('💬-𝐆𝐞𝐧𝐞𝐫𝐚𝐥'), parentId: CH_A };
+      const threadByParentId = { name: 'ticket-2', isThread: () => true, parent: null, parentId: CH_STAFF };
+      assert.strictEqual(T.channelVisibleToMembers(guild, threadOfStaff), false, 'a thread under a staff parent is out');
+      assert.strictEqual(T.channelVisibleToMembers(guild, threadOfPublic), true, 'a thread under a public parent is fine');
+      assert.strictEqual(T.channelVisibleToMembers(guild, threadByParentId), false, 'the parent resolves by id when the object is missing');
+    }
+
+    // resolveChannelList: staff excluded, next public promoted, and
+    // the pick walks past staff channels the same way.
+    {
+      const chans = {
+        [CH_STAFF]: staffChan('🛡️-Staff-Chat'),
+        [CH_A]: pubChan('💬-𝐆𝐞𝐧𝐞𝐫𝐚𝐥'),
+        [CH_B]: pubChan('⌨️-Bot-Commands'),
+      };
+      const guild = { channels: { cache: { get: (id) => chans[id] } } };
+      const ranked = T.topChannels({ [CH_STAFF]: 100, [CH_A]: 80, [CH_B]: 60 });
+      const rows = T.resolveChannelList(guild, ranked, 2);
+      assert.deepStrictEqual(rows.map((r) => r.name), ['General', 'Bot-Commands'],
+        'the staff channel is dropped and both public channels fill the slots');
+      assert.deepStrictEqual(rows.map((r) => r.value), [80, 60], 'counts ride with their channels');
+      const pick = T.pickTopChannel(guild, ranked);
+      assert.strictEqual(pick.name, 'General', 'the headline pick skips the staff channel');
+      assert.strictEqual(pick.n, 80);
+      const allStaff = T.pickTopChannel(guild, T.topChannels({ [CH_STAFF]: 5 }));
+      assert.strictEqual(allStaff, null, 'only staff channels counted: nothing the card may show');
+    }
+
+    // End to end through the view bodies AND the fallback embed:
+    // totals still count the staff channel, no list names it.
+    fresh();
+    for (let i = 0; i < 5; i++) T.recordMessage(U1, CH_STAFF, NOW);
+    for (let i = 0; i < 3; i++) T.recordMessage(U1, CH_A, NOW);
+    T.accrueVoice(U1, CH_B, NOW - 2 * H, 7200); // staff voice, 2h
+    T.accrueVoice(U1, CH_C, NOW - 2 * H, 3600); // public voice, 1h
+    const chans = {
+      [CH_STAFF]: staffChan('🛡️-Staff-Chat'),
+      [CH_A]: pubChan('💬-𝐆𝐞𝐧𝐞𝐫𝐚𝐥'),
+      [CH_B]: staffChan('staff-voice'),
+      [CH_C]: pubChan('🎙️ · 𝐆𝐄𝐍𝐄𝐑𝐀𝐋'),
+    };
+    const user = {
+      id: U1, bot: false, username: 'someone',
+      createdAt: new Date(Date.UTC(2017, 0, 19)),
+      displayAvatarURL: () => 'http://127.0.0.1:1/avatar.png',
+    };
+    const guild = {
+      name: 'Oath Forsaken', createdAt: new Date(Date.UTC(2026, 9, 10)),
+      members: {
+        cache: { get: (id) => (id === U1 ? { displayName: 'Someone', joinedAt: new Date(Date.UTC(2025, 1, 9)), user } : undefined) },
+        fetch: async () => null,
+      },
+      channels: { cache: { get: (id) => chans[id] } },
+    };
+    const client = { users: { fetch: async () => user } };
+    const mine = await T.buildBody(client, guild, user, { view: 'mine', metric: 'both', periodDays: 14 });
+    assert.strictEqual(mine.messages.d14, 8, 'message totals still count the staff channel');
+    assert.deepStrictEqual(mine.topText, [{ name: 'General', value: 3 }],
+      'Mine top channels: staff channel gone, the public one promoted');
+    assert.strictEqual(mine.topVoice.name, 'GENERAL', 'Mine top voice: the public voice channel headlines');
+    assert.strictEqual(mine.topVoice.value, 3600);
+    assert.ok(!JSON.stringify(mine).includes('Staff-Chat'), 'no staff name anywhere in the Mine body');
+    const top = await T.buildBody(client, guild, user, { view: 'top', metric: 'both', periodDays: 14 });
+    assert.deepStrictEqual(top.channelsMsg.map((r) => r.name), ['General'], 'Top view message channels filtered');
+    assert.deepStrictEqual(top.channelsVoice.map((r) => r.name), ['GENERAL'], 'Top view voice channels filtered');
+    const server = await T.buildBody(client, guild, user, { view: 'server', metric: 'both', periodDays: 14 });
+    assert.deepStrictEqual(server.topChannels.map((r) => r.name), ['General'], 'Server view channels filtered');
+    assert.strictEqual(server.topVoiceChannel.name, 'GENERAL', 'Server view voice channel filtered');
+
+    // The plain-embed fallback is built from the same filtered body.
+    const fbMine = T.activityFallbackEmbed(mine).toJSON();
+    assert.ok(fbMine.description.includes('General'), 'fallback names the public channel');
+    assert.ok(!fbMine.description.includes('Staff-Chat'), 'fallback never names the staff channel');
+    const fbTop = T.activityFallbackEmbed(top).toJSON();
+    assert.ok(!fbTop.description.includes('Staff-Chat'), 'Top fallback never names the staff channel');
+    assert.ok(!fbTop.description.includes('staff-voice'), 'Top fallback never names the staff voice channel');
+  }
+
   // ---- Emoji extraction ---------------------------------------------------
   {
     const keys = (s) => T.extractEmojis(s).map((e) => e.key);
