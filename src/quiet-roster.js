@@ -14,7 +14,12 @@
 // Move-to-Friend writes no record — it clears it), so a person with
 // NO record who holds the Friend role is a Friend. Anyone else in
 // the guild (no record, no Friend role — newcomers who never
-// applied, bots) is not on the roster; there is no fourth section.
+// applied, bots) is not on the roster. A fourth VIEW, Gone Quiet,
+// is not a section: it cuts across all three sections and lists
+// everyone with no counted activity inside the selected window
+// (never-active people included; on All-time it is exactly the
+// never-active), longest quiet first, each row naming the standing
+// the record gives them.
 //
 // Numbers come from the activity store (counts only, never content)
 // via activity.rosterStats: all-time totals, trailing 14d / 28d
@@ -35,8 +40,8 @@
 //
 // The door is owner-only (isOwner: Lord of Chaos, no Administrator
 // bypass) on the post and on every card button. The Owner Controls
-// panel button that opens it is added only on Gavin's go — the
-// handler is wired and waiting (see owner-controls.js).
+// panel button shipped on Gavin's go (Dec 12, 2026), after he ruled
+// on the rendered proofs (see owner-controls.js).
 const {
   AttachmentBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
 } = require('discord.js');
@@ -52,13 +57,19 @@ const TEXT = {
   ownerOnly: 'Owner only.',
   posted: 'Quiet roster posted.',
   emptySection: 'No one is in this section.',
+  emptyGoneQuiet: 'No one is gone quiet in this window.',
 };
 
 const SECTIONS = ['friends', 'guests', 'members'];
+// Gone Quiet is a view over all three sections, not a fourth
+// standing: the controller offers it alongside the sections.
+const GONE_QUIET = 'gonequiet';
+const VIEWS = [...SECTIONS, GONE_QUIET];
 const SECTION_LABEL = {
   friends: 'Friends of the Clan',
   guests: 'Guests',
   members: 'Members',
+  gonequiet: 'Gone Quiet',
 };
 // Window flip order: all-time (totals since coverage start) is the
 // default, then the trailing windows the store supports.
@@ -129,6 +140,7 @@ function buildRoster({ people, membership, friendRoleId, stats, ccByUser }) {
     sections[section].push({
       userId: person.id,
       name: person.name || 'Unknown member',
+      section,
       lastActive,
       all: {
         m: st ? st.m || 0 : 0, v: st ? st.v || 0 : 0, c: cu ? cu.all || 0 : 0,
@@ -167,6 +179,31 @@ function sortEntries(entries, window) {
   });
 }
 
+// Gone Quiet: everyone on the roster with NO counted activity in
+// the selected window, across all three signals (messages, voice,
+// clan chat). A zero window total on every signal is exactly "last
+// active is older than the window"; people who have never been
+// counted have zero in every window, so they are always in. On
+// All-time the window total is the all-time total, so the view is
+// exactly the never-active — the extra lastActive check pins that
+// reading even if a store ever disagreed with itself. Sorted
+// longest quiet first (sortEntries: never-active at the top, then
+// least-recently active), same as the sections.
+function goneQuietEntries(roster, window) {
+  const w = WINDOWS.includes(window) ? window : 'all';
+  const all = [];
+  for (const sec of SECTIONS) {
+    for (const e of (roster && roster[sec]) || []) all.push(e);
+  }
+  const quiet = all.filter((e) => {
+    const t = e[w] || e.all;
+    if ((t.m || 0) !== 0 || (t.c || 0) !== 0 || (t.v || 0) !== 0) return false;
+    if (w === 'all') return !e.lastActive;
+    return true;
+  });
+  return sortEntries(quiet, w);
+}
+
 function paginate(entries, page, pageSize = PAGE_SIZE) {
   const total = (entries || []).length;
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -195,14 +232,20 @@ function fmtVoice(seconds) {
 
 // ---- Card body (what the card service draws) --------------------------
 function buildCardBody({ guildName, section, window, page, roster, coverage }) {
-  const sec = SECTIONS.includes(section) ? section : 'friends';
+  const sec = VIEWS.includes(section) ? section : 'friends';
   const win = WINDOWS.includes(window) ? window : 'all';
-  const sorted = sortEntries((roster && roster[sec]) || [], win);
+  const sorted = sec === GONE_QUIET
+    ? goneQuietEntries(roster, win)
+    : sortEntries((roster && roster[sec]) || [], win);
   const pg = paginate(sorted, page);
   const rows = pg.rows.map((e) => {
     const w = e[win] || e.all;
     return {
       name: e.name,
+      // Gone Quiet rows name the person's standing (from the
+      // record, via their section); section rows are already
+      // grouped under their standing's heading and carry null.
+      standing: sec === GONE_QUIET ? (SECTION_LABEL[e.section] || null) : null,
       messages: w.m || 0,
       cc: w.c || 0,
       voiceSeconds: Math.round(w.v || 0),
@@ -222,6 +265,7 @@ function buildCardBody({ guildName, section, window, page, roster, coverage }) {
     pages: pg.pages,
     total: pg.total,
     pageSize: PAGE_SIZE,
+    emptyText: sec === GONE_QUIET ? TEXT.emptyGoneQuiet : null,
     rows,
     messagesSince: fmtDay(coverage && coverage.messagesSince),
     voiceSince: fmtDay(coverage && coverage.voiceSince),
@@ -237,7 +281,7 @@ function buildCardBody({ guildName, section, window, page, roster, coverage }) {
 function buttonsFor(state) {
   const { section, window, page, pages } = state;
   const sectionRow = new ActionRowBuilder().addComponents(
-    SECTIONS.map((s) => new ButtonBuilder()
+    VIEWS.map((s) => new ButtonBuilder()
       .setCustomId(`quiet:s:${s}:${window}:1`)
       .setLabel(SECTION_LABEL[s])
       .setStyle(s === section ? ButtonStyle.Primary : ButtonStyle.Secondary)),
@@ -268,7 +312,7 @@ function buttonsFor(state) {
 function parseButtonState(parts) {
   // parts[0] is 'quiet'.
   const kind = parts[1];
-  let section = SECTIONS.includes(parts[2]) ? parts[2] : 'friends';
+  let section = VIEWS.includes(parts[2]) ? parts[2] : 'friends';
   let window = WINDOWS.includes(parts[3]) ? parts[3] : 'all';
   let page = Number.isFinite(Number(parts[4])) ? Math.trunc(Number(parts[4])) : 1;
   if (kind === 's') page = 1;
@@ -317,17 +361,19 @@ async function fetchQuietCard(body) {
 // of the same roster, as text. Mirrors activity's fallback habit.
 function quietFallbackEmbed(body) {
   const e = new EmbedBuilder().setColor(0x6b0e0e);
+  const order = body.section === GONE_QUIET ? 'longest quiet first' : 'quietest first';
   const lines = [
-    `**${body.sectionLabel}** · ${body.windowLabel} · Page ${body.page} of ${body.pages} · ${body.total} people, quietest first`,
+    `**${body.sectionLabel}** · ${body.windowLabel} · Page ${body.page} of ${body.pages} · ${body.total} people, ${order}`,
     `Messages counted since ${body.messagesSince || '—'} · Voice counted since ${body.voiceSince || '—'}`,
     `Clan chat counted since ${body.ccSince || '—'} — a clan-chat zero means not heard while a relay was online, not proof of inactivity`,
     '',
   ];
   if (!body.rows.length) {
-    lines.push(TEXT.emptySection);
+    lines.push(body.emptyText || TEXT.emptySection);
   } else {
     for (const r of body.rows) {
-      lines.push(`• ${r.name} — ${r.messages} messages · ${r.cc || 0} clan chat · ${fmtVoice(r.voiceSeconds)} · last active ${r.never ? 'never' : r.lastActive}`);
+      const who = r.standing ? `${r.name} (${r.standing})` : r.name;
+      lines.push(`• ${who} — ${r.messages} messages · ${r.cc || 0} clan chat · ${fmtVoice(r.voiceSeconds)} · last active ${r.never ? 'never' : r.lastActive}`);
     }
   }
   return e
@@ -381,7 +427,7 @@ async function quietRosterPayload(guild, state) {
   };
 }
 
-const DEFAULT_STATE = { section: 'friends', window: 'all', page: 1 };
+const DEFAULT_STATE = { section: 'members', window: 'all', page: 1 };
 
 // The Owner Controls door: posts the card as a fresh message in the
 // panel thread (the thread is the private surface, so the card is a
@@ -420,6 +466,8 @@ async function handleQuietRosterButton(interaction) {
 module.exports = {
   TEXT,
   SECTIONS,
+  GONE_QUIET,
+  VIEWS,
   SECTION_LABEL,
   WINDOWS,
   NEXT_WINDOW,
@@ -428,6 +476,7 @@ module.exports = {
   resolveSection,
   ccByUserFromStats,
   buildRoster,
+  goneQuietEntries,
   sortEntries,
   paginate,
   fmtDay,

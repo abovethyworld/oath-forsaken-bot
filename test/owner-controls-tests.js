@@ -405,13 +405,15 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
     '',
     '**Bounty** — Post and run clan bounties.',
     '',
+    '**Quiet roster** — Every Friend, Guest, and Member by how quiet they have been.',
+    '',
     '**Repost panels** — Refresh the CC Rank Checklist, Staff Controls, and this panel.',
   ].join('\n'));
   assert.strictEqual(embed.footer, undefined);
   const rows = ownerControls.buildButtons().map((r) => r.toJSON());
   assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
     [['octl:seniority', 'Sync seniority', 1], ['octl:status', 'Bot status', 1], ['octl:perms', 'Check permissions', 1]],
-    [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:bounty', 'Bounty', 1], ['octl:panels', 'Repost panels', 2]],
+    [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:bounty', 'Bounty', 1], ['octl:quiet', 'Quiet roster', 1], ['octl:panels', 'Repost panels', 2]],
   ]);
 });
 test('config: both panels are threaded under their verified parent channels', () => {

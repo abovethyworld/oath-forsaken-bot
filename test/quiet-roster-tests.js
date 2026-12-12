@@ -230,13 +230,115 @@ test('buildCardBody: a window flip reads that window’s numbers', () => {
   assert.strictEqual(body.messagesSince, null, 'no coverage claim when the store has none');
 });
 
+// ---- Gone Quiet: the cross-section view -------------------------------------
+const gqEntry = (name, section, lastActive, all, extra = {}) => ({
+  userId: name, name, section, lastActive,
+  all, d28: extra.d28 || all, d14: extra.d14 || all,
+});
+test('goneQuietEntries: All-time is exactly the never-active, across all sections', () => {
+  const roster = {
+    friends: [gqEntry('Never Friend', 'friends', null, { m: 0, v: 0, c: 0 })],
+    guests: [gqEntry('Never Guest', 'guests', null, { m: 0, v: 0, c: 0 })],
+    members: [
+      gqEntry('Active Once', 'members', '2026-11-21', { m: 40, v: 0, c: 0 }),
+      gqEntry('Never Member', 'members', null, { m: 0, v: 0, c: 0 }),
+    ],
+  };
+  assert.deepStrictEqual(qr.goneQuietEntries(roster, 'all').map((e) => e.name),
+    ['Never Friend', 'Never Guest', 'Never Member'],
+    'only the never-active, from every section; name order breaks the never tie');
+});
+test('goneQuietEntries: a window admits anyone silent in it on ALL three signals', () => {
+  const roster = {
+    friends: [], guests: [],
+    members: [
+      // Loud all-time, silent for 20 days: gone quiet on d14, not on d28.
+      gqEntry('Stale Loud', 'members', '2026-11-22', { m: 300, v: 7200, c: 12 },
+        { d28: { m: 9, v: 0, c: 1 }, d14: { m: 0, v: 0, c: 0 } }),
+      // One CC line inside 14d is enough to stay off the list.
+      gqEntry('Cc Only Recent', 'members', '2026-12-11', { m: 0, v: 0, c: 5 },
+        { d28: { m: 0, v: 0, c: 5 }, d14: { m: 0, v: 0, c: 2 } }),
+      // Voice alone inside the window also keeps a person off.
+      gqEntry('Voice Recent', 'members', '2026-12-10', { m: 0, v: 3600, c: 0 },
+        { d28: { m: 0, v: 3600, c: 0 }, d14: { m: 0, v: 1800, c: 0 } }),
+      gqEntry('Never', 'members', null, { m: 0, v: 0, c: 0 }),
+    ],
+  };
+  assert.deepStrictEqual(qr.goneQuietEntries(roster, 'd14').map((e) => e.name),
+    ['Never', 'Stale Loud'], 'never first, then longest quiet');
+  assert.deepStrictEqual(qr.goneQuietEntries(roster, 'd28').map((e) => e.name),
+    ['Never'], 'the 28d window still hears Stale Loud');
+});
+test('buildCardBody: Gone Quiet rows name the standing; sections rows carry none', () => {
+  const roster = {
+    friends: [gqEntry('Never Friend', 'friends', null, { m: 0, v: 0, c: 0 })],
+    guests: [],
+    members: [gqEntry('Stale Member', 'members', '2026-11-22', { m: 12, v: 0, c: 0 },
+      { d14: { m: 0, v: 0, c: 0 } })],
+  };
+  const body = qr.buildCardBody({
+    guildName: 'G', section: 'gonequiet', window: 'd14', page: 1,
+    roster, coverage: { messagesSince: '2026-11-20', voiceSince: '2026-12-11', ccSince: '2026-11-16' },
+  });
+  assert.strictEqual(body.sectionLabel, 'Gone Quiet');
+  assert.strictEqual(body.total, 2);
+  assert.strictEqual(body.rows[0].name, 'Never Friend');
+  assert.strictEqual(body.rows[0].standing, 'Friends of the Clan');
+  assert.strictEqual(body.rows[0].never, true);
+  assert.strictEqual(body.rows[1].standing, 'Members');
+  assert.strictEqual(body.rows[1].lastActive, 'November 22, 2026');
+  assert.strictEqual(body.emptyText, 'No one is gone quiet in this window.');
+  const sec = qr.buildCardBody({
+    guildName: 'G', section: 'members', window: 'all', page: 1,
+    roster, coverage: {},
+  });
+  assert.strictEqual(sec.rows[0].standing, null, 'section rows are headed by their section instead');
+  assert.strictEqual(sec.emptyText, null);
+});
+test('buildCardBody: an empty Gone Quiet view still renders one page with its empty text', () => {
+  const roster = {
+    friends: [], guests: [],
+    members: [gqEntry('Active', 'members', '2026-12-12', { m: 3, v: 0, c: 0 })],
+  };
+  const body = qr.buildCardBody({
+    guildName: 'G', section: 'gonequiet', window: 'all', page: 1, roster, coverage: {},
+  });
+  assert.strictEqual(body.total, 0);
+  assert.deepStrictEqual(body.rows, []);
+  const emb = qr.quietFallbackEmbed(body).toJSON();
+  assert.ok(emb.description.includes('No one is gone quiet in this window.'));
+  assert.ok(emb.description.includes('longest quiet first'));
+});
+test('quietFallbackEmbed: Gone Quiet rows show the standing beside the name', () => {
+  const roster = {
+    friends: [gqEntry('Never Friend', 'friends', null, { m: 0, v: 0, c: 0 })],
+    guests: [], members: [],
+  };
+  const body = qr.buildCardBody({
+    guildName: 'G', section: 'gonequiet', window: 'all', page: 1, roster, coverage: {},
+  });
+  const emb = qr.quietFallbackEmbed(body).toJSON();
+  assert.ok(emb.description.includes('Never Friend (Friends of the Clan)'));
+  assert.ok(emb.description.includes('last active never'));
+});
+test('buildRoster: entries carry their section for the Gone Quiet standing label', () => {
+  const people = [
+    person('M1', 'Member One'), person('F1', 'Friend One', { roles: [FRIEND_ROLE] }),
+  ];
+  const membership = { M1: { standing: 'member' } };
+  const r = qr.buildRoster({ people, membership, friendRoleId: FRIEND_ROLE, stats: { users: {} } });
+  assert.strictEqual(r.members[0].section, 'members');
+  assert.strictEqual(r.friends[0].section, 'friends');
+});
+
 // ---- buttons + state -------------------------------------------------------
 test('buttonsFor: section row marks the current section; paging disables at the edges', () => {
   const rows = qr.buttonsFor({ section: 'guests', window: 'all', page: 1, pages: 1 }).map((r) => r.toJSON());
   const sec = rows[0].components;
-  assert.deepStrictEqual(sec.map((c) => c.label), ['Friends of the Clan', 'Guests', 'Members']);
+  assert.deepStrictEqual(sec.map((c) => c.label), ['Friends of the Clan', 'Guests', 'Members', 'Gone Quiet']);
   assert.strictEqual(sec[1].style, 1, 'current section is Primary');
   assert.strictEqual(sec[0].style, 2);
+  assert.strictEqual(sec[3].custom_id, 'quiet:s:gonequiet:all:1', 'the Gone Quiet view rides the same switch');
   const nav = rows[1].components;
   assert.strictEqual(nav[0].label, 'All-time');
   assert.strictEqual(nav[1].disabled, true, 'no Prev on page 1');
@@ -255,6 +357,12 @@ test('parseButtonState: section switch resets the page; window cycles all → d2
     { section: 'guests', window: 'all', page: 2 });
   assert.deepStrictEqual(qr.parseButtonState('quiet:p:guests:all:1'.split(':')),
     { section: 'guests', window: 'all', page: 1 }, 'Prev never goes below page 1');
+  assert.deepStrictEqual(qr.parseButtonState('quiet:s:gonequiet:d14:2'.split(':')),
+    { section: 'gonequiet', window: 'd14', page: 1 }, 'switching to Gone Quiet keeps the window, resets the page');
+  assert.deepStrictEqual(qr.parseButtonState('quiet:w:gonequiet:d14:1'.split(':')),
+    { section: 'gonequiet', window: 'all', page: 1 }, 'the window flip cycles inside Gone Quiet too');
+  assert.deepStrictEqual(qr.parseButtonState('quiet:s:bogus:all:1'.split(':')),
+    { section: 'friends', window: 'all', page: 1 }, 'an unknown view falls back to Friends');
 });
 
 // ---- The doors are owner-only ------------------------------------------------
@@ -317,16 +425,16 @@ test('post door: an owner tap posts the card into the thread', async () => {
   assert.strictEqual(ix.log.edits[0], 'Quiet roster posted.');
 });
 
-// ---- The Owner Controls panel does NOT carry the button yet -------------------
-// Gavin sees a rendered proof first (Dec 12, 2026): the handler is
-// wired in owner-controls.js, but the panel copy and buttons stay
-// exactly as they were until he rules on the proof.
-test('the panel button is withheld pending the proof: no quiet line, no octl:quiet button', () => {
+// ---- The Owner Controls panel carries the button (Gavin's go, Dec 12, 2026) ---
+// The proofs were ruled on and the button shipped: the panel copy
+// gains the Quiet roster line in the panel's style and the button
+// rides the second row, routed to the wired handler.
+test('the panel carries the Quiet roster line and the octl:quiet button', () => {
   const ownerControls = require('../src/owner-controls');
-  assert.ok(!ownerControls.TEXT.lines.some((l) => /quiet/i.test(l)), 'no panel line yet');
+  assert.ok(ownerControls.TEXT.lines.some((l) => l.startsWith('**Quiet roster**')), 'panel line present');
   const ids = ownerControls.buildButtons()
     .flatMap((r) => r.toJSON().components.map((c) => c.custom_id));
-  assert.ok(!ids.includes('octl:quiet'), 'no panel button yet');
+  assert.ok(ids.includes('octl:quiet'), 'panel button present');
 });
 test('the wired handler branch routes an owner octl:quiet tap to the roster post', async () => {
   const ownerControls = require('../src/owner-controls');

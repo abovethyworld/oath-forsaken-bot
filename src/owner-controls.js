@@ -66,6 +66,7 @@ const TEXT = {
     '**Apply stats** — Application decisions from the last 30 days.',
     "**Set standing** — Set a member's standing by hand: member, guest, Friend of the Clan, or removed.",
     '**Bounty** — Post and run clan bounties.',
+    '**Quiet roster** — Every Friend, Guest, and Member by how quiet they have been.',
     '**Repost panels** — Refresh the CC Rank Checklist, Staff Controls, and this panel.',
   ],
   buttons: {
@@ -75,6 +76,7 @@ const TEXT = {
     applystats: 'Apply stats',
     standing: 'Set standing',
     bounty: 'Bounty',
+    quiet: 'Quiet roster',
     panels: 'Repost panels',
   },
   ownerOnly: 'Owner only.',
@@ -136,6 +138,7 @@ function buildButtons() {
       btn('octl:applystats', TEXT.buttons.applystats, ButtonStyle.Primary),
       btn('webctl:open', TEXT.buttons.standing, ButtonStyle.Primary),
       btn('octl:bounty', TEXT.buttons.bounty, ButtonStyle.Primary),
+      btn('octl:quiet', TEXT.buttons.quiet, ButtonStyle.Primary),
       btn('octl:panels', TEXT.buttons.panels, ButtonStyle.Secondary),
     ),
   ];
@@ -358,10 +361,10 @@ async function handleOwnerControlsButton(interaction) {
   }
 
   if (action === 'quiet') {
-    // Quiet roster (src/quiet-roster.js): the handler is wired and
-    // owner-gated here like every other job, but the panel button
-    // itself is NOT added yet — Dec 12, 2026, Gavin sees a rendered
-    // proof first and the button joins TEXT/buttons only on his go.
+    // Quiet roster (src/quiet-roster.js): owner-gated here like
+    // every other job, and again inside postQuietRoster. The panel
+    // button joined TEXT/buttons on Gavin's go (Dec 12, 2026),
+    // after he ruled on the rendered proofs.
     const { postQuietRoster } = require('./quiet-roster');
     await postQuietRoster(interaction);
     return;
