@@ -225,6 +225,197 @@ async function run() {
     assert.strictEqual(T.pickTopChannel(guildWith([CH_A]), []), null, 'no counts: no headline');
   }
 
+  // ---- Emoji extraction ---------------------------------------------------
+  {
+    const keys = (s) => T.extractEmojis(s).map((e) => e.key);
+    assert.deepStrictEqual(keys('hello <:wave:123456789012345678> there'),
+      ['c:123456789012345678'], 'custom emoji by id');
+    const anim = T.extractEmojis('<a:party:987654321098765432>');
+    assert.strictEqual(anim[0].animated, true, 'animated flag rides along');
+    assert.strictEqual(anim[0].name, 'party');
+    assert.deepStrictEqual(keys('fire 🔥 fire'), ['u:🔥'], 'unicode emoji by glyph');
+    assert.deepStrictEqual(keys('nice 👍🏽'), ['u:👍🏽'], 'skin tone stays part of the glyph');
+    assert.deepStrictEqual(keys('flag 🇺🇸'), ['u:🇺🇸'], 'regional-indicator flag is one emoji');
+    assert.deepStrictEqual(keys('keycap 1️⃣'), ['u:1⃣'], 'keycap sequence counts, VS16 stripped');
+    assert.deepStrictEqual(keys('c# is #1 and 100 percent'),
+      [], 'bare hashes and digits are not emojis');
+    assert.deepStrictEqual(keys('plain text, no emoji'), []);
+    assert.deepStrictEqual(keys(''), []);
+    assert.deepStrictEqual(keys(null), []);
+    const both = keys('<:a:111111111111111111> and 🔥');
+    assert.deepStrictEqual(both.sort(), ['c:111111111111111111', 'u:🔥'], 'mixed content counts both kinds');
+  }
+
+  // ---- Emoji counting through the adapters --------------------------------
+  {
+    fresh();
+    const msg = (content) => ({
+      guild: { id: config.guildId }, author: { id: U1, bot: false }, channelId: CH_A, content,
+    });
+    activity.onMessage(msg('gg 🔥🔥 <:wave:123456789012345678>'));
+    activity.onMessage(msg('again 🔥'));
+    const w = T.windowTotals(U1, 24, NOW + 1000);
+    assert.strictEqual(w.e['u:🔥'], 3, 'message emojis counted per use');
+    assert.strictEqual(w.e['c:123456789012345678'], 1);
+    assert.strictEqual(T.raw().emojiNames['123456789012345678'].name, 'wave', 'custom emoji name is remembered');
+
+    // Reactions count for the reactor, not the author; bots and
+    // foreign guilds are ignored.
+    const reaction = (emoji, guildId = config.guildId) => ({
+      emoji, message: { guildId },
+    });
+    activity.onReaction(reaction({ id: '123456789012345678', name: 'wave', animated: false }), { id: U2, bot: false });
+    activity.onReaction(reaction({ id: null, name: '🔥' }), { id: U2, bot: false });
+    activity.onReaction(reaction({ id: null, name: '🔥' }), { id: U2, bot: true });
+    activity.onReaction(reaction({ id: null, name: '🔥' }, '999999999999999999'), { id: U2, bot: false });
+    const w2 = T.windowTotals(U2, 24, NOW + 1000);
+    assert.strictEqual(w2.e['c:123456789012345678'], 1, 'custom reaction counted');
+    assert.strictEqual(w2.e['u:🔥'], 1, 'unicode reaction counted; bot + foreign ignored');
+  }
+
+  // ---- Emoji cap: distinct keys per member-hour fold into "other" ---------
+  {
+    fresh();
+    const many = [];
+    for (let i = 0; i < T.EMOJI_HOUR_CAP + 5; i++) many.push({ key: `c:${1000 + i}`, id: `${1000 + i}`, name: `e${i}` });
+    T.recordEmojis(U1, many, NOW);
+    const w = T.windowTotals(U1, 24, NOW);
+    assert.strictEqual(Object.keys(w.e).length, T.EMOJI_HOUR_CAP, 'distinct emojis capped per member-hour');
+    assert.strictEqual(w.eo, 5, 'overflow folds into the other count');
+    T.recordEmojis(U1, [{ key: 'c:1000', id: '1000', name: 'e0' }], NOW);
+    assert.strictEqual(T.windowTotals(U1, 24, NOW).e['c:1000'], 2, 'an already-kept emoji still increments');
+  }
+
+  // ---- Emoji rollup: hours fold into days, day map trims to the cap --------
+  {
+    fresh();
+    const old = NOW - 40 * D;
+    const many = [];
+    for (let i = 0; i < T.EMOJI_HOUR_CAP + 10; i++) many.push({ key: `u:e${i}`, glyph: `e${i}` });
+    // Two different hours of the same old day, so the day ends up
+    // over the day cap after the fold.
+    T.recordEmojis(U1, many.slice(0, 40), old);
+    T.recordEmojis(U1, many.slice(40), old + H);
+    T.rollup(NOW);
+    const day = T.raw().days[T.dayKey(old)][U1];
+    assert.ok(Object.keys(day.e).length <= 50, 'day emoji map trimmed to the cap');
+    const kept = Object.values(day.e).reduce((a, n) => a + n, 0);
+    assert.strictEqual(kept + day.eo, T.EMOJI_HOUR_CAP + 10, 'no emoji count is lost in the fold');
+  }
+
+  // ---- Server window: totals, contributors, per-user ranks -----------------
+  {
+    fresh();
+    T.recordMessage(U1, CH_A, NOW);
+    T.recordMessage(U1, CH_B, NOW);
+    T.recordMessage(U2, CH_A, NOW);
+    T.accrueVoice(U2, CH_C, NOW - H, 1800);
+    T.accrueVoice(U3, CH_C, NOW - H, 900); // voice-only member still contributes
+    const sw = T.serverWindow(24, NOW);
+    assert.strictEqual(sw.m, 3, 'server message total');
+    assert.strictEqual(Math.round(sw.v), 2700, 'server voice total');
+    assert.strictEqual(sw.mc[CH_A], 2);
+    assert.strictEqual(sw.contributors, 3, 'contributors = members with any activity');
+    const top = T.topUsers(sw.users, 'm', 5);
+    assert.strictEqual(top[0].userId, U1, 'top member by messages');
+    assert.strictEqual(top[0].n, 2);
+    const topV = T.topUsers(sw.users, 'v', 5);
+    assert.strictEqual(topV[0].userId, U2, 'top member by voice');
+    // Period math: a 2-day-old message is outside 1d and 7d... no:
+    // outside 1d, inside 7d and 14d.
+    T.recordMessage(U1, CH_A, NOW - 2 * D);
+    assert.strictEqual(T.serverWindow(24, NOW).m, 3, '1d window excludes it');
+    assert.strictEqual(T.serverWindow(7 * 24, NOW).m, 4, '7d window includes it');
+    assert.strictEqual(T.serverWindow(14 * 24, NOW).m, 4, '14d window includes it');
+    T.recordMessage(U1, CH_A, NOW - 10 * D);
+    assert.strictEqual(T.serverWindow(7 * 24, NOW).m, 4, '7d window excludes the 10-day-old one');
+    assert.strictEqual(T.serverWindow(14 * 24, NOW).m, 5, '14d window includes it');
+  }
+
+  // ---- Hourly series: calendar-aligned, server sums match ------------------
+  {
+    fresh();
+    T.recordMessage(U1, CH_A, NOW);
+    T.recordMessage(U2, CH_A, NOW - 3 * D);
+    const mine = T.hourlySeries(U1, 7, NOW);
+    assert.strictEqual(mine.dayLabels.length, 7, 'one label per day');
+    assert.strictEqual(mine.m.reduce((a, n) => a + n, 0), 1, 'member series holds only their messages');
+    const server = T.hourlySeries(null, 7, NOW);
+    assert.strictEqual(server.m.reduce((a, n) => a + n, 0), 2, 'server series sums everyone');
+    const contrib = T.contributorsDaily(7, NOW);
+    assert.strictEqual(contrib[6], 1, 'today has one contributor');
+    assert.strictEqual(contrib[3], 1, 'three days ago has one contributor');
+    assert.strictEqual(contrib[0], 0);
+  }
+
+  // ---- Top emojis ranking ---------------------------------------------------
+  {
+    const ranked = T.topEmojis({ 'u:🔥': 9, 'c:1': 20, 'u:👍': 9 }, 2);
+    assert.strictEqual(ranked.length, 2);
+    assert.strictEqual(ranked[0].key, 'c:1');
+    assert.strictEqual(ranked[0].count, 20);
+  }
+
+  // ---- Button state parsing (new + legacy forms) ------------------------------
+  {
+    let p = T.parseButtonState('act:v:U:top:both:7'.replace('U', U1).split(':'));
+    assert.strictEqual(p.state.view, 'top', 'view button targets the named view');
+    p = T.parseButtonState(['act', 'p', U1, 'mine', 'both', '14']);
+    assert.strictEqual(p.state.periodDays, 1, 'period cycles 14 -> 1');
+    p = T.parseButtonState(['act', 'p', U1, 'mine', 'both', '1']);
+    assert.strictEqual(p.state.periodDays, 7, 'period cycles 1 -> 7');
+    p = T.parseButtonState(['act', 'm', U1, 'server', 'voice', '7']);
+    assert.strictEqual(p.state.metric, 'both', 'metric cycles voice -> both');
+    assert.strictEqual(p.state.view, 'server', 'metric button keeps the view');
+    p = T.parseButtonState(['act', 'm', U1, 'both', '28']);
+    assert.strictEqual(p.state.view, 'mine', 'legacy buttons parse as the Mine view');
+    assert.strictEqual(p.state.metric, 'messages', 'legacy metric still cycles');
+    assert.strictEqual(p.state.periodDays, 14, 'legacy 28d lands on 14d');
+  }
+
+  // ---- View bodies ------------------------------------------------------------
+  {
+    fresh();
+    T.recordMessage(U1, CH_A, NOW);
+    T.recordMessage(U2, CH_A, NOW);
+    T.recordEmojis(U1, [{ key: 'u:🔥', glyph: '🔥' }], NOW);
+    const user = {
+      id: U1, bot: false, username: 'someone',
+      createdAt: new Date(Date.UTC(2017, 0, 19)),
+      displayAvatarURL: () => 'http://127.0.0.1:1/avatar.png', // unreachable: avatar is optional
+    };
+    const memberOf = (name) => ({
+      displayName: name, joinedAt: new Date(Date.UTC(2025, 1, 9)),
+      user: { displayAvatarURL: () => 'http://127.0.0.1:1/a.png' },
+    });
+    const guild = {
+      name: 'Oath Forsaken', createdAt: new Date(Date.UTC(2026, 9, 10)),
+      members: {
+        cache: { get: (id) => (id === U1 ? memberOf('Someone') : id === U2 ? memberOf('Other') : undefined) },
+        fetch: async () => null,
+      },
+      channels: { cache: { get: (id) => (id === CH_A ? { name: '💬-𝐆𝐞𝐧𝐞𝐫𝐚𝐥' } : undefined) } },
+    };
+    const client = { users: { fetch: async () => user } };
+    const mine = await T.buildBody(client, guild, user, { view: 'mine', metric: 'both', periodDays: 14 });
+    assert.strictEqual(mine.view, 'mine');
+    assert.strictEqual(mine.messages.d14, 1);
+    assert.strictEqual(mine.messages.d1, 1);
+    assert.strictEqual(mine.topText[0].name, 'General', 'channel names sanitize in bodies');
+    assert.strictEqual(mine.emojis[0].name, '🔥', 'emoji rows carry the glyph');
+    assert.strictEqual(mine.emojis[0].count, 1);
+    assert.strictEqual(mine.hours.m.reduce((a, n) => a + n, 0), 1, 'chart hours sum to the member total');
+    assert.strictEqual(mine.dayLabels.length, 14);
+    const top = await T.buildBody(client, guild, user, { view: 'top', metric: 'both', periodDays: 7 });
+    assert.strictEqual(top.membersMsg.length, 2, 'top view ranks both members');
+    assert.strictEqual(top.channelsMsg[0].value, 2);
+    const server = await T.buildBody(client, guild, user, { view: 'server', metric: 'both', periodDays: 7 });
+    assert.strictEqual(server.messages.d7, 2, 'server totals sum the guild');
+    assert.strictEqual(server.contributors.d7, 2, 'server contributors counted');
+    assert.strictEqual(server.contribDays.length, 7);
+    assert.strictEqual(server.emojis.length, 1, 'server emoji rows aggregate across members');
+  }
+
   // ---- Payload + button toggles -------------------------------------------
   {
     fresh();
@@ -235,30 +426,40 @@ async function run() {
       displayAvatarURL: () => 'http://127.0.0.1:1/avatar.png', // unreachable: avatar is optional
     };
     const guild = {
+      name: 'Oath Forsaken', createdAt: new Date(Date.UTC(2026, 9, 10)),
       members: {
-        cache: { get: (id) => (id === U1 ? { displayName: 'Someone', joinedAt: new Date(Date.UTC(2025, 1, 9)) } : undefined) },
+        cache: { get: (id) => (id === U1 ? { displayName: 'Someone', joinedAt: new Date(Date.UTC(2025, 1, 9)), user } : undefined) },
         fetch: async () => null,
       },
       channels: { cache: { get: (id) => (id === CH_A ? { name: 'general' } : undefined) } },
     };
+    const client = { users: { fetch: async () => user } };
     let updated = null;
     const interaction = {
-      customId: `act:m:${U1}:both:7`,
-      client: { users: { fetch: async () => user } },
-      guild,
+      customId: `act:m:${U1}:mine:both:7`,
+      client, guild,
       update: async (p) => { updated = p; },
       reply: async () => { throw new Error('button should update, not reply'); },
     };
     await activity.handleActivityButton(interaction);
     assert.ok(updated && updated.files.length === 1, 'button re-renders the card');
-    const firstBtn = updated.components[0].components[0];
-    assert.ok(firstBtn.data.custom_id.includes(':messages:'), 'metric button cycles Both -> Messages');
-    assert.strictEqual(firstBtn.data.label, 'Chart: Messages', 'metric label follows');
+    const metricBtn = updated.components[1].components[0];
+    assert.ok(metricBtn.data.custom_id.includes(':messages:'), 'metric button cycles Both -> Messages');
+    assert.strictEqual(metricBtn.data.label, 'Chart: Messages', 'metric label follows');
+    const viewBtns = updated.components[0].components;
+    assert.strictEqual(viewBtns.length, 3, 'three view buttons ride the card');
+    assert.strictEqual(viewBtns[0].data.style, 1, 'the current view button is primary (Mine)');
 
-    const periodBtn = { ...interaction, customId: `act:p:${U1}:both:7`, update: async (p) => { updated = p; } };
+    const viewBtn = { ...interaction, customId: `act:v:${U1}:top:both:7`, update: async (p) => { updated = p; } };
+    await activity.handleActivityButton(viewBtn);
+    assert.strictEqual(updated.components[0].components[1].data.style, 1, 'Top becomes the primary view button');
+    assert.strictEqual(updated.components[1].components.length, 2, 'Top view drops the chart-metric button');
+
+    const periodBtn = { ...interaction, customId: `act:p:${U1}:mine:both:7`, update: async (p) => { updated = p; } };
     await activity.handleActivityButton(periodBtn);
-    const pBtn = updated.components[0].components[1];
-    assert.ok(pBtn.data.custom_id.endsWith(':28'), 'period button flips 7d -> 28d');
+    const pBtn = updated.components[1].components[1];
+    assert.ok(pBtn.data.custom_id.endsWith(':14'), 'period button flips 7d -> 14d');
+    assert.strictEqual(pBtn.data.label, 'Last 14 days');
   }
 
   // ---- Command shape -------------------------------------------------------
@@ -287,6 +488,8 @@ async function run() {
     const buttonsSrc = fs.readFileSync(require.resolve('../src/buttons.js'), 'utf8');
     const commandsSrc = fs.readFileSync(require.resolve('../src/commands.js'), 'utf8');
     assert.ok(indexSrc.includes('GatewayIntentBits.GuildVoiceStates'), 'voice intent is on');
+    assert.ok(indexSrc.includes('GatewayIntentBits.GuildMessageReactions'), 'reaction intent is on for emoji counting');
+    assert.ok(indexSrc.includes("require('./activity').onReaction(reaction, user)"), 'index hooks reaction counting');
     assert.ok(indexSrc.includes("require('./activity').onMessage(message)"), 'index hooks message counting');
     assert.ok(indexSrc.includes("require('./activity').onVoiceStateUpdate(oldState, newState)"), 'index hooks voice states');
     assert.ok(indexSrc.includes("require('./activity').start(client)"), 'index starts the engine');

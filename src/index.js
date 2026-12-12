@@ -85,8 +85,9 @@ const client = new Client({
     GatewayIntentBits.MessageContent, // !-commands (portal toggle enabled 2026-10-19)
     GatewayIntentBits.DirectMessages, // modmail: user DMs to the bot (src/modmail.js)
     GatewayIntentBits.GuildVoiceStates, // /activity voice time (src/activity.js)
+    GatewayIntentBits.GuildMessageReactions, // /activity emoji counts from reactions (src/activity.js)
   ],
-  partials: [Partials.Channel], // uncached DM channels still emit MessageCreate for modmail
+  partials: [Partials.Channel, Partials.Message, Partials.Reaction], // uncached DM channels still emit MessageCreate for modmail; message/reaction partials let reaction counting see uncached messages
   // Default: only user mentions resolve. Sends that pass their own allowedMentions override this.
   allowedMentions: { parse: ['users'] },
 });
@@ -584,9 +585,16 @@ client.on(Events.MessageCreate, async (message) => {
 });
 
 // Member activity counting (/activity): counts only — one increment
-// per non-bot guild message; no content is read or stored.
+// per non-bot guild message, plus an emoji-token scan of the text
+// (the text itself is never stored).
 client.on(Events.MessageCreate, (message) => {
   require('./activity').onMessage(message);
+});
+
+// Member activity emoji counting (/activity): a reaction counts for
+// the member who added it; only the emoji's id/glyph is recorded.
+client.on(Events.MessageReactionAdd, (reaction, user) => {
+  require('./activity').onReaction(reaction, user);
 });
 
 // Member activity voice sessions (/activity): join/leave/switch
