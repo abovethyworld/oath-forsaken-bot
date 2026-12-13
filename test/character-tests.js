@@ -5,6 +5,9 @@
 // null), pet ownership from the RuneProfile cache (owned only, deduped
 // across linked RSNs), card/editor payload shapes, session ownership, and
 // the save flow (the saved Discord id comes from the interaction).
+// Stats rule (Dec 13, 2026): the card's stats block is the member's real
+// OSRS account — active linked RSN through the WOM client — never the
+// fitness record's snapshot; no RSN or no WOM data means no stats block.
 // Run with: node test/character-tests.js
 'use strict';
 const assert = require('assert');
@@ -17,7 +20,11 @@ const clogPages = new Map(); // `${rsn}` -> page {items:[{id,name,quantity}]}
 const roleWatchPath = require.resolve(path.join(__dirname, '..', 'src', 'role-watch'));
 require.cache[roleWatchPath] = {
   exports: {
-    linkedRsns: (userId) => (userId === '111111111111111111' ? ['MainName', 'AltName'] : []),
+    linkedRsns: (userId) => {
+      if (userId === '111111111111111111') return ['MainName', 'AltName'];
+      if (userId === '222222222222222222') return ['FirstName', 'SecondName'];
+      return [];
+    },
   },
 };
 const rpPath = require.resolve(path.join(__dirname, '..', 'src', 'runeprofile'));
@@ -25,6 +32,23 @@ require.cache[rpPath] = {
   exports: {
     getCachedClogPageItems: (rsn) => clogPages.get(rsn) || null,
     getClogPageWithItems: async (rsn) => clogPages.get(rsn) || null,
+  },
+};
+const teamsPath = require.resolve(path.join(__dirname, '..', 'src', 'teams'));
+require.cache[teamsPath] = {
+  exports: {
+    getRsnEntry: (userId) => {
+      if (userId === '222222222222222222') return { rsns: ['FirstName', 'SecondName'], active: 'SecondName', verified: [] };
+      if (userId === '111111111111111111') return { rsns: ['MainName', 'AltName'], active: null, verified: [] };
+      return { rsns: [], active: null, verified: [] };
+    },
+  },
+};
+const womStatsByRsn = new Map(); // rsn -> getStats result (stats object | {notFound:true} | null)
+const womPath = require.resolve(path.join(__dirname, '..', 'src', 'wom'));
+require.cache[womPath] = {
+  exports: {
+    getStats: async (rsn) => (womStatsByRsn.has(rsn) ? womStatsByRsn.get(rsn) : null),
   },
 };
 
@@ -106,16 +130,53 @@ async function main() {
   assert.deepStrictEqual(owned.map((p) => p.id), [13262, 13178, 9955], 'owned = quantity>0 on any linked RSN, deduped');
   assert.deepStrictEqual(character.ownedPets('999999999999999999'), [], 'unlinked member owns nothing on record');
 
+  // --- stats: active RSN pick + WOM totals (never the fitness record) ---
+  assert.strictEqual(character.activeRsnFor('111111111111111111'), 'MainName', 'no active set: first linked RSN');
+  assert.strictEqual(character.activeRsnFor('222222222222222222'), 'SecondName', 'the entry active RSN wins over list order');
+  assert.strictEqual(character.activeRsnFor('999999999999999999'), null, 'unlinked member has no active RSN');
+  const womFull = {
+    combat: 100,
+    skills: {
+      overall: { level: 1500, xp: 12345678 },
+      attack: { level: 80, xp: 2000000 },
+      strength: { level: 85, xp: 3000000 },
+    },
+  };
+  assert.deepStrictEqual(character.totalsFromWom(womFull), { totalLevel: 1500, combat: 100, totalXp: 12345678 }, 'totals ride the snapshot overall entry');
+  const womNoOverall = { combat: 90, skills: { attack: { level: 80, xp: 2000000 }, strength: { level: 85, xp: 3000000 } } };
+  assert.deepStrictEqual(character.totalsFromWom(womNoOverall), { totalLevel: 165, combat: 90, totalXp: 5000000 }, 'no overall entry: per-skill sums, overall itself never double-counted');
+  assert.strictEqual(character.totalsFromWom({ notFound: true }), null, 'WOM has never seen the name: no totals');
+  assert.strictEqual(character.totalsFromWom(null), null, 'failed lookup: no totals');
+  assert.strictEqual(character.totalsFromWom({ combat: 3, skills: {} }), null, 'a snapshot with no skill numbers: no totals');
+  womStatsByRsn.set('MainName', womFull);
+  womStatsByRsn.set('SecondName', { notFound: true });
+  assert.deepStrictEqual(await character.womStatsFor('111111111111111111'),
+    { rsn: 'MainName', totalLevel: 1500, combat: 100, totalXp: 12345678 }, 'card stats = active RSN WOM totals');
+  assert.strictEqual(await character.womStatsFor('222222222222222222'), null, 'active RSN unknown to WOM: no stats');
+  assert.strictEqual(await character.womStatsFor('999999999999999999'), null, 'unlinked member: no stats');
+
   // --- card payload ---
-  const withLook = character.cardPayload({
-    exists: true, name: 'Tester', totalLevel: 1500, combat: 100, totalXp: 12345678,
+  const record = {
+    exists: true, name: 'Tester',
     outfit: [1050, 0, 0, 0, 0, 0, 0, 0], design: null, pet: null, look: '1050-0-0-0-0-0-0-0',
     portraitUrl: 'https://osrsfitness.oathforsaken.cc/api/public/portrait/look/1050-0-0-0-0-0-0-0.png',
-  });
+  };
+  const withLook = character.cardPayload(record, { stats: { rsn: 'MainName', totalLevel: 1500, combat: 100, totalXp: 12345678 } });
   const cardJson = withLook.embeds[0].toJSON();
   assert.strictEqual(cardJson.image.url, 'https://osrsfitness.oathforsaken.cc/api/public/portrait/look/1050-0-0-0-0-0-0-0.png', 'card uses the Worker portraitUrl');
   assert.strictEqual(cardJson.fields.length, 3, 'stats header fields');
+  assert.deepStrictEqual(cardJson.fields.map((f) => f.value), ['1500', '100', '12,345,678'], 'fields carry the WOM numbers, XP comma-formatted');
   assert.strictEqual(withLook.components[0].components[0].data.custom_id, 'char:edit', 'own card carries the Edit button');
+  // The regression Gavin hit: the record itself carries the fitness
+  // starter floor (33 / 3 / 1,154). Without a WOM read the card must
+  // show NO stats block — those numbers can never reach the card.
+  const floor = character.cardPayload({ ...record, totalLevel: 33, combat: 3, totalXp: 1154 });
+  assert.strictEqual(floor.embeds[0].toJSON().fields, undefined, 'fitness snapshot numbers never render as the stats block');
+  const floorWithStats = character.cardPayload(
+    { ...record, totalLevel: 33, combat: 3, totalXp: 1154 },
+    { stats: { rsn: 'MainName', totalLevel: 1500, combat: 100, totalXp: 12345678 } },
+  );
+  assert.deepStrictEqual(floorWithStats.embeds[0].toJSON().fields.map((f) => f.value), ['1500', '100', '12,345,678'], 'when both exist, only the WOM numbers render');
   const stranger = character.cardPayload({ exists: false }, { self: false });
   assert.strictEqual(stranger.components.length, 0, 'no Edit button on someone else\'s card');
   assert.ok(stranger.embeds[0].toJSON().image.url.endsWith('/portrait/default.png'), 'no record = default portrait');
