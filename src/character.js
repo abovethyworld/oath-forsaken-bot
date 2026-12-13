@@ -13,6 +13,13 @@
 // across their linked RSNs; the picker only offers owned pets, the owned
 // sets are synced to the Worker, and the Worker checks ownership again at
 // save time.
+//
+// Stats rule (the owner, Dec 13, 2026): the card's stats block is the member's
+// real OSRS account — their active linked RSN read through the bot's Wise
+// Old Man client, the same source as every other stats lookup here. The
+// fitness record's own snapshot numbers (a fresh fitness account sits at
+// the starter floor) never appear on this card; when there is no linked
+// RSN or WOM has no data, the card carries no stats block at all.
 const {
   SlashCommandBuilder,
   EmbedBuilder,
@@ -23,6 +30,8 @@ const {
 } = require('discord.js');
 const { ZAMORAK_RED } = require('./utils');
 const { linkedRsns } = require('./role-watch');
+const { getRsnEntry } = require('./teams');
+const { getStats } = require('./wom');
 const runeprofile = require('./runeprofile');
 
 const API_URL = (process.env.CHARACTER_API_URL || 'https://osrsfitness.oathforsaken.cc').replace(/\/$/, '');
@@ -207,6 +216,57 @@ async function syncAllPets() {
   return entries.length;
 }
 
+// ---------- real OSRS stats (Wise Old Man) ----------
+
+// The member's active RSN: the link entry's active name when it is one
+// of the linked names, else the first linked name — the same rule
+// cc-checklist's activeRsnOf applies to the raw links file.
+function activeRsnFor(userId) {
+  const rsns = linkedRsns(userId);
+  if (!rsns.length) return null;
+  let active = null;
+  try { active = getRsnEntry(userId).active; } catch { active = null; }
+  return active && rsns.includes(active) ? active : rsns[0];
+}
+
+// { totalLevel, combat, totalXp } from a WOM stats object (src/wom.js
+// parseStats output), or null when it carries no usable numbers. Totals
+// come from the snapshot's overall entry, falling back to the per-skill
+// sums — the same derivation the skills card in showoff.js makes.
+function totalsFromWom(st) {
+  if (!st || st.notFound) return null;
+  const skills = st.skills || {};
+  const overall = skills.overall;
+  let totalLevel = overall && typeof overall.level === 'number' ? overall.level : null;
+  let totalXp = overall && typeof overall.xp === 'number' ? overall.xp : null;
+  if (totalLevel == null || totalXp == null) {
+    let lv = 0;
+    let xp = 0;
+    let seen = false;
+    for (const [key, entry] of Object.entries(skills)) {
+      if (key === 'overall' || !entry) continue;
+      if (typeof entry.level === 'number') { lv += entry.level; seen = true; }
+      if (typeof entry.xp === 'number') xp += entry.xp;
+    }
+    if (!seen) return null;
+    if (totalLevel == null) totalLevel = lv;
+    if (totalXp == null) totalXp = xp;
+  }
+  if (typeof st.combat !== 'number') return null;
+  return { totalLevel, combat: st.combat, totalXp };
+}
+
+// The stats block for a member's card: their active RSN's WOM totals,
+// or null (no linked RSN, WOM has never seen the name, or the lookup
+// failed) — null means the card shows no stats block at all.
+async function womStatsFor(userId) {
+  const rsn = activeRsnFor(userId);
+  if (!rsn) return null;
+  const st = await getStats(rsn).catch(() => null);
+  const totals = totalsFromWom(st);
+  return totals ? { rsn, ...totals } : null;
+}
+
 // ---------- the card ----------
 
 function portraitUrlFor(data) {
@@ -216,15 +276,19 @@ function portraitUrlFor(data) {
   return null;
 }
 
-function cardPayload(data, { self = true } = {}) {
+function cardPayload(data, { self = true, stats = null } = {}) {
   const embed = new EmbedBuilder().setColor(ZAMORAK_RED).setTitle('Character');
   if (data && data.exists) {
     embed.setAuthor({ name: data.name || 'Oath member' });
-    const fields = [];
-    if (data.totalLevel != null) fields.push({ name: 'Total level', value: String(data.totalLevel), inline: true });
-    if (data.combat != null) fields.push({ name: 'Combat', value: String(data.combat), inline: true });
-    if (data.totalXp != null) fields.push({ name: 'Total XP', value: Number(data.totalXp).toLocaleString('en-US'), inline: true });
-    if (fields.length) embed.addFields(fields);
+    // Stats come only from the WOM read (the stats argument) — the
+    // record's own snapshot fields are deliberately never read here.
+    if (stats) {
+      embed.addFields(
+        { name: 'Total level', value: String(stats.totalLevel), inline: true },
+        { name: 'Combat', value: String(stats.combat), inline: true },
+        { name: 'Total XP', value: Number(stats.totalXp).toLocaleString('en-US'), inline: true },
+      );
+    }
     const url = portraitUrlFor(data);
     if (url) embed.setImage(url);
     if (data.pet) embed.setFooter({ text: 'Pet equipped' });
@@ -247,7 +311,12 @@ async function runCharacterCommand(interaction) {
     return interaction.reply({ content: 'The character service is not answering right now. Try again in a bit.', ephemeral: true });
   }
   if (self) syncPetsFor(interaction.user.id).catch(() => {});
-  return interaction.reply(cardPayload(data, { self }));
+  // The WOM read can take a paced network fetch on a cold cache, so the
+  // reply is deferred before it (the same pattern as the skills card).
+  const deferred = await interaction.deferReply().then(() => true).catch(() => false);
+  const stats = await womStatsFor(target.id).catch(() => null);
+  const payload = cardPayload(data, { self, stats });
+  return deferred ? interaction.editReply(payload) : interaction.reply(payload);
 }
 
 // ---------- the editor (ephemeral, owner-only) ----------
@@ -578,6 +647,9 @@ module.exports = {
   defaultDesign,
   switchSex,
   ownedPets,
+  activeRsnFor,
+  totalsFromWom,
+  womStatsFor,
   cardPayload,
   editorPayload,
   newSession,
