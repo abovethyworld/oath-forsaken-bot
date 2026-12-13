@@ -17,6 +17,11 @@ nothing is ever faked.
   all 11,152 paths (~325 MB); the sync resumes across restarts.
 - `/opt/oath-forsaken-renderer/.env` — `BOT_API_SECRET=...` (chmod 600) and
   optionally `CHARACTER_API_URL`, `CHROME`, `POLL_MS`.
+- Chrome: the bot VM's snap Chromium cannot do the bundle's DevTools
+  handshake (its profile dir lands in the snap's private /tmp, so the
+  DevToolsActivePort file never appears). google-chrome-stable is installed
+  from Google's .deb instead and the renderer .env sets
+  `CHROME=google-chrome`. Keep that on any rebuild of this box.
 - Service: `oath-forsaken-renderer.service` (this folder), running on the
   host (it needs the host's Chromium; the bot's Docker image has none).
 
