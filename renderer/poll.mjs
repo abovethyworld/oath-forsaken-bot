@@ -93,7 +93,11 @@ async function syncWardrobe() {
 function runBundle(renders) {
   return new Promise((resolve) => {
     const reqPath = join(WORK_DIR, 'request.json');
-    writeFileSync(reqPath, JSON.stringify(renders));
+    // The queue stores outfits as the 8-slot array (0 = empty slot); the
+    // bundle's lookFiles wants the worn item ids only. Strip the zeros
+    // here — the key (which names the PNG) is untouched.
+    const requests = renders.map((r) => ({ ...r, outfit: (r.outfit || []).filter((id) => id > 0) }));
+    writeFileSync(reqPath, JSON.stringify(requests));
     // Bundle contract (Job A1): node run.mjs --wardrobe <dir> --out <dir>
     // --request <json> --chrome <binary>; writes <out>/<key>.png per look,
     // exit 1 if any look failed (the ones that rendered are still written).
