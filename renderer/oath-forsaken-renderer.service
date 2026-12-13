@@ -1,0 +1,15 @@
+[Unit]
+Description=Oath Forsaken look-portrait renderer (polls the fitness Worker render queue)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/oath-forsaken-renderer
+ExecStart=/usr/bin/node /opt/oath-forsaken-renderer/poll.mjs
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

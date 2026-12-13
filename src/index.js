@@ -36,6 +36,7 @@ const { getPingRole } = require('./utils');
 const { scheduleEphemeralDelete, scheduleMessageDelete, isPlainEphemeralNote, delayForNote } = require('./auto-delete');
 const store = require('./store');
 const { handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handlePbCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleAutocomplete, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapModal, handleLeaderboardSelect, handleDryPickSelect, handleHubSelect, handleHubModal, handleLbProfileSelect, kcEntry, refreshProfileLuck, syncWomGains } = require('./showoff');
+const { handleCharacterSelect, syncAllPets } = require('./character');
 const { snapshotToday } = require('./gains');
 const { handleModalSubmit, youngAccountFlag } = require('./recruit');
 const { handleSuggestModal } = require('./suggestions');
@@ -216,6 +217,7 @@ client.once(Events.ClientReady, async (c) => {
     { name: 'calendar', fn: () => syncCalendar(client) },
     { name: 'thread-keepawake', fn: () => keepThreadAwake(client) },
     { name: 'rename-watch', fn: () => watchRenames(client), label: 'Rename watch failed' },
+    { name: 'pet-sync', fn: () => syncAllPets(), label: 'Pet ownership sync failed' },
   ].map((j) => ({ ...j, periodMs: jobs.DAY_MS }));
   const scheduler = jobs.createDueScheduler({ table: DAILY, run, runSync, readStatus: jobStatus.readStatus });
 
@@ -503,6 +505,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleLbProfileSelect(interaction);
       } else if (interaction.customId.startsWith('drypick:')) {
         await handleDryPickSelect(interaction);
+      } else if (interaction.customId.startsWith('char:')) {
+        await handleCharacterSelect(interaction);
       } else if (interaction.customId.startsWith('cmpboss:')) {
         await handleCompareBossSelect(interaction);
       } else if (interaction.customId.startsWith('cmpskill:')) {
