@@ -11,9 +11,10 @@ nothing is ever faked.
 
 - `/opt/oath-forsaken-renderer/poll.mjs` — this poller (from this folder).
 - `/opt/oath-forsaken-renderer/bundle/` — the render bundle from the fitness
-  repo's Job A1 (render.mjs + its three.js/glbKit deps + files.json listing
-  the wardrobe GLBs; the GLBs themselves download from the Worker's
-  bot-auth kit route into `bundle/wardrobe/` on first run).
+  repo's Job A1 (entry.js + run.mjs; plain node, no npm packages). The
+  wardrobe GLBs download from the Worker's bot-auth kit route into
+  `bundle/wardrobe/` on first run — `files.json` beside the poller lists
+  all 11,152 paths (~325 MB); the sync resumes across restarts.
 - `/opt/oath-forsaken-renderer/.env` — `BOT_API_SECRET=...` (chmod 600) and
   optionally `CHARACTER_API_URL`, `CHROME`, `POLL_MS`.
 - Service: `oath-forsaken-renderer.service` (this folder), running on the
