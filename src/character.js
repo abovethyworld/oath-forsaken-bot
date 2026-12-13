@@ -1,407 +1,443 @@
-// /character — the clan-side character card + maker (Dec 13, 2026).
+// /character — the member's character card and maker on the clan bot
+// (moved here from the OSRS Fitness bot, the owner's ruling, Dec 13, 2026).
 //
 // The character record itself lives in the OSRS Fitness Worker (one shared
-// record for the website designer, this bot, and the public portrait
-// routes). This module is a client of that Worker:
-//   GET  /api/public/catalogue            — what can be worn / designed
-//   GET  /api/bot/character/<discordId>   — card data (bot-secret header)
-//   POST /api/bot/character/save          — save the clicker's own look
-//   POST /api/bot/renders/enqueue         — start a draft portrait cooking
-//   POST /api/bot/pets/sync               — push collection-log pet ownership
+// record per player: outfit + design + pet). This module is a surface over
+// the Worker's bot-authenticated routes: the bot sends BOT_API_SECRET and
+// the Discord id comes from the interaction object here — never from
+// anything a user typed. Portraits render on demand through the Worker's
+// render queue; an unrendered look simply has no portrait yet.
 //
-// Trust rule: a save only ever names the Discord id taken from the verified
-// interaction object in this file — never a typed field, never an option.
-// The Edit flow edits the CLICKER's own character, whoever's card it is on.
-//
-// Pets: a member is only offered pets their collection log proves they own
-// (RuneProfile "All Pets" page, quantity > 0, across their linked RSNs).
-// Ownership is also enforced again by the Worker at save time.
+// Pet rule (Ruling 3): a member can only equip a pet they OWN. Ownership is
+// read from their collection log (RuneProfile "All Pets" page, quantity > 0)
+// across their linked RSNs; the picker only offers owned pets, the owned
+// sets are synced to the Worker, and the Worker checks ownership again at
+// save time.
 const {
+  SlashCommandBuilder,
+  EmbedBuilder,
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  EmbedBuilder,
-  SlashCommandBuilder,
   StringSelectMenuBuilder,
 } = require('discord.js');
 const { ZAMORAK_RED } = require('./utils');
 const { linkedRsns } = require('./role-watch');
 const runeprofile = require('./runeprofile');
 
-const API_BASE = (process.env.CHARACTER_API_URL || 'https://osrsfitness.oathforsaken.cc').replace(/\/$/, '');
+const API_URL = (process.env.CHARACTER_API_URL || 'https://osrsfitness.oathforsaken.cc').replace(/\/$/, '');
 const BOT_SECRET = process.env.BOT_API_SECRET || '';
-const FETCH_TIMEOUT_MS = 9000;
+const LOOK_SLOTS = [0, 1, 2, 3, 4, 7, 9, 10];
+const PAGE_SIZE = 24; // Discord select cap is 25 options; one slot is the "None" row on piece selects
+const SESSION_TTL_MS = 15 * 60 * 1000;
+// Display labels for the design colour groups (the catalogue carries ids
+// and palettes, no names). DRAFT wording — flagged in the job report.
+const COLOUR_GROUP_LABELS = { hair: 'Hair colour', skin: 'Skin tone', torso: 'Top colour', legs: 'Legs colour', feet: 'Feet colour' };
 
-const LOOK_SLOTS = [0, 1, 2, 3, 4, 7, 9, 10]; // canonical key order, mirrors the Worker's looks data
-
-async function api(path, { method = 'GET', body, bot = false } = {}) {
-  if (bot && !BOT_SECRET) return null;
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS);
+async function api(path, { method = 'GET', body, auth = true } = {}) {
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetch(`${API_URL}${path}`, {
       method,
-      signal: ctl.signal,
       headers: {
+        ...(auth ? { 'x-bot-secret': BOT_SECRET } : {}),
         ...(body ? { 'Content-Type': 'application/json' } : {}),
-        ...(bot ? { 'x-bot-secret': BOT_SECRET } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(9000),
     });
     if (!res.ok) return null;
-    return await res.json().catch(() => null);
+    return await res.json();
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
-// ---------- catalogue (cached; the editors read it constantly) ----------
+// ---------- catalogue ----------
 
-let catalogueCache = null;
-let catalogueAt = 0;
-const CATALOGUE_TTL_MS = 60 * 60 * 1000;
-
-function normalizeCatalogue(raw) {
-  if (!raw || !Array.isArray(raw.items) || !Array.isArray(raw.slots)) return null;
-  const items = raw.items.filter((i) => i && typeof i.id === 'number' && LOOK_SLOTS.includes(i.slot));
-  const bySlot = new Map(LOOK_SLOTS.map((s) => [s, []]));
-  for (const it of items) bySlot.get(it.slot).push(it);
-  for (const list of bySlot.values()) list.sort((a, b) => a.name.localeCompare(b.name));
-  const design = normalizeDesign(raw.design);
-  const pets = Array.isArray(raw.pets) ? raw.pets.filter((p) => p && typeof p.id === 'number' && typeof p.name === 'string') : [];
-  return { slots: raw.slots, items, bySlot, design, pets };
+let catalogueCache = { at: 0, data: null };
+async function getCatalogue() {
+  if (catalogueCache.data && Date.now() - catalogueCache.at < 60 * 60 * 1000) return catalogueCache.data;
+  const raw = await api('/api/public/catalogue', { auth: false });
+  const data = normalizeCatalogue(raw);
+  if (data) catalogueCache = { at: Date.now(), data };
+  return data || catalogueCache.data;
 }
 
-// The design half of the catalogue, normalised to one internal shape:
-// parts: [{ id, name, variants: [{ id, name }] }], colourGroups:
-// [{ id, name, colours: [cssHex, ...] }]. Whatever the Worker serves, this
-// is the single seam that translates it.
-function normalizeDesign(d) {
+// The single seam between the Worker's catalogue shape and this module.
+// Worker: { slots:[{slot,name}], items:[{id,name,slot,covers}],
+//   design:{ parts:[{part,label,variants:{m:[{id,name}],f:[...]}}],
+//            colourGroups:[{id,size}], palettes:{groupId:[{index,rgb}]} },
+//   pets:[{id,name}] }
+function normalizeCatalogue(raw) {
+  if (!raw || !Array.isArray(raw.items) || !Array.isArray(raw.slots)) return null;
+  const bySlot = new Map(raw.slots.map((s) => [s.slot, []]));
+  for (const item of raw.items) {
+    if (!bySlot.has(item.slot)) bySlot.set(item.slot, []);
+    bySlot.get(item.slot).push({ id: item.id, name: item.name });
+  }
+  for (const list of bySlot.values()) list.sort((a, b) => a.name.localeCompare(b.name));
+  const slots = raw.slots.map((s) => ({ slot: s.slot, name: s.name, items: bySlot.get(s.slot) || [] }));
+  return { slots, design: normalizeDesign(raw.design), pets: Array.isArray(raw.pets) ? raw.pets : [] };
+}
+
+function normalizeDesign(design) {
   const empty = { parts: [], colourGroups: [] };
-  if (!d || typeof d !== 'object') return empty;
-  const parts = (Array.isArray(d.parts) ? d.parts : []).map((p) => ({
-    id: p.id,
-    name: String(p.name || p.id),
-    variants: (Array.isArray(p.variants) ? p.variants : []).map((v) => ({ id: v.id, name: String(v.name || v.id) })),
-  })).filter((p) => p.variants.length > 1);
-  const colourGroups = (Array.isArray(d.colourGroups) ? d.colourGroups : []).map((g) => ({
-    id: g.id,
-    name: String(g.name || g.id),
-    colours: Array.isArray(g.colours) ? g.colours : [],
-  })).filter((g) => g.colours.length > 1);
+  if (!design || !Array.isArray(design.parts)) return empty;
+  const parts = [];
+  for (const p of design.parts) {
+    if (!p || !p.part || !p.variants) continue;
+    const variants = {};
+    for (const sex of ['m', 'f']) {
+      const list = Array.isArray(p.variants[sex]) ? p.variants[sex] : [];
+      variants[sex] = list
+        .filter((v) => v && Number.isFinite(v.id))
+        .map((v) => ({ id: v.id, name: String(v.name || `${p.label || p.part} ${v.id}`) }));
+    }
+    if (variants.m.length || variants.f.length) parts.push({ part: p.part, label: p.label || p.part, variants });
+  }
+  const colourGroups = [];
+  if (Array.isArray(design.colourGroups)) {
+    for (const g of design.colourGroups) {
+      const palette = (design.palettes && design.palettes[g.id]) || [];
+      const colours = palette
+        .filter((e) => e && Number.isFinite(e.index))
+        .map((e) => ({ index: e.index, rgb: Array.isArray(e.rgb) ? e.rgb : null }))
+        .sort((a, b) => a.index - b.index);
+      if (colours.length) colourGroups.push({ id: g.id, label: COLOUR_GROUP_LABELS[g.id] || g.id, colours });
+    }
+  }
   return { parts, colourGroups };
 }
 
-async function getCatalogue(force = false) {
-  const now = Date.now();
-  if (!force && catalogueCache && now - catalogueAt < CATALOGUE_TTL_MS) return catalogueCache;
-  const raw = await api('/api/public/catalogue');
-  const norm = normalizeCatalogue(raw);
-  if (norm) {
-    catalogueCache = norm;
-    catalogueAt = now;
-    return norm;
-  }
-  return catalogueCache; // stale beats nothing; null only if never fetched
-}
+// ---------- design draft codec ----------
+// Draft and API share the Worker's Design shape:
+//   { sex:'m'|'f', kits:{part: kitId}, colours:{groupId: paletteIndex} }
+// The default design (male, first kit of each part, colour 0 everywhere)
+// is sent as null so default looks keep their legacy portrait keys.
 
-// ---------- design draft <-> API object ----------
-// Draft design is held as indices into the normalised catalogue:
-// { v: { partIdx: variantIdx }, c: { groupIdx: colourIdx } }.
-
-function designToApi(draft, catalogue) {
-  if (!catalogue || !draft) return undefined;
-  const parts = {};
-  for (const [pi, vi] of Object.entries(draft.v || {})) {
-    const part = catalogue.design.parts[Number(pi)];
-    const variant = part && part.variants[Number(vi)];
-    if (part && variant) parts[part.id] = variant.id;
+function defaultDesign(catalogue, sex) {
+  const kits = {};
+  for (const part of catalogue.design.parts) {
+    const list = part.variants[sex] || part.variants.m;
+    kits[part.part] = list && list.length ? list[0].id : 0;
   }
   const colours = {};
-  for ( const [gi, ci] of Object.entries(draft.c || {})) {
-    const group = catalogue.design.colourGroups[Number(gi)];
-    if (group && group.colours[Number(ci)] !== undefined) colours[group.id] = Number(ci);
+  for (const g of catalogue.design.colourGroups) colours[g.id] = 0;
+  return { sex, kits, colours };
+}
+
+function designFromApi(design, catalogue) {
+  const sex = design && design.sex === 'f' ? 'f' : 'm';
+  const out = defaultDesign(catalogue, sex);
+  if (!design) return out;
+  for (const part of catalogue.design.parts) {
+    const want = design.kits ? design.kits[part.part] : undefined;
+    const list = part.variants[sex] || [];
+    if (list.some((v) => v.id === want)) out.kits[part.part] = want;
   }
-  if (!Object.keys(parts).length && !Object.keys(colours).length) return undefined;
-  return { parts, colours };
+  for (const g of catalogue.design.colourGroups) {
+    const want = design.colours ? design.colours[g.id] : undefined;
+    if (Number.isFinite(want) && g.colours.some((c) => c.index === want)) out.colours[g.id] = want;
+  }
+  return out;
 }
 
-function designFromApi(obj, catalogue) {
-  const draft = { v: {}, c: {} };
-  if (!obj || !catalogue) return draft;
-  const parts = obj.parts || {};
-  catalogue.design.parts.forEach((part, pi) => {
-    if (parts[part.id] === undefined) return;
-    const vi = part.variants.findIndex((v) => v.id === parts[part.id]);
-    if (vi > 0) draft.v[pi] = vi; // 0 is the default variant; the draft only carries changes
-  });
-  const colours = obj.colours || {};
-  catalogue.design.colourGroups.forEach((group, gi) => {
-    if (colours[group.id] !== undefined && Number(colours[group.id]) !== 0) draft.c[gi] = Number(colours[group.id]);
-  });
-  return draft;
+function designToApi(design, catalogue) {
+  if (!design) return null;
+  const male = defaultDesign(catalogue, 'm');
+  const isDefault = design.sex === 'm'
+    && catalogue.design.parts.every((p) => design.kits[p.part] === male.kits[p.part])
+    && catalogue.design.colourGroups.every((g) => (design.colours[g.id] || 0) === 0);
+  return isDefault ? null : { sex: design.sex, kits: { ...design.kits }, colours: { ...design.colours } };
 }
 
-// ---------- pets ----------
+// Switching body type keeps each part at the same position in its list.
+function switchSex(design, sex, catalogue) {
+  if (design.sex === sex) return design;
+  const kits = {};
+  for (const part of catalogue.design.parts) {
+    const from = part.variants[design.sex] || [];
+    const to = part.variants[sex] || [];
+    const idx = from.findIndex((v) => v.id === design.kits[part.part]);
+    kits[part.part] = to.length ? to[Math.min(Math.max(idx, 0), to.length - 1)].id : 0;
+  }
+  return { sex, kits, colours: { ...design.colours } };
+}
 
-// The pets a member's collection log proves they own: { id, name } list,
-// unioned across their linked RSNs, from the cached RuneProfile pages.
+// ---------- pet ownership ----------
+
+// Pets this member's collection log proves they own, as catalogue pet ids.
 function ownedPets(userId) {
   const byId = new Map();
   for (const rsn of linkedRsns(userId)) {
     const page = runeprofile.getCachedClogPageItems(rsn, 'Other', 'All Pets');
     if (!page || !Array.isArray(page.items)) continue;
-    for (const it of page.items) {
-      if (it && typeof it.id === 'number' && (it.quantity || 0) > 0 && !byId.has(it.id)) {
-        byId.set(it.id, { id: it.id, name: String(it.name || it.id) });
-      }
+    for (const item of page.items) {
+      if (item && item.quantity > 0 && Number.isFinite(item.id)) byId.set(item.id, item.name || String(item.id));
     }
   }
-  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...byId.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// Refresh a member's All Pets pages from RuneProfile, then push their
-// ownership to the Worker. Used when they open the editor, so a pet earned
-// recently is offered without waiting for the daily sync.
+// Refresh the member's pet pages, then push the owned set to the Worker so
+// its save-time check agrees with what the picker offered.
 async function syncPetsFor(userId) {
   for (const rsn of linkedRsns(userId)) {
     await runeprofile.getClogPageWithItems(rsn, 'Other', 'All Pets').catch(() => null);
   }
   const pets = ownedPets(userId).map((p) => p.id);
-  await api('/api/bot/pets/sync', { method: 'POST', bot: true, body: { entries: [{ discordId: userId, pets }] } });
+  await api('/api/bot/pets/sync', { method: 'POST', body: { entries: [{ discordId: userId, pets }] } });
   return pets;
 }
 
-// Daily job: push ownership for every linked member the bot knows about.
-// Cache-only (no RuneProfile fetches): the cache warms through normal use.
+// Daily job: keep every linked member's synced pet set fresh from cache.
 async function syncAllPets() {
-  const fs = require('fs');
-  const path = require('path');
   let links = {};
   try {
-    links = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'rsn-links.json'), 'utf8'));
-  } catch {
-    return;
+    links = require('./io').readJson(require('path').join(__dirname, '..', 'data', 'rsn-links.json'), {});
+  } catch { links = {}; }
+  const entries = [];
+  for (const [userId, entry] of Object.entries(links || {})) {
+    if (!entry || typeof entry !== 'object') continue;
+    entries.push({ discordId: userId, pets: ownedPets(userId).map((p) => p.id) });
   }
-  const userIds = Object.keys(links || {}).filter((id) => /^\d{15,25}$/.test(id));
-  for (let i = 0; i < userIds.length; i += 50) {
-    const entries = userIds.slice(i, i + 50).map((discordId) => ({
-      discordId,
-      pets: ownedPets(discordId).map((p) => p.id),
-    }));
-    await api('/api/bot/pets/sync', { method: 'POST', bot: true, body: { entries } });
+  for (let i = 0; i < entries.length; i += 50) {
+    await api('/api/bot/pets/sync', { method: 'POST', body: { entries: entries.slice(i, i + 50) } });
   }
+  return entries.length;
 }
 
 // ---------- the card ----------
 
-function fmt(n) {
-  return typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('en-US') : '—';
+function portraitUrlFor(data) {
+  if (!data) return null;
+  if (data.portraitUrl) return data.portraitUrl;
+  if (data.look) return `${API_URL}/api/public/portrait/look/${data.look}.png`;
+  return null;
 }
 
-function cardPayload(data, targetUser) {
-  const embed = new EmbedBuilder().setColor(ZAMORAK_RED);
-  const name = (data && data.exists && data.name) || (targetUser && (targetUser.globalName || targetUser.username)) || 'Character';
-  embed.setTitle(`${name} — Character`);
+function cardPayload(data, { self = true } = {}) {
+  const embed = new EmbedBuilder().setColor(ZAMORAK_RED).setTitle('Character');
   if (data && data.exists) {
-    embed.addFields(
-      { name: 'Total level', value: fmt(data.totalLevel), inline: true },
-      { name: 'Combat', value: fmt(data.combat), inline: true },
-      { name: 'Total XP', value: fmt(data.totalXp), inline: true },
-    );
+    embed.setAuthor({ name: data.name || 'Oath member' });
+    const fields = [];
+    if (data.totalLevel != null) fields.push({ name: 'Total level', value: String(data.totalLevel), inline: true });
+    if (data.combat != null) fields.push({ name: 'Combat', value: String(data.combat), inline: true });
+    if (data.totalXp != null) fields.push({ name: 'Total XP', value: Number(data.totalXp).toLocaleString('en-US'), inline: true });
+    if (fields.length) embed.addFields(fields);
+    const url = portraitUrlFor(data);
+    if (url) embed.setImage(url);
+    if (data.pet) embed.setFooter({ text: 'Pet equipped' });
   } else {
-    embed.setDescription('Default character — nothing saved yet.');
+    embed.setDescription('No character yet — the default look. Tap Edit character to design yours.');
+    embed.setImage(`${API_URL}/api/public/portrait/default.png`);
   }
-  const portrait = (data && data.portraitUrl) || `${API_BASE}/api/public/portrait/default.png`;
-  embed.setImage(portrait.startsWith('http') ? portrait : `${API_BASE}${portrait}`);
-  const edit = new ButtonBuilder().setCustomId('char:edit').setLabel('Edit character').setStyle(ButtonStyle.Primary);
-  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(edit)] };
+  const row = new ActionRowBuilder();
+  if (self) {
+    row.addComponents(new ButtonBuilder().setCustomId('char:edit').setLabel('Edit character').setStyle(ButtonStyle.Primary));
+  }
+  return { embeds: [embed], components: row.components.length ? [row] : [] };
 }
 
-async function characterCommand(interaction) {
+async function runCharacterCommand(interaction) {
   const target = interaction.options.getUser('user') || interaction.user;
-  const data = await api(`/api/bot/character/${target.id}`, { bot: true });
-  if (data === null && !BOT_SECRET) {
-    return interaction.reply({ content: 'The character maker is not switched on yet.', ephemeral: true });
-  }
-  if (data === null) {
+  const self = target.id === interaction.user.id;
+  const data = await api(`/api/bot/character/${target.id}`);
+  if (!data) {
     return interaction.reply({ content: 'The character service is not answering right now. Try again in a bit.', ephemeral: true });
   }
-  return interaction.reply(cardPayload(data, target));
+  if (self) syncPetsFor(interaction.user.id).catch(() => {});
+  return interaction.reply(cardPayload(data, { self }));
 }
 
-// ---------- the editor (ephemeral, owner-only, session in memory) ----------
+// ---------- the editor (ephemeral, owner-only) ----------
 
-const sessions = new Map(); // token -> session
-const SESSION_TTL_MS = 15 * 60 * 1000;
-let tokenCounter = 0;
-
+const sessions = new Map();
 function newSession(ownerId, seed, catalogue) {
-  const token = `${Date.now().toString(36)}${(tokenCounter += 1).toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+  const token = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
   const s = {
     token,
     ownerId,
-    outfit: Array.isArray(seed.outfitIds) && seed.outfitIds.length === 8 ? [...seed.outfitIds] : [0, 0, 0, 0, 0, 0, 0, 0],
-    design: seed.design || { v: {}, c: {} },
-    pet: typeof seed.pet === 'number' ? seed.pet : null,
+    outfit: Array.isArray(seed.outfit) && seed.outfit.length === 8 ? [...seed.outfit] : [0, 0, 0, 0, 0, 0, 0, 0],
+    design: designFromApi(seed.design, catalogue),
+    pet: seed.pet || null,
     section: 'gear',
     slot: 0,
     page: 0,
-    designPage: 0,
-    portraitUrl: null,
-    portraitReady: false,
-    touchedAt: Date.now(),
+    stylePart: catalogue.design.parts.length ? catalogue.design.parts[0].part : null,
+    stylePage: 0,
+    colourGroup: catalogue.design.colourGroups.length ? catalogue.design.colourGroups[0].id : null,
+    colourPage: 0,
+    portrait: seed.portrait || null,
+    expires: Date.now() + SESSION_TTL_MS,
   };
   sessions.set(token, s);
   return s;
 }
-
 function getSession(token, userId) {
   const s = sessions.get(token);
   if (!s) return null;
-  if (Date.now() - s.touchedAt > SESSION_TTL_MS || s.ownerId !== userId) return null;
-  s.touchedAt = Date.now();
+  if (Date.now() > s.expires) {
+    sessions.delete(token);
+    return null;
+  }
+  if (s.ownerId !== userId) return null; // someone else's editor: refuse, but leave it alive for its owner
   return s;
 }
 
-function outfitIdsOf(s) {
-  return s.outfit.filter((id) => id !== 0);
+function draftOutfit(s) {
+  const out = {};
+  LOOK_SLOTS.forEach((slot, i) => { if (s.outfit[i]) out[slot] = s.outfit[i]; });
+  return out;
 }
 
 async function refreshPortrait(s, catalogue) {
   const out = await api('/api/bot/renders/enqueue', {
     method: 'POST',
-    bot: true,
-    body: { discordId: s.ownerId, outfit: outfitIdsOf(s), design: designToApi(s.design, catalogue), pet: s.pet },
+    body: { discordId: s.ownerId, outfit: draftOutfit(s), design: designToApi(s.design, catalogue), pet: s.pet },
   });
   if (out && out.key) {
-    s.portraitReady = !!out.ready;
-    s.portraitUrl = out.ready ? `${API_BASE}/api/public/portrait/look/${out.key}.png` : null;
-    s.key = out.key;
+    s.portrait = out.ready
+      ? (out.portrait ? `${API_URL}${out.portrait}` : `${API_URL}/api/public/portrait/look/${out.key}.png`)
+      : null;
+    s.portraitKey = out.key;
   }
-  return out;
+  return s.portrait;
 }
 
-function wornLines(s, catalogue) {
-  const lines = [];
-  LOOK_SLOTS.forEach((slot, i) => {
-    const id = s.outfit[i];
-    const item = id ? catalogue.items.find((x) => x.id === id) : null;
-    const slotName = (catalogue.slots.find((x) => x.slot === slot) || {}).name || `Slot ${slot}`;
-    lines.push(`**${slotName}:** ${item ? item.name : '—'}`);
-  });
-  return lines;
+function pageSlice(list, page, size = PAGE_SIZE) {
+  const pages = Math.max(1, Math.ceil(list.length / size));
+  const p = Math.min(Math.max(page, 0), pages - 1);
+  return { slice: list.slice(p * size, p * size + size), page: p, pages };
 }
 
 function editorPayload(s, catalogue, note) {
-  const embed = new EmbedBuilder().setColor(ZAMORAK_RED).setTitle('Character editor');
-  const parts = [];
-  if (s.section === 'gear' || s.section === 'pet') parts.push(wornLines(s, catalogue).join('\n'));
-  if (s.section === 'design' || s.section === 'designcol') {
-    const d = [];
-    catalogue.design.parts.forEach((p, pi) => {
-      const v = p.variants[s.design.v[pi] || 0];
-      d.push(`**${p.name}:** ${v ? v.name : '—'}`);
-    });
-    catalogue.design.colourGroups.forEach((g, gi) => {
-      d.push(`**${g.name}:** colour ${(s.design.c[gi] || 0) + 1} of ${g.colours.length}`);
-    });
-    parts.push(d.join('\n') || 'No design choices are available yet.');
-  }
-  if (s.section === 'pet') {
-    const pet = s.pet ? (catalogue.pets.find((p) => p.id === s.pet) || { name: `#${s.pet}` }) : null;
-    parts.push(`**Pet:** ${pet ? pet.name : 'None'}`);
-  }
-  if (s.portraitUrl) embed.setImage(s.portraitUrl);
-  else parts.push(s.portraitReady === false && s.key ? '*Portrait is rendering — tap Refresh preview.*' : '');
-  if (note) parts.push(`\n${note}`);
-  embed.setDescription(parts.filter(Boolean).join('\n\n') || 'Your character.');
-
+  const embed = new EmbedBuilder().setColor(ZAMORAK_RED).setTitle('Edit character');
+  if (s.portrait) embed.setImage(s.portrait);
   const rows = [];
-  const sectionSelect = new StringSelectMenuBuilder()
-    .setCustomId(`char:sec:${s.token}`)
-    .setPlaceholder('Choose a section')
-    .addOptions([
-      { label: 'Gear equipped', value: 'gear', default: s.section === 'gear' },
-      ...(catalogue.design.parts.length ? [{ label: 'Design — style', value: 'design', default: s.section === 'design' }] : []),
-      ...(catalogue.design.colourGroups.length ? [{ label: 'Design — colours', value: 'designcol', default: s.section === 'designcol' }] : []),
-      { label: 'Pet', value: 'pet', default: s.section === 'pet' },
-    ]);
-  rows.push(new ActionRowBuilder().addComponents(sectionSelect));
+  rows.push(new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(`char:sec:${s.token}`)
+      .setPlaceholder('Section')
+      .addOptions(
+        { label: 'Gear equipped', value: 'gear', default: s.section === 'gear' },
+        { label: 'Design — style', value: 'style', default: s.section === 'style' },
+        { label: 'Design — colours', value: 'colours', default: s.section === 'colours' },
+        { label: 'Pet', value: 'pet', default: s.section === 'pet' },
+      ),
+  ));
+
+  // One action row everywhere: paging buttons (when the section pages)
+  // plus Save / Cancel / Refresh preview — five buttons at most, so the
+  // style section's six rows still fit Discord's five-row limit.
+  const actionRow = (pageBtn) => {
+    const row = new ActionRowBuilder();
+    if (pageBtn) {
+      row.addComponents(
+        new ButtonBuilder().setCustomId(`char:${pageBtn.kind}:${s.token}:prev`).setLabel(pageBtn.prevLabel).setStyle(ButtonStyle.Secondary).setDisabled(pageBtn.page <= 0),
+        new ButtonBuilder().setCustomId(`char:${pageBtn.kind}:${s.token}:next`).setLabel(pageBtn.nextLabel).setStyle(ButtonStyle.Secondary).setDisabled(pageBtn.page >= pageBtn.pages - 1),
+      );
+    }
+    row.addComponents(
+      new ButtonBuilder().setCustomId(`char:save:${s.token}`).setLabel('Save').setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(`char:cancel:${s.token}`).setLabel('Cancel').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(`char:refresh:${s.token}`).setLabel('Refresh preview').setStyle(ButtonStyle.Secondary),
+    );
+    return row;
+  };
 
   if (s.section === 'gear') {
-    const slotSelect = new StringSelectMenuBuilder()
-      .setCustomId(`char:slot:${s.token}`)
-      .setPlaceholder('Choose a slot')
-      .addOptions(LOOK_SLOTS.map((slot, i) => ({
-        label: (catalogue.slots.find((x) => x.slot === slot) || {}).name || `Slot ${slot}`,
-        value: String(i),
-        default: s.slot === i,
-      })));
-    rows.push(new ActionRowBuilder().addComponents(slotSelect));
-    const items = catalogue.bySlot.get(LOOK_SLOTS[s.slot]) || [];
-    const pageCount = Math.max(1, Math.ceil(items.length / 24));
-    const page = Math.min(s.page, pageCount - 1);
-    const pageItems = items.slice(page * 24, page * 24 + 24);
-    const pieceSelect = new StringSelectMenuBuilder()
-      .setCustomId(`char:piece:${s.token}`)
-      .setPlaceholder(`Choose a piece (page ${page + 1} of ${pageCount})`)
-      .addOptions([
-        { label: 'Nothing', value: '0', default: s.outfit[s.slot] === 0 },
-        ...pageItems.map((it) => ({ label: it.name.slice(0, 100), value: String(it.id), default: s.outfit[s.slot] === it.id })),
-      ]);
-    rows.push(new ActionRowBuilder().addComponents(pieceSelect));
-    if (pageCount > 1) {
+    const slotDef = catalogue.slots.find((x) => x.slot === s.slot) || catalogue.slots[0];
+    const items = slotDef ? slotDef.items : [];
+    const { slice, page, pages } = pageSlice(items, s.page);
+    s.page = page;
+    embed.setDescription(`**${slotDef ? slotDef.name : ''}** — page ${page + 1} of ${pages}. Pick a slot, then a piece.`);
+    rows.push(new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`char:slot:${s.token}`)
+        .setPlaceholder('Choose a slot')
+        .addOptions(catalogue.slots.map((x) => ({ label: x.name, value: String(x.slot), default: x.slot === s.slot }))),
+    ));
+    const pieceOptions = [{ label: 'Nothing worn', value: '0', default: !s.outfit[LOOK_SLOTS.indexOf(s.slot)] }];
+    for (const item of slice) {
+      pieceOptions.push({ label: item.name.slice(0, 100), value: String(item.id), default: s.outfit[LOOK_SLOTS.indexOf(s.slot)] === item.id });
+    }
+    rows.push(new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`char:piece:${s.token}`)
+        .setPlaceholder('Choose a piece')
+        .addOptions(pieceOptions),
+    ));
+    rows.push(actionRow({ kind: 'page', prevLabel: '◀ Pieces', nextLabel: 'Pieces ▶', page, pages }));
+  } else if (s.section === 'style') {
+    const part = catalogue.design.parts.find((p) => p.part === s.stylePart) || catalogue.design.parts[0];
+    const variants = part ? (part.variants[s.design.sex] || []) : [];
+    const { slice, page, pages } = pageSlice(variants, s.stylePage);
+    s.stylePage = page;
+    embed.setDescription(`**${part ? part.label : ''}** — page ${page + 1} of ${pages}.`);
+    rows.push(new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`char:dsex:${s.token}`)
+        .setPlaceholder('Body')
+        .addOptions(
+          { label: 'Male', value: 'm', default: s.design.sex === 'm' },
+          { label: 'Female', value: 'f', default: s.design.sex === 'f' },
+        ),
+    ));
+    rows.push(new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`char:dpart:${s.token}`)
+        .setPlaceholder('Choose a part')
+        .addOptions(catalogue.design.parts.map((p) => ({ label: p.label, value: p.part, default: part && p.part === part.part }))),
+    ));
+    if (part) {
       rows.push(new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`char:page:${s.token}:prev`).setLabel('◀ Pieces').setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
-        new ButtonBuilder().setCustomId(`char:page:${s.token}:next`).setLabel('Pieces ▶').setStyle(ButtonStyle.Secondary).setDisabled(page >= pageCount - 1),
+        new StringSelectMenuBuilder()
+          .setCustomId(`char:dstyle:${s.token}`)
+          .setPlaceholder(`Choose ${part.label.toLowerCase()}`)
+          .addOptions(slice.map((v) => ({ label: v.name.slice(0, 100), value: String(v.id), default: s.design.kits[part.part] === v.id }))),
       ));
     }
-  } else if (s.section === 'design' || s.section === 'designcol') {
-    const isStyle = s.section === 'design';
-    const list = isStyle ? catalogue.design.parts : catalogue.design.colourGroups;
-    const perPage = 3;
-    const pageCount = Math.max(1, Math.ceil(list.length / perPage));
-    const page = Math.min(s.designPage, pageCount - 1);
-    list.slice(page * perPage, page * perPage + perPage).forEach((entry, off) => {
-      const idx = page * perPage + off;
-      const sel = new StringSelectMenuBuilder()
-        .setCustomId(`char:${isStyle ? 'dvar' : 'dcol'}:${s.token}:${idx}`)
-        .setPlaceholder(entry.name);
-      if (isStyle) {
-        sel.addOptions(entry.variants.slice(0, 25).map((v, vi) => ({ label: v.name.slice(0, 100), value: String(vi), default: (s.design.v[idx] || 0) === vi })));
-      } else {
-        sel.addOptions(entry.colours.slice(0, 25).map((c, ci) => ({ label: `Colour ${ci + 1}`, value: String(ci), default: (s.design.c[idx] || 0) === ci })));
-      }
-      rows.push(new ActionRowBuilder().addComponents(sel));
-    });
-    if (pageCount > 1) {
+    rows.push(actionRow({ kind: 'spage', prevLabel: '◀ Styles', nextLabel: 'Styles ▶', page, pages }));
+  } else if (s.section === 'colours') {
+    const group = catalogue.design.colourGroups.find((g) => g.id === s.colourGroup) || catalogue.design.colourGroups[0];
+    const colours = group ? group.colours : [];
+    const { slice, page, pages } = pageSlice(colours, s.colourPage);
+    s.colourPage = page;
+    embed.setDescription(`**${group ? group.label : ''}** — page ${page + 1} of ${pages}. The preview shows the result.`);
+    rows.push(new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`char:dgroup:${s.token}`)
+        .setPlaceholder('Choose what to colour')
+        .addOptions(catalogue.design.colourGroups.map((g) => ({ label: g.label, value: g.id, default: group && g.id === group.id }))),
+    ));
+    if (group) {
       rows.push(new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`char:dpage:${s.token}:prev`).setLabel('◀ More').setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
-        new ButtonBuilder().setCustomId(`char:dpage:${s.token}:next`).setLabel('More ▶').setStyle(ButtonStyle.Secondary).setDisabled(page >= pageCount - 1),
+        new StringSelectMenuBuilder()
+          .setCustomId(`char:dcolour:${s.token}`)
+          .setPlaceholder(`Choose a ${group.label.toLowerCase()}`)
+          .addOptions(slice.map((c) => ({ label: `Colour ${c.index + 1}`, value: String(c.index), default: s.design.colours[group.id] === c.index }))),
       ));
     }
-  } else if (s.section === 'pet') {
-    const owned = ownedPets(s.ownerId).filter((p) => catalogue.pets.some((cp) => cp.id === p.id));
-    if (owned.length) {
-      const sel = new StringSelectMenuBuilder()
+    rows.push(actionRow({ kind: 'cpage', prevLabel: '◀ Colours', nextLabel: 'Colours ▶', page, pages }));
+  } else {
+    const owned = ownedPets(s.ownerId);
+    const ownedIds = new Set(owned.map((p) => p.id));
+    const offer = catalogue.pets.filter((p) => ownedIds.has(p.id));
+    embed.setDescription(offer.length
+      ? 'Only pets your collection log shows you own can be equipped.'
+      : 'No pets on your collection log yet — pets you own will show up here.');
+    const options = [{ label: 'No pet', value: '0', default: !s.pet }];
+    for (const p of offer.slice(0, 24)) options.push({ label: p.name.slice(0, 100), value: String(p.id), default: s.pet === p.id });
+    rows.push(new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
         .setCustomId(`char:pet:${s.token}`)
-        .setPlaceholder('Choose a pet (only pets you own)')
-        .addOptions([
-          { label: 'No pet', value: '0', default: !s.pet },
-          ...owned.slice(0, 24).map((p) => ({ label: p.name.slice(0, 100), value: String(p.id), default: s.pet === p.id })),
-        ]);
-      rows.push(new ActionRowBuilder().addComponents(sel));
-    }
+        .setPlaceholder('Choose a pet')
+        .addOptions(options),
+    ));
+    rows.push(actionRow(null));
   }
-
-  rows.push(new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`char:save:${s.token}`).setLabel('Save').setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId(`char:refresh:${s.token}`).setLabel('Refresh preview').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`char:cancel:${s.token}`).setLabel('Cancel').setStyle(ButtonStyle.Danger),
-  ));
+  if (note) embed.setFooter({ text: note });
   return { embeds: [embed], components: rows.slice(0, 5) };
 }
 
@@ -410,21 +446,17 @@ async function openEditor(interaction) {
   if (!catalogue) {
     return interaction.reply({ content: 'The character catalogue is not answering right now. Try again in a bit.', ephemeral: true });
   }
-  // Seed the draft from the clicker's saved look.
-  const data = await api(`/api/bot/character/${interaction.user.id}`, { bot: true });
-  const seed = { outfitIds: [0, 0, 0, 0, 0, 0, 0, 0], design: { v: {}, c: {} }, pet: null };
-  if (data && data.exists) {
-    if (Array.isArray(data.outfitIds) && data.outfitIds.length === 8) seed.outfitIds = data.outfitIds;
-    seed.design = designFromApi(data.design, catalogue);
-    if (typeof data.pet === 'number') seed.pet = data.pet;
-  }
-  const s = newSession(interaction.user.id, seed, catalogue);
   await syncPetsFor(interaction.user.id).catch(() => {});
+  const data = await api(`/api/bot/character/${interaction.user.id}`);
+  const seed = {
+    outfit: data && Array.isArray(data.outfit) ? data.outfit : undefined,
+    design: data ? data.design : null,
+    pet: data ? data.pet : null,
+    portrait: portraitUrlFor(data),
+  };
+  const s = newSession(interaction.user.id, seed, catalogue);
   await refreshPortrait(s, catalogue).catch(() => {});
-  let note = '';
-  if (s.section === 'gear' && !ownedPets(interaction.user.id).length) note = '';
-  const payload = editorPayload(s, catalogue, note);
-  return interaction.reply({ ...payload, ephemeral: true });
+  return interaction.reply({ ...editorPayload(s, catalogue), ephemeral: true });
 }
 
 async function updateEditor(interaction, s, catalogue, note) {
@@ -443,70 +475,93 @@ async function handleCharacterButton(interaction) {
     sessions.delete(token);
     return interaction.update({ content: 'No changes saved.', embeds: [], components: [] });
   }
-  if (action === 'page' || action === 'dpage') {
+  if (action === 'page' || action === 'spage' || action === 'cpage') {
     const delta = arg === 'next' ? 1 : -1;
     if (action === 'page') s.page = Math.max(0, s.page + delta);
-    else s.designPage = Math.max(0, s.designPage + delta);
+    else if (action === 'spage') s.stylePage = Math.max(0, s.stylePage + delta);
+    else s.colourPage = Math.max(0, s.colourPage + delta);
     return interaction.update(editorPayload(s, catalogue));
   }
   if (action === 'refresh') return updateEditor(interaction, s, catalogue);
   if (action === 'save') {
+    const name = ((interaction.member && interaction.member.displayName) || interaction.user.username || '').slice(0, 32);
     const out = await api('/api/bot/character/save', {
       method: 'POST',
-      bot: true,
-      body: { discordId: interaction.user.id, outfit: outfitIdsOf(s), design: designToApi(s.design, catalogue), pet: s.pet },
+      body: {
+        discordId: interaction.user.id,
+        name,
+        outfit: draftOutfit(s),
+        design: designToApi(s.design, catalogue),
+        pet: s.pet,
+      },
     });
     if (!out || !out.ok) {
-      return interaction.reply({ content: 'That save did not go through — a pet in the look may no longer be on your collection log, or the service is down. Nothing was changed.', ephemeral: true });
+      return interaction.reply({ content: 'That could not be saved. If you picked a pet, it may no longer be on your collection log.', ephemeral: true });
     }
     sessions.delete(token);
     return interaction.update({ content: 'Saved. Run /character to see your card.', embeds: [], components: [] });
   }
-  return undefined;
+  return interaction.reply({ content: 'Unknown character action.', ephemeral: true });
 }
 
 async function handleCharacterSelect(interaction) {
-  const [, kind, token, arg] = interaction.customId.split(':');
+  const [, action, token] = interaction.customId.split(':');
   const s = getSession(token, interaction.user.id);
   if (!s) return interaction.reply({ content: 'That editor has expired. Run /character and tap Edit character again.', ephemeral: true });
   const catalogue = await getCatalogue();
   if (!catalogue) return interaction.reply({ content: 'The character catalogue is not answering right now.', ephemeral: true });
   const value = interaction.values && interaction.values[0];
-  if (kind === 'sec') {
+  if (action === 'sec') {
     s.section = value;
-    s.page = 0;
-    s.designPage = 0;
-  } else if (kind === 'slot') {
-    s.slot = Number(value) || 0;
+    return interaction.update(editorPayload(s, catalogue));
+  }
+  if (action === 'slot') {
+    s.slot = Number(value);
     s.page = 0;
     return interaction.update(editorPayload(s, catalogue));
-  } else if (kind === 'piece') {
-    s.outfit[s.slot] = Number(value) || 0;
-  } else if (kind === 'dvar') {
-    const pi = Number(arg);
-    const vi = Number(value) || 0;
-    if (vi === 0) delete s.design.v[pi]; else s.design.v[pi] = vi;
-  } else if (kind === 'dcol') {
-    const gi = Number(arg);
-    const ci = Number(value) || 0;
-    if (ci === 0) delete s.design.c[gi]; else s.design.c[gi] = ci;
-  } else if (kind === 'pet') {
-    s.pet = Number(value) || null;
-  } else {
-    return undefined;
   }
-  return updateEditor(interaction, s, catalogue);
+  if (action === 'piece') {
+    const idx = LOOK_SLOTS.indexOf(s.slot);
+    if (idx >= 0) s.outfit[idx] = Number(value) || 0;
+    return updateEditor(interaction, s, catalogue);
+  }
+  if (action === 'dsex') {
+    s.design = switchSex(s.design, value === 'f' ? 'f' : 'm', catalogue);
+    s.stylePage = 0;
+    return updateEditor(interaction, s, catalogue);
+  }
+  if (action === 'dpart') {
+    s.stylePart = value;
+    s.stylePage = 0;
+    return interaction.update(editorPayload(s, catalogue));
+  }
+  if (action === 'dstyle') {
+    if (s.stylePart) s.design.kits[s.stylePart] = Number(value);
+    return updateEditor(interaction, s, catalogue);
+  }
+  if (action === 'dgroup') {
+    s.colourGroup = value;
+    s.colourPage = 0;
+    return interaction.update(editorPayload(s, catalogue));
+  }
+  if (action === 'dcolour') {
+    if (s.colourGroup) s.design.colours[s.colourGroup] = Number(value);
+    return updateEditor(interaction, s, catalogue);
+  }
+  if (action === 'pet') {
+    s.pet = Number(value) || null;
+    return updateEditor(interaction, s, catalogue);
+  }
+  return interaction.reply({ content: 'Unknown character action.', ephemeral: true });
 }
-
-// ---------- wiring ----------
 
 const commands = [
   {
     data: new SlashCommandBuilder()
       .setName('character')
-      .setDescription('Your character card — and the character maker')
-      .addUserOption((o) => o.setName('user').setDescription('Whose character to show (default: yours)').setRequired(false)),
-    run: characterCommand,
+      .setDescription("Show a member's character card, or edit your own")
+      .addUserOption((o) => o.setName('user').setDescription('Whose character to show (default: you)').setRequired(false)),
+    run: runCharacterCommand,
   },
 ];
 
@@ -514,17 +569,17 @@ module.exports = {
   commands,
   handleCharacterButton,
   handleCharacterSelect,
-  // For tests.
+  syncAllPets,
+  // exported for tests
   normalizeCatalogue,
   normalizeDesign,
-  designToApi,
   designFromApi,
+  designToApi,
+  defaultDesign,
+  switchSex,
   ownedPets,
-  syncAllPets,
-  syncPetsFor,
   cardPayload,
   editorPayload,
   newSession,
   getSession,
-  LOOK_SLOTS,
 };
