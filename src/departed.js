@@ -22,8 +22,14 @@
 // registry is the durable source: the sweep flags a departed name
 // until it is actually gone from the group, whatever later happens
 // to the record or the link. An entry clears when the person
-// rejoins, or when the sweep finds none of their RSNs in the group
-// anymore. Written only by the leave hook, the rejoin hook, and the
+// rejoins (the rejoin / restore / approval paths clear it, and the
+// sweep prunes an entry whose person is back in the guild as the
+// backstop for a rejoin the bot never saw). An entry does NOT
+// clear when its RSNs leave the group (Dec 14, 2026): that ends
+// the removal alert, not the departure - the registry also feeds
+// the departed gate, and the old group-match prune wiped the
+// records of departed people who were never in the group at all.
+// Written only by the leave hook, the rejoin hook, and the
 // sweep's prune. A missing or corrupt file reads as "nobody
 // departed".
 const fs = require('fs');
