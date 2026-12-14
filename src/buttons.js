@@ -24,7 +24,8 @@ const { handleNoteButton } = require('./notes');
 const { handleReminderButton } = require('./reminder-panel');
 const { handleActivityButton } = require('./activity');
 const { handleQuietRosterButton } = require('./quiet-roster');
-const { handleCharacterButton } = require('./character');
+// No 'char' button route: /character is unregistered (Dec 14, 2026)
+// and its Edit picker buttons go inert with it.
 const config = require('./config');
 
 function panelRoleIds() {
@@ -55,7 +56,6 @@ async function routeButton(interaction) {
   if (kind === 'remind') return handleReminderButton(interaction);
   if (kind === 'act') return handleActivityButton(interaction);
   if (kind === 'quiet') return handleQuietRosterButton(interaction);
-  if (kind === 'char') return handleCharacterButton(interaction);
   if (kind === 'apply') return handleApplyButton(interaction);
   if (kind === 'cc') return handleCcButton(interaction);
   if (kind === 'womsync') return handleWomSyncButton(interaction);
