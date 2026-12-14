@@ -5,8 +5,10 @@
 // the durable departed record behind the departed gate - the
 // prune wiped departed people who were never in the group at all
 // (Tigershrimp, Dec 12, 2026; Not Niko, Dec 14, 2026) while their
-// cases were still open. The prune now ends an entry only when
-// the person is back in the guild (panel removals exempt).
+// cases were still open. The prune now ends a server-leave entry
+// only when the person is back in the guild; panel-removal
+// entries keep their Dec 9, 2026 lifecycle (out of the group, or
+// restore / rejoin) and stay exempt from the presence prune.
 // Stubs only: in-memory registry, fake group, fake presence.
 // Run with: node test/departed-registry-tests.js
 const assert = require('node:assert');
@@ -29,9 +31,10 @@ stubModule('../src/departed', {
   clearDeparture: (id) => { delete REGISTRY[String(id)]; },
   womIdsFromLinkEntry: () => ({}),
 });
-// The live group: neither departed RSN is in it (the exact live
-// condition that wiped the real entries).
-const GROUP_ROWS = [
+// The live group, steered per test. By default neither departed
+// RSN is in it (the exact live condition that wiped the real
+// server-leave entries).
+let GROUP_ROWS = [
   { name: 'PTstud', playerId: 101 },
   { name: 'Some Member', playerId: 102 },
 ];
@@ -78,7 +81,13 @@ const client = { guilds: { cache: new Collection([[GID, guild]]) } };
 
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
-const reset = () => { REGISTRY = {}; presentMembers = new Collection(); };
+const reset = () => {
+  REGISTRY = {}; presentMembers = new Collection();
+  GROUP_ROWS = [
+    { name: 'PTstud', playerId: 101 },
+    { name: 'Some Member', playerId: 102 },
+  ];
+};
 
 test('a departed entry whose RSN is not in the WOM group SURVIVES the sweep pass', async () => {
   reset();
@@ -102,14 +111,25 @@ test('the back-in-guild backstop still prunes: a leave entry for a present membe
   assert.ok(!REGISTRY['u-back'], 'entry pruned once the person is back');
 });
 
-test('a panel-removal entry for a present member is exempt from the prune', async () => {
+test('a panel-removal entry is exempt from the presence prune while its names are in the group', async () => {
   reset();
+  GROUP_ROWS = [...GROUP_ROWS, { name: 'PanelRsn', playerId: 103 }];
   REGISTRY = {
     'u-panel': { name: 'Removed By Staff', rsns: ['PanelRsn'], at: 1, via: 'panel', womIds: {} },
   };
   presentMembers = new Collection([['u-panel', { id: 'u-panel', displayName: 'Removed By Staff' }]]);
   await womSync.collectIssues(client);
   assert.ok(REGISTRY['u-panel'], 'panel entry kept: that person is expected to still be in the guild');
+});
+
+test('a panel-removal entry keeps its Dec 9 lifecycle: it ends once its names are out of the group', async () => {
+  reset();
+  REGISTRY = {
+    'u-panel': { name: 'Removed By Staff', rsns: ['PanelRsn'], at: 1, via: 'panel', womIds: {} },
+  };
+  presentMembers = new Collection([['u-panel', { id: 'u-panel', displayName: 'Removed By Staff' }]]);
+  await womSync.collectIssues(client);
+  assert.ok(!REGISTRY['u-panel'], 'panel entry ends when the names leave the group, as designed Dec 9, 2026');
 });
 
 (async () => {
