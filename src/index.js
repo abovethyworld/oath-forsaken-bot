@@ -36,7 +36,9 @@ const { getPingRole } = require('./utils');
 const { scheduleEphemeralDelete, scheduleMessageDelete, isPlainEphemeralNote, delayForNote } = require('./auto-delete');
 const store = require('./store');
 const { handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handlePbCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleAutocomplete, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapModal, handleLeaderboardSelect, handleDryPickSelect, handleHubSelect, handleHubModal, handleLbProfileSelect, kcEntry, refreshProfileLuck, syncWomGains } = require('./showoff');
-const { handleCharacterSelect, syncAllPets } = require('./character');
+// /character dispatch is off (Dec 14, 2026, owner order); only the
+// pet-ownership sync is still taken from src/character.js.
+const { syncAllPets } = require('./character');
 const { snapshotToday } = require('./gains');
 const { handleModalSubmit, youngAccountFlag } = require('./recruit');
 const { handleSuggestModal } = require('./suggestions');
@@ -522,8 +524,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleLbProfileSelect(interaction);
       } else if (interaction.customId.startsWith('drypick:')) {
         await handleDryPickSelect(interaction);
-      } else if (interaction.customId.startsWith('char:')) {
-        await handleCharacterSelect(interaction);
       } else if (interaction.customId.startsWith('cmpboss:')) {
         await handleCompareBossSelect(interaction);
       } else if (interaction.customId.startsWith('cmpskill:')) {

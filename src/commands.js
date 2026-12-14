@@ -29,7 +29,11 @@ const modmail = require('./modmail');
 const ownerControls = require('./owner-controls');
 const notes = require('./notes');
 const activity = require('./activity');
-const character = require('./character');
+// /character is NOT registered (Dec 14, 2026, owner order: "remove
+// character command its not ready"). src/character.js stays in place
+// - its pet-ownership sync still runs from index.js and the shared
+// character record/portraits are untouched - only the slash command,
+// its Edit picker flow, and its button/select dispatch are off.
 const { postOrEdit, postOrEditMany } = require('./panel-store');
 
 const STYLE_MAP = {
@@ -355,7 +359,6 @@ const commands = [
   ...modmail.commands,
   ...notes.commands,
   ...activity.commands,
-  ...character.commands,
 ];
 
 async function handleCommand(interaction) {
