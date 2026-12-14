@@ -333,8 +333,21 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
     const caseNow = getCase(userId);
     const standingNow = store.getMembership(guildId)[userId];
     if (caseNow && caseNow.openedAt === theCase.openedAt && standingNow && standingNow.standing === 'left') {
-      await addCcEntry(guild, userId, theCase.priorRank || 'None', 'Remove')
-        .catch((e) => console.error(`${TAG} checklist entry failed:`, e.message));
+      // The filing carries the case snapshot (Dec 14, 2026): the
+      // member is gone and their link is parked above, so the
+      // checklist cannot resolve a name or an RSN for the entry on
+      // its own - without the snapshot the panel line rendered as
+      // a bare user ID and a CC Updater could not tell whose rank
+      // to remove. The name passes only when it is a real one (the
+      // `user <id>` placeholder is not a name); the RSN prefers the
+      // parked link's active name, else the case's first RSN.
+      const linkActive = theCase.priorLink && typeof theCase.priorLink.active === 'string'
+        ? theCase.priorLink.active
+        : null;
+      await addCcEntry(guild, userId, theCase.priorRank || 'None', 'Remove', {
+        name: name !== `user ${userId}` ? name : null,
+        rsn: linkActive && rsns.includes(linkActive) ? linkActive : (rsns[0] || null),
+      }).catch((e) => console.error(`${TAG} checklist entry failed:`, e.message));
     } else {
       console.log(`${TAG} Remove CC rank filing skipped for ${userId}: the case was restored while the open was in flight`);
     }

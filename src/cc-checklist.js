@@ -80,13 +80,25 @@ function newRankDisplay(newRank) {
   return rankDisplay(newRank || '');
 }
 
+// The RSN recorded on the entry itself at filing time (Dec 14,
+// 2026). A leaver's entry is filed AFTER their link is parked in
+// the cleanup case, so the live link lookup in whoOf finds nothing
+// for exactly the entries that most need naming; the filing flow
+// stamps the RSN it snapshot into the case onto the entry, and the
+// render falls back to it whenever the live link has none.
+function filedRsnOf(e) {
+  const rsn = e && typeof e.filedRsn === 'string' ? e.filedRsn.trim() : '';
+  return rsn || null;
+}
+
 // Who an entry is about. A userId entry renders the member's server
 // display name as plain text alongside the mention (Dec 12, 2026,
 // Gavin's ruling): a phone client that cannot resolve the mention
 // shows @unknown-user, but the line still names the person. The name
 // is recorded on the entry at filing time and refreshed by the
 // resolution reconcile in refreshChecklist. A userId entry with an
-// RSN link prints the active RSN in brackets after the mention.
+// RSN link prints the active RSN in brackets after the mention;
+// with no live link it prints the RSN recorded at filing time.
 // `links` is the loaded link map; whoOf loads it when not given.
 // An entry whose member no longer resolves (flagged `unresolvable`
 // by the reconcile) falls back to a recorded name - the stored
@@ -96,7 +108,7 @@ function newRankDisplay(newRank) {
 // the RSN text and says so.
 function whoOf(e, links) {
   if (e.userId) {
-    const rsn = activeRsnOf(e.userId, links || loadLinks());
+    const rsn = activeRsnOf(e.userId, links || loadLinks()) || filedRsnOf(e);
     const name = typeof e.name === 'string' && e.name.trim() ? e.name.trim() : null;
     if (name) return `**${name}** <@${e.userId}>${rsn ? ` [${rsn}]` : ''}`;
     if (e.unresolvable) {
@@ -167,6 +179,49 @@ function activeRsnOf(userId, links) {
 // RSN key for RSN-entry dedupe; same folding as membership.normName.
 function rsnKey(rsn) {
   return String(rsn || '').toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+const CASES_FILE = path.join(__dirname, '..', 'data', 'cleanup-cases.json');
+
+// The open leaver cases, read straight from the case store's file
+// (the same direct-read pattern as loadLinks above; requiring
+// leaver-cleanup from here would close a require cycle, as that
+// module files its entries through this one). Read-only: this
+// module never writes the case store.
+function loadCasesSnapshot() {
+  try {
+    const d = require('./store').loadJsonSafe(CASES_FILE, () => ({}), (v) => v && typeof v === 'object' && !Array.isArray(v));
+    return d && typeof d === 'object' ? d : {};
+  } catch { return {}; }
+}
+
+// The identity an open leaver case recorded for one person: the
+// display name and RSN from the snapshot taken when the case
+// opened (Dec 14, 2026). This is the fallback for entries about
+// people who have left: their live link is parked inside the case,
+// so the case is the only place their name and RSN still live.
+// The case's `user <id>` placeholder (recorded when no member
+// object was at hand) is NOT a name and reads as none. The RSN
+// prefers the parked link's active name - the bracket the panel
+// showed while they were here - else the case's first RSN.
+function caseIdentityOf(userId) {
+  const c = loadCasesSnapshot()[String(userId)];
+  if (!c || typeof c !== 'object') return { name: null, rsn: null };
+  let name = typeof c.name === 'string' ? c.name.replace(/[*`]/g, '').trim() : '';
+  if (!name || name === `user ${userId}`) name = null;
+  const link = c.priorLink && typeof c.priorLink === 'object' ? c.priorLink : null;
+  const linkRsns = link && Array.isArray(link.rsns)
+    ? link.rsns.filter((r) => typeof r === 'string' && r.trim()).map((r) => r.trim())
+    : [];
+  let rsn = null;
+  if (link && typeof link.active === 'string' && linkRsns.includes(link.active)) rsn = link.active;
+  else if (linkRsns.length) rsn = linkRsns[0];
+  if (!rsn) {
+    const caseRsns = (Array.isArray(c.rsns) ? c.rsns : [])
+      .filter((r) => typeof r === 'string' && r.trim()).map((r) => r.trim());
+    if (caseRsns.length) rsn = caseRsns[0];
+  }
+  return { name, rsn };
 }
 const DATA_FILE = path.join(__dirname, '..', 'data', 'cc-checklist.json');
 
@@ -390,6 +445,18 @@ async function reconcileEntryResolution(guild) {
         if (e.unresolvable) { delete e.unresolvable; changed = true; }
         if (e.resolveAlerted) { delete e.resolveAlerted; changed = true; }
       } else if (res.state === 'gone') {
+        // Heal the recorded identity from the open leaver case
+        // (Dec 14, 2026): a leaver's entry is filed after their
+        // link is parked, so an entry filed before the filing flow
+        // carried the snapshot - or one whose snapshot was missed -
+        // can hold no name and no RSN, and the panel line falls
+        // back to the raw user ID, which tells a CC Updater
+        // nothing. The case snapshot is the record of who they
+        // were; fill only what the entry lacks, never overwrite a
+        // name recorded while the member was here.
+        const ident = caseIdentityOf(e.userId);
+        if (!e.name && ident.name) { e.name = ident.name; changed = true; }
+        if (!filedRsnOf(e) && ident.rsn) { e.filedRsn = ident.rsn; changed = true; }
         if (!e.unresolvable) { e.unresolvable = true; changed = true; }
         if (!e.resolveAlerted) toAlert.push(e);
       }
@@ -400,7 +467,7 @@ async function reconcileEntryResolution(guild) {
     // actually went out, so a failed post retries on the next pass
     // instead of being swallowed.
     for (const e of toAlert) {
-      const rsn = activeRsnOf(e.userId, links);
+      const rsn = activeRsnOf(e.userId, links) || filedRsnOf(e);
       const who = e.name
         ? `**${e.name}**${rsn ? ` [${rsn}]` : ''}`
         : (rsn ? `**${rsn}**` : `**${e.userId}**`);
@@ -456,7 +523,7 @@ async function refreshChecklist(guild) {
   }
 }
 
-async function addEntry(guild, userId, oldRank, newRank) {
+async function addEntry(guild, userId, oldRank, newRank, filed) {
   const normalizedOld = oldRank || 'None';
   // The guard runs BEFORE load() (fix pass, N4): no await may sit
   // between load() and save() below, or a Done tap / leaver sweep
@@ -468,6 +535,17 @@ async function addEntry(guild, userId, oldRank, newRank) {
   // mention. Resolved here, before load(), per the same N4 rule.
   const res = await resolveMember(guild, userId);
   const entryName = res.state === 'ok' ? displayNameOf(res.member) : null;
+  // Filing snapshot (Dec 14, 2026): a caller filing for someone who
+  // has already left (the leaver cleanup's Remove entry) passes the
+  // identity it snapshot into the case - { name, rsn } - because
+  // the member no longer resolves and the live link is parked, so
+  // neither source above can name them. A live-resolved name always
+  // wins over the snapshot; the snapshot RSN is recorded either
+  // way, as the render's fallback once the link is gone.
+  const filedName = !entryName && filed && typeof filed.name === 'string'
+    ? filed.name.replace(/[*`]/g, '').trim()
+    : '';
+  const filedRsn = filed && typeof filed.rsn === 'string' ? filed.rsn.trim() : '';
   const data = load();
   // Don't add duplicates
   if (data.entries.some(e => e.userId === userId && e.newRank === newRank)) return;
@@ -481,6 +559,8 @@ async function addEntry(guild, userId, oldRank, newRank) {
     held: false,
   };
   if (entryName) entry.name = entryName;
+  else if (filedName) entry.name = filedName;
+  if (filedRsn) entry.filedRsn = filedRsn;
   data.entries.push(entry);
   save(data);
   await refreshChecklist(guild);
@@ -933,4 +1013,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread };
+module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf };
