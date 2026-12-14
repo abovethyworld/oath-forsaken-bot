@@ -102,15 +102,37 @@ function classifyPath(p) {
   return null;
 }
 
-// Returns { channels, roles, users: Map(id -> [where]) }.
+// An exclusion-list path (threadAddExcludedUserIds, excludeUserIds):
+// the ids there are people a flow must NOT act on. An entry naming
+// someone who is not currently a guild member is harmless - the
+// exclusion only matters when they are present - so the probe must
+// not warn about it (Dec 14, 2026: both Nick accounts left the guild
+// and their exclusion entries posted a boot warning every restart).
+function isExclusionPath(p) {
+  return /exclud/i.test(p);
+}
+
+// Returns { channels, roles, users: Map(id -> [where]),
+// excludedOnlyUsers: Set(id) } - the set holds user ids whose every
+// appearance is under an exclusion-list path.
 function collectConfigIds(cfg) {
   const channels = new Map();
   const roles = new Map();
   const users = new Map();
+  const excludedOnlyUsers = new Set();
   const add = (map, id, where) => {
     if (!map.has(id)) map.set(id, []);
     const list = map.get(id);
     if (list.length < 3 && !list.includes(where)) list.push(where);
+  };
+  const addUser = (id, where) => {
+    const first = !users.has(id);
+    add(users, id, where);
+    if (isExclusionPath(where)) {
+      if (first) excludedOnlyUsers.add(id);
+    } else {
+      excludedOnlyUsers.delete(id);
+    }
   };
   (function walk(o, p) {
     if (Array.isArray(o)) { o.forEach((x) => walk(x, `${p}[]`)); return; }
@@ -120,22 +142,25 @@ function collectConfigIds(cfg) {
       const kind = classifyPath(p);
       if (kind === 'role') add(roles, o, p);
       else if (kind === 'channel') add(channels, o, p);
-      else if (kind === 'user') add(users, o, p);
+      else if (kind === 'user') addUser(o, p);
       return;
     }
     // Ids embedded in copy: <#channel> and <@&role> mentions.
     for (const m of o.matchAll(/<#(\d{17,20})>/g)) add(channels, m[1], `${p} (copy)`);
     for (const m of o.matchAll(/<@&(\d{17,20})>/g)) add(roles, m[1], `${p} (copy)`);
   })(cfg, '');
-  return { channels, roles, users };
+  return { channels, roles, users, excludedOnlyUsers };
 }
 
 // Resolves every id against the live guild. Returns the missing ones.
+// Exclusion-only users who do not resolve are reported separately
+// (excludedUsers): harmless, never part of the boot warning.
 async function probeConfig(client, guild, cfg) {
-  const { channels, roles, users } = collectConfigIds(cfg);
+  const { channels, roles, users, excludedOnlyUsers } = collectConfigIds(cfg);
   const missingRoles = [];
   const missingChannels = [];
   const missingUsers = [];
+  const excludedUsers = [];
   await guild.roles.fetch().catch(() => null);
   for (const [id, where] of roles) {
     if (!guild.roles.cache.has(id)) missingRoles.push({ id, where });
@@ -148,9 +173,12 @@ async function probeConfig(client, guild, cfg) {
   for (const [id, where] of users) {
     if (guild.members.cache.has(id)) continue;
     const member = await guild.members.fetch(id).catch(() => null);
-    if (!member) missingUsers.push({ id, where });
+    if (!member) {
+      if (excludedOnlyUsers.has(id)) excludedUsers.push({ id, where });
+      else missingUsers.push({ id, where });
+    }
   }
-  return { missingRoles, missingChannels, missingUsers, checked: channels.size + roles.size + users.size };
+  return { missingRoles, missingChannels, missingUsers, excludedUsers, checked: channels.size + roles.size + users.size };
 }
 
 function formatProbe(result) {
@@ -210,6 +238,7 @@ module.exports = {
   staleJobs,
   createDueScheduler,
   classifyPath,
+  isExclusionPath,
   collectConfigIds,
   probeConfig,
   formatProbe,

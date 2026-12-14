@@ -324,7 +324,17 @@ client.once(Events.ClientReady, async (c) => {
       await step('panel:rsn-lookup', () => ensureLookupThread(client));
       await step('panel:staff-controls', () => refreshStaffControlsPanel(guild));
       await step('panel:owner-controls', () => refreshOwnerControlsPanel(guild));
-      await step('panel:reminders', () => ensureReminderPanel(client));
+      await step('panel:reminders', async () => {
+        const ok = await ensureReminderPanel(client);
+        // The boot refresh IS a reminder-panel sweep: record it under
+        // the hourly job's name too. It used to record only as
+        // 'panel:reminders', so after any restart the hourly job's
+        // lastOk aged past twice its period before its first tick
+        // (interval timers restart with the process) and the stale
+        // watchdog flagged a healthy panel (Dec 11 + Dec 13, 2026).
+        if (ok) jobStatus.recordOk('reminder-panel');
+        return ok;
+      });
       await step('panel:modmail', () => ensureModmailPanel(client));
       // Thread-notification sweep (standing rule, Dec 10, 2026): clear
       // any "started a thread" system messages (type 18 only) left in
@@ -405,7 +415,14 @@ client.once(Events.ClientReady, async (c) => {
   require('./activity').start(client);
   // Reminder panel: hourly sweep posts stage pings (owner only) and
   // refreshes the panel (src/reminder-panel.js).
-  setInterval(() => run('reminder-panel', () => sweepReminders(client), 'Reminder panel sweep failed'), 3600 * 1000);
+  // A skipped sweep (panel thread unreachable, member list
+  // unavailable) returns false without throwing; turn that into a
+  // recorded failure so job status never claims a success that did
+  // not happen (the stale watchdog reads the same record).
+  setInterval(() => run('reminder-panel', async () => {
+    const ok = await sweepReminders(client);
+    if (!ok) throw new Error('reminder sweep skipped: panel thread or member list unavailable');
+  }, 'Reminder panel sweep failed'), 3600 * 1000);
 
   // B36b: stale-job watchdog. Hourly, alert Bot Health for any job whose
   // lastOk is older than twice its period (a loop that silently died).
