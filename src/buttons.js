@@ -21,6 +21,7 @@ const { handleStaffControlsButton } = require('./staff-controls');
 const { handleOwnerControlsButton } = require('./owner-controls');
 const { handleModmailButton } = require('./modmail');
 const { handleNoteButton } = require('./notes');
+const { handleForceUnlinkButton } = require('./plugin-connect');
 const { handleReminderButton } = require('./reminder-panel');
 const { handleActivityButton } = require('./activity');
 const { handleQuietRosterButton } = require('./quiet-roster');
@@ -53,6 +54,7 @@ async function routeButton(interaction) {
   if (kind === 'octl') return handleOwnerControlsButton(interaction);
   if (kind === 'modmail') return handleModmailButton(interaction);
   if (kind === 'note') return handleNoteButton(interaction);
+  if (kind === 'forceunlink') return handleForceUnlinkButton(interaction);
   if (kind === 'remind') return handleReminderButton(interaction);
   if (kind === 'act') return handleActivityButton(interaction);
   if (kind === 'quiet') return handleQuietRosterButton(interaction);

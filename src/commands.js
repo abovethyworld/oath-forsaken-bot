@@ -34,7 +34,7 @@ const activity = require('./activity');
 // - its pet-ownership sync still runs from index.js and the shared
 // character record/portraits are untouched - only the slash command,
 // its Edit picker flow, and its button/select dispatch are off.
-const { postOrEdit, postOrEditMany } = require('./panel-store');
+
 
 const STYLE_MAP = {
   Primary: ButtonStyle.Primary,
@@ -43,200 +43,16 @@ const STYLE_MAP = {
   Danger: ButtonStyle.Danger,
 };
 
-// Discord allows max 5 buttons per row, 5 rows per message (25 buttons/message).
-function chunkButtons(buttons) {
-  const rows = [];
-  for (let i = 0; i < buttons.length; i += 5) {
-    const row = new ActionRowBuilder();
-    for (const b of buttons.slice(i, i + 5)) {
-      const btn = new ButtonBuilder()
-        .setCustomId(`role:${b.roleId}`)
-        .setLabel(b.label)
-        .setStyle(STYLE_MAP[b.style] || ButtonStyle.Secondary);
-      if (b.emoji) btn.setEmoji(b.emoji);
-      row.addComponents(btn);
-    }
-    rows.push(row);
-  }
-  return rows;
-}
-
-function panelToEmbed(panel) {
-  const embed = new EmbedBuilder()
-    .setTitle(panel.title)
-    .setDescription(panel.description || '')
-    .setColor(panel.color ?? ZAMORAK_RED);
-  if (panel.banner) embed.setImage(panel.banner);
-  return embed;
-}
-
-function sectionsToDescription(intro, sections, footer) {
-  const DIV = '\u26E7 \u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501 \u26E7';
-  let desc = intro ? `${intro}\n\n` : '';
-  for (const s of sections || []) {
-    if (s.divider_before) desc += `${DIV}\n`;
-    desc += `**${s.heading}**\n${s.body}\n\n`;
-  }
-  if (footer) desc += `*${footer}*`;
-  return desc.trim();
-}
-
-async function postRolePanels(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
-    await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  const channel = interaction.guild.channels.cache.get(config.channels.roles);
-  if (!channel) {
-    await interaction.editReply('Roles channel not found. Tell staff.');
-    return;
-  }
-  const payloads = [];
-  for (const panel of config.rolePanels) {
-    const rows = chunkButtons(panel.buttons || []);
-    // Split into multiple messages if a panel somehow exceeds 25 buttons.
-    for (let i = 0; i < rows.length; i += 5) {
-      const msgRows = rows.slice(i, i + 5);
-      const payload = { components: msgRows };
-      if (i === 0) payload.embeds = [panelToEmbed(panel)];
-      payloads.push(payload);
-    }
-  }
-  const posted = await postOrEditMany(channel, 'roles', payloads);
-  await interaction.editReply(`Posted/refreshed ${posted} role panel message(s) in ${channel}.`);
-}
-
-async function postRules(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
-    await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  const channel = interaction.guild.channels.cache.get(config.channels.rules);
-  if (!channel) {
-    await interaction.editReply('Rules channel not found. Tell staff.');
-    return;
-  }
-  const r = config.rules;
-  const embed = new EmbedBuilder()
-    .setTitle(r.title)
-    .setDescription(sectionsToDescription(r.intro, r.sections, r.footer))
-    .setColor(r.color ?? ZAMORAK_RED);
-  if (r.banner) embed.setImage(r.banner);
-  await postOrEdit(channel, 'rules', { embeds: [embed] });
-  await interaction.editReply(`Rules posted/refreshed in ${channel}.`);
-}
-
-async function postRanks(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
-    await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  const channel = interaction.guild.channels.cache.get(config.channels.clanRanks || config.channels.rules);
-  if (!channel) {
-    await interaction.editReply('Rules channel not found. Tell staff.');
-    return;
-  }
-  const r = config.rankInfo;
-  const embed = new EmbedBuilder()
-    .setTitle(r.title)
-    .setDescription(sectionsToDescription(r.intro, r.sections, r.footer))
-    .setColor(r.color ?? ZAMORAK_RED);
-  if (r.banner) embed.setImage(r.banner);
-  await postOrEdit(channel, 'ranks', { embeds: [embed] });
-  await interaction.editReply(`Ranks info posted/refreshed in ${channel}.`);
-}
-
-// ─── /setup: the one panel-posting command ──────────────────────────
-// The ten /setup-* commands collapsed into this one in the Dec 10,
-// 2026 command cleanup. Three of the ten panels (CC Rank Checklist,
-// Staff Controls, Owner Controls) are covered by the Owner Controls
-// "Repost panels" button, so they are not choices here. The other
-// seven dispatch to the same handlers the old commands ran, with
-// their own gates and replies intact. The strikes panel was one of
-// the seven until the strike system was removed Dec 11, 2026. The
-// team panel was retired Dec 12, 2026 (Gavin's ruling: Find-A-Team
-// keeps only its header photo, no panel); teams.postTeamPanel stays
-// in src/teams.js, dormant and undispatched.
-const SETUP_PANELS = {
-  applications: (interaction) => recruit.setupApplications(interaction),
-  ranks: (interaction) => postRanks(interaction),
-  roles: (interaction) => postRolePanels(interaction),
-  rules: (interaction) => postRules(interaction),
-  tickets: (interaction) => tickets.setupTickets(interaction),
-};
-
-async function setupDispatch(interaction) {
-  const run = SETUP_PANELS[interaction.options.getString('panel')];
-  if (!run) {
-    await interaction.reply({ content: 'Unknown panel.', ephemeral: true });
-    return;
-  }
-  await run(interaction);
-}
-
-// ─── /panel-text (staff) ────────────────────────────────────────────
-const panelText = require('./panel-text').createPanelText();
-const { compRosterCommand } = require('./comp-roster');
-
-async function panelTextCommand(interaction) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: 'This command is for staff.', ephemeral: true });
-    return;
-  }
-  const sub = interaction.options.getSubcommand();
-  if (sub === 'list') {
-    const r = panelText.registry();
-    const text = `**Panels**\n${r.panels.map((k) => `\`${k}\``).join(', ')}\n\n**Guide**\n${r.guide.map((k) => `\`${k}\``).join(', ')}`;
-    await interaction.reply({ content: text.slice(0, 1990), ephemeral: true });
-    return;
-  }
-  const key = interaction.options.getString('key', true).trim();
-  const known = panelText.registry();
-  if (!known.panels.includes(key) && !known.guide.includes(key)) {
-    await interaction.reply({ content: panelText.validate(key, 'x'), ephemeral: true });
-    return;
-  }
-  if (sub === 'get') {
-    const cur = panelText.get(key, config);
-    const tag = panelText.isOverridden(key) ? 'Changed text' : 'Original text';
-    await interaction.reply({ content: `**${key}** (${tag})\n${cur}`.slice(0, 1990), ephemeral: true });
-    return;
-  }
-  if (sub === 'clear') {
-    const res = panelText.clear(key, config);
-    await interaction.reply({ content: res.ok ? `Cleared. ${key} is back to the original text.` : res.message, ephemeral: true });
-    return;
-  }
-  if (sub === 'set') {
-    const modalId = `paneltext:${interaction.id}`;
-    const input = new TextInputBuilder()
-      .setCustomId('text')
-      .setLabel('New text')
-      .setStyle(TextInputStyle.Paragraph)
-      .setRequired(true)
-      .setMaxLength(panelText.MAX_LEN)
-      .setValue(panelText.get(key, config).slice(0, panelText.MAX_LEN));
-    const modal = new ModalBuilder()
-      .setCustomId(modalId)
-      .setTitle('Change text')
-      .addComponents(new ActionRowBuilder().addComponents(input));
-    await interaction.showModal(modal);
-    const sub2 = await interaction
-      .awaitModalSubmit({ time: 10 * 60 * 1000, filter: (i) => i.customId === modalId && i.user.id === interaction.user.id })
-      .catch(() => null);
-    if (!sub2) return;
-    const res = panelText.set(key, sub2.fields.getTextInputValue('text'), config);
-    const msg = res.ok
-      ? (key.startsWith('guide.')
-        ? 'Saved. The new wording shows on the next /help.'
-        : 'Saved. Panels pick it up on their next post or re-post with the /setup commands.')
-      : res.message;
-    await sub2.reply({ content: msg, ephemeral: true });
-  }
-}
+// The /setup panel generators (postRolePanels / postRules /
+// postRanks), the /setup dispatch, and the /panel-text slash
+// handler were removed in the Dec 14, 2026 restructure. The
+// generators' output no longer matched the hand-built live
+// panels (verified against the live channels that day), so the
+// Owner Controls Repost panels flow refreshes Applications and
+// Tickets in place and checks Roles, Rules and Ranks in place
+// instead of overwriting them. Panel text editing lives in the
+// Owner Controls Panel text flow (src/owner-controls.js), over
+// the same src/panel-text.js store the slash command used.
 
 // ─── Bot status embed (Owner Controls button) ────────────────────────────────────────────
 function ago(ms) {
@@ -307,43 +123,16 @@ async function buildBotStatusEmbed() {
   return embed;
 }
 
+// The Dec 14, 2026 restructure (owner order): exactly twelve
+// slash commands remain - the ten showoff card commands, /help and
+// /activity. /setup, /panel-text and /comp-roster were removed
+// here; their work lives on the Owner Controls Repost panels flow,
+// the Owner Controls Panel text flow, and the Staff Controls Comp
+// roster button. The other removed commands' modules export empty
+// command lists (note, modmail, seniority-hold, unlink,
+// force-unlink, roster, staff-help) with their doors noted in each
+// module.
 const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('setup')
-      .setDescription('Post or refresh one of the server panels')
-      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
-      .addStringOption((o) => o.setName('panel').setDescription('Which panel').setRequired(true)
-        .addChoices(
-          { name: 'Applications', value: 'applications' },
-          { name: 'Clan ranks', value: 'ranks' },
-          { name: 'Roles', value: 'roles' },
-          { name: 'Rules', value: 'rules' },
-          { name: 'Tickets', value: 'tickets' },
-        )),
-    run: setupDispatch,
-  },
-  {
-    data: new SlashCommandBuilder()
-      .setName('panel-text')
-      .setDescription('Change panel and guide wording')
-      .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)
-      .addSubcommand((c) => c.setName('list').setDescription('Show the texts you can change'))
-      .addSubcommand((c) => c.setName('get').setDescription('Show the current text')
-        .addStringOption((o) => o.setName('key').setDescription('Which text').setRequired(true)))
-      .addSubcommand((c) => c.setName('set').setDescription('Change a text')
-        .addStringOption((o) => o.setName('key').setDescription('Which text').setRequired(true)))
-      .addSubcommand((c) => c.setName('clear').setDescription('Go back to the original text')
-        .addStringOption((o) => o.setName('key').setDescription('Which text').setRequired(true))),
-    run: panelTextCommand,
-  },
-  {
-    data: new SlashCommandBuilder()
-      .setName('comp-roster')
-      .setDescription('Get the competition roster file')
-      .setDefaultMemberPermissions(PermissionFlagsBits.BanMembers),
-    run: compRosterCommand,
-  },
   ...tickets.commands,
   ...eventCalendar.commands,
   ...seniority.commands,

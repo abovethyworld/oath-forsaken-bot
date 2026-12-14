@@ -773,22 +773,11 @@ async function handleNoteButton(interaction) {
   return true;
 }
 
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('note')
-      .setDescription('Staff notes about members')
-      .addSubcommand((c) => c.setName('add').setDescription('Add a private staff note about a member')
-        .addStringOption((o) => o.setName('member').setDescription('Discord name, linked RSN, or Discord ID').setRequired(true))
-        .addAttachmentOption((o) => o.setName('photo').setDescription('Optional photo to attach to the note (image files only)').setRequired(false)))
-      .addSubcommand((c) => c.setName('view').setDescription("See a member's staff notes")
-        .addStringOption((o) => o.setName('member').setDescription('Discord name, linked RSN, or Discord ID').setRequired(true)))
-      .addSubcommand((c) => c.setName('remove').setDescription('Remove one staff note by its number')
-        .addStringOption((o) => o.setName('member').setDescription('Discord name, linked RSN, or Discord ID').setRequired(true))
-        .addIntegerOption((o) => o.setName('number').setDescription('The note number shown by /note view').setRequired(true).setMinValue(1))),
-    run: noteCommand,
-  },
-];
+// No slash commands: /note was removed in the Dec 14, 2026
+// restructure (owner order); the Staff Controls Notes button
+// (openNotesPicker) is the only door, and noteCommand's logic is
+// what the picker flow runs.
+const commands = [];
 
 module.exports = {
   commands,

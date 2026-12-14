@@ -253,10 +253,11 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     const names = commands.map((c) => c.data.name);
     const dupes = names.filter((n, i) => names.indexOf(n) !== i);
     assert.strictEqual(dupes.length, 0, `duplicate command names: ${dupes.join(',')}`);
-    // Key commands present
-    for (const expected of ['setup']) {
-      assert.ok(names.includes(expected), `missing command: ${expected}`);
-    }
+    // Key commands present: exactly the twelve of the Dec 14, 2026
+    // restructure (the ten showoff cards, /help, /activity).
+    assert.deepStrictEqual([...names].sort(),
+      ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'pb', 'profile', 'skills', 'total'],
+      'the twelve commands of the Dec 14, 2026 restructure');
     // Retired in the Dec 10, 2026 command cleanup: the ten /setup-*
     // commands (three live on as the Owner Controls Repost panels
     // button, seven as /setup choices), /poll-close (now the Close
@@ -274,55 +275,30 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
       'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
       'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll', 'bounty',
-      'warn', 'modrecord']) {
+      'warn', 'modrecord',
+      // Removed in the Dec 14, 2026 restructure: every one of these
+      // lives on a button now (Staff Controls, Owner Controls, the
+      // /profile card, the /leaderboard Roster view).
+      'setup', 'panel-text', 'comp-roster', 'note', 'modmail', 'seniority-hold',
+      'unlink', 'force-unlink', 'roster', 'staff-help', 'character']) {
       assert.ok(!names.includes(gone), `${gone} must not be registered`);
     }
-    // /setup carries exactly the five panels Repost panels does not cover
-    // (the team panel was retired Dec 12, 2026 - Find-A-Team keeps only
-    // its header photo).
-    const setup = commands.find((c) => c.data.name === 'setup').data.toJSON();
-    assert.deepStrictEqual(
-      setup.options[0].choices.map((ch) => ch.value),
-      ['applications', 'ranks', 'roles', 'rules', 'tickets'],
-    );
   });
 
-  await atest('/setup dispatches each panel choice to its old handler', async () => {
-    const { commands } = require('../src/commands');
-    const teams = require('../src/teams');
+  await atest('the /setup panels live on as Repost panels doors', async () => {
+    // The Dec 14, 2026 restructure: /setup was removed and its five
+    // choices moved into the Owner Controls Repost panels flow -
+    // applications and tickets refresh through these guild-based
+    // doors (the interaction-based setup handlers stay exported).
+    assert.strictEqual(typeof recruit.repostApplicationPanel, 'function', 'repostApplicationPanel exported');
     const tickets = require('../src/tickets');
-    const setupCmd = commands.find((c) => c.data.name === 'setup');
-    const seen = [];
-    const before = {
-      app: recruit.setupApplications, tick: tickets.setupTickets,
-    };
-    recruit.setupApplications = async () => { seen.push('applications'); };
-    tickets.setupTickets = async () => { seen.push('tickets'); };
-    const fakeIx = (panel) => ({
-      options: { getString: (n) => (n === 'panel' ? panel : null) },
-      memberPermissions: { has: () => true },
-      deferReply: async () => {},
-      editReply: async (m) => { seen.push(`edit:${m}`); },
-      reply: async () => {},
-      guild: { channels: { cache: { get: () => undefined } } },
-      channel: undefined,
-    });
-    try {
-      await setupCmd.run(fakeIx('applications'));
-      // The retired team-panel choice no longer dispatches anywhere:
-      // it answers Unknown panel and reaches no handler.
-      await setupCmd.run(fakeIx('team-panel'));
-      await setupCmd.run(fakeIx('tickets'));
-      // 'roles' runs the local handler: with no roles channel in the
-      // fake guild it answers channel-not-found, which still proves
-      // the dispatch reached postRolePanels.
-      await setupCmd.run(fakeIx('roles'));
-    } finally {
-      recruit.setupApplications = before.app;
-      tickets.setupTickets = before.tick;
-    }
-    assert.deepStrictEqual(seen.slice(0, 2), ['applications', 'tickets']);
-    assert.ok(seen.some((s) => s === 'edit:Roles channel not found. Tell staff.'), `roles dispatch, got: ${seen.join(' | ')}`);
+    assert.strictEqual(typeof tickets.repostTicketPanel, 'function', 'repostTicketPanel exported');
+    assert.strictEqual(typeof tickets.postTicketPanel, 'function', 'postTicketPanel exported');
+    // A guild with no resolvable home channel: both doors decline
+    // cleanly instead of throwing or posting anywhere.
+    const noGuild = { channels: { cache: { get: () => undefined }, fetch: async () => { throw new Error('no'); } }, client: { user: { id: '0' } } };
+    assert.strictEqual(await recruit.repostApplicationPanel(noGuild), false);
+    assert.strictEqual(await tickets.repostTicketPanel(noGuild), false);
   });
 
   // ─── Decision lock (race condition) ───  console.log('\nDecision lock');

@@ -12,6 +12,11 @@
 //    openNotesPicker; this module adds only the button). Gavin ruled
 //    Dec 11, 2026: the notes button tool lives on Staff Controls
 //    only — nothing in modmail.
+//  - Comp roster + Force unlink (Dec 14, 2026 restructure): the
+//    /comp-roster and /force-unlink slash commands were removed and
+//    their handlers run from these buttons. /staff-help was removed
+//    the same day; its command list folded into this panel's lines
+//    (the Force unlink line above is its wording).
 //
 // Posting a bounty contract is NOT here: the button lived here for a
 // day after the /bounty slash command was removed (Dec 10, 2026),
@@ -60,12 +65,16 @@ const TEXT = {
     'Link an RSN - Links a RuneScape name to a member\'s Discord. Their active RSN stays the same.',
     'Calendar sync - Re-reads the clan Google Calendar and refreshes the Event Calendar post.',
     'Notes - Add or read staff notes on a member.',
+    'Comp roster - Rebuilds the competition roster and sends the current files.',
+    'Force unlink - Clears an RSN link for a member.',
   ],
   buttons: {
     pool: 'Reload bounties',
     link: 'Link an RSN',
     calendar: 'Calendar sync',
     notes: 'Notes',
+    comproster: 'Comp roster',
+    forceunlink: 'Force unlink',
   },
   staffOnly: 'That button is for staff only.',
   poolDone: 'Bounty pool synced from the sheet.',
@@ -114,6 +123,10 @@ function buildButtons() {
       btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Danger),
       btn('sctl:calendar', TEXT.buttons.calendar, ButtonStyle.Primary),
       btn('sctl:notes', TEXT.buttons.notes, ButtonStyle.Primary),
+    ),
+    new ActionRowBuilder().addComponents(
+      btn('sctl:comproster', TEXT.buttons.comproster, ButtonStyle.Primary),
+      btn('sctl:forceunlink', TEXT.buttons.forceunlink, ButtonStyle.Danger),
     ),
   ];
 }
@@ -263,6 +276,21 @@ async function handleStaffControlsButton(interaction) {
   if (action === 'notes') {
     const { openNotesPicker } = require('./notes');
     await openNotesPicker(interaction);
+  }
+
+  if (action === 'comproster') {
+    // The /comp-roster slash command was removed in the Dec 14,
+    // 2026 restructure; this button runs its handler unchanged
+    // (it gates on staff itself and defers its own reply).
+    const { compRosterCommand } = require('./comp-roster');
+    await compRosterCommand(interaction);
+  }
+
+  if (action === 'forceunlink') {
+    // The /force-unlink slash command was removed in the same
+    // restructure; the flow keeps its own Administrator gate.
+    const { openForceUnlink } = require('./plugin-connect');
+    await openForceUnlink(interaction);
   }
 }
 

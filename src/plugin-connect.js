@@ -10,7 +10,10 @@
 // revokes a departed member's code (revokeCodeFor below).
 const fs = require('fs');
 const path = require('path');
-const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
+const {
+  SlashCommandBuilder, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder,
+  ButtonStyle, StringSelectMenuBuilder, UserSelectMenuBuilder,
+} = require('discord.js');
 const { atomicWrite } = require('./store');
 const config = require('./config');
 const { getRsnEntry, removeRsn, markVerified } = require('./teams');
@@ -215,64 +218,139 @@ function storedRsn(entry, wanted) {
   return entry.rsns.find((r) => r.toLowerCase() === target) || null;
 }
 
-async function unlink(interaction) {
-  const wanted = interaction.options.getString('rsn');
-  const entry = getRsnEntry(interaction.user.id);
+// ─── Unlink cores (Dec 14, 2026) ────────────────────────────────
+// The /unlink and /force-unlink slash commands were removed in the
+// Dec 14, 2026 command restructure (owner order). The work itself
+// lives on here, shared by the two button doors that replaced them:
+// the /profile card's "Unlink my RSN" button (showoff hub) and the
+// Staff Controls Force unlink flow below. Wording is the slash
+// commands' own, unchanged.
+
+// Unlink one of the caller's own RSNs. Returns { rsn, wasVerified },
+// or null when the name is not on their link list.
+async function unlinkOwnRsn(client, userId, wanted) {
+  const entry = getRsnEntry(userId);
   const rsn = storedRsn(entry, wanted);
-  if (!rsn) {
-    await interaction.reply({ content: `**${wanted}** is not on your link list.`, ephemeral: true });
-    return;
-  }
+  if (!rsn) return null;
   const wasVerified = entry.verified.includes(rsn);
-  removeRsn(interaction.user.id, rsn);
-  if (wasVerified) clearRecordOwner(rsn, interaction.user.id);
-  await staffLog(interaction.client,
-    `<@${interaction.user.id}> unlinked **${rsn}**${wasVerified ? ' (was verified; record owner stamp cleared)' : ''}.`);
-  await interaction.reply({
-    content: `**${rsn}** is unlinked.` + (wasVerified ? ' Its saved plugin data is cleared, so a new owner can claim the name.' : ''),
-    ephemeral: true,
-  });
+  removeRsn(userId, rsn);
+  if (wasVerified) clearRecordOwner(rsn, userId);
+  await staffLog(client,
+    `<@${userId}> unlinked **${rsn}**${wasVerified ? ' (was verified; record owner stamp cleared)' : ''}.`);
+  return { rsn, wasVerified };
 }
 
-async function forceUnlink(interaction) {
-  if (!interaction.memberPermissions || !interaction.memberPermissions.has(PermissionFlagsBits.Administrator)) {
+function unlinkResultText(res) {
+  return `**${res.rsn}** is unlinked.` + (res.wasVerified ? ' Its saved plugin data is cleared, so a new owner can claim the name.' : '');
+}
+
+// Staff clear of a member's RSN link + record claim. Returns
+// { hadLink, cleared }.
+async function forceUnlinkRsn(client, staffId, targetId, wanted) {
+  const entry = getRsnEntry(targetId);
+  const rsn = storedRsn(entry, wanted);
+  const hadLink = Boolean(rsn);
+  if (rsn) removeRsn(targetId, rsn);
+  const cleared = clearRecordOwner(wanted, targetId);
+  await staffLog(client,
+    `Staff clear by <@${staffId}>: **${wanted}** unlinked from <@${targetId}>` +
+    `${hadLink ? '' : ' (no link found)'}${cleared ? '; record owner stamp cleared' : ''}.`);
+  return { hadLink, cleared };
+}
+
+function forceUnlinkResultText(targetId, wanted, res) {
+  return `Cleared **${wanted}** for <@${targetId}>.${res.hadLink ? '' : ' They had no link under that name.'}${res.cleared ? ' Saved plugin data cleared.' : ''}`;
+}
+
+// ─── Force unlink flow (Staff Controls button) ──────────────────
+// The gate is the slash command's own: Administrator. Steps: pick
+// the member (user select, never a typed ID), pick one of their
+// linked RSNs, confirm, then forceUnlinkRsn runs.
+function forceUnlinkGate(interaction) {
+  return !!(interaction.memberPermissions && interaction.memberPermissions.has(PermissionFlagsBits.Administrator));
+}
+
+async function openForceUnlink(interaction) {
+  if (!forceUnlinkGate(interaction)) {
     await interaction.reply({ content: 'Staff only.', ephemeral: true });
     return;
   }
-  const target = interaction.options.getUser('user');
-  const wanted = interaction.options.getString('rsn');
-  const entry = getRsnEntry(target.id);
-  const rsn = storedRsn(entry, wanted);
-  const hadLink = Boolean(rsn);
-  if (rsn) removeRsn(target.id, rsn);
-  const cleared = clearRecordOwner(wanted, target.id);
-  await staffLog(interaction.client,
-    `Staff clear by <@${interaction.user.id}>: **${wanted}** unlinked from <@${target.id}>` +
-    `${hadLink ? '' : ' (no link found)'}${cleared ? '; record owner stamp cleared' : ''}.`);
   await interaction.reply({
-    content: `Cleared **${wanted}** for <@${target.id}>.${hadLink ? '' : ' They had no link under that name.'}${cleared ? ' Saved plugin data cleared.' : ''}`,
+    content: 'Pick the member to clear an RSN link for.',
+    components: [new ActionRowBuilder().addComponents(
+      new UserSelectMenuBuilder().setCustomId('forceunlink:member').setPlaceholder('Pick a member').setMaxValues(1),
+    )],
     ephemeral: true,
   });
 }
 
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('unlink')
-      .setDescription('Remove an RSN from your link list')
-      .addStringOption((o) => o.setName('rsn').setDescription('The RSN to remove').setRequired(true)),
-    run: unlink,
-  },
-  {
-    data: new SlashCommandBuilder()
-      .setName('force-unlink')
-      .setDescription('Clear an RSN link and record claim for a member')
-      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
-      .addUserOption((o) => o.setName('user').setDescription('The member').setRequired(true))
-      .addStringOption((o) => o.setName('rsn').setDescription('The RSN to clear').setRequired(true)),
-    run: forceUnlink,
-  },
-];
+async function handleForceUnlinkSelect(interaction) {
+  if (!forceUnlinkGate(interaction)) {
+    await interaction.reply({ content: 'Staff only.', ephemeral: true });
+    return;
+  }
+  const target = interaction.users && interaction.users.first();
+  if (!target) return;
+  const entry = getRsnEntry(target.id);
+  const rsns = (entry && entry.rsns) || [];
+  if (!rsns.length) {
+    await interaction.reply({ content: `<@${target.id}> has no linked RSNs to clear.`, ephemeral: true, allowedMentions: { parse: [] } });
+    return;
+  }
+  await interaction.reply({
+    content: `Pick the RSN to clear for <@${target.id}>.`,
+    components: [new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`forceunlink:rsn:${target.id}`)
+        .setPlaceholder('Pick an RSN')
+        .addOptions(rsns.slice(0, 25).map((r) => ({ label: r.slice(0, 100), value: r }))),
+    )],
+    ephemeral: true,
+    allowedMentions: { parse: [] },
+  });
+}
+
+async function handleForceUnlinkRsnSelect(interaction) {
+  if (!forceUnlinkGate(interaction)) {
+    await interaction.reply({ content: 'Staff only.', ephemeral: true });
+    return;
+  }
+  const targetId = interaction.customId.split(':')[2];
+  const rsn = interaction.values && interaction.values[0];
+  if (!targetId || !rsn) return;
+  const enc = rsn.replace(/ /g, '_');
+  await interaction.reply({
+    content: `Clear **${rsn}** for <@${targetId}>? This removes the link and clears the saved record claim.`,
+    components: [new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`forceunlink:confirm:${targetId}:${enc}`).setLabel('Clear it').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId('forceunlink:cancel').setLabel('Cancel').setStyle(ButtonStyle.Secondary),
+    )],
+    ephemeral: true,
+    allowedMentions: { parse: [] },
+  });
+}
+
+async function handleForceUnlinkButton(interaction) {
+  const parts = interaction.customId.split(':');
+  if (parts[1] === 'cancel') {
+    await interaction.reply({ content: 'Cancelled.', ephemeral: true });
+    return;
+  }
+  if (parts[1] !== 'confirm') return;
+  if (!forceUnlinkGate(interaction)) {
+    await interaction.reply({ content: 'Staff only.', ephemeral: true });
+    return;
+  }
+  const targetId = parts[2];
+  const wanted = (parts[3] || '').replace(/_/g, ' ');
+  if (!targetId || !wanted) return;
+  const res = await forceUnlinkRsn(interaction.client, interaction.user.id, targetId, wanted);
+  await interaction.reply({ content: forceUnlinkResultText(targetId, wanted, res), ephemeral: true, allowedMentions: { parse: [] } });
+}
+
+// No slash commands: /unlink moved to the /profile card and
+// /force-unlink to Staff Controls in the Dec 14, 2026 restructure.
+const commands = [];
 
 // Day-7 leaver close: move each RSN's record file out of the live members dir
 // into members/../archive (same filename). A missing file is fine. Returns the
@@ -291,4 +369,4 @@ function archiveRecordsFor(rsns) {
   return moved;
 }
 
-module.exports = { archiveRecordsFor, commands, revokeCodeFor, reconcileVerifiedLinks, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags, staffLog };
+module.exports = { archiveRecordsFor, commands, revokeCodeFor, reconcileVerifiedLinks, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags, staffLog, unlinkOwnRsn, unlinkResultText, forceUnlinkRsn, forceUnlinkResultText, openForceUnlink, handleForceUnlinkSelect, handleForceUnlinkRsnSelect, handleForceUnlinkButton, storedRsn };

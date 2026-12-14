@@ -44,7 +44,7 @@ const { handleModalSubmit, youngAccountFlag } = require('./recruit');
 const { handleSuggestModal } = require('./suggestions');
 const { sweepExpiredBounties } = require('./bounty');
 const { handleTeamModal, handleTeamSelect, handleTeamStepSelect, sweepExpiredTeams, sweepPendingButtons } = require('./teams');
-const { reconcileVerifiedLinks, surfaceHeldPosts, publishRolesSnapshot, revokeCodeFor } = require('./plugin-connect');
+const { reconcileVerifiedLinks, surfaceHeldPosts, publishRolesSnapshot, revokeCodeFor, handleForceUnlinkSelect, handleForceUnlinkRsnSelect } = require('./plugin-connect');
 const { watchRenames } = require('./rename-watch');
 const { syncFriends, syncWomGroup } = require('./friends');
 const { syncTotalRoles } = require('./total-roles');
@@ -55,7 +55,7 @@ const { handleNoteModal } = require('./notes');
 const { handleWebsiteControlsSelect } = require('./website-controls');
 const { refreshChecklist } = require('./cc-checklist');
 const { refresh: refreshStaffControlsPanel } = require('./staff-controls');
-const { refresh: refreshOwnerControlsPanel, handleOwnerControlsModal } = require('./owner-controls');
+const { refresh: refreshOwnerControlsPanel, handleOwnerControlsModal, handleHoldSelect, handlePanelTextSelect, handlePanelTextModal } = require('./owner-controls');
 const { warmProfiles } = require('./profile-warm');
 const { syncChampions } = require('./champions');
 const { syncCompetitions } = require('./competitions');
@@ -532,6 +532,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleCompareClogSelect(interaction);
       } else if (interaction.customId === 'member:select') {
         await handleMemberSelect(interaction);
+      } else if (interaction.customId.startsWith('forceunlink:rsn:')) {
+        await handleForceUnlinkRsnSelect(interaction);
+      } else if (interaction.customId === 'octl:paneltext:group' || interaction.customId === 'octl:paneltext:key') {
+        await handlePanelTextSelect(interaction);
       } else if (interaction.customId === 'team:pick') {
         await handleTeamSelect(interaction);
       } else if (interaction.customId.startsWith('team:mksel:')) {
@@ -546,6 +550,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
     } else if (interaction.isUserSelectMenu()) {
       if (interaction.customId === 'stafflink:member') {
         await handleStaffLinkSelect(interaction);
+      } else if (interaction.customId === 'forceunlink:member') {
+        await handleForceUnlinkSelect(interaction);
+      } else if (interaction.customId === 'octl:hold:member') {
+        await handleHoldSelect(interaction);
       } else if (interaction.customId === 'modmail:pick') {
         await handleModmailSelect(interaction);
       } else if (interaction.customId === 'webctl:member') {
@@ -569,6 +577,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleModmailModal(interaction);
       } else if (modalKind === 'octl') {
         await handleOwnerControlsModal(interaction);
+      } else if (modalKind === 'paneltext') {
+        await handlePanelTextModal(interaction);
       } else if (modalKind === 'note') {
         await handleNoteModal(interaction);
       } else {

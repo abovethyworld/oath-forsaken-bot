@@ -220,14 +220,18 @@ test('the covered slash commands are absent from the registration list and dispa
     'warn', 'modrecord']) {
     assert.ok(!names.includes(gone), `${gone} retired in the command cleanup`);
   }
-  for (const kept of ['seniority-hold', 'force-unlink', 'panel-text', 'setup']) {
-    assert.ok(names.includes(kept), `${kept} is untouched`);
+  // The Dec 14, 2026 restructure removed these four too - each lives
+  // on a button now (Owner Controls Seniority hold + Panel text,
+  // Staff Controls Force unlink, Repost panels for /setup).
+  for (const gone of ['seniority-hold', 'force-unlink', 'panel-text', 'setup']) {
+    assert.ok(!names.includes(gone), `${gone} moved to a button in the Dec 14, 2026 restructure`);
   }
   // reset-application retired Dec 9, 2026 (owner ruling: applications
   // self-manage, the command must never be needed again).
   assert.ok(!names.includes('reset-application'), 'reset-application is retired');
-  const setup = commands.find((c) => c.data.name === 'setup').data.toJSON();
-  assert.strictEqual(setup.default_member_permissions, '8', 'Administrator default perms');
+  // Exactly twelve commands remain.
+  assert.deepStrictEqual([...names].sort(),
+    ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'pb', 'profile', 'skills', 'total']);
 });
 test('removed slash run functions are gone from source; guide names no removed command', () => {
   const rd = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
@@ -380,12 +384,18 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
     'Calendar sync - Re-reads the clan Google Calendar and refreshes the Event Calendar post.',
     '',
     'Notes - Add or read staff notes on a member.',
+    '',
+    'Comp roster - Rebuilds the competition roster and sends the current files.',
+    '',
+    'Force unlink - Clears an RSN link for a member.',
   ].join('\n'));
   assert.strictEqual(embed.footer, undefined);
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
-  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(rows.length, 2);
   assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
     [['sctl:pool', 'Reload bounties', 1], ['stafflink:open', 'Link an RSN', 4], ['sctl:calendar', 'Calendar sync', 1], ['sctl:notes', 'Notes', 1]]);
+  assert.deepStrictEqual(rows[1].components.map((c) => [c.custom_id, c.label, c.style]),
+    [['sctl:comproster', 'Comp roster', 1], ['sctl:forceunlink', 'Force unlink', 4]]);
 });
 test('Owner Controls panel: exact copy, buttons and styles', () => {
   const embed = ownerControls.buildEmbed().toJSON();
@@ -407,13 +417,18 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
     '',
     '**Quiet roster** — Every Friend, Guest, and Member by how quiet they have been.',
     '',
-    '**Repost panels** — Refresh the CC Rank Checklist, Staff Controls, and this panel.',
+    "**Seniority hold** — Puts a hold on a member's seniority rank, or releases it.",
+    '',
+    '**Panel text** — Change the wording on a panel or a guide page.',
+    '',
+    '**Repost panels** — Refresh the CC Rank Checklist, Staff Controls, this panel, Applications, and Tickets, and check the Roles, Rules, and Ranks panels are in place.',
   ].join('\n'));
   assert.strictEqual(embed.footer, undefined);
   const rows = ownerControls.buildButtons().map((r) => r.toJSON());
   assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
     [['octl:seniority', 'Sync seniority', 1], ['octl:status', 'Bot status', 1], ['octl:perms', 'Check permissions', 1]],
     [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:bounty', 'Bounty', 1], ['octl:quiet', 'Quiet roster', 1], ['octl:panels', 'Repost panels', 2]],
+    [['octl:hold', 'Seniority hold', 1], ['octl:paneltext', 'Panel text', 1]],
   ]);
 });
 test('config: both panels are threaded under their verified parent channels', () => {
@@ -424,24 +439,40 @@ test('config: both panels are threaded under their verified parent channels', ()
 });
 
 // 10. Repost panels order ------------------------------------------------
-test('Repost panels refreshes exactly CC Rank Checklist, Staff Controls, Owner Controls, in order', async () => {
+test('Repost panels refreshes CC Rank Checklist, Staff Controls, Owner Controls, Applications, Tickets, in order, and verifies Roles/Rules/Ranks in place', async () => {
   reset();
   const order = [];
   const ccBefore = cc.refreshChecklist; const scBefore = staffControls.refresh;
+  const recruit = require('../src/recruit'); const tickets = require('../src/tickets');
+  const appBefore = recruit.repostApplicationPanel; const tickBefore = tickets.repostTicketPanel;
   cc.refreshChecklist = async () => { order.push('cc'); return true; };
   staffControls.refresh = async () => { order.push('staff'); return true; };
+  recruit.repostApplicationPanel = async () => { order.push('applications'); return true; };
+  tickets.repostTicketPanel = async () => { order.push('tickets'); return true; };
   try {
     const { guild } = fakeGuild();
     const ix = owner('octl:panels', { guild });
     await routeButton(ix);
-    assert.deepStrictEqual(order, ['cc', 'staff']);
+    assert.deepStrictEqual(order, ['cc', 'staff', 'applications', 'tickets']);
+    // The fake guild has no Roles/Rules/Ranks home channels, so the
+    // verify-in-place jobs report FAILED (Dec 14, 2026: those panels
+    // are hand-built and never reposted by the bot; a missing one is
+    // a real problem staff should check).
     assert.strictEqual(ix.log.edits[0], [
       'Panel reposts:',
       '• CC Rank Checklist: refreshed',
       '• Staff Controls: refreshed',
       '• Owner Controls: refreshed',
+      '• Applications: refreshed',
+      '• Tickets: refreshed',
+      '• Roles: FAILED, check the bot log',
+      '• Rules: FAILED, check the bot log',
+      '• Ranks: FAILED, check the bot log',
     ].join('\n'));
-  } finally { cc.refreshChecklist = ccBefore; staffControls.refresh = scBefore; }
+  } finally {
+    cc.refreshChecklist = ccBefore; staffControls.refresh = scBefore;
+    recruit.repostApplicationPanel = appBefore; tickets.repostTicketPanel = tickBefore;
+  }
 });
 test('Repost panels reports a failed refresh by name', async () => {
   const ccBefore = cc.refreshChecklist;
