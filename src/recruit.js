@@ -249,7 +249,8 @@ function buildFormModal(type, totalBracket) {
 // users apply via the #apply-here panel — no join hook needed)
 
 // Posts the 3-button application panel to a channel.
-// Used by /setup (panel: applications) and for the #apply-here channel.
+// Used by setupApplications and by the Owner Controls Repost panels
+// flow (repostApplicationPanel below) for the #apply-here channel.
 async function postApplicationPanel(channel) {
   // Ruled word for word by the owner, Nov 28, 2026. The Member entry
   // carries the Initiate emoji (the owner's pick, Nov 28, 2026); the
@@ -267,6 +268,23 @@ async function postApplicationPanel(channel) {
     new ButtonBuilder().setCustomId('apply:type:guest').setLabel('Join as Guest').setStyle(ButtonStyle.Danger)
   );
   await postOrEdit(channel, `applications:${channel.id}`, { embeds: [embed], components: [row] }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+}
+
+// Repost-panels door (Dec 14, 2026): refresh the application panel
+// in its home channel (#apply-here, config.channels.applyHere). The
+// panel-store record is seeded from the live panel message first,
+// so the refresh edits it in place instead of posting a duplicate.
+async function repostApplicationPanel(guild) {
+  const channelId = config.channels && config.channels.applyHere;
+  if (!channelId || !guild) return false;
+  const channel = guild.channels.cache.get(channelId)
+    || await guild.channels.fetch(channelId).catch(() => null);
+  if (!channel) return false;
+  const { seedRecord, findPanelMessage } = require('./panel-store');
+  const existing = await findPanelMessage(channel, guild.client.user.id, '⛧ Clan Application ⛧');
+  if (existing) seedRecord(`applications:${channel.id}`, channel.id, existing.id);
+  await postApplicationPanel(channel);
+  return true;
 }
 
 async function setupApplications(interaction) {
@@ -1332,6 +1350,7 @@ module.exports = {
   handleModalSubmit,
   commands,
   setupApplications,
+  repostApplicationPanel,
   buildApplyStatsEmbed,
   handleApplicantLeave,
   recoverIncompleteDecisions,

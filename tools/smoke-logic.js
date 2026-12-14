@@ -1633,7 +1633,9 @@ function sec(name) {
       && menuEmbedData.title === 'Help Menu'
       && menuEmbedData.thumbnail && menuEmbedData.thumbnail.url === 'https://oathforsaken.cc/assets/server-icon-helm.gif'
       && menuDesc.startsWith('Guides for everything are in the [Bot Guide](https://oathforsaken.cc/guide/).')
-      && menuDesc.includes('**Your account**') && menuDesc.includes('**Cards**') && menuDesc.includes('**Clan**')
+      && menuDesc.includes('**Cards**') && menuDesc.includes('**Clan**')
+      // (no '**Your account**' group since Dec 14, 2026: its only entry was /unlink,
+      // removed in the restructure - unlink lives on the /profile card now)
       && menuDesc.includes('</kc:103> - Posts the kill count and collection log card for a boss.')
       && menuDesc.includes('</compare:111> - Compares two players on one card.')
       && menuDesc.includes('</help:116> - Opens this help menu.'),
@@ -1696,36 +1698,21 @@ function sec(name) {
     setupBtns.some((b) => b.id === 'team:rsn' && b.label === 'Link your RSN' && b.style === 2),
     JSON.stringify(setupBtns));
 
+  // /staff-help was removed in the Dec 14, 2026 restructure: its
+  // content folded into the Staff Controls panel itself (the panel
+  // lines reuse the staff-help sentences).
   const staffCmd = GD.commands.find((c) => c.data.name === 'staff-help');
-  ok('staff-help: registered with the Moderate Members default',
-    !!staffCmd && staffCmd.data.toJSON().default_member_permissions === '1099511627776');
-  const staffIx = fakeIx(null);
-  staffIx.deleteReply = async () => {};
-  staffIx.memberPermissions = { has: () => true };
-  await staffCmd.run(staffIx);
-  const staffPayload = staffIx.replied;
-  const staffEmbedData = staffPayload && staffPayload.embeds && staffPayload.embeds[0]
-    && staffPayload.embeds[0].data;
-  const staffDesc = staffEmbedData && staffEmbedData.description;
-  ok('staff-help: renders staff commands as pills for a permitted member',
-    !!staffDesc && staffPayload.ephemeral === true
-      && staffEmbedData.title === 'Staff Help'
-      && staffDesc.includes('</seniority-hold:120>')
-      && staffDesc.includes('</setup:131> - Posts or refreshes one of the server panels: applications, ranks, roles, rules, team panel or tickets.')
-      && !staffDesc.includes('warn') && !staffDesc.includes('modrecord') && !staffDesc.includes('Strikes')
-      && !/setup-(roles|rules|ranks|strikes|tickets|cc-checklist|applications|team-panel|staff-controls|owner-controls)|poll-close|calendar-sync|clear-strikes/.test(staffDesc)
-      && !/sync-seniority|apply-stats|check-permissions|link-rsn-panel|website-controls-panel|bot-status/.test(staffDesc)
-      && !(staffPayload.components || []).length,
-    staffDesc ? staffDesc.slice(0, 120) : 'no reply');
-  const deniedIx = fakeIx(null);
-  deniedIx.deleteReply = async () => {};
-  deniedIx.memberPermissions = { has: () => false };
-  await staffCmd.run(deniedIx);
-  ok('staff-help: refuses a member without Moderate Members',
-    !!deniedIx.replied && deniedIx.replied.ephemeral === true
-      && deniedIx.replied.content === 'You do not have permission to use this command.'
-      && !deniedIx.replied.embeds,
-    JSON.stringify(deniedIx.replied));
+  ok('staff-help: not registered (removed Dec 14, 2026; folded into Staff Controls)',
+    !staffCmd);
+  {
+    const SC = require(path.join(__dirname, '..', 'src', 'staff-controls.js'));
+    const scDesc = SC.buildEmbed().toJSON().description;
+    ok('staff-help: its wording lives on the Staff Controls panel',
+      scDesc.includes('Force unlink - Clears an RSN link for a member.')
+        && scDesc.includes('Comp roster - Rebuilds the competition roster and sends the current files.')
+        && scDesc.includes('Notes - Add or read staff notes on a member.'),
+      scDesc.slice(0, 120));
+  }
 
   // Guide source of truth (Dec 11, 2026): the bundled guide is the only
   // full copy. /panel-text guide edits are sparse overrides in the flat

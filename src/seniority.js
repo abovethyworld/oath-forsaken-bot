@@ -411,73 +411,53 @@ async function seedMembership(client) {
   }
 }
 
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('seniority-hold')
-      .setDescription('Hold/unhold a member\'s seniority rank, or list holds')
-      .setDefaultMemberPermissions(PermissionFlagsBits.ManageRoles)
-      .addUserOption((o) => o.setName('user').setDescription('Who (leave empty to list current holds)'))
-      .addBooleanOption((o) => o.setName('hold').setDescription('Hold their rank (true) or release (false)')),
-    run: async (interaction) => {
-      if (!isStaff(interaction)) {
-        await interaction.reply({ content: 'Staff only.', ephemeral: true }).catch(() => {});
-        return;
-      }
-      const user = interaction.options.getUser('user');
-      const hold = interaction.options.getBoolean('hold');
-      if (!user) {
-        // No member named: list who is on hold. Staff only, like
-        // the rest of the command, and ephemeral. Holds set
-        // before the stamp existed show no date.
-        const records = store.getSeniorityHoldRecords(interaction.guildId);
-        const ids = Object.keys(records);
-        if (!ids.length) {
-          await interaction.reply({ content: 'No seniority holds right now.', ephemeral: true }).catch(() => {});
-          return;
-        }
-        const lines = [];
-        for (const id of ids) {
-          let name = null;
-          try {
-            const m = await interaction.guild.members.fetch(id);
-            name = m.displayName;
-          } catch {
-            try {
-              const u = await interaction.client.users.fetch(id);
-              name = u.username;
-            } catch { /* no name available: the mention fallback below still identifies them */ }
-          }
-          const rec = records[id];
-          const at = rec && typeof rec === 'object' ? rec.at : null;
-          const since = typeof at === 'number'
-            ? `held since ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })}`
-            : 'no date recorded';
-          lines.push(`- ${name || `<@${id}>`}: ${since}`);
-        }
-        await interaction.reply({
-          content: `Seniority holds (${ids.length}):\n${lines.join('\n')}`,
-          ephemeral: true,
-          allowedMentions: { parse: [] },
-        }).catch(() => {});
-        return;
-      }
-      if (hold === null) {
-        await interaction.reply({
-          content: 'Pick hold true or false for that member, or run the command with no member to see the current holds.',
-          ephemeral: true,
-        }).catch(() => {});
-        return;
-      }
-      store.setSeniorityHold(interaction.guildId, user.id, hold);
-      await interaction.reply({
-        content: hold
-          ? `${user.tag}'s seniority rank is now held. Sync will skip them.`
-          : `${user.tag}'s seniority hold is released. Sync will resume.`,
-        ephemeral: true,
-      });
-    },
-  },
-];
+// The current holds as one text block: the /seniority-hold list
+// output, unchanged. Holds set before the stamp existed show no
+// date. Used by the Owner Controls Seniority hold flow (the slash
+// command was removed in the Dec 14, 2026 restructure).
+async function holdsText(guild) {
+  const records = store.getSeniorityHoldRecords(guild.id);
+  const ids = Object.keys(records);
+  if (!ids.length) return 'No seniority holds right now.';
+  const lines = [];
+  for (const id of ids) {
+    let name = null;
+    try {
+      const m = await guild.members.fetch(id);
+      name = m.displayName;
+    } catch {
+      try {
+        const u = await guild.client.users.fetch(id);
+        name = u.username;
+      } catch { /* no name available: the mention fallback below still identifies them */ }
+    }
+    const rec = records[id];
+    const at = rec && typeof rec === 'object' ? rec.at : null;
+    const since = typeof at === 'number'
+      ? `held since ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })}`
+      : 'no date recorded';
+    lines.push(`- ${name || `<@${id}>`}: ${since}`);
+  }
+  return `Seniority holds (${ids.length}):\n${lines.join('\n')}`;
+}
 
-module.exports = { commands, syncSeniority, seedMembership, rankForMonths, RANK_ANNOUNCEMENTS, postRankUpStory };
+function setHold(guildId, userId, hold) {
+  store.setSeniorityHold(guildId, userId, hold);
+}
+
+function isHeld(guildId, userId) {
+  return !!store.getSeniorityHoldRecords(guildId)[userId];
+}
+
+function holdResultText(tag, hold) {
+  return hold
+    ? `${tag}'s seniority rank is now held. Sync will skip them.`
+    : `${tag}'s seniority hold is released. Sync will resume.`;
+}
+
+// No slash commands: /seniority-hold moved to an Owner Controls
+// button in the Dec 14, 2026 restructure; the hold store and the
+// sync's skip logic are untouched.
+const commands = [];
+
+module.exports = { commands, syncSeniority, seedMembership, rankForMonths, RANK_ANNOUNCEMENTS, postRankUpStory, holdsText, holdResultText, setHold, isHeld };

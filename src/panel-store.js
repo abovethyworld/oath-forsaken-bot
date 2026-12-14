@@ -86,4 +86,30 @@ async function postOrEditMany(channel, key, payloads) {
   return ids.length;
 }
 
-module.exports = { postOrEdit, postOrEditMany };
+// Record a panel message that already exists (posted before the
+// store held a record for it, or by a hand-run repost) so the next
+// postOrEdit refreshes it in place instead of posting a duplicate.
+// Only fills a gap: an existing record for the key is left alone.
+function seedRecord(key, channelId, messageId) {
+  if (!key || !channelId || !messageId) return false;
+  const all = loadAll();
+  if (all[key] && all[key].channelId === channelId && all[key].messageId) return false;
+  all[key] = { channelId, messageId };
+  saveAll(all);
+  return true;
+}
+
+// Find a bot-posted panel message in a channel by its embed title,
+// scanning the most recent messages. Returns the message or null.
+async function findPanelMessage(channel, authorId, title) {
+  try {
+    const msgs = await channel.messages.fetch({ limit: 25 });
+    for (const m of msgs.values()) {
+      if (m.author && m.author.id !== authorId) continue;
+      if ((m.embeds || []).some((e) => e.title === title)) return m;
+    }
+  } catch { /* unreadable channel: no panel found */ }
+  return null;
+}
+
+module.exports = { postOrEdit, postOrEditMany, seedRecord, findPanelMessage };

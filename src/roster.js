@@ -137,15 +137,10 @@ async function rosterCommand(interaction) {
   await interaction.editReply(`Roster posted for **${eventName}**.`);
 }
 
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('roster')
-      .setDescription('Post an event signup roster')
-      .setDefaultMemberPermissions(PermissionFlagsBits.ManageEvents)
-      .addStringOption((o) => o.setName('event').setDescription('Event name').setRequired(true)),
-    run: rosterCommand,
-  },
-];
+// No slash commands: /roster was removed in the Dec 14, 2026
+// restructure (owner order); the clan roster now lives as the
+// Roster view on the /leaderboard card. rosterCommand, postRoster
+// and the Join/Leave buttons stay for rosters already posted.
+const commands = [];
 
 module.exports = { commands, handleRosterButton, postRoster };

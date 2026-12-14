@@ -182,16 +182,9 @@ async function main() {
     assert.ok(failed.data.description.includes('Could not open the modmail thread'));
   });
 
-  await check('/modmail command takes a user option and an optional string message', () => {
-    const data = commands[0].data.toJSON();
-    assert.strictEqual(data.name, 'modmail');
-    assert.strictEqual(data.options.length, 2);
-    assert.strictEqual(data.options[0].name, 'user');
-    assert.strictEqual(data.options[0].type, 6); // ApplicationCommandOptionType.User
-    assert.strictEqual(data.options[0].required, true);
-    assert.strictEqual(data.options[1].name, 'message');
-    assert.strictEqual(data.options[1].type, 3); // String
-    assert.strictEqual(data.options[1].required, false);
+  await check('no /modmail slash command registers (Dec 14, 2026 restructure)', () => {
+    assert.deepStrictEqual(commands, [], 'the panel picker is the only door');
+    assert.strictEqual(typeof modmail.modmailCommand, 'function', 'the command handler stays, shared with the picker flow');
   });
 
   // ─── Start button ─────────────────────────────────────────────────
@@ -381,7 +374,7 @@ async function main() {
     const target = targetUser('200000000000000021', 'cmdperson');
     const world = makeWorld([target]);
     const rec = recorder();
-    await commands[0].run({
+    await modmail.modmailCommand({
       user: STAFF_USER,
       member: staffMember(true),
       guild: world.guild,
@@ -404,7 +397,7 @@ async function main() {
     const ghost = targetUser('200000000000000022', 'ghost');
     const world = makeWorld([]);
     const rec = recorder();
-    await commands[0].run({
+    await modmail.modmailCommand({
       user: STAFF_USER,
       member: staffMember(true),
       guild: world.guild,

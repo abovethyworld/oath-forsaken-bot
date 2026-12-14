@@ -540,8 +540,9 @@ function sec(name) {
   ok('hub PBs tab is the plugin notice',
     !!hubPb && (hasFile(hubPb) || String(hubPb.content || '').includes('clan plugin is live')),
     hubPb && hubPb.content ? hubPb.content.slice(0, 80) : 'no payload');
-  ok('hub PBs tab carries only the shell',
-    !!hubPb && flat(hubPb).every((c) => /^(hub:tab:|hub:lb:|hub:cmp:|hub:chg:|refresh:hub:)/.test(c.id)),
+  ok('hub PBs tab carries only the shell + the owner unlink button (Dec 14, 2026 restructure)',
+    !!hubPb && flat(hubPb).every((c) => /^(hub:tab:|hub:lb:|hub:cmp:|hub:chg:|refresh:hub:|hub:unlink:)/.test(c.id))
+      && flat(hubPb).some((c) => c.id.startsWith('hub:unlink:')),
     JSON.stringify(flat(hubPb || {}).map((c) => c.id)));
   // Tab press swaps the card in place.
   const skillsTabBtn = flat(hub).find((c) => c.id.startsWith('hub:tab:skills:'));

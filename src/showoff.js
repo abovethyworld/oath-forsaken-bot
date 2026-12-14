@@ -2279,7 +2279,7 @@ async function handleProfileCommand(message, args) {
 
 const LB_PAGE_SIZE = 25; // paging machinery exists from day one; the
 // flips only render once a board outgrows one page.
-const LB_VIEWS = ['overall', 'pvm', 'skills', 'clogs', 'gains', 'driest'];
+const LB_VIEWS = ['overall', 'pvm', 'skills', 'clogs', 'gains', 'driest', 'roster'];
 
 function lbDefaultState() {
   return { v: 'overall', k: null, p: 0, cat: null, cp: 0, ctab: null, cpg: 0, gk: 'xp', gd: 'week', var: null };
@@ -2287,8 +2287,8 @@ function lbDefaultState() {
 // Compact positional state: Discord caps custom ids at 100 chars, and a
 // JSON blob overflows it. Fields join with '|' (never in a page title),
 // '-' means null, the view is one letter.
-const LB_VIEW_LETTER = { overall: 'o', pvm: 'p', skills: 's', clogs: 'c', gains: 'g', driest: 'd' };
-const LB_LETTER_VIEW = { o: 'overall', p: 'pvm', s: 'skills', c: 'clogs', g: 'gains', d: 'driest' };
+const LB_VIEW_LETTER = { overall: 'o', pvm: 'p', skills: 's', clogs: 'c', gains: 'g', driest: 'd', roster: 'r' };
+const LB_LETTER_VIEW = { o: 'overall', p: 'pvm', s: 'skills', c: 'clogs', g: 'gains', d: 'driest', r: 'roster' };
 function lbEncode(st) {
   return [LB_VIEW_LETTER[st.v] || 'o', st.k || '-', st.p || 0, st.cat || '-',
     st.cp || 0, st.ctab || '-', st.cpg || 0, st.gk === 'kc' ? 'k' : 'x',
@@ -2452,6 +2452,24 @@ const fmtNum = (n) => Math.round(n).toLocaleString('en-US');
 
 function lbBuildBoard(st, names) {
   const rows = [];
+  if (st.v === 'roster') {
+    // The clan roster (Dec 14, 2026): every name on the ranked
+    // list, alphabetical, with total XP where the cache has it.
+    // This is where the /roster slash command's clan-list job
+    // landed in the command restructure - a view on this card,
+    // toggled with the Roster tab button.
+    for (const rsn of names) {
+      const s = lbStats(rsn);
+      const xp = s && s.skills && s.skills.overall ? s.skills.overall.xp : null;
+      rows.push({
+        name: rsn, badge: lbBadgeFor(rsn, s ? s.accountType : null),
+        value: typeof xp === 'number' ? xp : 0,
+        valueText: typeof xp === 'number' ? `${fmtNum(xp)} XP` : '—',
+      });
+    }
+    rows.sort((a, b) => a.name.localeCompare(b.name));
+    return { title: 'Clan Roster', unit: 'XP', rows };
+  }
   if (st.v === 'overall') {
     for (const rsn of names) {
       const s = lbStats(rsn);
@@ -2635,7 +2653,7 @@ function lbComponents(st, pages, scoped = false) {
     tabBtn('overall', 'Overall'), tabBtn('pvm', 'PvM'), tabBtn('skills', 'Skills'),
     tabBtn('clogs', 'Clogs'), tabBtn('gains', 'Gains')),
     new ActionRowBuilder().addComponents(
-      tabBtn('driest', 'Driest'),
+      tabBtn('driest', 'Driest'), tabBtn('roster', 'Roster'),
       new ButtonBuilder().setCustomId(`lbprof:${enc}`).setLabel('Open profile').setStyle(ButtonStyle.Secondary))];
   if (st.v === 'pvm') {
     const vr = lbVariantRow(st);
@@ -2747,7 +2765,7 @@ async function lbView(st, userId, scoped = false) {
     const i = rows.findIndex((r) => r.name.toLowerCase() === viewer.toLowerCase());
     if (i >= 0) {
       rows[i].mine = true;
-      if (i > 0 && rows[i - 1].value > rows[i].value) {
+      if (st.v !== 'roster' && i > 0 && rows[i - 1].value > rows[i].value) {
         rows[i].gap = `${fmtNum(rows[i - 1].value - rows[i].value)} ${board.unit} behind ${rows[i - 1].name}`;
       }
     }
@@ -2777,6 +2795,7 @@ function lbStateForArg(arg) {
   if (q === 'clogtotal') { st.v = 'clogs'; st.k = 'total'; return st; }
   if (q === 'overall' || q === 'total xp' || q === 'xp') return st;
   if (q === 'gains' || q === 'gained') { st.v = 'gains'; return st; }
+  if (q === 'roster') { st.v = 'roster'; return st; }
   if (q === 'driest' || q === 'dry' || q === 'unluckiest') { st.v = 'driest'; return st; }
   if (q === 'clog' || q === 'clogs' || q === 'collection log' || q === 'total') {
     st.v = 'clogs'; st.k = 'total'; return st;
@@ -5198,11 +5217,19 @@ function hubTabRows(st) {
 
 function hubBranchRow(st, userId) {
   const enc = hubEncode(st);
-  return new ActionRowBuilder().addComponents(
+  const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`hub:lb:${enc}`).setLabel('Leaderboard').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`hub:cmp:${enc}`).setLabel('Compare').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`hub:chg:${enc}`).setLabel('Change player').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`refresh:hub:${enc}`).setLabel('Refresh').setStyle(ButtonStyle.Secondary));
+  // Unlink my RSN (Dec 14, 2026): the /unlink slash command was
+  // removed in the command restructure; its door is this button,
+  // shown only when the player on the card is one of the viewer's
+  // own linked RSNs. The press is re-checked in handleHubButton.
+  if (userId && savedRsnsFor(userId).some((r) => normName(r) === normName(st.rsn))) {
+    row.addComponents(new ButtonBuilder().setCustomId(`hub:unlink:${enc}`).setLabel('Unlink my RSN').setStyle(ButtonStyle.Danger));
+  }
+  return row;
 }
 
 // The return-button label names the card it returns to (Nov 2
@@ -5877,6 +5904,41 @@ async function handleHubButton(interaction) {
       await hubUpdate(interaction, { tab: 'dry', rsn: st.rsn, sub: 'list', ui: v, owner: st.owner, mode: '' });
       return;
     }
+    case 'unlink': {
+      // Only the owner of the RSN on show can unlink it (the
+      // button only renders for them, and the press is checked
+      // again here against the presser's own link list).
+      if (!savedRsnsFor(uid).some((r) => normName(r) === normName(st.rsn))) {
+        await interaction.reply({ content: 'That is not one of your linked RSNs.', ephemeral: true }).catch(() => {});
+        return;
+      }
+      const enc = hubEncode({ ...st, mode: '' });
+      await interaction.reply({
+        content: `Unlink **${st.rsn}** from your link list?`,
+        components: [new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId(`hub:unlinkyes:${enc}`).setLabel('Unlink').setStyle(ButtonStyle.Danger),
+          new ButtonBuilder().setCustomId(`hub:unlinkno:${enc}`).setLabel('Cancel').setStyle(ButtonStyle.Secondary))],
+        ephemeral: true,
+      }).catch(() => {});
+      return;
+    }
+    case 'unlinkyes': {
+      if (!savedRsnsFor(uid).some((r) => normName(r) === normName(st.rsn))) {
+        await interaction.reply({ content: 'That is not one of your linked RSNs.', ephemeral: true }).catch(() => {});
+        return;
+      }
+      const { unlinkOwnRsn, unlinkResultText } = require('./plugin-connect');
+      const res = await unlinkOwnRsn(interaction.client, uid, st.rsn);
+      await interaction.reply({
+        content: res ? unlinkResultText(res) : `**${st.rsn}** is not on your link list.`,
+        ephemeral: true,
+      }).catch(() => {});
+      return;
+    }
+    case 'unlinkno': {
+      await interaction.reply({ content: 'Unlink cancelled.', ephemeral: true }).catch(() => {});
+      return;
+    }
     default: return;
   }
 }
@@ -6093,4 +6155,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handlePbCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, pbPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handlePbCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, pbPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };

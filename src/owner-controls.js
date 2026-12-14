@@ -24,7 +24,13 @@
 //    /bounty slash command was removed Dec 10, 2026 and the button
 //    sat on Staff Controls for a day; the owner moved it here
 //    Dec 11, 2026 - posting contracts is an owner job.
-//  - Repost panels: CC Rank Checklist, Staff Controls, Owner Controls
+//  - Repost panels: CC Rank Checklist, Staff Controls, Owner Controls,
+//    plus the old /setup choices (Dec 14, 2026 restructure):
+//    Applications and Tickets refresh in place; Roles, Rules and
+//    Ranks are hand-built layouts and are only checked in place.
+//  - Seniority hold + Panel text (Dec 14, 2026 restructure): the
+//    /seniority-hold and /panel-text slash commands were removed;
+//    both flows live here now, reusing the same store and wording.
 //
 // The shared job functions are NOT gated: the daily seniority loop and
 // other non-interaction callers use them. The gate is on this module's
@@ -39,8 +45,10 @@ const {
   ChannelType,
   EmbedBuilder,
   ModalBuilder,
+  StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
+  UserSelectMenuBuilder,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -67,7 +75,9 @@ const TEXT = {
     "**Set standing** — Set a member's standing by hand: member, guest, Friend of the Clan, or removed.",
     '**Bounty** — Post and run clan bounties.',
     '**Quiet roster** — Every Friend, Guest, and Member by how quiet they have been.',
-    '**Repost panels** — Refresh the CC Rank Checklist, Staff Controls, and this panel.',
+    "**Seniority hold** — Puts a hold on a member's seniority rank, or releases it.",
+    '**Panel text** — Change the wording on a panel or a guide page.',
+    '**Repost panels** — Refresh the CC Rank Checklist, Staff Controls, this panel, Applications, and Tickets, and check the Roles, Rules, and Ranks panels are in place.',
   ],
   buttons: {
     seniority: 'Sync seniority',
@@ -77,6 +87,8 @@ const TEXT = {
     standing: 'Set standing',
     bounty: 'Bounty',
     quiet: 'Quiet roster',
+    hold: 'Seniority hold',
+    paneltext: 'Panel text',
     panels: 'Repost panels',
   },
   ownerOnly: 'Owner only.',
@@ -90,7 +102,21 @@ const TEXT = {
   applyStatsEmpty: 'No application decisions in the last 30 days.',
   panelsDone: (lines) => `Panel reposts:\n${lines.join('\n')}`,
   panelOk: (name) => `• ${name}: refreshed`,
+  panelKept: (name) => `• ${name}: live panel in place (hand-built layout kept)`,
   panelFailed: (name) => `• ${name}: FAILED, check the bot log`,
+  holdPick: 'Pick the member to hold or release.',
+  holdList: 'List holds',
+  holdNow: (name, held) => `${name} is ${held ? 'on hold' : 'not on hold'} right now.`,
+  holdDo: 'Hold rank',
+  holdUndo: 'Release hold',
+  panelTextPick: 'Pick a group of texts.',
+  panelTextKeyPick: 'Pick the text.',
+  panelTextCurrent: (key, tag) => `**${key}** (${tag})`,
+  panelTextChange: 'Change text',
+  panelTextClear: 'Clear override',
+  panelTextCleared: (key) => `Cleared. ${key} is back to the original text.`,
+  panelTextSavedGuide: 'Saved. The new wording shows on the next /help.',
+  panelTextSavedPanel: 'Saved. Panels pick it up on their next post or re-post with Repost panels.',
 };
 
 // ---- State ------------------------------------------------------------
@@ -140,6 +166,10 @@ function buildButtons() {
       btn('octl:bounty', TEXT.buttons.bounty, ButtonStyle.Primary),
       btn('octl:quiet', TEXT.buttons.quiet, ButtonStyle.Primary),
       btn('octl:panels', TEXT.buttons.panels, ButtonStyle.Secondary),
+    ),
+    new ActionRowBuilder().addComponents(
+      btn('octl:hold', TEXT.buttons.hold, ButtonStyle.Primary),
+      btn('octl:paneltext', TEXT.buttons.paneltext, ButtonStyle.Primary),
     ),
   ];
 }
@@ -376,6 +406,13 @@ async function handleOwnerControlsButton(interaction) {
       ['CC Rank Checklist', () => require('./cc-checklist').refreshChecklist(guild)],
       ['Staff Controls', () => require('./staff-controls').refresh(guild)],
       ['Owner Controls', () => refresh(guild)],
+      // The old /setup choices (Dec 14, 2026 restructure): the
+      // applications and tickets panels refresh in place; the
+      // roles, rules and ranks panels are hand-built layouts the
+      // old /setup generators no longer match, so they are checked
+      // in place, never overwritten.
+      ['Applications', () => require('./recruit').repostApplicationPanel(guild)],
+      ['Tickets', () => require('./tickets').repostTicketPanel(guild)],
     ];
     const lines = [];
     for (const [name, fn] of jobs) {
@@ -383,8 +420,192 @@ async function handleOwnerControlsButton(interaction) {
       try { ok = await fn(); } catch { ok = false; }
       lines.push(ok === false ? TEXT.panelFailed(name) : TEXT.panelOk(name));
     }
+    const kept = [
+      ['Roles', config.channels && config.channels.roles, '⛧ PvM Roles ⛧'],
+      ['Rules', config.channels && config.channels.rules, 'Clan rules'],
+      ['Ranks', config.channels && config.channels.clanRanks, '⛧ Clan Chat Ranks ⛧'],
+    ];
+    for (const [name, channelId, title] of kept) {
+      let ok = false;
+      try { ok = await panelPresent(guild, channelId, title); } catch { ok = false; }
+      lines.push(ok ? TEXT.panelKept(name) : TEXT.panelFailed(name));
+    }
     await interaction.editReply(TEXT.panelsDone(lines));
+    return;
   }
+
+  if (action === 'hold') {
+    const sub = interaction.customId.split(':')[2];
+    if (sub === 'list') {
+      const { holdsText } = require('./seniority');
+      await interaction.reply({ content: await holdsText(guild), ephemeral: true, allowedMentions: { parse: [] } });
+      return;
+    }
+    if (sub === 'set') {
+      const parts = interaction.customId.split(':');
+      const userId = parts[3];
+      const hold = parts[4] === '1';
+      const seniority = require('./seniority');
+      seniority.setHold(interaction.guildId, userId, hold);
+      let tag = userId;
+      try { tag = (await interaction.client.users.fetch(userId)).tag; } catch { /* id fallback */ }
+      await interaction.reply({ content: seniority.holdResultText(tag, hold), ephemeral: true });
+      return;
+    }
+    await interaction.reply({
+      content: TEXT.holdPick,
+      components: [
+        new ActionRowBuilder().addComponents(
+          new UserSelectMenuBuilder().setCustomId('octl:hold:member').setPlaceholder('Pick a member').setMaxValues(1),
+        ),
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('octl:hold:list').setLabel(TEXT.holdList).setStyle(ButtonStyle.Secondary),
+        ),
+      ],
+      ephemeral: true,
+    });
+    return;
+  }
+
+  if (action === 'paneltext') {
+    const sub = interaction.customId.split(':')[2];
+    const panelText = require('./panel-text').createPanelText();
+    if (sub === 'set') {
+      const key = interaction.customId.split(':').slice(3).join(':');
+      const input = new TextInputBuilder()
+        .setCustomId('text')
+        .setLabel('New text')
+        .setStyle(TextInputStyle.Paragraph)
+        .setRequired(true)
+        .setMaxLength(panelText.MAX_LEN)
+        .setValue(panelText.get(key, config).slice(0, panelText.MAX_LEN));
+      const modal = new ModalBuilder()
+        .setCustomId(`paneltext:set:${key}`)
+        .setTitle('Change text')
+        .addComponents(new ActionRowBuilder().addComponents(input));
+      await interaction.showModal(modal);
+      return;
+    }
+    if (sub === 'clear') {
+      const key = interaction.customId.split(':').slice(3).join(':');
+      const res = panelText.clear(key, config);
+      await interaction.reply({ content: res.ok ? TEXT.panelTextCleared(key) : res.message, ephemeral: true });
+      return;
+    }
+    await interaction.reply({
+      content: TEXT.panelTextPick,
+      components: [new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId('octl:paneltext:group')
+          .setPlaceholder('Pick a group')
+          .addOptions(panelTextGroups(panelText).map((g) => ({ label: g.label, value: g.id }))),
+      )],
+      ephemeral: true,
+    });
+  }
+}
+
+// A hand-built panel (Roles / Rules / Ranks) counts as in place
+// when the bot's panel message with that embed title is in its
+// home channel.
+async function panelPresent(guild, channelId, title) {
+  if (!channelId || !guild) return false;
+  try {
+    const channel = guild.channels.cache.get(channelId)
+      || await guild.channels.fetch(channelId).catch(() => null);
+    if (!channel) return false;
+    const { findPanelMessage } = require('./panel-store');
+    return !!(await findPanelMessage(channel, guild.client.user.id, title));
+  } catch { return false; }
+}
+
+// ─── Seniority hold: member pick ──────────────────────────────────
+async function handleHoldSelect(interaction) {
+  if (!isOwner(interaction)) {
+    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true });
+    return;
+  }
+  const target = interaction.users && interaction.users.first();
+  if (!target) return;
+  const { isHeld } = require('./seniority');
+  const held = isHeld(interaction.guildId, target.id);
+  await interaction.reply({
+    content: TEXT.holdNow(target.tag, held),
+    components: [new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`octl:hold:set:${target.id}:1`).setLabel(TEXT.holdDo).setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId(`octl:hold:set:${target.id}:0`).setLabel(TEXT.holdUndo).setStyle(ButtonStyle.Secondary),
+    )],
+    ephemeral: true,
+  });
+}
+
+// ─── Panel text: group + key picks ────────────────────────────────
+// The registry is bigger than one select menu (25 options max), so
+// the picker goes group first, then the key inside the group.
+function panelTextGroups(panelText) {
+  const { panels, guide } = panelText.registry();
+  const rulesPage = panels.filter((k) => k === 'rules.title' || k === 'rules.intro' || k === 'rules.footer'
+    || /^rules\.sections\.(0|[1-9]|10)\./.test(k));
+  const rulesRest = panels.filter((k) => k.startsWith('rules.') && !rulesPage.includes(k));
+  return [
+    { id: 'rules-a', label: 'Rules — page and sections 1–11', keys: rulesPage },
+    { id: 'rules-b', label: 'Rules — sections 12 and up', keys: rulesRest },
+    { id: 'rankinfo', label: 'Clan ranks panel', keys: panels.filter((k) => k.startsWith('rankInfo.')) },
+    { id: 'tickets', label: 'Tickets panel', keys: panels.filter((k) => k.startsWith('tickets.')) },
+    { id: 'guide', label: 'Guide pages', keys: guide },
+  ].filter((g) => g.keys.length);
+}
+
+async function handlePanelTextSelect(interaction) {
+  if (!isOwner(interaction)) {
+    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true });
+    return;
+  }
+  const panelText = require('./panel-text').createPanelText();
+  if (interaction.customId === 'octl:paneltext:group') {
+    const group = panelTextGroups(panelText).find((g) => g.id === interaction.values[0]);
+    if (!group) return;
+    await interaction.reply({
+      content: TEXT.panelTextKeyPick,
+      components: [new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId('octl:paneltext:key')
+          .setPlaceholder('Pick the text')
+          .addOptions(group.keys.slice(0, 25).map((k) => ({ label: k.slice(0, 100), value: k }))),
+      )],
+      ephemeral: true,
+    });
+    return;
+  }
+  if (interaction.customId === 'octl:paneltext:key') {
+    const key = interaction.values[0];
+    const tag = panelText.isOverridden(key) ? 'Changed text' : 'Original text';
+    const cur = panelText.get(key, config);
+    await interaction.reply({
+      content: `${TEXT.panelTextCurrent(key, tag)}\n${cur}`.slice(0, 1900),
+      components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`octl:paneltext:set:${key}`).setLabel(TEXT.panelTextChange).setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId(`octl:paneltext:clear:${key}`).setLabel(TEXT.panelTextClear).setStyle(ButtonStyle.Secondary),
+      )],
+      ephemeral: true,
+    });
+  }
+}
+
+// ─── Panel text: modal submit ─────────────────────────────────────
+async function handlePanelTextModal(interaction) {
+  if (!interaction.customId.startsWith('paneltext:set:')) return;
+  if (!isOwner(interaction)) {
+    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true });
+    return;
+  }
+  const key = interaction.customId.slice('paneltext:set:'.length);
+  const panelText = require('./panel-text').createPanelText();
+  const res = panelText.set(key, interaction.fields.getTextInputValue('text'), config);
+  const msg = res.ok
+    ? (key.startsWith('guide.') ? TEXT.panelTextSavedGuide : TEXT.panelTextSavedPanel)
+    : res.message;
+  await interaction.reply({ content: msg, ephemeral: true });
 }
 
 // ---- Bounty modal submit ------------------------------------------------------
@@ -456,4 +677,9 @@ module.exports = {
   refreshDetailed,
   handleOwnerControlsButton,
   handleOwnerControlsModal,
+  handleHoldSelect,
+  handlePanelTextSelect,
+  handlePanelTextModal,
+  panelTextGroups,
+  panelPresent,
 };

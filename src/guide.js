@@ -1,8 +1,9 @@
 // /help: one index menu, answered privately. The teaching lives in
 // the website Bot Guide (one short page per topic); this menu lists
 // every member command as a slash mention plus one plain sentence,
-// and opens the setup card. /staff-help is the same shape for staff
-// commands, gated on Moderate Members. Setup card content comes from
+// and opens the setup card. (The staff twin, /staff-help, was
+// removed Dec 14, 2026; its list lives on the Staff Controls
+// panel.) Setup card content comes from
 // the bundled src/guide-content.json (the same file the website guide
 // is built from, so the words can never drift apart). That bundled
 // file is the single source of truth: officer edits made with
@@ -95,9 +96,6 @@ function mention(name) {
 // One plain sentence per command. These lines are member-facing
 // copy: short, direct, no flavor, and they end with periods.
 const MEMBER_GROUPS = [
-  ['Your account', [
-    ['unlink', 'Remove an RSN from your linked names.'],
-  ]],
   ['Cards', [
     ['kc', 'Posts the kill count and collection log card for a boss.'],
     ['clog', 'Posts your collection log card, or one page of it.'],
@@ -115,21 +113,10 @@ const MEMBER_GROUPS = [
   ]],
 ];
 
-const STAFF_GROUPS = [
-  ['Mod notes', [
-    ['note', 'Adds, shows or removes private staff notes about a member. Notes are never sent to the member.'],
-  ]],
-  ['Members', [
-    ['seniority-hold', "Puts a hold on a member's seniority rank, or releases it."],
-    ['force-unlink', 'Clears an RSN link for a member.'],
-  ]],
-  ['Events', [
-    ['roster', 'Posts a signup roster for an event.'],
-  ]],
-  ['Server setup', [
-    ['setup', 'Posts or refreshes one of the server panels: applications, ranks, roles, rules, team panel or tickets.'],
-  ]],
-];
+// The staff command list that /staff-help used to show lives on
+// the Staff Controls panel now (Dec 14, 2026 restructure): its
+// sentences were reused as that panel's lines, and /staff-help was
+// removed. STAFF_GROUPS is gone with it.
 
 function commandListParts(groups) {
   const parts = [];
@@ -170,14 +157,6 @@ function menuButtons() {
         .setLabel('🙋 View Setup Guide')
     ),
   ];
-}
-
-function staffHelpEmbed() {
-  return new EmbedBuilder()
-    .setTitle('Staff Help')
-    .setColor(ZAMORAK_RED)
-    .setThumbnail(LOGO_URL)
-    .setDescription(commandListParts(STAFF_GROUPS).join('\n'));
 }
 
 // The DropTracker block on the setup card: the setup page's own
@@ -258,18 +237,6 @@ async function helpCommand(interaction) {
   scheduleEphemeralDelete(interaction);
 }
 
-async function staffHelpCommand(interaction) {
-  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
-    await interaction.reply({ content: 'You do not have permission to use this command.', ephemeral: true });
-    return;
-  }
-  await interaction.reply({
-    embeds: [staffHelpEmbed()],
-    ephemeral: true,
-  });
-  scheduleEphemeralDelete(interaction);
-}
-
 async function handleHelpButton(interaction) {
   if (interaction.customId !== 'help:setup') return;
   await interaction.reply({
@@ -286,13 +253,6 @@ const commands = [
       .setName('help')
       .setDescription('Bot guide, answered privately'),
     run: helpCommand,
-  },
-  {
-    data: new SlashCommandBuilder()
-      .setName('staff-help')
-      .setDescription('Staff commands, answered privately')
-      .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
-    run: staffHelpCommand,
   },
 ];
 

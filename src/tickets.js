@@ -36,6 +36,14 @@ async function setupTickets(interaction) {
     await interaction.editReply('Ticket panel channel not found. Tell staff.');
     return;
   }
+  await postTicketPanel(channel);
+  await interaction.editReply(`Ticket panel posted/refreshed in ${channel}.`);
+}
+
+// The Contact Staff panel payload + post, split out of setupTickets
+// so the Owner Controls Repost panels flow posts the identical
+// panel without an interaction.
+async function postTicketPanel(channel) {
   const embed = new EmbedBuilder()
     .setTitle('⛧ Contact Staff ⛧')
     .setDescription(
@@ -74,7 +82,22 @@ async function setupTickets(interaction) {
       .setEmoji('⬆️')
   );
   await postOrEdit(channel, 'tickets', { embeds: [embed], components: [row] });
-  await interaction.editReply(`Ticket panel posted/refreshed in ${channel}.`);
+}
+
+// Repost-panels door (Dec 14, 2026): refresh the Contact Staff panel
+// in its configured channel, seeding the panel-store record from
+// the live panel message first so the refresh edits it in place.
+async function repostTicketPanel(guild) {
+  const channelId = config.tickets && config.tickets.panelChannelId;
+  if (!channelId || !guild) return false;
+  const channel = guild.channels.cache.get(channelId)
+    || await guild.channels.fetch(channelId).catch(() => null);
+  if (!channel) return false;
+  const { seedRecord, findPanelMessage } = require('./panel-store');
+  const existing = await findPanelMessage(channel, guild.client.user.id, '⛧ Contact Staff ⛧');
+  if (existing) seedRecord('tickets', channel.id, existing.id);
+  await postTicketPanel(channel);
+  return true;
 }
 
 // In-memory claim per user+guild while a thread is being created, so two
@@ -551,4 +574,4 @@ async function executePromotion(interaction, choice) {
 // command, which dispatches to setupTickets (exported below).
 const commands = [];
 
-module.exports = { commands, setupTickets, handleTicketButton, handleMemberSelect, handleMemberConfirm, ensureStaffInTicketThread, THREAD_ADD_EXCLUDED_USER_IDS };
+module.exports = { commands, setupTickets, postTicketPanel, repostTicketPanel, handleTicketButton, handleMemberSelect, handleMemberConfirm, ensureStaffInTicketThread, THREAD_ADD_EXCLUDED_USER_IDS };

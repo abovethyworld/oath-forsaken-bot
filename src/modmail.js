@@ -1081,16 +1081,11 @@ async function modmailCommand(interaction) {
   });
 }
 
-const commands = [
-  {
-    data: new SlashCommandBuilder()
-      .setName('modmail')
-      .setDescription('Start modmail with a member')
-      .addUserOption((o) => o.setName('user').setDescription('Who to message').setRequired(true))
-      .addStringOption((o) => o.setName('message').setDescription('First message, sent word for word').setRequired(false).setMaxLength(1900)),
-    run: modmailCommand,
-  },
-];
+// No slash commands: /modmail was removed in the Dec 14, 2026
+// restructure (owner order); the Modmail panel's Start modmail
+// picker is the only door. modmailCommand stays for the tests and
+// shares its card with the picker flow.
+const commands = [];
 
 module.exports = {
   TEXT,
@@ -1129,4 +1124,5 @@ module.exports = {
   handleModmailModal,
   handleModmailMessage,
   openConversation,
+  modmailCommand,
 };
