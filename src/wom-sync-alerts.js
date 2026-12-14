@@ -1145,24 +1145,31 @@ async function collectIssues(client) {
     return null;
   }
   // Prune the departed registry against this run's facts before
-  // computing: an entry ends when the person is back in the guild
-  // or none of their snapshot RSNs remain in the group - by name OR
-  // by player id, so a departed player who renamed in game keeps
-  // their entry (and their removal case) until the id itself is
-  // out of the group. A panel clan-removal entry is exempt from
-  // the back-in-guild prune - that person is expected to still be
-  // in the guild; their entry ends when the names leave the group,
-  // or on restore / rejoin (clearDeparture).
+  // computing: an entry ends when the person is back in the guild.
+  // The rejoin / restore / approval paths clear their own entries
+  // (clearDeparture); this presence prune is only the backstop for
+  // a rejoin the bot never saw. A panel clan-removal entry is
+  // exempt - that person is expected to still be in the guild.
+  //
+  // An entry does NOT end when its snapshot RSNs leave the WOM
+  // group (fixed Dec 14, 2026). That condition resolves the
+  // removal ALERT - computeSweep simply raises no issue for an
+  // entry whose names match nothing in the group - but the
+  // registry is also the durable departed record behind the
+  // departed gate (src/actionable.js), written to survive whatever
+  // later happens to the record or the link. Deleting on the
+  // group match wiped the record of departed people whose RSNs
+  // were never in the group at all (Tigershrimp, written Dec 12,
+  // 2026 and gone by the next morning's backup; Not Niko, pruned
+  // by the Dec 14, 2026 daily sweep) while their cases were still
+  // open and their records still said left. Entries now persist
+  // until the person is back in the guild or a restore / approval
+  // clears them.
   const departed = loadDeparted();
-  const gIndex = groupIndex(groupNames);
   let departedChanged = false;
   for (const [userId, dep] of Object.entries(departed)) {
-    const snapshot = {
-      rsns: dep && Array.isArray(dep.rsns) ? dep.rsns : [],
-      womIds: dep && dep.womIds && typeof dep.womIds === 'object' ? dep.womIds : {},
-    };
     const backInGuild = presence.ids.has(userId) && !(dep && dep.via === 'panel');
-    if (backInGuild || !departedGroupMatch(snapshot, gIndex, group.byId).displays.length) {
+    if (backInGuild) {
       delete departed[userId];
       departedChanged = true;
     }
