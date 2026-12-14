@@ -24,6 +24,18 @@
 // Panel wording is DRAFT (Dec 10, 2026), not yet ruled on by the
 // owner; it is a private owner-only surface, kept plain and short.
 //
+// Name-first rows (Dec 14, 2026, owner order): a row renders the
+// person's recorded server display name as bold plain text
+// alongside the mention, exactly like the CC Rank Checklist
+// (src/cc-checklist.js whoOf). A phone client that cannot resolve
+// the mention shows a raw ID, but the line still names the person.
+// The name and RSN are captured onto the row when it is computed
+// (the member's live display name; the active RSN from the link
+// store), so the panel and the stage pings read from the same
+// snapshot and can never disagree about who a row is. Fallback
+// chain: recorded name -> RSN as the name -> the raw ID as text.
+// A bare mention with no name never renders.
+//
 // Mark contacted (Dec 11, 2026, owner order): every grouped ping and
 // the standing panel carry a "Mark contacted" button per tracked
 // person. Only the owner can tap one. A tap records { stage, at } in
@@ -64,7 +76,7 @@ const STATE_FILE = path.join(__dirname, '..', 'data', 'reminder-panel.json');
 const PANEL_THREAD_NAME = 'Reminders';
 const PANEL_TITLE = '⛧ Reminders ⛧';
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
-const STYLE_VERSION = 4; // in the panel signature: a restyle re-renders once
+const STYLE_VERSION = 5; // in the panel signature: a restyle re-renders once
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const DAY_MS = 24 * 3600 * 1000;
 const NOT_APPLIED_STAGES = [1, 3, 7];
@@ -75,8 +87,8 @@ const TEXT = {
   notAppliedHeading: 'Not applied yet',
   guestsHeading: 'Guests to check in with',
   empty: '⛧ All caught up. Nobody is waiting on a check-in.',
-  notAppliedRow: (n, id, stage, since) => `**${n}.** <@${id}> — day ${stage}${since ? `\n⛧ Joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
-  guestRow: (n, id, stage, since) => `**${n}.** <@${id}> — day ${stage}${since ? `\n⛧ Guest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  notAppliedRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? `\n⛧ Joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  guestRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? `\n⛧ Guest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
   footer: 'Nothing is sent to these members. Hit Mark contacted once you have messaged someone; that stage stops pinging.',
   pingLead: (ownerId) => `<@${ownerId}> New reminders:`,
   pingItem: (name, kind, stage) => `${name} (${kind === 'na' ? 'not applied' : 'guest check-in'}, day ${stage})`,
@@ -98,6 +110,57 @@ function excludedIds() {
   return ids;
 }
 
+// ---- Row identity (name-first rendering) ----------------------------------
+// The same helpers the CC Rank Checklist uses (src/cc-checklist.js):
+// a display name recorded on the row at compute time, the active
+// RSN from the link store, and a whoOf render whose fallback chain
+// never leaves a bare mention standing alone.
+
+// The display name to record for a member object, or null when the
+// object carries none. Markdown bold markers are stripped: a stray
+// ** in a nickname would corrupt every line the name appears on.
+function displayNameOf(member) {
+  if (!member) return null;
+  const raw = member.displayName || (member.user && member.user.username) || member.username || null;
+  if (typeof raw !== 'string') return null;
+  const name = raw.replace(/[*`]/g, '').trim();
+  return name || null;
+}
+
+const LINKS_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
+
+function loadLinks() {
+  try {
+    const d = store.loadJsonSafe(LINKS_FILE, () => ({}));
+    return d && typeof d === 'object' ? d : {};
+  } catch { return {}; }
+}
+
+// Active RSN: entry.active when it is one of entry.rsns, else rsns[0], else legacy entry.rsn.
+function activeRsnOf(userId, links) {
+  const entry = links && links[userId];
+  if (!entry || typeof entry !== 'object') return null;
+  const rsns = Array.isArray(entry.rsns) ? entry.rsns.filter((r) => typeof r === 'string' && r.trim()) : [];
+  let rsn = null;
+  if (entry.active && rsns.includes(entry.active)) rsn = entry.active;
+  else if (rsns.length) rsn = rsns[0];
+  else if (typeof entry.rsn === 'string') rsn = entry.rsn;
+  rsn = rsn ? rsn.trim() : '';
+  return rsn || null;
+}
+
+// Who a row is about, name-first like the checklist's whoOf: the
+// recorded display name in bold alongside the mention, the active
+// RSN in brackets when one is known. Fallbacks: the RSN as the
+// name, then the raw ID as bold text - never a bare mention.
+function whoOf(row) {
+  const name = row && typeof row.name === 'string' && row.name.trim() ? row.name.trim() : null;
+  const rsn = row && typeof row.rsn === 'string' && row.rsn.trim() ? row.rsn.trim() : null;
+  if (name) return `**${name}** <@${row.userId}>${rsn ? ` [${rsn}]` : ''}`;
+  if (rsn) return `**${rsn}** <@${row.userId}>`;
+  return `**${row.userId}**`;
+}
+
 // Highest stage crossed at `now` for a start timestamp, or 0.
 // Pure: tests drive this directly.
 function stageFor(startMs, stages, now) {
@@ -109,11 +172,14 @@ function stageFor(startMs, stages, now) {
 }
 
 // Build the tracked rows from plain inputs. Pure: callers pass the
-// guild member list ([{ id, bot, roleIds, joinedAtMs }]), the
-// recorded membership map for the guild, and a join-date lookup
-// (userId -> ms or null). Guests who left the server simply do not
+// guild member list ([{ id, bot, roleIds, joinedAtMs, displayName }]),
+// the recorded membership map for the guild, a join-date lookup
+// (userId -> ms or null), and an RSN lookup (userId -> RSN or
+// null). Each row captures the member's display name and RSN at
+// compute time (the filing-time snapshot the panel and the pings
+// both render from). Guests who left the server simply do not
 // appear in `members`, so their rows clear on their own.
-function computeRows({ members, membership, joinDateFor, now }) {
+function computeRows({ members, membership, joinDateFor, rsnFor, now }) {
   const marker = markerRoleId();
   const excluded = excludedIds();
   const records = membership && typeof membership === 'object' ? membership : {};
@@ -123,9 +189,11 @@ function computeRows({ members, membership, joinDateFor, now }) {
     if (!m || m.bot || excluded.has(m.id)) continue;
     const rec = records[m.id];
     const roleIds = m.roleIds instanceof Set ? m.roleIds : new Set(m.roleIds || []);
+    const name = displayNameOf(m);
+    const rsn = typeof rsnFor === 'function' ? rsnFor(m.id) : null;
     if (rec && rec.standing === 'guest') {
       const stage = stageFor(Number(rec.at), GUEST_STAGES, now);
-      guests.push({ userId: m.id, since: Number(rec.at) || null, stage });
+      guests.push({ userId: m.id, name, rsn, since: Number(rec.at) || null, stage });
       continue;
     }
     if (rec) continue; // any other standing record: not waiting
@@ -133,7 +201,7 @@ function computeRows({ members, membership, joinDateFor, now }) {
       const firstJoin = typeof joinDateFor === 'function' ? joinDateFor(m.id) : null;
       const since = Number.isFinite(firstJoin) ? firstJoin : (Number.isFinite(m.joinedAtMs) ? m.joinedAtMs : null);
       const stage = stageFor(since, NOT_APPLIED_STAGES, now);
-      notApplied.push({ userId: m.id, since, stage });
+      notApplied.push({ userId: m.id, name, rsn, since, stage });
     }
   }
   const byStageThenAge = (a, b) => (b.stage - a.stage) || ((a.since || 0) - (b.since || 0));
@@ -257,11 +325,11 @@ function buildEmbed(rows, contacted) {
   };
   const sections = [];
   if (rows.notApplied.length) {
-    const entries = rows.notApplied.map((r, i) => TEXT.notAppliedRow(i + 1, r.userId, Math.max(r.stage, 1), r.since) + noteFor('na', r.userId));
+    const entries = rows.notApplied.map((r, i) => TEXT.notAppliedRow(i + 1, whoOf(r), Math.max(r.stage, 1), r.since) + noteFor('na', r.userId));
     sections.push(`**${TEXT.notAppliedHeading}**\n${entries.join('\n\n')}`);
   }
   if (rows.guests.length) {
-    const entries = rows.guests.map((r, i) => TEXT.guestRow(i + 1, r.userId, Math.max(r.stage, 1), r.since) + noteFor('guest', r.userId));
+    const entries = rows.guests.map((r, i) => TEXT.guestRow(i + 1, whoOf(r), Math.max(r.stage, 1), r.since) + noteFor('guest', r.userId));
     sections.push(`**${TEXT.guestsHeading}**\n${entries.join('\n\n')}`);
   }
   embed.setDescription(sections.join('\n\n'));
@@ -410,18 +478,21 @@ async function loadRows(client) {
   const members = await getMembers(guild);
   if (!members) return null;
   const membership = store.getMembership(guild.id);
+  const links = loadLinks();
   const rows = computeRows({
     members: [...members.values()].map((m) => ({
       id: m.id,
       bot: !!m.user?.bot,
       roleIds: new Set(m.roles.cache.keys()),
       joinedAtMs: m.joinedAt ? m.joinedAt.getTime() : null,
+      displayName: displayNameOf(m),
     })),
     membership,
     joinDateFor: (id) => {
       const d = getOriginalJoinDate(id);
       return d ? d.getTime() : null;
     },
+    rsnFor: (id) => activeRsnOf(id, links),
     now: Date.now(),
   });
   return { guild, members, rows };
@@ -447,7 +518,15 @@ async function sweepReminders(client) {
     // failed send retries on the next sweep. The message carries a
     // Mark contacted button per person pinged (first mention of a
     // person wins; several stages for one person share one button).
+    // Names come from the same row snapshot the panel renders, so
+    // a ping and the panel can never disagree about who a row is;
+    // the live member is only the fallback for a row without one.
+    const rowById = new Map();
+    for (const r of [...rows.notApplied, ...rows.guests]) rowById.set(r.userId, r);
     const content = buildPingMessage(pings, owner, (id) => {
+      const row = rowById.get(id);
+      if (row && row.name) return row.name;
+      if (row && row.rsn) return row.rsn;
       const member = members.get(id);
       return member ? (member.displayName || member.user.username) : id;
     });
@@ -504,7 +583,7 @@ async function handleReminderButton(interaction) {
   state.contacted = recordContact(state.contacted, kind, userId, row.stage, Date.now());
   saveState(state);
   const member = loaded.members.get(userId);
-  const name = member ? (member.displayName || member.user.username) : userId;
+  const name = row.name || row.rsn || (member ? (member.displayName || member.user.username) : userId);
   await interaction.reply({ content: TEXT.marked(name), ephemeral: true }).catch(() => {});
   try {
     await sweepReminders(interaction.client);
@@ -526,6 +605,9 @@ module.exports = {
   NOT_APPLIED_STAGES,
   GUEST_STAGES,
   stageFor,
+  displayNameOf,
+  activeRsnOf,
+  whoOf,
   computeRows,
   newStagePings,
   prunePinged,

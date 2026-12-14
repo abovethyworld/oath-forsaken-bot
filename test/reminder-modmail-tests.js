@@ -39,7 +39,7 @@ const {
   STAFF_COLOR,
   USER_COLOR,
 } = require('../src/modmail');
-const { buildEmbed, buildPingMessage, PANEL_COLOR } = require('../src/reminder-panel');
+const { buildEmbed, buildPingMessage, PANEL_COLOR, whoOf, displayNameOf } = require('../src/reminder-panel');
 
 const DAY = 24 * 3600 * 1000;
 const NOW = 1766000000000;
@@ -119,6 +119,47 @@ check('computeRows: bots, the owner and the excluded alt never appear', () => {
   });
   assert.strictEqual(rows.notApplied.length, 0);
   assert.strictEqual(rows.guests.length, 0);
+});
+
+check('computeRows: rows capture the display name and RSN snapshot', () => {
+  const rows = computeRows({
+    members: [
+      member('u1', [MARKER], { displayName: 'NoBody' }),
+      member('g1', [], { displayName: 'Gamma' }),
+    ],
+    membership: { g1: { standing: 'guest', at: NOW - 8 * DAY } },
+    joinDateFor: () => null,
+    rsnFor: (id) => ({ g1: 'Bud Curzon' }[id] || null),
+    now: NOW,
+  });
+  assert.strictEqual(rows.notApplied[0].name, 'NoBody');
+  assert.strictEqual(rows.notApplied[0].rsn, null);
+  assert.strictEqual(rows.guests[0].name, 'Gamma');
+  assert.strictEqual(rows.guests[0].rsn, 'Bud Curzon');
+});
+
+check('whoOf: name-first, RSN bracket, and the fallback chain never leaves a bare mention', () => {
+  assert.strictEqual(whoOf({ userId: '1', name: 'Gamma', rsn: 'Bud Curzon' }), '**Gamma** <@1> [Bud Curzon]');
+  assert.strictEqual(whoOf({ userId: '2', name: 'NoBody', rsn: null }), '**NoBody** <@2>');
+  assert.strictEqual(whoOf({ userId: '3', name: null, rsn: 'haaqo' }), '**haaqo** <@3>');
+  assert.strictEqual(whoOf({ userId: '4', name: null, rsn: null }), '**4**');
+  assert.strictEqual(whoOf({ userId: '5' }), '**5**');
+});
+
+check('displayNameOf strips markdown so a nickname cannot corrupt the panel', () => {
+  assert.strictEqual(displayNameOf({ displayName: 'Ga**mma' }), 'Gamma');
+  assert.strictEqual(displayNameOf({ user: { username: 'wheat_deity' } }), 'wheat_deity');
+  assert.strictEqual(displayNameOf(null), null);
+  assert.strictEqual(displayNameOf({}), null);
+});
+
+check('reminder panel embed: a row with no recorded name renders the ID as text, never a bare mention', () => {
+  const e = buildEmbed({
+    notApplied: [{ userId: '264600770576384000', stage: 1, since: NOW - DAY }],
+    guests: [],
+  }).toJSON();
+  assert.ok(e.description.includes('**1.** **264600770576384000** — day 1'));
+  assert.ok(!e.description.includes('<@264600770576384000>'));
 });
 
 check('computeRows: a guest who left the server has no row', () => {
@@ -236,18 +277,18 @@ check('header embed is the trimmed card: member, standing, past modmails only', 
 
 check('reminder panel embed: CC Updater shape - Zamorak red, one description, blank-line entries, footer names the button', () => {
   const e = buildEmbed({
-    notApplied: [{ userId: '111', stage: 1, since: NOW - DAY }],
-    guests: [{ userId: '222', stage: 3, since: NOW - 3 * DAY }],
+    notApplied: [{ userId: '111', name: 'NoBody', rsn: null, stage: 1, since: NOW - DAY }],
+    guests: [{ userId: '222', name: 'Gamma', rsn: 'Bud Curzon', stage: 3, since: NOW - 3 * DAY }],
   }).toJSON();
   assert.strictEqual(e.color, PANEL_COLOR);
   assert.strictEqual(e.color, 0x6b0e0e); // Zamorak red, the CC Rank Checklist panel's colour
   assert.strictEqual(e.fields, undefined);
   assert.strictEqual(e.description, [
     '**Not applied yet**',
-    `**1.** <@111> — day 1\n⛧ Joined <t:${Math.floor((NOW - DAY) / 1000)}:R>`,
+    `**1.** **NoBody** <@111> — day 1\n⛧ Joined <t:${Math.floor((NOW - DAY) / 1000)}:R>`,
     '',
     '**Guests to check in with**',
-    `**1.** <@222> — day 3\n⛧ Guest since <t:${Math.floor((NOW - 3 * DAY) / 1000)}:R>`,
+    `**1.** **Gamma** <@222> [Bud Curzon] — day 3\n⛧ Guest since <t:${Math.floor((NOW - 3 * DAY) / 1000)}:R>`,
   ].join('\n'));
   assert.strictEqual(e.footer.text, 'Nothing is sent to these members. Hit Mark contacted once you have messaged someone; that stage stops pinging.');
   assert.strictEqual(e.timestamp, undefined);
