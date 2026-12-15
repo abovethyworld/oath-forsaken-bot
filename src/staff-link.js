@@ -27,11 +27,10 @@ const {
 const config = require('./config');
 const { isStaff } = require('./utils');
 const { linkRsnQuiet, verifiedOwnerOf } = require('./teams');
-const { computeOwnerMap, entryRsns, loadLinks, normName } = require('./membership');
+const { computeOwnerMap, entryRsns, loadLinks, normName, RSN_SHAPE } = require('./membership');
 const { getStats } = require('./wom');
 
 const TAG = '[staff-link]';
-const RSN_SHAPE = /^[A-Za-z0-9 ]{1,12}$/;
 
 // The checks, in the ruled order. Pure apart from the two injected
 // lookups, so the smoke test can drive it with fixtures. statsFn

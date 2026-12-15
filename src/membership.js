@@ -20,6 +20,14 @@ function normName(name) {
   return String(name || '').toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// The game's real name alphabet, shared by every path that accepts
+// a typed RSN (Dec 15, 2026, deep review B2): letters, numbers,
+// spaces, underscores and hyphens, 1-12 chars. Five local copies of
+// a narrower pattern (no _ or -) refused real roster names like
+// Dake_st_farm at application, staff-link, link-request and
+// showoff paths; this is the one pattern they all use now.
+const RSN_SHAPE = /^[A-Za-z0-9 _-]{1,12}$/;
+
 // RSNs from one rsn-links entry, current { rsns: [...] } shape or the
 // legacy single-name { rsn } shape.
 function entryRsns(entry) {
@@ -117,6 +125,7 @@ function seedBackfill(guildId, rankHolderIds) {
 
 module.exports = {
   normName,
+  RSN_SHAPE,
   entryRsns,
   computeMemberIds,
   computeOwnerMap,

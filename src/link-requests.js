@@ -19,9 +19,10 @@
 const fs = require('fs');
 const path = require('path');
 const { addRsn, linkRsnQuiet, verifiedOwnerOf, otherLinkHolderOf } = require('./teams');
+const { RSN_SHAPE } = require('./membership');
 
 const REQ_DIR = path.join(__dirname, '..', 'data', 'plugin-sync', 'link-requests');
-const RSN_RE = /^[A-Za-z0-9 ]{1,12}$/;
+const RSN_RE = RSN_SHAPE;
 
 function drop(file, name, why) {
   console.error(`Link request merge: dropping ${name}: ${why}`);
