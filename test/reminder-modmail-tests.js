@@ -282,7 +282,7 @@ check('header embed is the trimmed card: member, standing, past modmails only', 
   assert.strictEqual(e.author.name, 'someone');
 });
 
-check('reminder panel embed: CC Updater shape - Zamorak red, one description, blank-line entries, footer names the button', () => {
+check('reminder panel embed: CC checklist shape - Zamorak red, one description, one line per person, no footer', () => {
   const e = buildEmbed({
     notApplied: [{ userId: '111', name: 'NoBody', rsn: null, stage: 1, since: NOW - DAY }],
     guests: [{ userId: '222', name: 'Gamma', rsn: 'Bud Curzon', stage: 3, since: NOW - 3 * DAY }],
@@ -290,14 +290,17 @@ check('reminder panel embed: CC Updater shape - Zamorak red, one description, bl
   assert.strictEqual(e.color, PANEL_COLOR);
   assert.strictEqual(e.color, 0x6b0e0e); // Zamorak red, the CC Rank Checklist panel's colour
   assert.strictEqual(e.fields, undefined);
+  // One line per person, every fact folded in; numbering runs
+  // continuously across the two button-bearing sections, so the
+  // guest is entry 2 here, not a second entry 1.
   assert.strictEqual(e.description, [
     '**Not applied yet**',
-    `**1.** **NoBody** <@111> — day 1\n⛧ Joined <t:${Math.floor((NOW - DAY) / 1000)}:R>`,
+    `**1.** **NoBody** <@111> — day 1 · joined <t:${Math.floor((NOW - DAY) / 1000)}:R>`,
     '',
     '**Guests to check in with**',
-    `**1.** **Gamma** <@222> [Bud Curzon] — day 3\n⛧ Guest since <t:${Math.floor((NOW - 3 * DAY) / 1000)}:R>`,
+    `**2.** **Gamma** <@222> [Bud Curzon] — day 3 · guest since <t:${Math.floor((NOW - 3 * DAY) / 1000)}:R>`,
   ].join('\n'));
-  assert.strictEqual(e.footer.text, 'Nothing is sent to these members. Hit Mark contacted once you have messaged someone; that stage stops pinging.');
+  assert.strictEqual(e.footer, undefined); // the checklist carries no instruction footer; neither does this panel
   assert.strictEqual(e.timestamp, undefined);
 });
 
@@ -429,7 +432,6 @@ check('reminder panel embed: the Gone quiet section renders name-first with stan
   assert.strictEqual(e.description, [
     '**Gone quiet**',
     `**1.** **Berk** <@333> [Berkawits] — 60 days quiet (last active ${fmtDayLong(lastActive)}) · Member`,
-    '',
     `**2.** **Limp** <@444> [sheslimp] — 95 days quiet (never active) · Friend of the Clan`,
   ].join('\n'));
 });
@@ -591,11 +593,11 @@ check('only the owner the pings go to can mark contacted', () => {
   assert.strictEqual(canMarkContact(null), false);
 });
 
-check('contact buttons carry kind and userId, label is exactly Mark contacted, five to a row', () => {
+check('contact buttons carry kind and userId, label carries the entry number, five to a row', () => {
   assert.strictEqual(contactButtonId('guest', '42'), 'remind:contact:guest:42');
   const people = [
-    { kind: 'na', userId: '1' }, { kind: 'na', userId: '2' }, { kind: 'guest', userId: '3' },
-    { kind: 'guest', userId: '4' }, { kind: 'guest', userId: '5' }, { kind: 'guest', userId: '6' },
+    { kind: 'na', userId: '1', num: 1 }, { kind: 'na', userId: '2', num: 2 }, { kind: 'guest', userId: '3', num: 3 },
+    { kind: 'guest', userId: '4', num: 4 }, { kind: 'guest', userId: '5', num: 5 }, { kind: 'guest', userId: '6', num: 6 },
   ];
   const rows = buildContactRows(people).map((r) => r.toJSON());
   assert.strictEqual(rows.length, 2);
@@ -603,26 +605,48 @@ check('contact buttons carry kind and userId, label is exactly Mark contacted, f
   assert.strictEqual(rows[1].components.length, 1);
   const first = rows[0].components[0];
   assert.strictEqual(first.custom_id, 'remind:contact:na:1');
-  assert.strictEqual(first.label, 'Mark contacted');
+  assert.strictEqual(first.label, 'Mark contacted 1');
+  assert.strictEqual(rows[0].components[2].label, 'Mark contacted 3');
+  assert.strictEqual(rows[1].components[0].label, 'Mark contacted 6');
+  // No number supplied: the plain label, never a dangling number.
+  const bare = buildContactRows([{ kind: 'guest', userId: '9' }]).map((r) => r.toJSON());
+  assert.strictEqual(bare[0].components[0].label, 'Mark contacted');
   assert.deepStrictEqual(buildContactRows([]), []);
 });
 
-check('trackedPeople lists not-applied then guests, in panel order', () => {
+check('trackedPeople lists not-applied then guests, in panel order, numbered as the panel prints them', () => {
   const rows = { notApplied: [{ userId: 'a' }, { userId: 'b' }], guests: [{ userId: 'c' }] };
   assert.deepStrictEqual(trackedPeople(rows), [
-    { kind: 'na', userId: 'a' }, { kind: 'na', userId: 'b' }, { kind: 'guest', userId: 'c' },
+    { kind: 'na', userId: 'a', num: 1 }, { kind: 'na', userId: 'b', num: 2 }, { kind: 'guest', userId: 'c', num: 3 },
   ]);
 });
 
-check('panel rows gain a Contacted note only for marked people', () => {
+check('button numbers and panel line numbers agree, entry for entry', () => {
+  const rows = {
+    notApplied: [{ userId: 'a', name: 'Fresh', rsn: null, stage: 1, since: NOW - DAY }],
+    guests: [
+      { userId: 'b', name: 'Gamma', rsn: 'Bud Curzon', stage: 3, since: NOW - 3 * DAY },
+      { userId: 'c', name: 'haaqo', rsn: 'haaqo', stage: 1, since: NOW - DAY },
+    ],
+  };
+  const desc = buildEmbed(rows).toJSON().description;
+  assert.ok(desc.includes('**1.** **Fresh** <@a>'));
+  assert.ok(desc.includes('**2.** **Gamma** <@b>'));
+  assert.ok(desc.includes('**3.** **haaqo** <@c>'));
+  const labels = buildContactRows(trackedPeople(rows)).flatMap((r) => r.toJSON().components.map((c) => c.label));
+  assert.deepStrictEqual(labels, ['Mark contacted 1', 'Mark contacted 2', 'Mark contacted 3']);
+});
+
+check('panel rows fold the contacted state into the same line, only for marked people', () => {
   const contacted = recordContact({}, 'guest', '222', 3, NOW - 2 * DAY);
   const e = buildEmbed({
     notApplied: [{ userId: '111', stage: 1, since: NOW - DAY }],
     guests: [{ userId: '222', stage: 3, since: NOW - 3 * DAY }],
   }, contacted).toJSON();
   const desc = e.description;
-  assert.ok(desc.includes(`Contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
-  assert.strictEqual((desc.match(/Contacted/g) || []).length, 1);
+  assert.ok(desc.includes(`· contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
+  assert.strictEqual((desc.match(/contacted/g) || []).length, 1);
+  assert.ok(!desc.includes('\nContacted')); // no second line: the note rides the entry's own line
 });
 
 // Async mirror checks (kept out of the sync check() flow above)
