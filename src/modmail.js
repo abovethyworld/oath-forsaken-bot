@@ -413,13 +413,17 @@ function saveState(state) {
   });
 }
 
-// Serializes conversation opens (same pattern as bounty's
-// mutateBounty): one open runs to completion before the next starts.
-// Two DMs from the same person landing inside one open's thread
-// creation used to race - both saw "no conversation", both created
-// a thread, and the second save overwrote the first, orphaning a
-// thread whose staff replies then failed the lookup and vanished
-// (Dec 12, 2026, audit must-fix).
+// Serializes conversation state changes (same pattern as bounty's
+// mutateBounty): one mutation runs to completion before the next
+// starts. Two DMs from the same person landing inside one open's
+// thread creation used to race - both saw "no conversation", both
+// created a thread, and the second save overwrote the first,
+// orphaning a thread whose staff replies then failed the lookup
+// and vanished (Dec 12, 2026, audit must-fix). Closes and panel-id
+// writes ride the same queue since Dec 15, 2026 (deep review B11):
+// an open that loaded state, awaited thread creation, and saved
+// whole could overwrite a close that landed inside the window,
+// resurrecting the closed conversation or losing panelMessageId.
 let openQueue = Promise.resolve();
 function mutateModmail(fn) {
   const run = openQueue.then(() => fn());
@@ -727,14 +731,23 @@ async function postCloseToModLog(client, { userId, username, openedAt, closedAt,
 
 // Shared close path (the Close button today): clear the open
 // conversation, write the close line, and post the transcript to
-// Mod-Log. Returns null when there was no open conversation.
+// Mod-Log. Returns null when there was no open conversation. The
+// state mutation itself runs inside mutateModmail (Dec 15, 2026,
+// B11) so it can never be overwritten by an in-flight open's save;
+// the slow follow-up work (transcript post) stays outside the
+// queue so it never blocks other mutations.
 async function closeConversation(client, userId, closedBy) {
-  const state = loadState();
-  const conv = state.conversations[userId];
-  if (!conv) return null;
-  const openedAt = conv.openedAt || null;
-  delete state.conversations[userId];
-  saveState(state);
+  const removed = await mutateModmail(async () => {
+    const state = loadState();
+    const conv = state.conversations[userId];
+    if (!conv) return null;
+    const openedAt = conv.openedAt || null;
+    delete state.conversations[userId];
+    saveState(state);
+    return { openedAt };
+  });
+  if (!removed) return null;
+  const openedAt = removed.openedAt;
   logLine(userId, 'system', 'Conversation closed by staff.');
   let username = userId;
   try { username = (await client.users.fetch(userId)).username; } catch { /* keep the id */ }
@@ -809,12 +822,19 @@ async function ensureModmailPanel(client) {
         console.error(`${TAG} panel fetch failed (transient), stored id kept:`, err && err.message);
         return false;
       }
-      state.panelMessageId = null;
     }
   }
   const msg = await parent.send(panelPayload());
-  state.panelMessageId = msg.id;
-  saveState(state);
+  // Persist the new panel id through the mutation queue with a
+  // fresh load (Dec 15, 2026, B11): saving the copy loaded at the
+  // top could overwrite a conversation opened or closed meanwhile,
+  // and losing this id is what made a later boot post a duplicate
+  // panel.
+  await mutateModmail(async () => {
+    const fresh = loadState();
+    fresh.panelMessageId = msg.id;
+    saveState(fresh);
+  });
   return true;
 }
 
