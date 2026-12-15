@@ -76,8 +76,9 @@ function getPending(userId) {
   return p;
 }
 
-// Same shape rule as the Link RSN flow in teams.js.
-const RSN_SHAPE = /^[A-Za-z0-9 ]{1,12}$/;
+// The shared RSN shape rule (src/membership.js, Dec 15, 2026):
+// underscores and hyphens are legal in RuneScape names.
+const { RSN_SHAPE } = require('./membership');
 
 // Parse the username(s) answer the way the approval nickname code
 // does (commas and slashes), deduped case-insensitively, capped at 5.

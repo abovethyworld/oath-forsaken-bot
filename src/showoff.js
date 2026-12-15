@@ -19,12 +19,12 @@ const countersFor = (stats, rsn) => ({
   ...pluginCountersFor(rsn),
 });
 const { bountyAutocompleteChoices } = require('./bounty');
-const { loadGroupNames } = require('./membership');
+const { loadGroupNames, RSN_SHAPE } = require('./membership');
 const config = require('./config');
 const fs = require('fs');
 const path = require('path');
 
-const RSN_RE = /^[A-Za-z0-9 ]{1,12}$/;
+const RSN_RE = RSN_SHAPE;
 
 // Per-user cooldown across every show-off command (! and slash share one
 // bucket). The window exists to protect the WOM/RuneProfile paced queues;

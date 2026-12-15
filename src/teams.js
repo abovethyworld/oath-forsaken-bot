@@ -24,6 +24,7 @@ const { isStaff, ZAMORAK_RED, DAY_MS, clampDesc } = require('./utils');
 const { postOrEdit } = require('./panel-store');
 const { getStats, getCachedStats } = require('./wom');
 const { getClogPage, getCachedClogPage } = require('./runeprofile');
+const { RSN_SHAPE } = require('./membership');
 
 const STATE_FILE = path.join(__dirname, '..', 'data', 'teams.json');
 
@@ -1455,7 +1456,7 @@ async function readRsnFromModal(interaction) {
   } catch {
     rsn = '';
   }
-  if (!/^[A-Za-z0-9 ]{1,12}$/.test(rsn)) return { error: 'That name has characters RuneScape does not allow. Try again.' };
+  if (!RSN_SHAPE.test(rsn)) return { error: 'That name has characters RuneScape does not allow. Try again.' };
   const owner = verifiedOwnerOf(rsn);
   if (owner && owner !== interaction.user.id) {
     return { error: 'That name is already linked and verified to another member. If it is yours, ask staff to clear it.' };
