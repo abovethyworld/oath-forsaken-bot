@@ -107,6 +107,7 @@ const MEMBER_GROUPS = [
     ['pb', 'Posts the personal best card for you or another player.'],
     ['leaderboard', 'Posts the clan leaderboards.'],
     ['compare', 'Compares two players on one card.'],
+    ['activity', 'Pulls up your activity card: messages, voice time, clan chat.'],
   ]],
   ['Clan', [
     ['help', 'Opens this help menu.'],
