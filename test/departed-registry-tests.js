@@ -69,10 +69,14 @@ stubModule('../src/cc-checklist', {
   removeEntriesForUser: async () => 0,
 });
 let presentMembers = new Collection();
+// When true, both member fetches fail, so guildPresence falls back
+// to the roles snapshot file - the stale answer the Dec 15, 2026
+// B10 fix refuses to prune against.
+let fetchFails = false;
 stubModule('../src/guild-cache', {
-  getMembers: async () => presentMembers,
-  getMembersStrict: async () => presentMembers,
-  getLastMembersFetchError: () => null,
+  getMembers: async () => (fetchFails ? null : presentMembers),
+  getMembersStrict: async () => (fetchFails ? null : presentMembers),
+  getLastMembersFetchError: () => (fetchFails ? 'boom' : null),
 });
 
 const womSync = require('../src/wom-sync-alerts');
@@ -82,7 +86,7 @@ const client = { guilds: { cache: new Collection([[GID, guild]]) } };
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 const reset = () => {
-  REGISTRY = {}; presentMembers = new Collection();
+  REGISTRY = {}; presentMembers = new Collection(); fetchFails = false;
   GROUP_ROWS = [
     { name: 'PTstud', playerId: 101 },
     { name: 'Some Member', playerId: 102 },
@@ -130,6 +134,30 @@ test('a panel-removal entry keeps its Dec 9 lifecycle: it ends once its names ar
   presentMembers = new Collection([['u-panel', { id: 'u-panel', displayName: 'Removed By Staff' }]]);
   await womSync.collectIssues(client);
   assert.ok(!REGISTRY['u-panel'], 'panel entry ends when the names leave the group, as designed Dec 9, 2026');
+});
+
+test('a failed member fetch never prunes a leave entry, even when the stale snapshot shows the person present (B10)', async () => {
+  reset();
+  REGISTRY = {
+    'u-gone': { name: 'legtatoo', rsns: ['TigerShrimp'], at: 1, via: 'leave', womIds: {} },
+  };
+  fetchFails = true;
+  // The roles snapshot still lists the leaver (it is minutes old) -
+  // exactly the answer that used to delete the brand-new entry.
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const snapFile = path.join(__dirname, '..', 'data', 'plugin-sync', 'roles-snapshot.json');
+  const hadSnap = fs.existsSync(snapFile);
+  const oldSnap = hadSnap ? fs.readFileSync(snapFile, 'utf8') : null;
+  fs.mkdirSync(path.dirname(snapFile), { recursive: true });
+  fs.writeFileSync(snapFile, JSON.stringify({ members: { 'u-gone': {} } }));
+  try {
+    const issues = await womSync.collectIssues(client);
+    assert.ok(Array.isArray(issues), 'the pass still computes issues from the snapshot');
+    assert.ok(REGISTRY['u-gone'], 'the leave entry survives: presence was not live');
+  } finally {
+    if (hadSnap) fs.writeFileSync(snapFile, oldSnap); else fs.unlinkSync(snapFile);
+  }
 });
 
 (async () => {
