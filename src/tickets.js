@@ -241,6 +241,11 @@ async function createTicketInner(interaction, ticketType) {
     thread = await ticketsChannel.threads.create({
       name: threadName,
       type: ChannelType.PrivateThread,
+      // Nobody added to a ticket may invite others in (Dec 15,
+      // 2026, deep review B5): without this, invitable defaults to
+      // true on private threads and any thread member can pull in
+      // other non-moderators.
+      invitable: false,
       reason: `${theme.label} ticket opened by ${interaction.user.tag}`,
     });
     await deleteThreadNotification(ticketsChannel, thread);
