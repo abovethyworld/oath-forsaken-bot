@@ -3,7 +3,7 @@
 // (code + portal toggle).
 const { AttachmentBuilder, EmbedBuilder, SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const womMod = require('./wom');
-const { getStats, getCachedStats, statsFetchedAt, combatLevel, kcStandings, mergedPlayers, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS } = require('./wom');
+const { getStats, getCachedStats, statsFetchedAt, combatLevel, kcStandings, mergedPlayers, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, beginWriteBatch, endWriteBatch } = require('./wom');
 const { runRefresh, peekRefresh } = require('./refresh');
 const { loadFlags } = require('./plugin-connect');
 const { getClogPageWithItems, getClogPages, getClogTotal, getClogSummary, getProfile, getCachedClogTotal, getCachedClogPage, getCachedClogPageItems, seedCollectionLog, hasCachedClogPages } = require('./runeprofile');
@@ -5698,12 +5698,19 @@ function hubMsg(payload) {
 // Button press on a posted hub: swap the card in place. A
 // content-only result answers privately and leaves the hub.
 async function hubUpdate(interaction, st) {
+  // Ack first (Dec 15, 2026, deep review B4): the render below can
+  // fetch from the card service, and building it before acking
+  // could pass Discord's 3-second window - the view changed but
+  // the tapper saw "interaction failed". Delivery then mirrors
+  // hubEditReply: editReply for the in-place views, an ephemeral
+  // followUp for the rest.
+  await interaction.deferUpdate().catch(() => {});
   const payload = await hubRender(st, interaction.user.id);
   if (!payload) return;
   if (payload.files || st.tab === 'pbs') {
-    await interaction.update(hubMsg(payload)).catch(() => {});
+    await interaction.editReply(hubMsg(payload)).catch(() => {});
   } else {
-    await interaction.reply({ ...payload, ephemeral: true }).catch(() => {});
+    await interaction.followUp({ ...payload, ephemeral: true }).catch(() => {});
   }
 }
 
@@ -6146,11 +6153,20 @@ async function syncWomGains() {
   let updated = 0;
   let failed = 0;
   let warmed = 0;
-  for (const rsn of names) {
-    if (await updatePlayer(rsn)) updated += 1; else failed += 1;
-    for (const p of GAINS_PERIODS) {
-      if (await getPlayerGains(rsn, p)) warmed += 1;
+  // One write per store for the whole run instead of one per
+  // player/period (Dec 15, 2026, deep review E2): the batch holds
+  // the cache, gains and vault writes and flushes each store once
+  // at the end. Coverage is identical - same players, same periods.
+  beginWriteBatch();
+  try {
+    for (const rsn of names) {
+      if (await updatePlayer(rsn)) updated += 1; else failed += 1;
+      for (const p of GAINS_PERIODS) {
+        if (await getPlayerGains(rsn, p)) warmed += 1;
+      }
     }
+  } finally {
+    endWriteBatch();
   }
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
