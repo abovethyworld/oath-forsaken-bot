@@ -487,11 +487,15 @@ async function reconcileEntryResolution(guild) {
   }
 }
 
+// Returns true when the panel was actually refreshed (edited or
+// posted), false when it was skipped - the Owner Controls Repost
+// panels summary reads the result, and an undefined return made
+// every skipped refresh report as OK (Dec 15, 2026, review B17).
 async function refreshChecklist(guild) {
   await reconcileEntryResolution(guild);
   const data = load();
   const channel = await getChecklistThread(guild);
-  if (!channel) return;
+  if (!channel) return false;
 
   // Clamp the saved page into range so a stale page value cannot render a blank embed
   const totalPages = Math.ceil(data.entries.length / PER_PAGE);
@@ -505,11 +509,11 @@ async function refreshChecklist(guild) {
       if (res.error && !res.gone) {
         // Temporary Discord error (not 10008): skip this refresh rather than post a duplicate panel.
         console.warn('[cc-checklist] refresh skipped (fetch failed, not Unknown Message).');
-        return;
+        return false;
       }
       if (res.value) {
         await res.value.edit({ embeds: [embed], components }).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
-        return;
+        return true;
       }
     }
     // No existing message, post a new one
@@ -518,8 +522,10 @@ async function refreshChecklist(guild) {
     const fresh = load();
     fresh.messageId = msg.id;
     save(fresh);
+    return true;
   } catch (err) {
     console.error('CC checklist refresh failed:', err.message);
+    return false;
   }
 }
 
@@ -840,6 +846,32 @@ async function dropWomEntries(guild) {
   return removed.length;
 }
 
+// Audit line for a Done / Clear All (Dec 15, 2026, deep review
+// I3): one line to Mod-Log - the channel standing-watch
+// resolutions use (config.standingWatch.logChannelId) - naming
+// the staffer who cleared and what was cleared. Before this, a
+// closure left no record of who tapped: Tigershrimp's (Dec 12)
+// and Nick's (Dec 14) closures both had to be reverse-engineered
+// from state diffs and a deleted ping. Best-effort: a failed post
+// never blocks the clear itself.
+async function auditClear(interaction, entry, clearedCount) {
+  try {
+    const channelId = config.standingWatch && config.standingWatch.logChannelId;
+    if (!channelId || !interaction.client || !interaction.user) return;
+    const channel = await interaction.client.channels.fetch(channelId).catch(() => null);
+    if (!channel) return;
+    const what = entry
+      ? `${whoOf(entry)} - ${oldRankDisplay(entry.oldRank)} → **${newRankDisplay(entry.newRank)}**`
+      : `all ${clearedCount} entries`;
+    await channel.send({
+      content: `CC checklist: <@${interaction.user.id}> cleared ${what}.`,
+      allowedMentions: { parse: [] },
+    });
+  } catch (e) {
+    console.error('[cc-checklist] audit line failed:', e.message);
+  }
+}
+
 async function handleCcButton(interaction) {
   const parts = interaction.customId.split(':');
   if (parts[0] !== 'cc') return false;
@@ -882,6 +914,11 @@ async function handleCcButton(interaction) {
   }
 
   if (action === 'confirmclear') {
+    // Ack first (Dec 15, 2026, deep review B4): the refresh and the
+    // ping cleanup below can pass Discord's 3-second window, and
+    // the tapper used to see "interaction failed" for a clear that
+    // had in fact happened.
+    await interaction.deferUpdate().catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
     const count = data.entries.length;
     const pingIds = data.entries.map(e => e.pingMsgId).filter(Boolean);
     const clearedEntries = data.entries;
@@ -900,7 +937,8 @@ async function handleCcButton(interaction) {
       }
     } catch {}
     await cleanupBatchPosts(interaction.guild, clearedEntries, data.entries);
-    await interaction.update({ content: `Cleared ${count} entries.`, components: [] });
+    await auditClear(interaction, null, count);
+    await interaction.editReply({ content: `Cleared ${count} entries.`, components: [] });
     return true;
   }
 
@@ -910,19 +948,22 @@ async function handleCcButton(interaction) {
   }
 
   if (action === 'prev' || action === 'next') {
+    // Ack first, then re-render (Dec 15, 2026, B4): deferring after
+    // the refresh left the tap unacked for the whole panel pass.
+    await interaction.deferUpdate().catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
     const totalPages = Math.ceil(data.entries.length / PER_PAGE);
     if (action === 'prev' && data.page > 0) data.page--;
     if (action === 'next' && data.page < totalPages - 1) data.page++;
     save(data);
     await refreshChecklist(interaction.guild);
-    await interaction.deferUpdate().catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
     return true;
   }
 
   if (action === 'undoclear') {
+    await interaction.deferUpdate().catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
     const stash = lastCleared.get(parts.slice(2).join(':'));
     if (!stash) {
-      await interaction.update({ content: 'That undo has expired.', components: [] });
+      await interaction.editReply({ content: 'That undo has expired.', components: [] });
       return true;
     }
     lastCleared.delete(stash.entry.id);
@@ -930,7 +971,7 @@ async function handleCcButton(interaction) {
     // other filing: a person who has left since the clear does not
     // get their dead entry (and a fresh CC Updater ping) back.
     if (!(await guardAllows(interaction.guild, { userId: stash.entry.userId || null, rsn: stash.entry.rsn || null }, stash.entry.newRank))) {
-      await interaction.update({ content: 'Not restored: they have left since that entry was cleared.', components: [] });
+      await interaction.editReply({ content: 'Not restored: they have left since that entry was cleared.', components: [] });
       return true;
     }
     // Don't restore a duplicate if the same update came back meanwhile.
@@ -959,7 +1000,7 @@ async function handleCcButton(interaction) {
         }
       } catch {}
     }
-    await interaction.update({ content: `Restored ${whoOf(stash.entry)} to the list.`, components: [] });
+    await interaction.editReply({ content: `Restored ${whoOf(stash.entry)} to the list.`, components: [] });
     return true;
   }
 
@@ -971,6 +1012,9 @@ async function handleCcButton(interaction) {
   }
 
   if (action === 'done') {
+    // Ack first (Dec 15, 2026, B4): refresh + ping delete + batch
+    // cleanup can pass the 3-second window.
+    await interaction.deferReply({ ephemeral: true }).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
     const removed = data.entries.splice(idx, 1)[0];
     // Adjust page if we removed the last entry on the last page
     const totalPages = Math.ceil(data.entries.length / PER_PAGE);
@@ -988,6 +1032,7 @@ async function handleCcButton(interaction) {
       } catch {}
     }
     await cleanupBatchPosts(interaction.guild, [removed], data.entries);
+    await auditClear(interaction, removed, 1);
     // Stash for Undo; keep only the newest few.
     lastCleared.set(removed.id, { entry: removed, index: idx });
     while (lastCleared.size > 10) lastCleared.delete(lastCleared.keys().next().value);
@@ -997,13 +1042,14 @@ async function handleCcButton(interaction) {
         .setLabel('Undo')
         .setStyle(ButtonStyle.Secondary)
     );
-    await interaction.reply({ content: `Cleared ${whoOf(removed)}.`, components: [undoRow], ephemeral: true });
+    await interaction.editReply({ content: `Cleared ${whoOf(removed)}.`, components: [undoRow] });
   } else if (action === 'hold') {
+    await interaction.deferReply({ ephemeral: true }).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
     data.entries[idx].held = !data.entries[idx].held;
     save(data);
     await refreshChecklist(interaction.guild);
     const state = data.entries[idx].held ? 'is on hold' : 'is off hold';
-    await interaction.reply({ content: `Entry #${idx + 1} ${state}.`, ephemeral: true });
+    await interaction.editReply({ content: `Entry #${idx + 1} ${state}.` });
   }
   return true;
 }

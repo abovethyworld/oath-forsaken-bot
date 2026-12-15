@@ -205,7 +205,7 @@ test('Done on the last batch entry (real button handler) deletes the post; earli
   const id = batchMsgOf();
   const press = async (customId) => {
     const replies = [];
-    const interaction = { customId, guild, member: { roles: { cache: { has: () => true, some: () => true } } }, reply: async (r) => { replies.push(r); }, update: async (r) => { replies.push(r); }, deferUpdate: async () => {} };
+    const interaction = { customId, guild, member: { roles: { cache: { has: () => true, some: () => true } } }, reply: async (r) => { replies.push(r); }, update: async (r) => { replies.push(r); }, deferUpdate: async () => {}, deferReply: async () => {}, editReply: async (r) => { replies.push(r); } };
     assert.strictEqual(await cc.handleCcButton(interaction), true);
     return replies;
   };
@@ -223,10 +223,34 @@ test('Clear All (real confirmclear handler) deletes every live batch post', asyn
   const second = `m${sends.map((s, i) => (!s.embeds ? i + 1 : 0)).filter(Boolean).pop()}`;
   assert.notStrictEqual(first, second);
   const replies = [];
-  const interaction = { customId: 'cc:confirmclear', guild, member: { roles: { cache: { has: () => true, some: () => true } } }, update: async (r) => { replies.push(r); } };
+  const interaction = { customId: 'cc:confirmclear', guild, member: { roles: { cache: { has: () => true, some: () => true } } }, update: async (r) => { replies.push(r); }, deferUpdate: async () => {}, editReply: async (r) => { replies.push(r); } };
   assert.strictEqual(await cc.handleCcButton(interaction), true);
   assert.strictEqual(disk.entries.length, 0);
   assert.deepStrictEqual([...deleted].sort(), [first, second].sort());
+});
+
+test('Done leaves a Mod-Log audit line naming the staffer (Dec 15, 2026, I3)', async () => {
+  reset();
+  await cc.addEntry(guild, '42', 'None', 'Initiate');
+  const entryId = disk.entries[0].id;
+  const logId = config.standingWatch && config.standingWatch.logChannelId;
+  assert.ok(logId, 'standing-watch log channel is configured');
+  const auditPosts = [];
+  const logChannel = { send: async (m) => { auditPosts.push(m); return { id: 'audit1' }; } };
+  const client = { channels: { fetch: async (id) => (id === logId ? logChannel : null) } };
+  const replies = [];
+  const interaction = {
+    customId: `cc:done:${entryId}`, guild, client, user: { id: 'staffer9' },
+    member: { roles: { cache: { has: () => true, some: () => true } } },
+    reply: async (r) => { replies.push(r); }, update: async (r) => { replies.push(r); },
+    deferUpdate: async () => {}, deferReply: async () => {}, editReply: async (r) => { replies.push(r); },
+  };
+  assert.strictEqual(await cc.handleCcButton(interaction), true);
+  assert.strictEqual(disk.entries.length, 0, 'entry cleared');
+  assert.strictEqual(auditPosts.length, 1, 'exactly one audit line');
+  assert.ok(auditPosts[0].content.includes('<@staffer9>'), 'names the staffer');
+  assert.ok(auditPosts[0].content.includes('Initiate'), 'names what was cleared');
+  assert.deepStrictEqual(auditPosts[0].allowedMentions, { parse: [] }, 'the audit line pings nobody');
 });
 
 (async () => {
