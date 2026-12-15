@@ -59,16 +59,23 @@
 // Tapping again refreshes the record to the newest stage and date.
 //
 // Presentation (Dec 10, 2026 spruce; Dec 11, 2026 restyle to the
-// CC Updater standard, owner order): the panel is built like the
-// CC Rank Checklist panel (src/cc-checklist.js) - Zamorak red, one
-// description (no fields), each person a numbered entry whose
-// second line opens with the ⛧ marker and carries the relative
-// date, entries separated by blank lines, section headings as bold
-// lines inside the description, the empty state as one ⛧ line, a
-// short instruction footer that names what the Mark contacted
-// button does, and NO timestamp. Stage pings are grouped: one
-// message per sweep mentions the owner once and lists each
-// crossing compactly, instead of one full restatement per person.
+// CC Updater standard; Dec 15, 2026 rebuilt to the checklist's
+// exact shape, owner order "Make it like cc updater"): the panel is
+// built like the CC Rank Checklist panel (src/cc-checklist.js) -
+// Zamorak red, one description (no fields), section headings as
+// bold lines inside the description, the empty state as one ⛧
+// line, NO footer and NO timestamp. Each person is ONE numbered
+// line in the checklist format - **N.** **Name** <@id> [RSN] -
+// with every fact folded into that line (day count, joined / guest
+// since, contacted state). Entry numbers run continuously across
+// the Not applied and Guests sections, the two sections the buttons
+// belong to, and each "Mark contacted" button carries the number of
+// the entry it marks ("Mark contacted 1", "Mark contacted 2"), so
+// a button can never be mistaken for another person's. The Gone
+// quiet section numbers its own rows from 1 and carries no buttons.
+// Stage pings are grouped: one message per sweep mentions the
+// owner once and lists each crossing compactly, instead of one
+// full restatement per person.
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -90,7 +97,7 @@ const STATE_FILE = path.join(__dirname, '..', 'data', 'reminder-panel.json');
 const PANEL_THREAD_NAME = 'Reminders';
 const PANEL_TITLE = '⛧ Reminders ⛧';
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
-const STYLE_VERSION = 6; // in the panel signature: a restyle re-renders once
+const STYLE_VERSION = 7; // in the panel signature: a restyle re-renders once
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const DAY_MS = 24 * 3600 * 1000;
 const NOT_APPLIED_STAGES = [1, 3, 7];
@@ -102,16 +109,15 @@ const TEXT = {
   notAppliedHeading: 'Not applied yet',
   guestsHeading: 'Guests to check in with',
   empty: '⛧ All caught up. Nobody is waiting on a check-in.',
-  notAppliedRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? `\n⛧ Joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
-  guestRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? `\n⛧ Guest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
-  footer: 'Nothing is sent to these members. Hit Mark contacted once you have messaged someone; that stage stops pinging.',
+  notAppliedRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? ` · joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  guestRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? ` · guest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
   pingLead: (ownerId) => `<@${ownerId}> New reminders:`,
   pingItem: (name, kind, stage) => `${name} (${kind === 'na' ? 'not applied' : 'guest check-in'}, day ${stage})`,
   goneQuietHeading: 'Gone quiet',
   goneQuietRow: (n, who, row) => `**${n}.** ${who} — ${row.days} days quiet (${row.lastActive ? `last active ${fmtDayLong(row.lastActive)}` : 'never active'}) · ${row.standing}`,
   goneQuietPingLead: (ownerId) => `<@${ownerId}> Gone quiet:`,
   goneQuietPingItem: (name, standing, mark) => `${name} (${standing}, ${mark} days quiet)`,
-  contactedNote: (at) => `\nContacted <t:${Math.floor(at / 1000)}:R>`,
+  contactedNote: (at) => ` · contacted <t:${Math.floor(at / 1000)}:R>`,
   contactButtonLabel: 'Mark contacted',
   ownerOnly: 'These reminder buttons are for the clan owner only.',
   marked: (name) => `Marked ${name} as contacted.`,
@@ -404,8 +410,12 @@ function contactButtonId(kind, userId) {
 }
 
 // One "Mark contacted" button per person, in the order given
-// ([{ kind, userId }]), packed five to a row up to Discord's cap.
-// Pure: callers pass the people, tests inspect the built rows.
+// ([{ kind, userId, num }]), packed five to a row up to Discord's
+// cap. The label carries the person's panel entry number when the
+// caller supplies one ("Mark contacted 2"), the checklist's
+// per-entry scheme: two identical unlabelled buttons told staff
+// nothing about which guest each belonged to. Pure: callers pass
+// the people, tests inspect the built rows.
 function buildContactRows(people) {
   const rows = [];
   const list = (people || []).slice(0, MAX_CONTACT_BUTTONS);
@@ -414,7 +424,7 @@ function buildContactRows(people) {
     for (const p of list.slice(i, i + 5)) {
       row.addComponents(new ButtonBuilder()
         .setCustomId(contactButtonId(p.kind, p.userId))
-        .setLabel(TEXT.contactButtonLabel)
+        .setLabel(p.num ? `${TEXT.contactButtonLabel} ${p.num}` : TEXT.contactButtonLabel)
         .setStyle(ButtonStyle.Secondary));
     }
     rows.push(row);
@@ -458,14 +468,18 @@ function prunePinged(rows, pinged) {
   return out;
 }
 
-// The CC Rank Checklist shape: one description, no fields. Each
-// section is a bold heading line followed by its entries; entries
-// are separated by blank lines, and sections are too.
+// The CC Rank Checklist shape: one description, no fields, no
+// footer. Each section is a bold heading line followed by its
+// entries, one line per person, the lines packed tight like the
+// checklist's list; sections are separated by a blank line. Entry
+// numbers run continuously across the Not applied and Guests
+// sections so a number names exactly one person panel-wide - the
+// same numbers the Mark contacted buttons carry. The Gone quiet
+// section numbers its own rows from 1 (it has no buttons).
 function buildEmbed(rows, contacted) {
   const embed = new EmbedBuilder()
     .setColor(PANEL_COLOR)
-    .setTitle(PANEL_TITLE)
-    .setFooter({ text: TEXT.footer });
+    .setTitle(PANEL_TITLE);
   const goneQuiet = Array.isArray(rows.goneQuiet) ? rows.goneQuiet : [];
   if (!rows.notApplied.length && !rows.guests.length && !goneQuiet.length) {
     embed.setDescription(TEXT.empty);
@@ -476,17 +490,18 @@ function buildEmbed(rows, contacted) {
     return rec && Number.isFinite(rec.at) ? TEXT.contactedNote(rec.at) : '';
   };
   const sections = [];
+  let n = 0;
   if (rows.notApplied.length) {
-    const entries = rows.notApplied.map((r, i) => TEXT.notAppliedRow(i + 1, whoOf(r), Math.max(r.stage, 1), r.since) + noteFor('na', r.userId));
-    sections.push(`**${TEXT.notAppliedHeading}**\n${entries.join('\n\n')}`);
+    const entries = rows.notApplied.map((r) => TEXT.notAppliedRow(++n, whoOf(r), Math.max(r.stage, 1), r.since) + noteFor('na', r.userId));
+    sections.push(`**${TEXT.notAppliedHeading}**\n${entries.join('\n')}`);
   }
   if (rows.guests.length) {
-    const entries = rows.guests.map((r, i) => TEXT.guestRow(i + 1, whoOf(r), Math.max(r.stage, 1), r.since) + noteFor('guest', r.userId));
-    sections.push(`**${TEXT.guestsHeading}**\n${entries.join('\n\n')}`);
+    const entries = rows.guests.map((r) => TEXT.guestRow(++n, whoOf(r), Math.max(r.stage, 1), r.since) + noteFor('guest', r.userId));
+    sections.push(`**${TEXT.guestsHeading}**\n${entries.join('\n')}`);
   }
   if (goneQuiet.length) {
     const entries = goneQuiet.map((r, i) => TEXT.goneQuietRow(i + 1, whoOf(r), r));
-    sections.push(`**${TEXT.goneQuietHeading}**\n${entries.join('\n\n')}`);
+    sections.push(`**${TEXT.goneQuietHeading}**\n${entries.join('\n')}`);
   }
   embed.setDescription(sections.join('\n\n'));
   return embed;
@@ -532,11 +547,15 @@ function saveState(state) {
 }
 
 // Everyone currently tracked, in panel order (not applied, then
-// guests): the people the standing panel shows a button for.
+// guests): the people the standing panel shows a button for. Each
+// carries `num`, the entry number the panel prints on their line -
+// the same running count buildEmbed uses - so their button can
+// carry the number and the two can never disagree.
 function trackedPeople(rows) {
+  let n = 0;
   return [
-    ...rows.notApplied.map((r) => ({ kind: 'na', userId: r.userId })),
-    ...rows.guests.map((r) => ({ kind: 'guest', userId: r.userId })),
+    ...rows.notApplied.map((r) => ({ kind: 'na', userId: r.userId, num: ++n })),
+    ...rows.guests.map((r) => ({ kind: 'guest', userId: r.userId, num: ++n })),
   ];
 }
 
@@ -722,10 +741,13 @@ async function sweepReminders(client) {
     });
     const seen = new Set();
     const people = [];
+    // The ping's buttons carry the same panel entry numbers as the
+    // standing panel's, so a number means the same person on both.
+    const numByKey = new Map(trackedPeople(rows).map((p) => [`${p.kind}:${p.userId}`, p.num]));
     for (const ping of pings) {
       if (seen.has(ping.key)) continue;
       seen.add(ping.key);
-      people.push({ kind: ping.kind, userId: ping.userId });
+      people.push({ kind: ping.kind, userId: ping.userId, num: numByKey.get(ping.key) });
     }
     try {
       await thread.send({ content, components: buildContactRows(people), allowedMentions: { users: [owner] } });
