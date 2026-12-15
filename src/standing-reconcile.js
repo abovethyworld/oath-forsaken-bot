@@ -22,13 +22,16 @@
 //   one-liner shape), filed when none is open. A swap back to
 //   member closes a pending 'Remove' entry instead - it went stale
 //   the moment their standing did - and re-files nothing.
-// - Seniority: no writes. The sync gates on the recorded standing
-//   at run time and again at fire time, so a non-member is simply
-//   skipped and a returning member is picked back up. The assigned
-//   history and staff holds are left intact on purpose: the
-//   history is how the sync tells a staff rank removal from a
-//   lapse, and a hold is a staff-set exception that still applies
-//   if the person comes back.
+// - Seniority: staff holds are never touched (a hold is a
+//   staff-set exception that still applies if the person comes
+//   back). The assigned-rank history is kept on a member-bound
+//   swap, but CLEARED on a swap to guest/friend (Dec 15, 2026,
+//   deep review D1): a stale mark reads to the sync as "staff
+//   removed this rank by hand" and permanently blocks re-ranking
+//   if the person later returns as a member - six such marks were
+//   found sitting on current Friends (and one banned account).
+//   Guest/friend standing carries no clan rank, so the history
+//   has nothing true left to record for them.
 // - Departed registry / actionable guard: a swap is not a
 //   departure. Nothing is recorded or cleared here; the guard
 //   reads standing live, so it follows the swap on its own.
@@ -77,6 +80,15 @@ async function reconcileStandingSwap(client, guild, userId, to) {
       console.error(`${TAG} applicant case clear failed for ${id}:`, e.message);
     }
   } else {
+    // Guest/friend standing carries no clan rank: clear the
+    // assigned-rank history so a stale mark cannot read as a staff
+    // removal and block re-ranking on a later return (Dec 15,
+    // 2026, D1). Holds are NOT touched - see the header map.
+    try {
+      require('./store').clearSeniorityAssigned(guild.id, id);
+    } catch (e) {
+      console.error(`${TAG} seniority history clear failed for ${id}:`, e.message);
+    }
     let removed = [];
     try {
       removed = await cc.closeGrantEntriesForUser(guild, id, rsns);
