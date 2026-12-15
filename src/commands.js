@@ -29,6 +29,7 @@ const modmail = require('./modmail');
 const ownerControls = require('./owner-controls');
 const notes = require('./notes');
 const activity = require('./activity');
+const commandUsage = require('./command-usage');
 // /character is NOT registered (Dec 14, 2026, owner order: "remove
 // character command its not ready"). src/character.js stays in place
 // - its pet-ownership sync still runs from index.js and the shared
@@ -111,6 +112,13 @@ async function buildBotStatusEmbed() {
   });
 
   const jobText = jobLines.length ? jobLines.join('\n') : 'Jobs have not run yet since boot.';
+  // Command use (Dec 15, 2026, I1): the usage counters from
+  // src/command-usage.js, top 10 - so a dead command is visible
+  // here before the next cleanup round.
+  const usage = commandUsage.snapshot().slice(0, 10);
+  const usageText = usage.length
+    ? usage.map((u) => `/${u.name}: ${u.count}`).join('\n')
+    : 'No commands counted yet.';
   const embed = new EmbedBuilder()
     .setColor(ZAMORAK_RED)
     .setTitle('Bot status')
@@ -119,6 +127,7 @@ async function buildBotStatusEmbed() {
       { name: 'Jobs', value: jobText.length > 1000 ? `${jobText.slice(0, 997)}...` : jobText },
       { name: 'Services', value: checks.join('\n') },
       { name: 'Data files', value: dataLines.join('\n') },
+      { name: 'Command use', value: usageText },
     );
   return embed;
 }
@@ -153,6 +162,10 @@ const commands = [
 async function handleCommand(interaction) {
   const cmd = commands.find((c) => c.data.name === interaction.commandName);
   if (!cmd) return;
+  // Usage counting (Dec 15, 2026, I1): every invocation counts,
+  // even one the handler later refuses or errors on - the point is
+  // knowing what people actually reach for.
+  commandUsage.record(interaction.commandName);
   await cmd.run(interaction);
 }
 
