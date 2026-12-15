@@ -452,6 +452,41 @@ test('card button: the ack lands before the member fetch, and a rate-limited fet
   assert.strictEqual(ix.log.edits.length, 1, 'the card still renders from the member cache');
   assert.strictEqual(ix.log.followUps.length, 0, 'no failure was surfaced for a render that worked');
 });
+// The whole controller set rides the one handler (the owner, Dec 15,
+// 2026: the Members view failed the same way as the entry tap), so
+// every button kind gets the same end-to-end pass: ack first, then
+// the re-rendered card edited in, showing the state the button asks
+// for. The fake guild holds one recorded member (the owner has no
+// record, so sections render empty) — what is pinned here is the
+// ack flow and the state each button lands on, read back from the
+// button rows riding the edited card.
+test('card buttons: every controller kind acks first and lands on its state', async () => {
+  const cases = [
+    // [customId, expected section in the first section-row button state, expected window label]
+    ['quiet:s:friends:all:1', 'friends', 'All-time'],
+    ['quiet:s:guests:all:1', 'guests', 'All-time'],
+    ['quiet:s:members:all:1', 'members', 'All-time'],
+    ['quiet:s:gonequiet:all:1', 'gonequiet', 'All-time'],
+    ['quiet:w:members:all:1', 'members', 'Last 28 days'],
+    ['quiet:w:members:d28:1', 'members', 'Last 14 days'],
+    ['quiet:w:members:d14:1', 'members', 'All-time'],
+    ['quiet:p:members:all:1', 'members', 'All-time'],
+    ['quiet:n:members:all:1', 'members', 'All-time'],
+    ['quiet:r:members:all:1', 'members', 'All-time'],
+  ];
+  for (const [customId, section, windowLabel] of cases) {
+    const ix = ixOf(customId, [OWNER_ROLE]);
+    await qr.handleQuietRosterButton(ix);
+    assert.strictEqual(ix.log.defersUpdate, 1, `${customId}: acked first`);
+    assert.strictEqual(ix.log.updates.length, 0, `${customId}: no update()`);
+    assert.strictEqual(ix.log.followUps.length, 0, `${customId}: no failure surfaced`);
+    assert.strictEqual(ix.log.edits.length, 1, `${customId}: card edited in`);
+    const rows = ix.log.edits[0].components.map((r) => r.toJSON());
+    const secBtn = rows[0].components.find((c) => c.custom_id.includes(`:${section}:`));
+    assert.ok(secBtn, `${customId}: section state ${section} rides the card`);
+    assert.strictEqual(rows[1].components[0].label, windowLabel, `${customId}: window ${windowLabel}`);
+  }
+});
 test('card button: a payload failure after the ack surfaces as a follow-up, never a throw', async () => {
   const ix = ixOf('quiet:s:members:all:1', [OWNER_ROLE]);
   ix.guild = null; // the payload build cannot run at all
