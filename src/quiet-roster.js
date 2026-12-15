@@ -383,8 +383,8 @@ function quietFallbackEmbed(body) {
 }
 
 // ---- Discord adapters ---------------------------------------------------
-function peopleOf(guild) {
-  return [...guild.members.cache.values()].map((m) => ({
+function peopleFrom(members) {
+  return [...members].map((m) => ({
     id: m.id,
     name: m.displayName,
     bot: !!(m.user && m.user.bot),
@@ -392,11 +392,28 @@ function peopleOf(guild) {
   }));
 }
 
+function peopleOf(guild) {
+  return peopleFrom(guild.members.cache.values());
+}
+
 async function quietRosterPayload(guild, state) {
-  await guild.members.fetch();
+  // The member list comes through the shared cache (src/guild-cache
+  // .js), NOT a raw guild.members.fetch(). That fetch is a gateway
+  // opcode-8 request and Discord rate-limits it hard — the Dec 15,
+  // 2026 journal shows retry_after of 22s when the roster's own post
+  // and a section tap landed back to back — and every roster
+  // interaction used to await it before acknowledging, so a tap
+  // blew Discord's 3-second ack window and showed "Something went
+  // wrong" even though the card posted. getMembers serves the
+  // 5-minute shared cache, shares one in-flight fetch between
+  // callers, and falls back to a recent stale copy on failure; on a
+  // total miss the gateway member cache is the last resort. The
+  // roster is a spot-check surface, so a minutes-old list is fine.
+  const { getMembers } = require('./guild-cache');
+  const members = await getMembers(guild).catch(() => null);
   const stats = activity.rosterStats();
   const roster = buildRoster({
-    people: peopleOf(guild),
+    people: members ? peopleFrom(members.values()) : peopleOf(guild),
     membership: store.getMembership(guild.id),
     friendRoleId: config.roles.friend,
     stats,
@@ -452,15 +469,31 @@ async function postQuietRoster(interaction) {
 
 // Card buttons: re-render the same card in place. Owner-only — the
 // card lives in the owner thread, and its buttons stay owner-only
-// even if the message is ever quoted elsewhere.
+// even if the message is ever quoted elsewhere. The update is
+// DEFERRED FIRST (Dec 15, 2026 fix, the same ack class the fix-all
+// pass applied to the checklist and showoff buttons): the payload
+// build reads the member list and renders through the card service,
+// either of which can outlast Discord's 3-second ack window, and an
+// un-acked tap reads as "Something went wrong" to the presser. The
+// deferred reply is then edited with the finished card, in place,
+// exactly like update() did.
 async function handleQuietRosterButton(interaction) {
   if (!isOwner(interaction)) {
     await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true });
     return;
   }
-  const state = parseButtonState(interaction.customId.split(':'));
-  const payload = await quietRosterPayload(interaction.guild, state);
-  await interaction.update(payload);
+  await interaction.deferUpdate().catch(() => {});
+  try {
+    const state = parseButtonState(interaction.customId.split(':'));
+    const payload = await quietRosterPayload(interaction.guild, state);
+    await interaction.editReply(payload);
+  } catch (err) {
+    console.error(`${TAG} button render failed:`, err.message);
+    await interaction.followUp({
+      content: 'The quiet roster could not be rebuilt. Check the bot log.',
+      ephemeral: true,
+    }).catch(() => {});
+  }
 }
 
 module.exports = {
