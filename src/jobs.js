@@ -208,7 +208,7 @@ function guideShadowReport() {
 }
 
 function formatGuideShadow(shadow) {
-  return `Guide check at boot: a leftover guide-content.json copy in the data folder differs from the bundled guide on: ${shadow.divergentPages.join(', ')}. /help does not read that copy. Fold any wording worth keeping into the bundled guide (or set it with /panel-text), then delete the copy.`;
+  return `Guide check at boot: a leftover guide-content.json copy in the data folder differs from the bundled guide on: ${shadow.divergentPages.join(', ')}. /help does not read that copy. Fold any wording worth keeping into the bundled guide (or set it from Owner Controls -> Panel text), then delete the copy.`;
 }
 
 // One Bot Health message, only when something is missing or the guide
