@@ -116,6 +116,26 @@ setInterval(() => {
   }
 }, 30 * 1000).unref();
 
+// Graceful shutdown (Dec 15, 2026, deep review B6): a deploy stop
+// sends SIGTERM, and with no handler the process died by signal -
+// systemd logged every routine deploy stop as "Failed with result
+// exit-code" and the gateway never disconnected cleanly. Now the
+// bot logs the stop, gives the other signal handlers their moment
+// (the activity engine flushes its store on the same signals), then
+// destroys the client and exits 0.
+let shuttingDown = false;
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[shutdown] ${sig} received; disconnecting and exiting cleanly.`);
+    setTimeout(() => {
+      try { client.destroy(); } catch { /* already down */ }
+      process.exit(0);
+    }, 500).unref();
+  });
+}
+
 client.once(Events.ClientReady, async (c) => {
   console.log(`Logged in as ${c.user.tag}`);
   // Custom status bubble: the Elder on his Discord duties, rotating every 20 min.
