@@ -373,9 +373,8 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
       assert.ok(/config\.roles\.member, config\.roles\.friend/.test(src), f);
       assert.ok(!/config\.roles\.(iron|main)\b/.test(src), `${f} still reads a label`);
     }
-    const lc = read('launch-countdown.js');
-    assert.ok(/CFG\.roles\.friend, CFG\.roles\.member, CFG\.roles\.guest/.test(lc));
-    assert.ok(!/CFG\.roles\.(iron|main)\b/.test(lc));
+    // (launch-countdown.js carried the same assertion until the
+    // module was deleted, Dec 15, 2026, deep review §4.)
   });
 
   console.log(`\nResults: ${passed} passed, ${failed} failed`);
