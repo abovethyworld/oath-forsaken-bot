@@ -24,7 +24,29 @@ const SKILLS = ['attack', 'strength', 'defence', 'ranged', 'prayer', 'magic', 'h
 // Non-combat skills shown on skilling-minigame boards (level only, no combat math).
 const SKILL_LEVELS = ['firemaking', 'runecraft', 'fishing', 'mining', 'agility'];
 
+// ---- Write batching (gains sync, Dec 15, 2026, deep review E2) --
+// The full gains sync used to rewrite the whole stats cache, the
+// whole gains file (once per stale period per player) and the
+// whole identity vault (once per player) on every write - hundreds
+// of full-file writes per run. Inside a batch, the save* functions
+// stash the latest copy and the load* functions serve it, so a
+// whole sync costs one write per store. Outside a batch nothing
+// changes: every save still lands immediately, exactly as before.
+let batchDepth = 0;
+let pendingCache = null;
+let pendingGains = null;
+let pendingVault = null;
+function beginWriteBatch() { batchDepth++; }
+function endWriteBatch() {
+  if (batchDepth > 0) batchDepth--;
+  if (batchDepth > 0) return;
+  if (pendingCache) { const c = pendingCache; pendingCache = null; writeCacheNow(c); }
+  if (pendingGains) { const g = pendingGains; pendingGains = null; writeGainsNow(g); }
+  if (pendingVault) { const v = pendingVault; pendingVault = null; writeVaultNow(v); }
+}
+
 function loadCache() {
+  if (pendingCache) return pendingCache;
   try {
     return JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
   } catch {
@@ -32,7 +54,7 @@ function loadCache() {
   }
 }
 
-function saveCache(cache) {
+function writeCacheNow(cache) {
   // Prune expired entries so the file doesn't grow one row per RSN forever.
   const cutoff = Date.now() - CACHE_MS;
   for (const [key, entry] of Object.entries(cache)) {
@@ -40,6 +62,11 @@ function saveCache(cache) {
   }
   fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true });
   atomicWrite(CACHE_FILE, cache);
+}
+
+function saveCache(cache) {
+  if (batchDepth > 0) { pendingCache = cache; return; }
+  writeCacheNow(cache);
 }
 
 // The vault is the permanent record next to the cache: every verified
@@ -81,6 +108,7 @@ function pruneVault(vault, now = Date.now(), exempt = memberRsnKeys()) {
 }
 
 function loadVault() {
+  if (pendingVault) return pendingVault;
   // B20: corrupt vault is moved aside and reported, not read as empty.
   const vault = store.loadJsonSafe(VAULT_FILE, () => ({}), (v) => v && typeof v === 'object' && !Array.isArray(v));
   if (!vaultPruned) {
@@ -94,9 +122,14 @@ function loadVault() {
   return vault;
 }
 
-function saveVault(vault) {
+function writeVaultNow(vault) {
   fs.mkdirSync(path.dirname(VAULT_FILE), { recursive: true });
   atomicWrite(VAULT_FILE, vault);
+}
+
+function saveVault(vault) {
+  if (batchDepth > 0) { pendingVault = vault; return; }
+  writeVaultNow(vault);
 }
 
 function vaultUpsert(key, stats, fetchedAt) {
@@ -143,14 +176,15 @@ function paced(fn) {
 
 const FETCH_TIMEOUT_MS = 15000;
 
-async function womFetch(method, endpoint, body) {
+async function womFetch(method, endpoint, body, opts = {}) {
   // Every live request takes a limiter slot first. Cached reads never
   // reach here, so they never count against WOM's caps.
   await limiter.takeSlot();
+  const timeoutMs = opts && typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : FETCH_TIMEOUT_MS;
   const headers = { 'User-Agent': USER_AGENT, 'Content-Type': 'application/json' };
   if (process.env.WOM_API_KEY) headers['x-api-key'] = process.env.WOM_API_KEY;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res;
   try {
     res = await fetch(`${BASE}${endpoint}`, {
@@ -160,7 +194,7 @@ async function womFetch(method, endpoint, body) {
       signal: ctrl.signal,
     });
   } catch (err) {
-    if (err.name === 'AbortError') throw new Error(`WOM request timed out after ${FETCH_TIMEOUT_MS / 1000}s`);
+    if (err.name === 'AbortError') throw new Error(`WOM request timed out after ${timeoutMs / 1000}s`);
     throw err;
   } finally {
     clearTimeout(timer);
@@ -406,8 +440,25 @@ async function getPlayerById(id) {
 // The baseline persists across restarts (fix pass): in memory it
 // reset on every boot, so the shrink leg was blind until the first
 // good read after each restart - exactly when a bad read matters.
+//
+// Shrink leg hardened (Dec 15, 2026, deep review B3): the old rule
+// only rejected a collapse below HALF the baseline, so a partial
+// 31-of-60 response passed and the sweep filed ~29 false cases -
+// and every accepted read ratcheted the baseline, so consecutive
+// partial reads could walk it down. Now a drop of more than 10%
+// (or more than 5 names, whichever is larger) is suspicious: the
+// read is refused, the baseline does NOT move, and the smaller
+// size is only accepted once a second, independent read at least
+// SHRINK_CONFIRM_MS later agrees on the same size - which is also
+// what destructive consumers (the departed prune) inherit, since
+// they only ever see accepted lists. A genuine mass departure can
+// be accepted at once by setting "acceptSize" to the new size in
+// data/wom-group-size.json (the owner override).
 const GROUP_SIZE_FILE = path.join(__dirname, '..', 'data', 'wom-group-size.json');
+const SHRINK_CONFIRM_MS = 10 * 60 * 1000;
 let lastGroupSize = 0;
+let pendingShrink = null; // { size, at } - a refused smaller size awaiting an agreeing read
+let pendingAccept = null; // owner override, read from the baseline file
 let baselineLoaded = false;
 function loadBaseline() {
   if (baselineLoaded) return;
@@ -415,7 +466,21 @@ function loadBaseline() {
   try {
     const raw = JSON.parse(fs.readFileSync(GROUP_SIZE_FILE, 'utf8'));
     if (raw && typeof raw.size === 'number' && raw.size > 0) lastGroupSize = raw.size;
+    if (raw && typeof raw.pendingSize === 'number' && raw.pendingSize > 0) {
+      pendingShrink = { size: raw.pendingSize, at: typeof raw.pendingAt === 'number' ? raw.pendingAt : 0 };
+    }
+    if (raw && typeof raw.acceptSize === 'number' && raw.acceptSize > 0) pendingAccept = raw.acceptSize;
   } catch { /* no baseline yet: the empty-list leg still guards */ }
+}
+function saveBaseline() {
+  try {
+    fs.mkdirSync(path.dirname(GROUP_SIZE_FILE), { recursive: true });
+    atomicWrite(GROUP_SIZE_FILE, {
+      size: lastGroupSize,
+      at: Date.now(),
+      ...(pendingShrink ? { pendingSize: pendingShrink.size, pendingAt: pendingShrink.at } : {}),
+    });
+  } catch { /* best-effort: the in-memory baseline still guards this run */ }
 }
 function groupListOrNull(memberships, label) {
   loadBaseline();
@@ -423,16 +488,51 @@ function groupListOrNull(memberships, label) {
     console.error(`[wom] ${label}: response carried no memberships list - treating as a failed fetch`);
     return null;
   }
-  if (memberships.length === 0 || (lastGroupSize > 0 && memberships.length < lastGroupSize / 2)) {
-    console.error(`[wom] ${label}: group size ${memberships.length} vs last good ${lastGroupSize} - treating as a failed fetch`);
+  if (memberships.length === 0) {
+    console.error(`[wom] ${label}: group size 0 vs last good ${lastGroupSize} - treating as a failed fetch`);
     return null;
   }
-  if (memberships.length !== lastGroupSize) {
-    lastGroupSize = memberships.length;
-    try {
-      fs.mkdirSync(path.dirname(GROUP_SIZE_FILE), { recursive: true });
-      atomicWrite(GROUP_SIZE_FILE, { size: lastGroupSize, at: Date.now() });
-    } catch { /* best-effort: the in-memory baseline still guards this run */ }
+  const n = memberships.length;
+  if (lastGroupSize === 0) {
+    lastGroupSize = n;
+    saveBaseline();
+    return memberships;
+  }
+  const drop = lastGroupSize - n;
+  const tolerance = Math.max(5, Math.ceil(lastGroupSize * 0.10));
+  if (drop > tolerance) {
+    // Suspicious shrink: refuse unless the owner overrode it, or a
+    // previous refused read of the SAME size is old enough to count
+    // as an independent agreement.
+    if (pendingAccept === n) {
+      console.warn(`[wom] ${label}: group size ${n} accepted by owner override (baseline was ${lastGroupSize})`);
+      lastGroupSize = n;
+      pendingShrink = null;
+      pendingAccept = null;
+      saveBaseline();
+      return memberships;
+    }
+    const now = Date.now();
+    if (pendingShrink && pendingShrink.size === n && now - pendingShrink.at >= SHRINK_CONFIRM_MS) {
+      console.warn(`[wom] ${label}: group size ${n} confirmed by two agreeing reads; new baseline (was ${lastGroupSize})`);
+      lastGroupSize = n;
+      pendingShrink = null;
+      saveBaseline();
+      return memberships;
+    }
+    if (!pendingShrink || pendingShrink.size !== n) {
+      pendingShrink = { size: n, at: now };
+      saveBaseline();
+    }
+    console.error(`[wom] ${label}: group size ${n} vs last good ${lastGroupSize} - drop of ${drop} exceeds tolerance ${tolerance}; treating as a failed fetch until a second read agrees`);
+    return null;
+  }
+  // Growth, same size, or a drop inside tolerance: accept and let
+  // the baseline follow the accepted read (and only accepted ones).
+  if (n !== lastGroupSize || pendingShrink) {
+    lastGroupSize = n;
+    pendingShrink = null;
+    saveBaseline();
   }
   return memberships;
 }
@@ -567,12 +667,25 @@ const GAINS_FILE = path.join(__dirname, '..', 'data', 'wom-gains.json');
 const GAINS_TTL_MS = 3600 * 1000;
 
 function loadGains() {
+  if (pendingGains) return pendingGains;
   try {
     const parsed = JSON.parse(fs.readFileSync(GAINS_FILE, 'utf8'));
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
   }
+}
+
+function writeGainsNow(gains) {
+  try {
+    fs.mkdirSync(path.dirname(GAINS_FILE), { recursive: true });
+    atomicWrite(GAINS_FILE, gains);
+  } catch { /* cache only: a failed write just means a refetch next time */ }
+}
+
+function persistGains(gains) {
+  if (batchDepth > 0) { pendingGains = gains; return; }
+  writeGainsNow(gains);
 }
 
 function normalizeGains(json) {
@@ -626,8 +739,7 @@ async function getPlayerGains(username, period) {
       const fresh = loadGains();
       if (!fresh[key]) fresh[key] = {};
       fresh[key][period] = { at: Date.now(), data };
-      fs.mkdirSync(path.dirname(GAINS_FILE), { recursive: true });
-      atomicWrite(GAINS_FILE, fresh);
+      persistGains(fresh);
       return data;
     } catch (err) {
       console.warn(`WOM gains lookup failed for ${key}:`, err.message);
@@ -658,7 +770,10 @@ async function updatePlayer(username) {
   if (!key) return false;
   return paced(async () => {
     try {
-      const res = await womFetch('POST', `/players/${encodeURIComponent(key)}`);
+      // The update POST makes WOM re-fetch the hiscores server-side
+      // and can be much slower than a read: it gets its own 30s
+      // budget instead of the shared 15s one (Dec 15, 2026, E2).
+      const res = await womFetch('POST', `/players/${encodeURIComponent(key)}`, undefined, { timeoutMs: 30000 });
       if (!res.ok) {
         console.warn(`WOM update rejected for ${key}: HTTP ${res.status}`);
         return false;
@@ -701,4 +816,4 @@ async function searchPlayers(username) {
   });
 }
 
-module.exports = { pruneVault, getStats, getCachedStats, statsFetchedAt, kcStandings, cacheLookup, combatLevel, parseStats, getGroupMembers, getGroupMemberIds, getGroupMemberships, getGroupCompetitions, getCompetition, loadVault, mergedPlayers, vaultUpsert, getPlayerIdentity, getPlayerById, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, CACHE_MS, NOTFOUND_MS };
+module.exports = { pruneVault, getStats, getCachedStats, statsFetchedAt, kcStandings, cacheLookup, combatLevel, parseStats, getGroupMembers, getGroupMemberIds, getGroupMemberships, getGroupCompetitions, getCompetition, loadVault, mergedPlayers, vaultUpsert, getPlayerIdentity, getPlayerById, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, CACHE_MS, NOTFOUND_MS, groupListOrNull, beginWriteBatch, endWriteBatch, _testGroupGuard: { reloadBaseline: () => { baselineLoaded = false; lastGroupSize = 0; pendingShrink = null; pendingAccept = null; loadBaseline(); }, state: () => ({ lastGroupSize, pendingShrink }) } };
