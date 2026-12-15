@@ -18,6 +18,7 @@ const { atomicWrite } = require('./store');
 const config = require('./config');
 const { getRsnEntry, removeRsn, markVerified } = require('./teams');
 const { getPlayerIdentity } = require('./wom');
+const { normName } = require('./membership');
 
 const SYNC_DIR = path.join(__dirname, '..', 'data', 'plugin-sync');
 const CODES_FILE = path.join(SYNC_DIR, 'codes.json');
@@ -212,10 +213,14 @@ async function surfaceHeldPosts(client) {
 }
 
 // ─── Commands ─────────────────────────────────────────────────────────
-// Find the stored form of a name on a member's list (case-insensitive).
+// Find the stored form of a name on a member's list. Matching folds
+// case, underscores and spaces through normName, the same fold every
+// other name path uses: a caller holding a folded spelling of a name
+// still finds the stored one (Dec 15, 2026, deep review B1).
 function storedRsn(entry, wanted) {
-  const target = String(wanted || '').toLowerCase();
-  return entry.rsns.find((r) => r.toLowerCase() === target) || null;
+  const target = normName(wanted);
+  if (!target) return null;
+  return entry.rsns.find((r) => normName(r) === target) || null;
 }
 
 // ─── Unlink cores (Dec 14, 2026) ────────────────────────────────
@@ -251,7 +256,10 @@ async function forceUnlinkRsn(client, staffId, targetId, wanted) {
   const rsn = storedRsn(entry, wanted);
   const hadLink = Boolean(rsn);
   if (rsn) removeRsn(targetId, rsn);
-  const cleared = clearRecordOwner(wanted, targetId);
+  // Clear the record claim under the STORED spelling when the link
+  // was found: a folded caller spelling must not leave the claim
+  // half-cleared beside a surviving link (Dec 15, 2026, B1).
+  const cleared = clearRecordOwner(rsn || wanted, targetId);
   await staffLog(client,
     `Staff clear by <@${staffId}>: **${wanted}** unlinked from <@${targetId}>` +
     `${hadLink ? '' : ' (no link found)'}${cleared ? '; record owner stamp cleared' : ''}.`);
@@ -318,7 +326,12 @@ async function handleForceUnlinkRsnSelect(interaction) {
   const targetId = interaction.customId.split(':')[2];
   const rsn = interaction.values && interaction.values[0];
   if (!targetId || !rsn) return;
-  const enc = rsn.replace(/ /g, '_');
+  // The name rides in the confirm button's customId percent-encoded,
+  // so it round-trips EXACTLY. The old spaces-to-underscores swap
+  // corrupted real names containing underscores (Dake_st_farm came
+  // back as "Dake st farm": the link survived while the record claim
+  // was cleared - a half-unlink, Dec 15, 2026, deep review B1).
+  const enc = encodeURIComponent(rsn);
   await interaction.reply({
     content: `Clear **${rsn}** for <@${targetId}>? This removes the link and clears the saved record claim.`,
     components: [new ActionRowBuilder().addComponents(
@@ -342,7 +355,8 @@ async function handleForceUnlinkButton(interaction) {
     return;
   }
   const targetId = parts[2];
-  const wanted = (parts[3] || '').replace(/_/g, ' ');
+  let wanted = parts[3] || '';
+  try { wanted = decodeURIComponent(wanted); } catch { /* keep the raw segment */ }
   if (!targetId || !wanted) return;
   const res = await forceUnlinkRsn(interaction.client, interaction.user.id, targetId, wanted);
   await interaction.reply({ content: forceUnlinkResultText(targetId, wanted, res), ephemeral: true, allowedMentions: { parse: [] } });
