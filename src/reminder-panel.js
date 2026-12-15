@@ -14,6 +14,20 @@
 //    Day 3, Day 7, Day 14 after the guest approval timestamp (the
 //    membership record's `at`).
 //
+//  - Gone quiet (Dec 15, 2026, owner ruling): a third section
+//    listing Members, Guests and Friends of the Clan who have gone
+//    quiet — no counted activity (Discord messages, voice, clan
+//    chat) for 30, 60 or 90 days. The numbers come from the SAME
+//    computation as the Owner Controls quiet roster
+//    (activity.rosterStats + quiet-roster's buildRoster fold); this
+//    panel builds no second counter. A person who has never been
+//    counted runs from their approval date (the membership
+//    record's `at`; a Friend holds no record — Friend state is the
+//    role — so a never-counted Friend runs from their first-ever
+//    server join date instead). Crossing a mark pings the owner
+//    once per quiet spell; any activity starts a new spell and the
+//    marks can ping again.
+//
 // The bot sends NOTHING to the tracked people: no DMs, no kicks, no
 // auto messages of any kind. The only ping is a short post in the
 // panel thread mentioning the owner alone. A row clears on its own
@@ -76,11 +90,12 @@ const STATE_FILE = path.join(__dirname, '..', 'data', 'reminder-panel.json');
 const PANEL_THREAD_NAME = 'Reminders';
 const PANEL_TITLE = '⛧ Reminders ⛧';
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
-const STYLE_VERSION = 5; // in the panel signature: a restyle re-renders once
+const STYLE_VERSION = 6; // in the panel signature: a restyle re-renders once
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const DAY_MS = 24 * 3600 * 1000;
 const NOT_APPLIED_STAGES = [1, 3, 7];
 const GUEST_STAGES = [3, 7, 14];
+const GONE_QUIET_MARKS = [30, 60, 90];
 
 const TEXT = {
   // DRAFT strings (Dec 10, 2026), not yet ruled on by the owner.
@@ -92,6 +107,10 @@ const TEXT = {
   footer: 'Nothing is sent to these members. Hit Mark contacted once you have messaged someone; that stage stops pinging.',
   pingLead: (ownerId) => `<@${ownerId}> New reminders:`,
   pingItem: (name, kind, stage) => `${name} (${kind === 'na' ? 'not applied' : 'guest check-in'}, day ${stage})`,
+  goneQuietHeading: 'Gone quiet',
+  goneQuietRow: (n, who, row) => `**${n}.** ${who} — ${row.days} days quiet (${row.lastActive ? `last active ${fmtDayLong(row.lastActive)}` : 'never active'}) · ${row.standing}`,
+  goneQuietPingLead: (ownerId) => `<@${ownerId}> Gone quiet:`,
+  goneQuietPingItem: (name, standing, mark) => `${name} (${standing}, ${mark} days quiet)`,
   contactedNote: (at) => `\nContacted <t:${Math.floor(at / 1000)}:R>`,
   contactButtonLabel: 'Mark contacted',
   ownerOnly: 'These reminder buttons are for the clan owner only.',
@@ -169,6 +188,138 @@ function stageFor(startMs, stages, now) {
   let stage = 0;
   for (const s of stages) if (days >= s) stage = s;
   return stage;
+}
+
+// 'YYYY-MM-DD' -> 'October 16, 2026' (the card family's date style,
+// same rendering as quiet-roster's fmtDay).
+function fmtDayLong(day) {
+  if (!day) return null;
+  const dt = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt.toLocaleDateString('en-US', {
+    month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+  });
+}
+
+// ---- Gone quiet -----------------------------------------------------------
+// Rows for the Gone quiet section, built from the quiet roster's
+// own sections (src/quiet-roster.js buildRoster output: entries
+// carry userId, name and lastActive — the newest counted day across
+// Discord messages, voice and clan chat, or null when never
+// counted). Pure: the caller passes those sections, the membership
+// map, a join-date lookup (userId -> ms or null) and an RSN lookup.
+//
+// Days quiet: from the last active day when there is one; a person
+// never counted runs from their approval date (the membership
+// record's `at`), and a Friend — who holds no record by design —
+// from the join date the caller supplies. `spell` identifies the
+// quiet spell the row belongs to (the last active day, or the
+// approval/join start): any new activity changes it, which is what
+// lets the ping memory below tell a fresh spell from the same one
+// still running.
+const GONE_QUIET_SECTIONS = [
+  ['members', 'Member'],
+  ['guests', 'Guest'],
+  ['friends', 'Friend of the Clan'],
+];
+
+function goneQuietMark(days) {
+  let mark = 0;
+  for (const m of GONE_QUIET_MARKS) if (days >= m) mark = m;
+  return mark;
+}
+
+function computeGoneQuiet({ sections, membership, joinMsFor, rsnFor, now }) {
+  const records = membership && typeof membership === 'object' ? membership : {};
+  const excluded = excludedIds();
+  const rows = [];
+  for (const [section, standing] of GONE_QUIET_SECTIONS) {
+    for (const e of (sections && sections[section]) || []) {
+      if (!e || excluded.has(e.userId)) continue;
+      let days = null;
+      let spell = null;
+      if (e.lastActive) {
+        const dayMs = Date.parse(`${e.lastActive}T00:00:00Z`);
+        if (Number.isFinite(dayMs)) {
+          days = Math.floor(now / DAY_MS) - Math.floor(dayMs / DAY_MS);
+          spell = `l:${e.lastActive}`;
+        }
+      } else {
+        const rec = records[e.userId];
+        const start = rec && Number.isFinite(rec.at)
+          ? rec.at
+          : (typeof joinMsFor === 'function' ? joinMsFor(e.userId) : null);
+        if (Number.isFinite(start)) {
+          days = Math.floor((now - start) / DAY_MS);
+          spell = `a:${start}`;
+        }
+      }
+      if (days === null) continue;
+      const mark = goneQuietMark(days);
+      if (!mark) continue;
+      rows.push({
+        userId: e.userId,
+        name: e.name || null,
+        rsn: typeof rsnFor === 'function' ? rsnFor(e.userId) : null,
+        standing,
+        days,
+        mark,
+        lastActive: e.lastActive || null,
+        spell,
+      });
+    }
+  }
+  // Longest quiet first; name breaks ties so the order is stable.
+  rows.sort((a, b) => (b.days - a.days)
+    || String(a.name || '').toLowerCase().localeCompare(String(b.name || '').toLowerCase()));
+  return rows;
+}
+
+// Marks newly crossed in the CURRENT spell, per listed person.
+// `sent` is the persisted map { userId: { spell, marks: [...] } }:
+// an entry from an older spell (different spell id) counts as
+// nothing sent, so a fresh quiet spell pings its marks again.
+// Returns one entry per person, naming the HIGHEST newly crossed
+// mark; every crossed mark is recorded as sent once the ping lands
+// (see sweepReminders), so a person first seen at 65 days pings
+// once, for 60, not twice.
+function newGoneQuietPings(rows, sent) {
+  const out = [];
+  const state = sent && typeof sent === 'object' ? sent : {};
+  for (const row of rows || []) {
+    const rec = state[row.userId];
+    const done = rec && rec.spell === row.spell && Array.isArray(rec.marks) ? rec.marks : [];
+    const crossed = GONE_QUIET_MARKS.filter((m) => row.days >= m && !done.includes(m));
+    if (crossed.length) {
+      out.push({ userId: row.userId, standing: row.standing, mark: crossed[crossed.length - 1] });
+    }
+  }
+  return out;
+}
+
+// The ping memory rebuilt from the current rows: exactly the
+// people still listed, each with their current spell and every
+// mark they have crossed in it. Anyone no longer listed (active
+// again, left, standing changed) drops out, so a later spell
+// starts clean.
+function goneQuietSentFromRows(rows) {
+  const out = {};
+  for (const row of rows || []) {
+    out[row.userId] = {
+      spell: row.spell,
+      marks: GONE_QUIET_MARKS.filter((m) => row.days >= m),
+    };
+  }
+  return out;
+}
+
+// One grouped ping message for a sweep's gone-quiet crossings:
+// the owner mentioned once, each crossing one compact item (the
+// tracked people themselves are never mentioned). Pure.
+function buildGoneQuietPingMessage(pings, ownerId, nameFor) {
+  if (!pings || !pings.length || !ownerId) return null;
+  const items = pings.map((p) => TEXT.goneQuietPingItem(nameFor(p.userId), p.standing, p.mark));
+  return `${TEXT.goneQuietPingLead(ownerId)} ${items.join(' • ')}`;
 }
 
 // Build the tracked rows from plain inputs. Pure: callers pass the
@@ -315,7 +466,8 @@ function buildEmbed(rows, contacted) {
     .setColor(PANEL_COLOR)
     .setTitle(PANEL_TITLE)
     .setFooter({ text: TEXT.footer });
-  if (!rows.notApplied.length && !rows.guests.length) {
+  const goneQuiet = Array.isArray(rows.goneQuiet) ? rows.goneQuiet : [];
+  if (!rows.notApplied.length && !rows.guests.length && !goneQuiet.length) {
     embed.setDescription(TEXT.empty);
     return embed;
   }
@@ -331,6 +483,10 @@ function buildEmbed(rows, contacted) {
   if (rows.guests.length) {
     const entries = rows.guests.map((r, i) => TEXT.guestRow(i + 1, whoOf(r), Math.max(r.stage, 1), r.since) + noteFor('guest', r.userId));
     sections.push(`**${TEXT.guestsHeading}**\n${entries.join('\n\n')}`);
+  }
+  if (goneQuiet.length) {
+    const entries = goneQuiet.map((r, i) => TEXT.goneQuietRow(i + 1, whoOf(r), r));
+    sections.push(`**${TEXT.goneQuietHeading}**\n${entries.join('\n\n')}`);
   }
   embed.setDescription(sections.join('\n\n'));
   return embed;
@@ -356,10 +512,11 @@ function loadState() {
         sig: raw.sig || null,
         pinged: raw.pinged && typeof raw.pinged === 'object' ? raw.pinged : {},
         contacted: raw.contacted && typeof raw.contacted === 'object' ? raw.contacted : {},
+        goneQuiet: raw.goneQuiet && typeof raw.goneQuiet === 'object' ? raw.goneQuiet : {},
       };
     }
   } catch { /* first run or unreadable: start empty */ }
-  return { threadId: null, messageId: null, sig: null, pinged: {}, contacted: {} };
+  return { threadId: null, messageId: null, sig: null, pinged: {}, contacted: {}, goneQuiet: {} };
 }
 
 function saveState(state) {
@@ -370,6 +527,7 @@ function saveState(state) {
     sig: state.sig || null,
     pinged: state.pinged || {},
     contacted: state.contacted || {},
+    goneQuiet: state.goneQuiet || {},
   });
 }
 
@@ -495,7 +653,39 @@ async function loadRows(client) {
     rsnFor: (id) => activeRsnOf(id, links),
     now: Date.now(),
   });
-  return { guild, members, rows };
+  // Gone quiet: the quiet roster's own fold (activity.rosterStats +
+  // buildRoster's CC fold and standing resolution), reused as-is —
+  // no second counter lives here. Lazily required like guild-cache
+  // above: the roster modules sit across the tree from this panel.
+  const { buildRoster, ccByUserFromStats } = require('./quiet-roster');
+  const activity = require('./activity');
+  const { loadLinks: loadMembershipLinks } = require('./membership');
+  const stats = activity.rosterStats();
+  const roster = buildRoster({
+    people: [...members.values()].map((m) => ({
+      id: m.id,
+      name: displayNameOf(m),
+      bot: !!m.user?.bot,
+      roles: [...m.roles.cache.keys()],
+    })),
+    membership,
+    friendRoleId: config.roles.friend,
+    stats,
+    ccByUser: ccByUserFromStats(stats, loadMembershipLinks()),
+  });
+  const goneQuiet = computeGoneQuiet({
+    sections: roster,
+    membership,
+    joinMsFor: (id) => {
+      const d = getOriginalJoinDate(id);
+      if (d) return d.getTime();
+      const m = members.get(id);
+      return m && m.joinedAt ? m.joinedAt.getTime() : null;
+    },
+    rsnFor: (id) => activeRsnOf(id, links),
+    now: Date.now(),
+  });
+  return { guild, members, rows: { ...rows, goneQuiet } };
 }
 
 // One sweep: recompute the rows, post any stage pings owed (owner
@@ -548,6 +738,31 @@ async function sweepReminders(client) {
       console.error(`${TAG} grouped stage ping failed:`, err.message);
     }
   }
+  // Gone quiet crossings: one grouped message per sweep, owner
+  // mentioned once, same habit as the stage pings. The ping memory
+  // is rebuilt from the current rows only when the message lands
+  // (or none was owed), so a failed send retries next sweep and a
+  // landed one never repeats for the same spell.
+  const gqPings = owner ? newGoneQuietPings(rows.goneQuiet, state.goneQuiet) : [];
+  let gqSettled = !gqPings.length;
+  if (gqPings.length) {
+    const gqRowById = new Map(rows.goneQuiet.map((r) => [r.userId, r]));
+    const content = buildGoneQuietPingMessage(gqPings, owner, (id) => {
+      const row = gqRowById.get(id);
+      if (row && row.name) return row.name;
+      if (row && row.rsn) return row.rsn;
+      const member = members.get(id);
+      return member ? (member.displayName || member.user.username) : id;
+    });
+    try {
+      await thread.send({ content, allowedMentions: { users: [owner] } });
+      gqSettled = true;
+    } catch (err) {
+      console.error(`${TAG} gone-quiet ping failed:`, err.message);
+    }
+  }
+  if (gqSettled) state.goneQuiet = goneQuietSentFromRows(rows.goneQuiet);
+
   state.pinged = prunePinged(rows, state.pinged);
   state.contacted = pruneContacted(rows, state.contacted);
 
@@ -604,7 +819,14 @@ module.exports = {
   PANEL_COLOR,
   NOT_APPLIED_STAGES,
   GUEST_STAGES,
+  GONE_QUIET_MARKS,
   stageFor,
+  fmtDayLong,
+  goneQuietMark,
+  computeGoneQuiet,
+  newGoneQuietPings,
+  goneQuietSentFromRows,
+  buildGoneQuietPingMessage,
   displayNameOf,
   activeRsnOf,
   whoOf,

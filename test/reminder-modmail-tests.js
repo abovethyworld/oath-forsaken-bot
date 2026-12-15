@@ -18,6 +18,13 @@ const {
   trackedPeople,
   NOT_APPLIED_STAGES,
   GUEST_STAGES,
+  GONE_QUIET_MARKS,
+  goneQuietMark,
+  computeGoneQuiet,
+  newGoneQuietPings,
+  goneQuietSentFromRows,
+  buildGoneQuietPingMessage,
+  fmtDayLong,
 } = require('../src/reminder-panel');
 const {
   shouldRelayThreadMessage,
@@ -311,6 +318,125 @@ check('grouped ping: one message, owner mentioned once, tracked people never men
   assert.ok(msg.includes('Fresh (not applied, day 1)'));
   assert.ok(msg.includes('Gamma (guest check-in, day 3)'));
   assert.strictEqual(buildPingMessage([], '999', () => 'x'), null);
+});
+
+// ---- gone quiet (Dec 15, 2026) ----------------------------------------------
+const dayStr = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+check('goneQuietMark picks the highest crossed mark', () => {
+  assert.strictEqual(goneQuietMark(0), 0);
+  assert.strictEqual(goneQuietMark(29), 0);
+  assert.strictEqual(goneQuietMark(30), 30);
+  assert.strictEqual(goneQuietMark(65), 60);
+  assert.strictEqual(goneQuietMark(90), 90);
+  assert.strictEqual(goneQuietMark(200), 90);
+  assert.deepStrictEqual(GONE_QUIET_MARKS, [30, 60, 90]);
+});
+
+check('computeGoneQuiet: marks, clocks and standings across all three groups', () => {
+  const guestAt = NOW - 70 * DAY;
+  const friendJoin = NOW - 95 * DAY;
+  const rows = computeGoneQuiet({
+    sections: {
+      members: [
+        { userId: 'm1', name: 'Berk', lastActive: dayStr(NOW - 45 * DAY) },
+        { userId: 'm2', name: 'Recent', lastActive: dayStr(NOW - 10 * DAY) },
+        { userId: ALT, name: 'Excluded', lastActive: dayStr(NOW - 120 * DAY) },
+      ],
+      guests: [
+        { userId: 'g1', name: 'Gamma', lastActive: null },
+      ],
+      friends: [
+        { userId: 'f1', name: 'Limp', lastActive: null },
+      ],
+    },
+    membership: { g1: { standing: 'guest', at: guestAt } },
+    joinMsFor: (id) => (id === 'f1' ? friendJoin : null),
+    rsnFor: (id) => ({ m1: 'Berkawits', g1: 'Bud Curzon', f1: 'sheslimp' }[id] || null),
+    now: NOW,
+  });
+  // Longest quiet first; the 10-day member and the excluded id are out.
+  assert.deepStrictEqual(rows.map((r) => r.userId), ['f1', 'g1', 'm1']);
+  const [f1, g1, m1] = rows;
+  assert.strictEqual(f1.standing, 'Friend of the Clan');
+  assert.strictEqual(f1.days, 95, 'a never-counted Friend runs from the join date (no record exists)');
+  assert.strictEqual(f1.mark, 90);
+  assert.strictEqual(f1.spell, `a:${friendJoin}`);
+  assert.strictEqual(g1.standing, 'Guest');
+  assert.strictEqual(g1.days, 70, 'a never-counted Guest runs from the approval date in the record');
+  assert.strictEqual(g1.mark, 60);
+  assert.strictEqual(g1.spell, `a:${guestAt}`);
+  assert.strictEqual(m1.standing, 'Member');
+  assert.strictEqual(m1.days, 45);
+  assert.strictEqual(m1.mark, 30);
+  assert.strictEqual(m1.spell, `l:${dayStr(NOW - 45 * DAY)}`);
+  assert.strictEqual(m1.rsn, 'Berkawits');
+});
+
+check('newGoneQuietPings: once per crossing per spell, highest new mark named', () => {
+  const row = { userId: 'm1', standing: 'Member', days: 65, mark: 60, spell: 'l:2025-10-13' };
+  // First sight at 65 days: one ping, naming 60 (not one per mark).
+  assert.deepStrictEqual(newGoneQuietPings([row], {}), [{ userId: 'm1', standing: 'Member', mark: 60 }]);
+  // Both marks already sent for this spell: silent.
+  assert.deepStrictEqual(newGoneQuietPings([row], { m1: { spell: 'l:2025-10-13', marks: [30, 60] } }), []);
+  // Same spell, 90 crossed later: pings for 90.
+  assert.deepStrictEqual(
+    newGoneQuietPings([{ ...row, days: 92, mark: 90 }], { m1: { spell: 'l:2025-10-13', marks: [30, 60] } }),
+    [{ userId: 'm1', standing: 'Member', mark: 90 }]);
+  // A new spell (they were active, then went quiet again) starts clean.
+  assert.deepStrictEqual(
+    newGoneQuietPings([{ ...row, spell: 'l:2026-01-01' }], { m1: { spell: 'l:2025-10-13', marks: [30, 60] } }),
+    [{ userId: 'm1', standing: 'Member', mark: 60 }]);
+});
+
+check('goneQuietSentFromRows: memory mirrors the listed rows and their spells', () => {
+  const sent = goneQuietSentFromRows([
+    { userId: 'm1', days: 65, spell: 'l:2025-10-13' },
+    { userId: 'g1', days: 31, spell: 'a:123' },
+  ]);
+  assert.deepStrictEqual(sent, {
+    m1: { spell: 'l:2025-10-13', marks: [30, 60] },
+    g1: { spell: 'a:123', marks: [30] },
+  });
+});
+
+check('gone-quiet ping: one message, owner mentioned once, the quiet person never mentioned', () => {
+  const msg = buildGoneQuietPingMessage(
+    [{ userId: 'm1', standing: 'Member', mark: 60 }, { userId: 'f1', standing: 'Friend of the Clan', mark: 90 }],
+    '999',
+    (id) => ({ m1: 'Berk', f1: 'Limp' }[id]),
+  );
+  assert.strictEqual((msg.match(/<@999>/g) || []).length, 1);
+  assert.ok(!msg.includes('<@m1>') && !msg.includes('<@f1>'));
+  assert.ok(msg.includes('Berk (Member, 60 days quiet)'));
+  assert.ok(msg.includes('Limp (Friend of the Clan, 90 days quiet)'));
+  assert.strictEqual(buildGoneQuietPingMessage([], '999', () => 'x'), null);
+});
+
+check('reminder panel embed: the Gone quiet section renders name-first with standing and last active', () => {
+  const lastActive = dayStr(NOW - 60 * DAY);
+  const e = buildEmbed({
+    notApplied: [],
+    guests: [],
+    goneQuiet: [{
+      userId: '333', name: 'Berk', rsn: 'Berkawits', standing: 'Member',
+      days: 60, mark: 60, lastActive, spell: `l:${lastActive}`,
+    }, {
+      userId: '444', name: 'Limp', rsn: 'sheslimp', standing: 'Friend of the Clan',
+      days: 95, mark: 90, lastActive: null, spell: 'a:1',
+    }],
+  }).toJSON();
+  assert.strictEqual(e.description, [
+    '**Gone quiet**',
+    `**1.** **Berk** <@333> [Berkawits] — 60 days quiet (last active ${fmtDayLong(lastActive)}) · Member`,
+    '',
+    `**2.** **Limp** <@444> [sheslimp] — 95 days quiet (never active) · Friend of the Clan`,
+  ].join('\n'));
+});
+
+check('reminder panel embed: no Gone quiet rows, no Gone quiet section', () => {
+  const e = buildEmbed({ notApplied: [], guests: [], goneQuiet: [] }).toJSON();
+  assert.strictEqual(e.description, '⛧ All caught up. Nobody is waiting on a check-in.');
 });
 
 // ---- panel restyle (Dec 11, 2026) -------------------------------------------
