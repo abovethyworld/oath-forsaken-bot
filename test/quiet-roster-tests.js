@@ -380,7 +380,7 @@ const fakeGuildForIx = () => {
   };
 };
 const ixOf = (customId, roleIds, extra = {}) => {
-  const log = { replies: [], defers: 0, edits: [], updates: [], sent: [] };
+  const log = { replies: [], defers: 0, defersUpdate: 0, edits: [], updates: [], sent: [], followUps: [], order: [] };
   return {
     log, customId,
     guildId: config.guildId,
@@ -391,8 +391,10 @@ const ixOf = (customId, roleIds, extra = {}) => {
     channel: { send: async (p) => { log.sent.push(p); return { id: 'M1' }; } },
     reply: async (p) => { log.replies.push(p); },
     deferReply: async () => { log.defers++; },
+    deferUpdate: async () => { log.defersUpdate++; log.order.push('deferUpdate'); },
     editReply: async (p) => { log.edits.push(p); },
     update: async (p) => { log.updates.push(p); },
+    followUp: async (p) => { log.followUps.push(p); },
   };
 };
 
@@ -405,11 +407,59 @@ test('card button: a non-owner press is refused Owner only. and nothing renders'
 test('card button: an owner press re-renders the card in place', async () => {
   const ix = ixOf('quiet:s:members:all:1', [OWNER_ROLE]);
   await qr.handleQuietRosterButton(ix);
-  assert.strictEqual(ix.log.updates.length, 1);
-  const payload = ix.log.updates[0];
+  assert.strictEqual(ix.log.defersUpdate, 1, 'the tap is acknowledged before any work');
+  assert.strictEqual(ix.log.updates.length, 0, 'the deferred reply is edited, never update()');
+  assert.strictEqual(ix.log.edits.length, 1);
+  const payload = ix.log.edits[0];
   assert.strictEqual(payload.components.length, 2, 'section row + nav row ride the card');
   assert.ok((payload.files && payload.files.length) || (payload.embeds && payload.embeds.length),
     'a card image or the fallback embed is attached');
+});
+// Regression (Dec 15, 2026): the live failure behind the owner's
+// screenshot — the roster payload awaited a raw guild.members
+// .fetch() (gateway opcode 8) and the button handler never deferred,
+// so a rate-limited fetch blew the 3-second ack window and the tap
+// showed "Something went wrong" even though the card posted. The
+// ack must land FIRST, and a rate-limited member fetch must not
+// break the render (the gateway member cache is the fallback).
+test('card button: the ack lands before the member fetch, and a rate-limited fetch still renders', async () => {
+  const cache = new Collection();
+  const owner = {
+    id: '385447896822054913', displayName: 'the owner',
+    user: { bot: false }, roles: { cache: new Collection() },
+  };
+  cache.set(owner.id, owner);
+  const order = [];
+  const guild = {
+    // A guild id guild-cache has never served: its cache misses, so
+    // the fetch below really runs (and really fails).
+    id: '999999999999999999', name: 'Oath Forsaken',
+    members: {
+      cache,
+      fetch: async () => {
+        order.push('membersFetch');
+        const err = new Error('Request with opcode 8 was rate limited. Retry after 22 seconds.');
+        err.name = 'GatewayRateLimitError';
+        throw err;
+      },
+    },
+  };
+  const ix = ixOf('quiet:s:members:all:1', [OWNER_ROLE], { guild });
+  ix.deferUpdate = async () => { ix.log.defersUpdate++; order.push('deferUpdate'); };
+  await qr.handleQuietRosterButton(ix);
+  assert.deepStrictEqual(order, ['deferUpdate', 'membersFetch'],
+    'deferUpdate is recorded before the member fetch is even attempted');
+  assert.strictEqual(ix.log.edits.length, 1, 'the card still renders from the member cache');
+  assert.strictEqual(ix.log.followUps.length, 0, 'no failure was surfaced for a render that worked');
+});
+test('card button: a payload failure after the ack surfaces as a follow-up, never a throw', async () => {
+  const ix = ixOf('quiet:s:members:all:1', [OWNER_ROLE]);
+  ix.guild = null; // the payload build cannot run at all
+  await qr.handleQuietRosterButton(ix);
+  assert.strictEqual(ix.log.defersUpdate, 1, 'the tap was still acknowledged first');
+  assert.strictEqual(ix.log.edits.length, 0);
+  assert.strictEqual(ix.log.followUps.length, 1, 'the failure is a private follow-up, not an escaped error');
+  assert.strictEqual(ix.log.followUps[0].ephemeral, true);
 });
 test('post door: a non-owner tap is refused and nothing posts', async () => {
   const ix = ixOf('octl:quiet', ['1558578613404696596']);
