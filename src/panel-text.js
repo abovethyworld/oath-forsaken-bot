@@ -1,5 +1,6 @@
 // Editable wording for panels and the guide. Officers change text from
-// Discord (/panel-text); nothing here touches code or config.json.
+// Discord (Owner Controls -> Panel text); nothing here touches code
+// or config.json.
 //   data/panel-text.json    flat map: dotted path -> text. Panel keys are
 //                           config paths; guide keys are guide.<slug> and
 //                           hold that page's replacement short text.
@@ -15,8 +16,13 @@ const path = require('node:path');
 const MAX_LEN = 4000;
 const ROOT = path.join(__dirname, '..');
 const PANEL_ROOTS = ['rules', 'rankInfo'];
-const PANEL_FLAT = ['tickets.title', 'tickets.description', 'tickets.buttonLabel',
-  'tickets.introMessage', 'welcome.title', 'welcome.message'];
+// The flat ticket/welcome keys were removed Dec 15, 2026 (deep
+// review §4): the Contact Staff panel has been hardcoded in
+// tickets.js since the Dec 9 rebuild and config has no welcome
+// section at all, so those keys saved staff edits that nothing
+// ever rendered. The picker registry derives from this list, so
+// they leave the Owner Controls Panel text picker too.
+const PANEL_FLAT = [];
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }

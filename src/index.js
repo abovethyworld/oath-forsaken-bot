@@ -64,7 +64,6 @@ const { onMemberLeave: onWomSyncLeave, onMemberRejoin: onWomSyncRejoin, startWom
 const { ensureReminderPanel, sweepReminders } = require('./reminder-panel');
 const { ensureModmailPanel, handleModmailMessage, handleModmailModal, handleModmailSelect } = require('./modmail');
 const { onMemberLeave: onCleanupLeave, onMemberRejoin: onCleanupRejoin } = require('./leaver-cleanup');
-const { ensureLaunchCountdown, refreshLaunchCountdown } = require('./launch-countdown');
 const { handleBoostMessage } = require('./boost-thanks');
 const { ensureLookupThread, handleLookupMessage, handleThreadUpdate: handleLookupThreadUpdate } = require('./rsn-lookup');
 const { ensureBumpTool, checkBumpTool } = require('./bump-tool');
@@ -146,7 +145,6 @@ client.once(Events.ClientReady, async (c) => {
     'Yes, yes. A drop. I saw it the first time.',
     'Your in-game name. Slowly, so I write it once.',
     'I promote the competent. It is a short list.',
-    'One more word and it is a strike. I keep count.',
     'A question. Wonderful. Make it a good one.',
     'A competition. Finally, something worth my time.',
     'When I say the ritual begins, it begins. Be there.',
@@ -329,15 +327,12 @@ client.once(Events.ClientReady, async (c) => {
         const liveComps = await syncCompetitions();
         if (liveComps) console.log(`Competitions: published ${liveComps} running/upcoming competition(s).`);
       });
-      // Warm WOM stats for linked members outside the WOM group, so
-      // their website roster rows carry total level and XP.
-      await step('wom-warm', () => warmMemberStats());
-      // Warm the RuneProfile cache for the website's tracked names, so
-      // profile pages carry quest, diary, and combat achievement data.
-      await step('profiles', () => warmProfiles());
-      // Launch countdown channel: create and pin on first run, then
-      // top up any missed daily banner refresh.
-      await step('countdown-ensure', () => ensureLaunchCountdown(client));
+      // The WOM member warm and the RuneProfile warm are NOT boot
+      // steps (Dec 15, 2026, deep review E1): both already run as
+      // daily scheduler jobs, and at boot they crawl their slow
+      // passes (WOM limiter slots + RuneProfile fetches) ahead of
+      // the staff panel refreshes below, leaving panels stale for
+      // tens of minutes after every restart.
       await step('bump-ensure', () => ensureBumpTool(client));
       // Staff tool panels: repost into their configured threads on
       // boot, so a panel whose thread moved lands in its new home
@@ -395,17 +390,24 @@ client.once(Events.ClientReady, async (c) => {
   // Recurring loops (use cached data where possible)
   setInterval(() => runSync('site-link-merge', () => mergeSiteLinkRequests({ guild: guildNow() }), 'Link request merge failed'), 60 * 1000);
   setInterval(() => runSync('gains-snapshot', () => snapshotToday(), 'Gains snapshot failed'), 6 * 3600 * 1000);
-  setInterval(() => run('countdown', () => refreshLaunchCountdown(client)), 30 * 60 * 1000);
   setInterval(() => run('bump-tool', () => checkBumpTool(client)), 10 * 60 * 1000);
   setInterval(() => run('bounties-sweep', () => sweepExpiredBounties(client)), 6 * 3600 * 1000);
   setTimeout(() => { run('bounty-sync', () => require('./bounty-sync').syncBountyPool(client)); }, 5 * 60 * 1000);
   setInterval(() => run('bounty-sync', () => require('./bounty-sync').syncBountyPool(client)), 24 * 3600 * 1000);
   setInterval(() => run('luck-refresh', () => refreshProfileLuck(), 'Profile luck refresh failed'), 6 * 3600 * 1000);
   run('luck-refresh', () => refreshProfileLuck(), 'Profile luck refresh failed');
-  // Daily WOM update + gains warm-up: first run a few minutes
-  // after boot (also covers the post-restart empty cache), then
-  // every 24h. One paced pass over the ranked players only.
-  setTimeout(() => { run('wom-gains', () => syncWomGains(), 'WOM gains sync failed'); }, 180 * 1000);
+  // Daily WOM update + gains warm-up: every 24h. The boot run
+  // fires only when the last good sync is stale (Dec 15, 2026,
+  // deep review E2): a deploy restart used to re-run the whole
+  // pass minutes after the last one finished, burning WOM budget
+  // and churning the cache/gains/vault files for nothing.
+  const gainsRec = jobStatus.readStatus()['wom-gains'];
+  const gainsLastOk = gainsRec && gainsRec.lastOk ? Date.parse(gainsRec.lastOk) : 0;
+  if (!gainsLastOk || Date.now() - gainsLastOk >= 20 * 3600 * 1000) {
+    setTimeout(() => { run('wom-gains', () => syncWomGains(), 'WOM gains sync failed'); }, 180 * 1000);
+  } else {
+    console.log(`[boot] wom-gains boot run skipped: last good sync ${Math.round((Date.now() - gainsLastOk) / 3600000)}h ago; the daily interval keeps it fresh.`);
+  }
   setInterval(() => run('wom-gains', () => syncWomGains(), 'WOM gains sync failed'), 24 * 3600 * 1000);
   // Event-loop watchdog: a starved loop misses Discord's
   // 3-second interaction window (the /dry failure, Nov 2,

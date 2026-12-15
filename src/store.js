@@ -8,7 +8,6 @@ const path = require('node:path');
 const TICKETS_FILE = path.join(__dirname, '..', 'data', 'tickets.json');
 const APPS_FILE = path.join(__dirname, '..', 'data', 'applications.json');
 const APP_STATS_FILE = path.join(__dirname, '..', 'data', 'application-stats.json');
-const POLLS_FILE = path.join(__dirname, '..', 'data', 'polls.json');
 const ROSTERS_FILE = path.join(__dirname, '..', 'data', 'rosters.json');
 const HOLDS_FILE = path.join(__dirname, '..', 'data', 'seniority-holds.json');
 const ASSIGNED_FILE = path.join(__dirname, '..', 'data', 'seniority-assigned.json');
@@ -321,50 +320,10 @@ module.exports = {
     saveJson(MEMBERSHIP_FILE, data);
   },
 
-  // ---- Polls: { pollId: poll } ----
-  savePoll(poll) {
-    const data = loadJson(POLLS_FILE);
-    data[poll.id] = poll;
-    saveJson(POLLS_FILE, data);
-  },
-  getPoll(pollId) {
-    return loadJson(POLLS_FILE)[pollId] || null;
-  },
-  // Find open polls by author in a channel (for the Close poll button)
-  findOpenPolls(authorId, channelId) {
-    return Object.values(loadJson(POLLS_FILE)).filter(
-      (p) => !p.closed && p.authorId === authorId && p.channelId === channelId
-    );
-  },
-  // Poll drafts still waiting on staff review for one author (one allowed at a time)
-  findPendingPolls(authorId) {
-    return Object.values(loadJson(POLLS_FILE)).filter(
-      (p) => p.pending && !p.closed && p.authorId === authorId
-    );
-  },
-  closePoll(pollId) {
-    const data = loadJson(POLLS_FILE);
-    if (data[pollId]) {
-      data[pollId].closed = true;
-      saveJson(POLLS_FILE, data);
-      return true;
-    }
-    return false;
-  },
-  // Delete polls closed more than 30 days ago, or open polls older than 90 days
-  prunePolls() {
-    const data = loadJson(POLLS_FILE);
-    const now = Date.now();
-    let changed = false;
-    for (const [id, poll] of Object.entries(data)) {
-      const age = now - (poll.createdAt || now);
-      if ((poll.closed && age > 30 * 24 * 3600 * 1000) || age > 90 * 24 * 3600 * 1000) {
-        delete data[id];
-        changed = true;
-      }
-    }
-    if (changed) saveJson(POLLS_FILE, data);
-  },
+  // (The poll store lived here until Dec 15, 2026: the /poll
+  // command was removed in the Dec 10-11 cleanup and nothing ever
+  // called these again - deep review §4. Discord native polls
+  // carry no bot-side state.)
 
   // ---- Rosters: { rosterId: { eventName, roster: { userId: role|null }, channelId, messageId, createdAt } } ----
   saveRoster(rosterId, data) {
