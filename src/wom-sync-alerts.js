@@ -1101,27 +1101,37 @@ async function onMemberRejoin(client, userId) {
 }
 
 // ---- Daily sweep ------------------------------------------------------
-// Who is still in the guild: the shared member cache first, the roles
-// snapshot file second. Null when neither can answer, so the sweep
-// fails closed instead of guessing at drift.
+// Who is still in the guild. `live` says whether the answer came
+// from a FRESH member fetch: the strict fetch first, then the
+// shared cache (which may serve a minutes-old copy after a failed
+// fetch), then the roles snapshot file (up to 5 minutes old).
+// Issue computation may use any of them, but the departed prune
+// below acts only on a live list (Dec 15, 2026, deep review B10):
+// on a failed fetch the snapshot can still show a person who just
+// left, and pruning their brand-new leave entry against it would
+// delete the departure the leave hook recorded moments earlier.
+// Null when no source can answer, so the sweep fails closed
+// instead of guessing at drift.
 async function guildPresence(guild) {
+  const shape = (members, live) => ({
+    ids: new Set(members.keys()),
+    live,
+    nameOf: (id) => {
+      const m = members.get(id);
+      return m ? m.displayName || (m.user && m.user.username) || `user ${id}` : `user ${id}`;
+    },
+  });
   try {
-    const { getMembers } = require('./guild-cache');
-    const members = await getMembers(guild);
-    if (members) {
-      return {
-        ids: new Set(members.keys()),
-        nameOf: (id) => {
-          const m = members.get(id);
-          return m ? m.displayName || (m.user && m.user.username) || `user ${id}` : `user ${id}`;
-        },
-      };
-    }
+    const { getMembersStrict, getMembers } = require('./guild-cache');
+    const fresh = await getMembersStrict(guild);
+    if (fresh) return shape(fresh, true);
+    const cached = await getMembers(guild);
+    if (cached) return shape(cached, false);
   } catch { /* fall through to the snapshot */ }
   try {
     const snap = JSON.parse(fs.readFileSync(SNAPSHOT_FILE, 'utf8'));
     if (snap && snap.members && typeof snap.members === 'object') {
-      return { ids: new Set(Object.keys(snap.members)), nameOf: (id) => `user ${id}` };
+      return { ids: new Set(Object.keys(snap.members)), live: false, nameOf: (id) => `user ${id}` };
     }
   } catch { /* no snapshot yet */ }
   return null;
@@ -1174,7 +1184,11 @@ async function collectIssues(client) {
   const gIndex = groupIndex(groupNames);
   let departedChanged = false;
   for (const [userId, dep] of Object.entries(departed)) {
-    const backInGuild = presence.ids.has(userId) && !(dep && dep.via === 'panel');
+    // The presence backstop prunes only against a LIVE member list:
+    // a stale cache or snapshot answer never deletes a leave entry
+    // (Dec 15, 2026, deep review B10 - fail closed, like the
+    // checklist resolution check).
+    const backInGuild = presence.live && presence.ids.has(userId) && !(dep && dep.via === 'panel');
     let panelDone = false;
     if (dep && dep.via === 'panel') {
       const snapshot = {

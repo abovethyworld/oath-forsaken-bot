@@ -33,11 +33,12 @@
 // its Dec 9, 2026 lifecycle: it clears when its names leave the
 // group, or on restore / rejoin.
 // Written only by the leave hook, the rejoin hook, and the
-// sweep's prune. A missing or corrupt file reads as "nobody
-// departed".
+// sweep's prune. A missing file reads as "nobody departed"; a
+// corrupt one is quarantined and alerted by loadJsonSafe, never
+// silently treated as empty (Dec 15, 2026).
 const fs = require('fs');
 const path = require('path');
-const { atomicWrite } = require('./store');
+const { atomicWrite, loadJsonSafe } = require('./store');
 const { normName } = require('./membership');
 
 const DEPARTED_FILE = path.join(__dirname, '..', 'data', 'departed.json');
@@ -80,26 +81,29 @@ function womIdsFromLinkEntry(entry, rsns) {
 }
 
 function loadDeparted() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(DEPARTED_FILE, 'utf8'));
-    if (!raw || typeof raw !== 'object') return {};
-    const out = {};
-    for (const [userId, dep] of Object.entries(raw)) {
-      if (!dep || typeof dep !== 'object') continue;
-      const rsns = (Array.isArray(dep.rsns) ? dep.rsns : [])
-        .filter((r) => typeof r === 'string' && r.trim())
-        .map((r) => r.trim());
-      out[userId] = {
-        name: typeof dep.name === 'string' && dep.name ? dep.name : null,
-        rsns,
-        at: typeof dep.at === 'number' ? dep.at : 0,
-        via: cleanVia(dep.via),
-        womIds: cleanWomIds(dep.womIds),
-      };
-    }
-    return out;
-  } catch { /* first run or unreadable: nobody departed */ }
-  return {};
+  // Read through the house corrupt-file policy (Dec 15, 2026, deep
+  // review B7): a corrupt registry is quarantined aside and alerted,
+  // never silently read as "nobody departed" - the old raw read did
+  // exactly that, and the next recordDeparture then saved {} + one
+  // entry over it, wiping the whole registry and disarming the
+  // departed gate without a trace.
+  const raw = loadJsonSafe(DEPARTED_FILE, () => ({}),
+    (v) => v && typeof v === 'object' && !Array.isArray(v));
+  const out = {};
+  for (const [userId, dep] of Object.entries(raw)) {
+    if (!dep || typeof dep !== 'object') continue;
+    const rsns = (Array.isArray(dep.rsns) ? dep.rsns : [])
+      .filter((r) => typeof r === 'string' && r.trim())
+      .map((r) => r.trim());
+    out[userId] = {
+      name: typeof dep.name === 'string' && dep.name ? dep.name : null,
+      rsns,
+      at: typeof dep.at === 'number' ? dep.at : 0,
+      via: cleanVia(dep.via),
+      womIds: cleanWomIds(dep.womIds),
+    };
+  }
+  return out;
 }
 
 function saveDeparted(map) {
@@ -122,11 +126,17 @@ function recordDeparture(userId, name, rsns, via, womIds) {
   if (!clean.length) return;
   const map = loadDeparted();
   const prior = map[String(userId)];
+  // Once a departure is recorded as a staff panel removal, it stays
+  // 'panel' (Dec 15, 2026, deep review B15): a later server leave
+  // re-recording the same person must not flip the kind, or a
+  // rejoin would clear the entry while the panel-removal case is
+  // still open, stripping the alert's durable source.
+  const priorVia = prior ? cleanVia(prior.via) : null;
   map[String(userId)] = {
     name: typeof name === 'string' && name ? name : null,
     rsns: clean,
     at: Date.now(),
-    via: cleanVia(via),
+    via: priorVia === 'panel' ? 'panel' : cleanVia(via),
     womIds: { ...(prior ? cleanWomIds(prior.womIds) : {}), ...cleanWomIds(womIds) },
   };
   saveDeparted(map);
