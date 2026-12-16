@@ -21,6 +21,17 @@ function suggestionsChannelId() {
   return config.channels && config.channels.suggestions;
 }
 
+// The real Mod-Log channel, for the anonymous-suggestion author
+// record. Its own config key on purpose: config.channels.modLog
+// points at Mod-And-Notes (the known trap - notes.js reads it
+// deliberately, note posts belong there) and must never be used
+// here. Same precedent as config.pluginConnect.logChannelId.
+// (Dec 16, 2026: the author record posted into the notes channel
+// until the key split - the second half of the staff-log reroute.)
+function anonLogChannelId() {
+  return (config.suggestions && config.suggestions.logChannelId) || null;
+}
+
 function isOnCooldown(userId) {
   if (cooldowns.size >= 1000) {
     const nowMs = Date.now();
@@ -187,7 +198,7 @@ async function handleSuggestModal(interaction) {
 
   if (anon) {
     // Staff record of who posted. The public post stays anonymous.
-    const logId = config.channels && config.channels.modLog;
+    const logId = anonLogChannelId();
     const logChannel = logId ? await interaction.client.channels.fetch(logId).catch(() => null) : null;
     if (logChannel) {
       await logChannel
@@ -261,4 +272,4 @@ function eventSuggestPanelPayload() {
   };
 }
 
-module.exports = { handleSuggestButton, handleSuggestModal, suggestPanelPayload, eventSuggestPanelPayload };
+module.exports = { handleSuggestButton, handleSuggestModal, suggestPanelPayload, eventSuggestPanelPayload, anonLogChannelId };

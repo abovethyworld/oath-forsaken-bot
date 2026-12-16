@@ -80,8 +80,19 @@ function standingPayload(guildId, targetId) {
   return { content: line, components: [row, row2] };
 }
 
+// The real Mod-Log channel, for the Set standing audit lines. Its
+// own config key on purpose: config.channels.modLog points at
+// Mod-And-Notes (the known trap - notes.js reads it deliberately,
+// note posts belong there) and must never be used here. Same
+// precedent as config.pluginConnect.logChannelId. (Dec 16, 2026:
+// these audit lines posted into the notes channel until the key
+// split - the second half of the staff-log reroute.)
+function modLogChannelId() {
+  return (config.websiteControls && config.websiteControls.logChannelId) || null;
+}
+
 async function postModLog(interaction, line) {
-  const log = interaction.guild?.channels.cache.get(config.channels.modLog);
+  const log = interaction.guild?.channels.cache.get(modLogChannelId());
   if (log) {
     await log
       .send({ content: line })
@@ -253,4 +264,6 @@ module.exports = {
   standingPayload,
   handleWebsiteControlsButton,
   handleWebsiteControlsSelect,
+  modLogChannelId,
+  postModLog,
 };

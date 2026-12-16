@@ -115,6 +115,15 @@ function reconcile(userId, member, atMs) {
 // of the list itself changing.
 function reconcileAll(groupNames, atMs) {
   const links = membership.loadLinks();
+  // B-12 guard (Dec 16, 2026): an empty links read is a FAILED read,
+  // never a roster of zero. The links file always holds the clan's
+  // links; if it loads empty (corrupt file quarantined, read error),
+  // every member computes as out of the group and every open tenure
+  // stretch would end at once. Skip the reconcile untouched instead.
+  if (!links || Object.keys(links).length === 0) {
+    console.error('Tenure: reconcile skipped - RSN links read came back empty (treated as a failed read, B-12 guard).');
+    return 0;
+  }
   const ids = membership.computeMemberIds(links, groupNames);
   const all = new Set([...Object.keys(links), ...Object.keys(load().users)]);
   let changed = 0;

@@ -6,8 +6,8 @@
 // renamed. This module watches for the drift and posts the issues
 // to the checklist thread as one embed so staff can fix the group
 // by hand (the bot has no WOM write access). It never edits the
-// group, pings only the clan owner role (Lord of Chaos), and stays
-// silent when the two lists agree.
+// group, pings only the one configured role (see PING_ROLE_ID
+// below), and stays silent when the two lists agree.
 //
 // Three triggers:
 //  - A member leaving (guildMemberRemove, wired in index.js): if any
@@ -102,9 +102,13 @@ const TEXT = {
   cancelled: 'Cancelled.',
 };
 
-// The only role a WOM sync post may ping: Lord of Chaos, the clan
-// owner. Sourced from config so a role re-make is a config edit.
-const PING_ROLE_ID = (config.roles && config.roles.owner) || null;
+// The only role a WOM sync post may ping. Normally Lord of Chaos,
+// the clan owner (config.roles.owner). config.womSync.pingRoleId
+// overrides it: for January 2027 the pings point at Inquisitor
+// (Louie + Kyle) while the owner is away. REVERT after January by
+// removing womSync.pingRoleId from config.json (or setting it back
+// to the Lord of Chaos id 1558578603359207555) and restarting.
+const PING_ROLE_ID = (config.womSync && config.womSync.pingRoleId) || (config.roles && config.roles.owner) || null;
 
 const LINES = {
   leave: (name, rsns) => `${name} (${rsns}). Remove from the group by hand.`,
@@ -208,7 +212,7 @@ function buildPanelPayload(cases, page = 0) {
   return { embeds: [embed], components: [doneRow, navRow], allowedMentions: { parse: [] } };
 }
 
-// The ping for one new case: owner role only, nobody else.
+// The ping for one new case: the configured ping role only, nobody else.
 function buildPingPayload(c) {
   if (!PING_ROLE_ID) return { content: c.text || c.line, allowedMentions: { parse: [] } };
   return {
