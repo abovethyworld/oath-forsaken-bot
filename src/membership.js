@@ -76,13 +76,21 @@ function readJson(file) {
 // Published WOM group names, or null when the file cannot be read, so
 // callers can fail closed instead of treating everyone as a non-member.
 function loadGroupNames() {
-  const raw = readJson(GROUP_FILE);
+  // B20 policy (Dec 16, 2026, security hunt B-6): a corrupt group
+  // file is quarantined by the store loader (Bot Health told)
+  // instead of silently reading as no group at all.
+  const raw = store.loadJsonSafe(GROUP_FILE, () => null, (v) => Array.isArray(v));
   if (!Array.isArray(raw)) return null;
   return raw.map((x) => (x && typeof x.rsn === 'string' ? x.rsn : null)).filter(Boolean);
 }
 
 function loadLinks() {
-  const raw = readJson(LINKS_FILE);
+  // Same B20 policy: a corrupt links file used to read as {} here,
+  // and downstream sweeps (tenure reconcile, champion role checks)
+  // then treated every member as unlinked. The store loader
+  // quarantines the bad file and alerts instead of letting the
+  // next save bury the real links.
+  const raw = store.loadJsonSafe(LINKS_FILE, () => null, (v) => v && typeof v === 'object');
   return raw && typeof raw === 'object' ? raw : {};
 }
 

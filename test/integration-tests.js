@@ -307,18 +307,26 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     const config = require('../src/config');
     const staffId = (config.tickets?.staffRoleIds || [])[0];
     const guild = mockGuild({ roles: [mockRole(staffId, 'Staff', 10)] });
+    // Unique ids per run (Dec 16, 2026): decisions persist in
+    // data/applications.json under __decided[threadId], and the old
+    // fixed 'thread1'/'applicant1' pair collided with residue from
+    // earlier direct runs, so both clicks bailed as "already
+    // decided" before the in-memory lock was ever exercised.
+    const uniq = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6)}`;
+    const applicantId = `applicant-${uniq}`;
+    const threadId = `thread-${uniq}`;
     // Target member (the applicant)
-    const targetMember = mockMember({ id: 'applicant1', guild, roleIds: [] });
-    guild.members.fetch = async (id) => (id === 'applicant1' ? targetMember : null);
+    const targetMember = mockMember({ id: applicantId, guild, roleIds: [] });
+    guild.members.fetch = async (id) => (id === applicantId ? targetMember : null);
 
     const makeInteraction = () => {
       const staffMember = mockMember({ id: 'staff1', guild, roleIds: [staffId] });
       const i = mockInteraction({
-        customId: 'apply:approve:applicant1:iron: bracket',
+        customId: `apply:approve:${applicantId}:iron: bracket`,
         member: staffMember,
         guild,
         channel: {
-          id: 'thread1',
+          id: threadId,
           isThread: () => true,
           name: 'Iron App from test',
           setName: async () => {},

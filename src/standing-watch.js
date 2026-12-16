@@ -567,7 +567,13 @@ async function handleStandingWatchButton(interaction) {
     return;
   }
   try {
-    if (implied === 'friend') store.clearMembershipStanding(guildId, id);
+    if (implied === 'friend') {
+      store.clearMembershipStanding(guildId, id);
+      // B-9 (Dec 16, 2026): a staff Record of a Friend standing is
+      // a staff move, same as the Website controls button - the
+      // self-serve Become a Member flow must not silently undo it.
+      try { store.markFriendMoveBlock(guildId, id, interaction.user.id); } catch { /* the record itself landed */ }
+    }
     else store.setMembershipStanding(guildId, id, implied, 'standing-watch');
   } catch (err) {
     console.error(`${TAG} standing write failed:`, err.message);

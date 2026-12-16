@@ -9,7 +9,8 @@
 const fs = require('fs');
 const path = require('path');
 const { getClogPages } = require('./runeprofile');
-const { getRsn } = require('./teams');
+const { getRsn, getRsnEntry } = require('./teams');
+const { normName } = require('./membership');
 
 const LUCK = (() => {
   try {
@@ -119,10 +120,25 @@ async function clogHasNow(rsn, targetName, ids) {
 
 const fmtDate = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
+// The plugin drops log only proves anything when the RSN is
+// plugin-verified to the claimant (Dec 16, 2026, security hunt B-2
+// follow-on): the log is keyed by name alone, so without the trust
+// gate anyone could ride a log written under a name they merely
+// typed. Mirrors the plugin_trusted gate the site publish paths use.
+function dropsTrustedFor(userId, rsn) {
+  if (!userId || !rsn) return false;
+  try {
+    const entry = getRsnEntry(userId);
+    return (entry.verified || []).some((v) => normName(v) === normName(rsn));
+  } catch {
+    return false;
+  }
+}
+
 // Run the checks for one proof thread. postedAt is the contract's
 // post time: the drop has to land after it. Returns { status, lines }
 // where status is 'proven', 'not', or 'unknown'.
-async function verifyProof({ rsn, proof, postedAt, feedLines }) {
+async function verifyProof({ rsn, proof, postedAt, feedLines, dropsTrusted = false }) {
   const lines = [];
   if (!proof || !proof.type) return { status: 'unknown', lines: ['This contract has no proof target. Staff judge the screenshot.'] };
   if (!rsn) {
@@ -141,9 +157,9 @@ async function verifyProof({ rsn, proof, postedAt, feedLines }) {
 
   if (proof.type === 'drop' || proof.type === 'clog') {
     const ids = itemIdsForName(proof.target);
-    // 1. Plugin drops log.
-    const entries = readDropEntries(rsn);
-    const hit = findDropSince(entries, ids, postedAt);
+    // 1. Plugin drops log (trusted names only, see dropsTrustedFor).
+    const entries = dropsTrusted ? readDropEntries(rsn) : [];
+    const hit = dropsTrusted ? findDropSince(entries, ids, postedAt) : null;
     if (hit) {
       lines.push(`Plugin drop log: ${proof.target} dropped from ${hit.source} at ${fmtDate(hit.at)}, after the contract was posted.`);
       return { status: 'proven', lines };
@@ -154,7 +170,8 @@ async function verifyProof({ rsn, proof, postedAt, feedLines }) {
       lines.push(`Clan chat feed: "${feedHit.text.slice(0, 180)}" at ${fmtDate(feedHit.at)}, after the contract was posted.`);
       return { status: 'proven', lines };
     }
-    if (ids.length && !entries.length) lines.push('Drops log: no plugin drops recorded for this player yet.');
+    if (!dropsTrusted) lines.push('Drops log: not counted - this name is not plugin-verified to the claimant, so the log cannot prove the drop.');
+    else if (ids.length && !entries.length) lines.push('Drops log: no plugin drops recorded for this player yet.');
     else if (ids.length) lines.push(`Drops log: no ${proof.target} since the contract was posted.`);
     else lines.push(`Drops log: ${proof.target} is not in the scored item table, so the log cannot be matched by item.`);
     lines.push('Clan chat feed: no broadcast naming this player and item since the post date.');
@@ -174,6 +191,7 @@ async function verifyProof({ rsn, proof, postedAt, feedLines }) {
 
 module.exports = {
   verifyProof,
+  dropsTrustedFor,
   resolveRsn: (userId) => getRsn(userId),
   _internals: { itemIdsForName, slugFor, findDropSince, findFeedHit, clogHasInPages },
 };

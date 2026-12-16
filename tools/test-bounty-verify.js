@@ -46,8 +46,20 @@ assert.strictEqual(findFeedHit(feed.slice(0, 2), 'Checker Toon', 'Magic fang', P
       proof: { type: 'drop', target: 'Magic fang', amount: null },
       postedAt: POSTED,
       feedLines: [],
+      dropsTrusted: true,
     });
     assert.strictEqual(proven.status, 'proven', 'drops log hit after post date should prove');
+
+    // Same log, but the name is not plugin-verified to the claimant:
+    // the drops log must prove nothing (Dec 16, 2026, B-2 follow-on).
+    const untrusted = await verifyProof({
+      rsn: 'Checker Toon',
+      proof: { type: 'drop', target: 'Magic fang', amount: null },
+      postedAt: POSTED,
+      feedLines: [],
+    });
+    assert.notStrictEqual(untrusted.status, 'proven', 'untrusted drops log must not prove');
+    assert.ok(untrusted.lines.some((l) => l.includes('not plugin-verified')), 'untrusted run explains the skipped log');
 
     const feedProven = await verifyProof({
       rsn: 'Checker Toon',

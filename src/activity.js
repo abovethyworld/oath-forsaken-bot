@@ -236,6 +236,15 @@ function parseCcRsn(content) {
 // all-time total under their normalized RSN. Day grain is the
 // store's CC grain — enough for the roster's 14d / 28d / all-time
 // windows, and the section stays tiny (a few dozen speakers).
+// RSN-keyed maps are plain objects (they round-trip through JSON),
+// so a speaker literally named "constructor" would read the
+// prototype's constructor function through the chain and corrupt
+// the count (security hunt B-19). Own-property reads keep every
+// name a plain number.
+function bumpKey(map, key, n) {
+  map[key] = (Object.prototype.hasOwnProperty.call(map, key) ? map[key] : 0) + n;
+}
+
 function recordCcLine(rsn, now = Date.now()) {
   const key = normName(rsn);
   if (!key) return false;
@@ -243,8 +252,8 @@ function recordCcLine(rsn, now = Date.now()) {
   const cc = d.cc;
   const dk = dayKey(now);
   const day = cc.days[dk] || (cc.days[dk] = {});
-  day[key] = (day[key] || 0) + 1;
-  cc.totals[key] = (cc.totals[key] || 0) + 1;
+  bumpKey(day, key, 1);
+  bumpKey(cc.totals, key, 1);
   dirty = true;
   return true;
 }
@@ -432,8 +441,8 @@ function mergeCcBackfill(imp, now = Date.now()) {
     for (const [rawKey, n] of Object.entries(speakers || {})) {
       const key = normName(rawKey);
       if (!key || !(n > 0)) continue;
-      day[key] = (day[key] || 0) + n;
-      cc.totals[key] = (cc.totals[key] || 0) + n;
+      bumpKey(day, key, n);
+      bumpKey(cc.totals, key, n);
       added += n;
     }
     if (added > 0) { out.days++; out.lines += added; }
@@ -486,7 +495,9 @@ function ccAggregates(now = Date.now()) {
     for (const [key, n] of Object.entries(speakers || {})) {
       if (!(n > 0)) continue;
       if (since === null || dk < since) since = dk;
-      const e = byRsn[key] || (byRsn[key] = { all: 0, d1: 0, d7: 0, d14: 0, d28: 0, lastActive: null });
+      const e = Object.prototype.hasOwnProperty.call(byRsn, key)
+        ? byRsn[key]
+        : (byRsn[key] = { all: 0, d1: 0, d7: 0, d14: 0, d28: 0, lastActive: null });
       e.all += n;
       if (inWindow(dk, 1)) e.d1 += n;
       if (inWindow(dk, 7)) e.d7 += n;
@@ -835,6 +846,13 @@ function onMessage(message) {
       return;
     }
     if (message.author.bot) return;
+    // System messages (pin notices, join messages, thread-name
+    // edits) are not the member talking: discord.js flags them with
+    // `system` and a non-default type. Counting them inflated a
+    // member's tally for actions they never took (Dec 16, 2026,
+    // security hunt follow-up).
+    if (message.system) return;
+    if (typeof message.type === 'number' && message.type !== 0 && message.type !== 19) return;
     recordMessage(message.author.id, message.channelId, Date.now());
     // Emoji counts only: the text is scanned for emoji tokens and
     // never stored.

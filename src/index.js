@@ -44,7 +44,7 @@ const { handleModalSubmit, youngAccountFlag } = require('./recruit');
 const { handleSuggestModal } = require('./suggestions');
 const { sweepExpiredBounties } = require('./bounty');
 const { handleTeamModal, handleTeamSelect, handleTeamStepSelect, sweepExpiredTeams, sweepPendingButtons } = require('./teams');
-const { reconcileVerifiedLinks, surfaceHeldPosts, publishRolesSnapshot, revokeCodeFor, handleForceUnlinkSelect, handleForceUnlinkRsnSelect } = require('./plugin-connect');
+const { reconcileVerifiedLinks, verifyFromHeldPosts, surfaceHeldPosts, publishRolesSnapshot, revokeCodeFor, handleForceUnlinkSelect, handleForceUnlinkRsnSelect } = require('./plugin-connect');
 const { watchRenames } = require('./rename-watch');
 const { syncFriends, syncWomGroup } = require('./friends');
 const { syncTotalRoles } = require('./total-roles');
@@ -310,6 +310,11 @@ client.once(Events.ClientReady, async (c) => {
       await step('links-reconcile', async () => {
         const verifiedLinks = await reconcileVerifiedLinks();
         if (verifiedLinks) console.log(`Plugin connect: ${verifiedLinks} verified RSN link(s) reconciled.`);
+        // B-1 (Dec 16, 2026): first syncs are held by the API until
+        // the link verifies; the held post is the code proof, so
+        // verify from it before the held lines are surfaced.
+        const heldVerified = await verifyFromHeldPosts();
+        if (heldVerified) console.log(`Plugin connect: ${heldVerified} verified RSN link(s) from held first syncs.`);
         await surfaceHeldPosts(client);
       });
       await step('rename-watch', () => watchRenames(client), 'Rename watch failed');
@@ -428,7 +433,7 @@ client.once(Events.ClientReady, async (c) => {
   }, 30 * 1000);
   setInterval(() => run('roles-snapshot', () => publishRolesSnapshot(client), 'Roles snapshot publish failed'), 5 * 60 * 1000);
   setInterval(() => run('teams-sweep', () => sweepExpiredTeams(client)), 3600 * 1000);
-  setInterval(() => run('links-reconcile', () => reconcileVerifiedLinks().then(() => surfaceHeldPosts(client))), 3600 * 1000);
+  setInterval(() => run('links-reconcile', () => reconcileVerifiedLinks().then(() => verifyFromHeldPosts()).then(() => surfaceHeldPosts(client))), 3600 * 1000);
   // WOM sync alerts: daily 14:00 UTC sweep of WOM group vs Discord
   // drift, posted to the CC checklist thread (self-scheduling module).
   // B36a: both daily sweeps run through run(), so they record lastOk

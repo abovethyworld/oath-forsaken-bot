@@ -56,7 +56,11 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
   await t('panel: two red buttons, exact labels, no emoji; exact embed body', async () => {
     const sent = [];
     const channel = {
-      id: 'chan-1', guild: { name: 'Oath Forsaken' },
+      // Unique channel id per run (Dec 16, 2026): panel-store keys its
+      // record by channel id, and residue in data/panel-messages.json
+      // from earlier direct runs made postOrEdit try to edit a dead
+      // message instead of sending a fresh panel.
+      id: `chan-panel-${Date.now()}-${Math.floor(Math.random() * 1e6)}`, guild: { name: 'Oath Forsaken' },
       messages: { fetch: async () => null },
       send: async (p) => { sent.push(p); return { id: 'm1' }; },
     };

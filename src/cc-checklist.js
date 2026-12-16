@@ -885,7 +885,7 @@ async function handleCcButton(interaction) {
     return true;
   }
 
-  const data = load();
+  let data = load();
   data.page = data.page || 0;
 
   if (action === 'clearall') {
@@ -919,6 +919,11 @@ async function handleCcButton(interaction) {
     // the tapper used to see "interaction failed" for a clear that
     // had in fact happened.
     await interaction.deferUpdate().catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
+    // Reload after the ack (Dec 16, 2026, security hunt B-4): the
+    // copy loaded at handler entry is stale by now - a filing or a
+    // clear that landed during the ack would be overwritten by the
+    // save below. Every mutating branch re-reads before it writes.
+    data = load();
     const count = data.entries.length;
     const pingIds = data.entries.map(e => e.pingMsgId).filter(Boolean);
     const clearedEntries = data.entries;
@@ -951,6 +956,7 @@ async function handleCcButton(interaction) {
     // Ack first, then re-render (Dec 15, 2026, B4): deferring after
     // the refresh left the tap unacked for the whole panel pass.
     await interaction.deferUpdate().catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
+    data = load(); // reload after the ack (hunt B-4, see confirmclear)
     const totalPages = Math.ceil(data.entries.length / PER_PAGE);
     if (action === 'prev' && data.page > 0) data.page--;
     if (action === 'next' && data.page < totalPages - 1) data.page++;
@@ -974,6 +980,7 @@ async function handleCcButton(interaction) {
       await interaction.editReply({ content: 'Not restored: they have left since that entry was cleared.', components: [] });
       return true;
     }
+    data = load(); // reload after the guard's await (hunt B-4, see confirmclear)
     // Don't restore a duplicate if the same update came back meanwhile.
     if (!data.entries.some((e) => e.id === stash.entry.id)) {
       data.entries.splice(Math.min(stash.index, data.entries.length), 0, stash.entry);
@@ -1005,16 +1012,28 @@ async function handleCcButton(interaction) {
   }
 
   const wantedId = parts.slice(2).join(':');
-  const idx = data.entries.findIndex((e) => e.id === wantedId);
-  if (idx < 0) {
-    await interaction.reply({ content: 'Entry not found. The list may have changed.', ephemeral: true });
-    return true;
-  }
-
-  if (action === 'done') {
+  if (action === 'done' || action === 'hold') {
     // Ack first (Dec 15, 2026, B4): refresh + ping delete + batch
-    // cleanup can pass the 3-second window.
+    // cleanup can pass the 3-second window. Then RELOAD and re-find
+    // the entry (Dec 16, 2026, security hunt B-4): the copy loaded
+    // at handler entry went stale during the ack, and splicing the
+    // stale copy used to resurrect entries another tap had just
+    // cleared (or drop a filing that landed in between).
     await interaction.deferReply({ ephemeral: true }).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
+    data = load();
+    const idx = data.entries.findIndex((e) => e.id === wantedId);
+    if (idx < 0) {
+      await interaction.editReply({ content: 'Entry not found. The list may have changed.', components: [] });
+      return true;
+    }
+    if (action === 'hold') {
+      data.entries[idx].held = !data.entries[idx].held;
+      save(data);
+      await refreshChecklist(interaction.guild);
+      const state = data.entries[idx].held ? 'is on hold' : 'is off hold';
+      await interaction.editReply({ content: `Entry #${idx + 1} ${state}.` });
+      return true;
+    }
     const removed = data.entries.splice(idx, 1)[0];
     // Adjust page if we removed the last entry on the last page
     const totalPages = Math.ceil(data.entries.length / PER_PAGE);
@@ -1043,14 +1062,10 @@ async function handleCcButton(interaction) {
         .setStyle(ButtonStyle.Secondary)
     );
     await interaction.editReply({ content: `Cleared ${whoOf(removed)}.`, components: [undoRow] });
-  } else if (action === 'hold') {
-    await interaction.deferReply({ ephemeral: true }).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
-    data.entries[idx].held = !data.entries[idx].held;
-    save(data);
-    await refreshChecklist(interaction.guild);
-    const state = data.entries[idx].held ? 'is on hold' : 'is off hold';
-    await interaction.editReply({ content: `Entry #${idx + 1} ${state}.` });
+    return true;
   }
+
+  await interaction.reply({ content: 'Entry not found. The list may have changed.', ephemeral: true });
   return true;
 }
 

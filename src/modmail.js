@@ -102,6 +102,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
 const { atomicWrite, loadJsonSafe } = require('./store');
+const { alertHealth } = require('./bot-health');
 const { isStaff, deleteThreadNotification } = require('./utils');
 const { resolveMemberQuery } = require('./notes');
 
@@ -145,6 +146,10 @@ const TEXT = {
   // only when the user opens the conversation by DMing the bot.
   // Awaiting the owner's wording approval.
   openedDmBody: 'You are now talking to Oath Forsaken staff.\nSend your messages here.\nStaff will see them and reply here.',
+  // DRAFT (Dec 16, 2026, security hunt B-5): sent when a member's DM
+  // could not be turned into a thread, so the message is never
+  // dropped in silence again. Awaiting the owner's wording approval.
+  openFailedDmBody: 'Your message did not reach the staff team - the bot could not open your modmail thread just now. Please try again in a few minutes.',
   closedLogTitle: '⛧ Modmail closed ⛧',
   headerTitle: '⛧ Modmail ⛧',
   headerHint: 'Type here to message them by DM.\nLines starting with // stay in this thread.',
@@ -393,15 +398,16 @@ function buildCloseEmbed(name) {
 
 // ---- State --------------------------------------------------------------
 function loadState() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    if (raw && typeof raw === 'object') {
-      return {
-        panelMessageId: raw.panelMessageId || null,
-        conversations: raw.conversations && typeof raw.conversations === 'object' ? raw.conversations : {},
-      };
-    }
-  } catch { /* first run or unreadable: start empty */ }
+  // B20 policy (Dec 16, 2026, security hunt B-6): a corrupt state
+  // file is quarantined and Bot Health told, never read as empty -
+  // the next saveState would have wiped every open conversation.
+  const raw = loadJsonSafe(STATE_FILE, () => null, (v) => v && typeof v === 'object');
+  if (raw) {
+    return {
+      panelMessageId: raw.panelMessageId || null,
+      conversations: raw.conversations && typeof raw.conversations === 'object' ? raw.conversations : {},
+    };
+  }
   return { panelMessageId: null, conversations: {} };
 }
 
@@ -432,11 +438,10 @@ function mutateModmail(fn) {
 }
 
 function loadLog() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(LOG_FILE, 'utf8'));
-    if (raw && typeof raw === 'object') return raw;
-  } catch { /* no log yet */ }
-  return {};
+  // Same B20 policy as loadState: a corrupt transcript file is
+  // quarantined, not read as empty and overwritten by logLine.
+  const raw = loadJsonSafe(LOG_FILE, () => null, (v) => v && typeof v === 'object' && !Array.isArray(v));
+  return raw || {};
 }
 
 // Append one line to the user's transcript. Best-effort: a failed log
@@ -597,18 +602,30 @@ async function openConversationInner(client, user, openedBy) {
       // here would create a second thread for the same person and
       // orphan the real one (Dec 12, 2026).
       console.error(`${TAG} existing thread fetch failed for ${user.id} (transient), conversation kept:`, fetchErr.message);
-      return { thread: null, state, fresh: false };
+      // openFailed: the caller's message was NOT delivered; the DM
+      // handler surfaces that instead of dropping it (B-5).
+      return { thread: null, state, fresh: false, openFailed: true };
     }
     delete state.conversations[user.id];
   }
   const parent = await findParent(client);
-  if (!parent || !parent.threads) return { thread: null, state, fresh: false };
-  const thread = await parent.threads.create({
-    name: threadNameFor(user.username),
-    autoArchiveDuration: 10080,
-    type: ChannelType.PublicThread,
-    reason: 'Modmail conversation',
-  });
+  if (!parent || !parent.threads) return { thread: null, state, fresh: false, openFailed: true };
+  let thread = null;
+  try {
+    thread = await parent.threads.create({
+      name: threadNameFor(user.username),
+      autoArchiveDuration: 10080,
+      type: ChannelType.PublicThread,
+      reason: 'Modmail conversation',
+    });
+  } catch (err) {
+    // A failed create used to propagate to the message handler's
+    // catch-all and the member's DM vanished with only a console
+    // line (Dec 16, 2026, security hunt B-5). Report it as an open
+    // failure so the caller can tell the member and alert staff.
+    console.error(`${TAG} thread create failed for ${user.id}:`, err.message);
+    return { thread: null, state, fresh: false, openFailed: true };
+  }
   await deleteThreadNotification(parent, thread);
   // Staff are thread members from the moment the thread exists, so
   // the opening ping below lands and later replies show as unreads
@@ -974,7 +991,7 @@ async function handleModmailModal(interaction) {
     }
   }
   await interaction.editReply({
-    embeds: [buildStartedCard({ username: member.user.username, threadId: thread ? thread.id : null })],
+    embeds: [buildStartedCard({ username: member.user.username, threadId: thread ? thread.id : null, failed: !thread })],
   });
 }
 
@@ -992,8 +1009,19 @@ async function handleModmailMessage(message) {
       const attachments = [...message.attachments.values()];
       const text = relayText(message.content, attachments);
       if (!text) return;
-      const { thread } = await openConversation(message.client, message.author, 'user');
-      if (!thread) return;
+      const { thread, openFailed } = await openConversation(message.client, message.author, 'user');
+      if (!thread) {
+        // B-5 (Dec 16, 2026): never drop a member's DM in silence.
+        // Tell them it did not reach staff, note it in the
+        // transcript, and alert Bot Health (alertHealth throttles
+        // per key, so an outage cannot spam the channel).
+        if (openFailed) {
+          await message.author.send({ content: TEXT.openFailedDmBody }).catch(() => {});
+          logLine(message.author.id, 'system', 'Modmail thread could not be opened; this message was not delivered and the member was sent the failure notice.');
+          await alertHealth(message.client, 'modmail-open-failed', `Modmail: a member's DM could not be opened into a thread (user ${message.author.id}). The message was not delivered; the member was sent the failure notice.`).catch(() => {});
+        }
+        return;
+      }
       const embed = buildUserRelayEmbed({
         user: {
           id: message.author.id,

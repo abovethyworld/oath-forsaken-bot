@@ -571,12 +571,10 @@ function specsForActivity(activity) {
 const SPECS_FILE = path.join(__dirname, '..', 'data', 'specs.json');
 
 function loadSpecs() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(SPECS_FILE, 'utf8'));
-    return raw && typeof raw === 'object' ? raw : {};
-  } catch {
-    return {};
-  }
+  // B20 policy (Dec 16, 2026, security hunt B-6): a corrupt specs
+  // file is quarantined and Bot Health told, never read as empty -
+  // saveSpecs would have wiped every activity spec.
+  return require('./store').loadJsonSafe(SPECS_FILE, () => ({}), (raw) => raw && typeof raw === 'object');
 }
 
 function saveSpecs(specs) {
@@ -2361,13 +2359,11 @@ function badgeLabel(id) {
 }
 
 function loadBadges() {
-  let raw;
-  try {
-    raw = JSON.parse(fs.readFileSync(BADGES_FILE, 'utf8'));
-  } catch {
-    return { users: {} };
-  }
-  if (!raw || typeof raw !== 'object') return { users: {} };
+  // B20 policy (Dec 16, 2026, security hunt B-6): a corrupt badges
+  // file is quarantined and Bot Health told, never read as empty -
+  // saveBadges would have wiped every earned badge.
+  const raw = require('./store').loadJsonSafe(BADGES_FILE, () => null, (v) => v && typeof v === 'object');
+  if (!raw) return { users: {} };
   if (raw.users && typeof raw.users === 'object') return raw;
   // v1 migration: { userId: badgeId } becomes a statement on the member's
   // active account. Runs once; the file is v2 from then on.
