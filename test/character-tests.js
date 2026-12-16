@@ -130,6 +130,26 @@ async function main() {
   assert.deepStrictEqual(owned.map((p) => p.id), [13262, 13178, 9955], 'owned = quantity>0 on any linked RSN, deduped');
   assert.deepStrictEqual(character.ownedPets('999999999999999999'), [], 'unlinked member owns nothing on record');
 
+  // --- daily pet sync (Dec 16, 2026, audit finding 2): the sync reads the
+  // links file and pushes one entry per linked member; a failed push
+  // rejects so the daily job records a failure instead of a false OK.
+  // (It silently returned 0 for three days: the read went through a
+  // require('./io') helper that never existed in this repo.) ---
+  {
+    const fs = require('fs');
+    const linksOnDisk = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'rsn-links.json'), 'utf8'));
+    fetchCalls.length = 0;
+    const pushed = await character.syncAllPets();
+    assert.strictEqual(pushed, Object.keys(linksOnDisk).length, 'one entry per linked member');
+    const syncCalls = fetchCalls.filter((c) => c.url.endsWith('/api/bot/pets/sync'));
+    assert.ok(syncCalls.length >= 1, 'the Worker pets/sync endpoint was called');
+    const sent = JSON.parse(syncCalls[0].opts.body);
+    assert.strictEqual(sent.entries.length, pushed, 'the batch carries every entry');
+    fetchHandler = async () => ({ ok: false, json: async () => ({}) });
+    await assert.rejects(() => character.syncAllPets(), /pet sync/, 'a failed Worker push rejects');
+    fetchHandler = async () => ({ ok: true, json: async () => ({}) });
+  }
+
   // --- stats: active RSN pick + WOM totals (never the fitness record) ---
   assert.strictEqual(character.activeRsnFor('111111111111111111'), 'MainName', 'no active set: first linked RSN');
   assert.strictEqual(character.activeRsnFor('222222222222222222'), 'SecondName', 'the entry active RSN wins over list order');

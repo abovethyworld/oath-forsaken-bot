@@ -1006,6 +1006,12 @@ async function handleModmailMessage(message) {
     // with the user as author, like the reference bots.
     if (message.channel.type === ChannelType.DM) {
       if (ownerId() && message.author.id === ownerId()) return; // the owner DMs people directly, not via the bot
+      // Dec 16, 2026 (full audit): a DM starting with the text-command
+      // prefix is a card command, not a modmail - the showoff router
+      // answers those. Without this filter, !kc in a DM ALSO opened a
+      // staff thread and pinged Doorman + the owner.
+      const rawText = String(message.content || '').trimStart();
+      if (rawText.startsWith('!') || rawText.startsWith('/!')) return;
       const attachments = [...message.attachments.values()];
       const text = relayText(message.content, attachments);
       if (!text) return;

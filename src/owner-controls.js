@@ -116,7 +116,7 @@ const TEXT = {
   panelTextClear: 'Clear override',
   panelTextCleared: (key) => `Cleared. ${key} is back to the original text.`,
   panelTextSavedGuide: 'Saved. The new wording shows on the next /help.',
-  panelTextSavedPanel: 'Saved. Panels pick it up on their next post or re-post with Repost panels.',
+  panelTextSavedPanel: 'Saved. Panels that repost pick it up on their next post. Rules, Ranks and Roles are hand-built - those show it after a manual repost.',
 };
 
 // ---- State ------------------------------------------------------------

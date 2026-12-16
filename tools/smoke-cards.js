@@ -187,7 +187,8 @@ function sec(name) {
   await t('clog scrolls summary card', () => S.clogPayload('scrolls', PRIMARY, OWNER));
   const dryZulrah = await t('dry card (Zulrah)', () => S.dryPayload('zulrah', PRIMARY, OWNER));
   const gainsWeek = await t('gains card', () => S.gainsPayload(PRIMARY, 'week', OWNER), false);
-  await t('pb reply', () => S.pbPayload('', PRIMARY, OWNER), false);
+  // (No pb reply test: /pb was retired Dec 16, 2026 - it could never
+  // answer, no clan plugin and its flag file never existed.)
   await t('compare overall', () => S.compareOverallPayload(PRIMARY, PARTNER, OWNER, OWNER));
   await t('compare skills', () => S.compareSkillsPayload(PRIMARY, PARTNER, OWNER, OWNER, {}));
   await t('compare skill inspect (Fishing)', () => S.compareSkillsPayload(PRIMARY, PARTNER, OWNER, OWNER, { skill: 'fishing' }));

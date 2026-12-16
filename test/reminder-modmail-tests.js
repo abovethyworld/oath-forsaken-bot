@@ -46,7 +46,7 @@ const {
   STAFF_COLOR,
   USER_COLOR,
 } = require('../src/modmail');
-const { buildEmbed, buildPingMessage, PANEL_COLOR, whoOf, displayNameOf } = require('../src/reminder-panel');
+const { buildEmbed, buildPingMessage, PANEL_COLOR, whoOf, displayNameOf, pingTarget } = require('../src/reminder-panel');
 
 const DAY = 24 * 3600 * 1000;
 const NOW = 1766000000000;
@@ -310,17 +310,35 @@ check('reminder panel embed: empty state is the one-line CC-style all-clear', ()
   assert.strictEqual(e.fields, undefined);
 });
 
-check('grouped ping: one message, owner mentioned once, tracked people never mentioned', () => {
+check('grouped ping: one message, ping target mentioned once, tracked people never mentioned', () => {
   const pings = [
     { key: 'na:1', kind: 'na', userId: '1', stage: 1 },
     { key: 'guest:2', kind: 'guest', userId: '2', stage: 3 },
   ];
-  const msg = buildPingMessage(pings, '999', (id) => ({ 1: 'Fresh', 2: 'Gamma' }[id]));
+  const msg = buildPingMessage(pings, '<@999>', (id) => ({ 1: 'Fresh', 2: 'Gamma' }[id]));
   assert.strictEqual((msg.match(/<@999>/g) || []).length, 1);
   assert.ok(!msg.includes('<@1>') && !msg.includes('<@2>'));
   assert.ok(msg.includes('Fresh (not applied, day 1)'));
   assert.ok(msg.includes('Gamma (guest check-in, day 3)'));
-  assert.strictEqual(buildPingMessage([], '999', () => 'x'), null);
+  assert.strictEqual(buildPingMessage([], '<@999>', () => 'x'), null);
+});
+
+check('ping target: the configured role leads; the owner joins only when he lacks the role', () => {
+  const owner = config.reminders.pingUserId;
+  const roleId = config.reminders.pingRoleId;
+  assert.ok(owner && roleId, 'the live config carries both ping ids');
+  const memberWith = (has) => ({ roles: { cache: { has: (id) => id === roleId && has } } });
+  // Owner holds the role: role mention only.
+  let t = pingTarget(new Map([[owner, memberWith(true)]]));
+  assert.strictEqual(t.lead, `<@&${roleId}>`);
+  assert.deepStrictEqual(t.allowedMentions, { roles: [roleId] });
+  // Owner lacks the role: role + owner mentions.
+  t = pingTarget(new Map([[owner, memberWith(false)]]));
+  assert.strictEqual(t.lead, `<@&${roleId}> <@${owner}>`);
+  assert.deepStrictEqual(t.allowedMentions, { roles: [roleId], users: [owner] });
+  // Membership unreadable: owner mentioned too, rather than risk silence.
+  t = pingTarget(new Map());
+  assert.strictEqual(t.lead, `<@&${roleId}> <@${owner}>`);
 });
 
 // ---- gone quiet (Dec 15, 2026) ----------------------------------------------
@@ -403,17 +421,17 @@ check('goneQuietSentFromRows: memory mirrors the listed rows and their spells', 
   });
 });
 
-check('gone-quiet ping: one message, owner mentioned once, the quiet person never mentioned', () => {
+check('gone-quiet ping: one message, ping target mentioned once, the quiet person never mentioned', () => {
   const msg = buildGoneQuietPingMessage(
     [{ userId: 'm1', standing: 'Member', mark: 60 }, { userId: 'f1', standing: 'Friend of the Clan', mark: 90 }],
-    '999',
+    '<@999>',
     (id) => ({ m1: 'Berk', f1: 'Limp' }[id]),
   );
   assert.strictEqual((msg.match(/<@999>/g) || []).length, 1);
   assert.ok(!msg.includes('<@m1>') && !msg.includes('<@f1>'));
   assert.ok(msg.includes('Berk (Member, 60 days quiet)'));
   assert.ok(msg.includes('Limp (Friend of the Clan, 90 days quiet)'));
-  assert.strictEqual(buildGoneQuietPingMessage([], '999', () => 'x'), null);
+  assert.strictEqual(buildGoneQuietPingMessage([], '<@999>', () => 'x'), null);
 });
 
 check('reminder panel embed: the Gone quiet section renders name-first with standing and last active', () => {

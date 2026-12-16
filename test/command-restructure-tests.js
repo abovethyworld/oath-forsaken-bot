@@ -1,5 +1,6 @@
 // Tests for the Dec 14, 2026 command restructure: twelve slash
-// commands remain; the removed commands' work lives on buttons
+// commands remained; /pb was retired Dec 16, 2026 (eleven remain).
+// The removed commands' work lives on buttons
 // (Staff Controls, Owner Controls, the /profile card, the
 // /leaderboard card's Roster view).
 const assert = require('node:assert');
@@ -7,10 +8,10 @@ const assert = require('node:assert');
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
-test('exactly the twelve commands register', () => {
+test('exactly the eleven commands register', () => {
   const { commands } = require('../src/commands');
   const names = commands.map((c) => c.data.name).sort();
-  assert.deepStrictEqual(names, ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'pb', 'profile', 'skills', 'total']);
+  assert.deepStrictEqual(names, ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'profile', 'skills', 'total']);
 });
 
 test('removed modules export no slash commands', () => {

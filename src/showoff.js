@@ -5,7 +5,6 @@ const { AttachmentBuilder, EmbedBuilder, SlashCommandBuilder, ActionRowBuilder, 
 const womMod = require('./wom');
 const { getStats, getCachedStats, statsFetchedAt, combatLevel, kcStandings, mergedPlayers, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, beginWriteBatch, endWriteBatch } = require('./wom');
 const { runRefresh, peekRefresh } = require('./refresh');
-const { loadFlags } = require('./plugin-connect');
 const { getClogPageWithItems, getClogPages, getClogTotal, getClogSummary, getProfile, getCachedClogTotal, getCachedClogPage, getCachedClogPageItems, seedCollectionLog, hasCachedClogPages } = require('./runeprofile');
 const { ACTIVITIES, kcColumnsForTeam, getRsn, clogPageForActivity, loadRsnLinks, rsnLinkRow, getRsnEntry, getStatedBadge, setStatedBadge, womBadgeFor, badgeForAccount, BADGE_WORDS } = require('./teams');
 const { decodePng } = require('./party-board');
@@ -2932,80 +2931,16 @@ function lbAutocompleteChoices(focused) {
   return all.filter((c) => !q || c.name.toLowerCase().includes(q) || c.value.includes(q)).slice(0, 25);
 }
 
-const PLUGIN_MEMBERS_DIR = path.join(__dirname, '..', 'data', 'plugin-sync', 'members');
-
-// A member's plugin-sync record (personal bests, collection log),
-// or null when they have never synced.
-function pluginRecord(rsn) {
-  try {
-    const raw = fs.readFileSync(path.join(PLUGIN_MEMBERS_DIR, `${siteSlug(rsn)}.json`), 'utf8');
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
 function normName(s) {
   return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function pbTime(entry) {
-  if (entry.time) return String(entry.time);
-  if (typeof entry.seconds === 'number') {
-    const m = Math.floor(entry.seconds / 60);
-    const s = entry.seconds - m * 60;
-    return m ? `${m}:${s.toFixed(1).padStart(4, '0')}` : `${s.toFixed(1)}s`;
-  }
-  return '-';
-}
-
-// !pb: personal bests from the clan plugin's sync. !pb [name] lists
-// them; !pb <boss> [name] shows one boss. Nothing is fetched live:
-// the record is a local file the plugin API writes.
-async function pbPayload(activity, rsn, userId) {
-  // Hidden until the clan plugin is live (ruling 2026-11-21): PBs come
-  // from the plugin's sync, so before launch every lookup is a dead
-  // end. The flag is hot-read, so flipping it lights this up as-is.
-  if (!loadFlags().pluginLive) {
-    return { content: 'Personal bests are not available yet.' };
-  }
-  const gate = await ownAccountGate(userId, rsn);
-  if (gate) return gate;
-  await ensureSynced(rsn);
-  const record = pluginRecord(rsn);
-  const pbs = (record && record.personalBests) || {};
-  const all = Object.entries(pbs).filter(([, e]) => e && typeof e === 'object');
-  if (!all.length) {
-    return { content: `No personal bests synced for **${rsn}** yet.` };
-  }
-  if (userId) noteUse(userId, 'pb');
-  if (activity) {
-    const entry = kcEntry(activity);
-    const targets = new Set([normName(activity)]);
-    if (entry) {
-      targets.add(normName(entry.name));
-      for (const c of entry.cols) targets.add(normName(c.metric));
-    }
-    const hit = all.find(([key, e]) => targets.has(normName(e.boss || key)) || targets.has(normName(key)));
-    if (!hit) {
-      return { content: `No ${entry ? entry.name : activity} personal best synced for **${rsn}** yet. \`!pb\` shows the ${all.length} they do have.` };
-    }
-    const [key, e] = hit;
-    const boss = e.boss || (entry && entry.name) || key;
-    const card = await fetchCard('/pb', {
-      mode: 'single', rsn, badge: cardBadgeFor(rsn, null), boss, time: pbTime(e),
-      killCount: e.killCount || null, at: e.at || null,
-    });
-    if (card) return withProfileButton({ files: [new AttachmentBuilder(card, { name: 'pb.png' })] }, 'pbs', '-', rsn);
-    return CARD_DOWN;
-  }
-  const rows = all
-    .map(([key, e]) => ({ boss: e.boss || key, time: pbTime(e) }))
-    .sort((a, b) => a.boss.localeCompare(b.boss));
-  const card = await fetchCard('/pb', { mode: 'list', rsn, badge: cardBadgeFor(rsn, null), rows });
-  if (card) return withProfileButton({ files: [new AttachmentBuilder(card, { name: 'pb.png' })] }, 'pbs', '-', rsn);
-  return CARD_DOWN;
-}
+// /pb and !pb were retired Dec 16, 2026 (full audit finding 1): PBs
+// only ever came from a clan plugin sync, there is no clan plugin,
+// and the pluginLive flag file never existed - every call answered
+// "Personal bests are not available yet." The command, the text
+// twin, the profile-hub PBs tab and the /profile tab choice are all
+// gone; if PBs ever get a real source, this is rebuilt then.
 
 // Like takeActivity, but the activity is optional: only consumes the
 // leading tokens when they actually name a known activity.
@@ -3902,16 +3837,6 @@ async function handleCompareCommand(message, args) {
   await replyPayload(message, [names.a, names.b], compareOverallPayload(names.a, names.b, uid));
 }
 
-async function handlePbCommand(message, args) {
-  const cd = checkCooldown(message.author.id, 'pb');
-  if (cd.wait) { if (cd.notify) await message.reply(cooldownText(cd.wait)).catch(() => {}); return; }
-  const activity = takeOptionalActivity(args);
-  const { rsn, error, payload } = resolveName(args, message.author.id);
-  if (error) { await message.reply(error).catch(() => {}); return; }
-  if (payload) { await message.reply(payload).catch(() => {}); return; }
-  await replyPayload(message, rsn, pbPayload(activity, rsn, message.author.id));
-}
-
 async function handleLeaderboardCommand(message, args) {
   const cd = checkCooldown(message.author.id, 'leaderboard');
   if (cd.wait) { if (cd.notify) await message.reply(cooldownText(cd.wait)).catch(() => {}); return; }
@@ -4092,7 +4017,7 @@ async function handleAutocomplete(interaction) {
   const focused = interaction.options.getFocused();
   const choices = interaction.commandName === 'dry'
     ? dryAutocompleteChoices(focused)
-    : interaction.commandName === 'kc' || interaction.commandName === 'pb'
+    : interaction.commandName === 'kc'
     ? kcAutocompleteChoices(focused)
     : interaction.commandName === 'clog'
       ? clogAutocompleteChoices(focused)
@@ -5045,8 +4970,7 @@ const commands = [
           { name: 'PvM', value: 'pvm' },
           { name: 'Clogs', value: 'clogs' },
           { name: 'Dry', value: 'dry' },
-          { name: 'Gains', value: 'gains' },
-          { name: 'PBs', value: 'pbs' })),
+          { name: 'Gains', value: 'gains' })),
     run: async (interaction) => {
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
@@ -5098,20 +5022,6 @@ const commands = [
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
       if (await slashCooldown(interaction, 'total')) return;
       await slashReply(interaction, () => totalPayload(rsn, interaction.user.id));
-    },
-  },
-  {
-    data: new SlashCommandBuilder()
-      .setName('pb')
-      .setDescription("Show a player's personal best times")
-      .addStringOption((o) => o.setName('activity').setDescription('One boss (leave empty for all of them)').setAutocomplete(true))
-      .addStringOption((o) => o.setName('player').setDescription('RuneScape name (blank = you)').setAutocomplete(true)),
-    run: async (interaction) => {
-      const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
-      if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
-      if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
-      if (await slashCooldown(interaction, 'player')) return;
-      await slashReply(interaction, () => pbPayload(interaction.options.getString('activity'), rsn, interaction.user.id));
     },
   },
   {
@@ -5168,7 +5078,7 @@ const commands = [
 
 // ---- Profile hub ---------------------------
 // One message that walks every card: tab rows (Overview, Skills,
-// PvM, Clogs / Dry, Gains, PBs), a divider, and a branch row
+// PvM, Clogs / Dry, Gains), a divider, and a branch row
 // (Leaderboard, Compare, Change player). Every tab reuses the
 // standalone card builders, so the numbers never drift from the
 // commands. Discord caps a message at 5 component rows: the shell
@@ -5177,12 +5087,11 @@ const commands = [
 // fields join with '|' (never in a name), '-' means empty, the
 // RSN's spaces are '_'. Owner is the member who opened the hub;
 // only they change its player.
-const HUB_TABS = ['overview', 'skills', 'pvm', 'clogs', 'dry', 'gains', 'pbs'];
+const HUB_TABS = ['overview', 'skills', 'pvm', 'clogs', 'dry', 'gains'];
 const HUB_TAB_LABEL = {
   overview: 'Overview', skills: 'Skills', pvm: 'PvM', clogs: 'Clogs',
-  dry: 'Dry', gains: 'Gains', pbs: 'PBs',
+  dry: 'Dry', gains: 'Gains',
 };
-const PLUGIN_LINE = 'Personal bests are not available yet.';
 
 function hubEncode(st) {
   const f = (v) => (v ? String(v).replace(/ /g, '_') : '-');
@@ -5211,7 +5120,7 @@ function hubTabRows(st) {
     .setDisabled(st.tab === tab);
   return [
     new ActionRowBuilder().addComponents(btn('overview'), btn('skills'), btn('pvm'), btn('clogs')),
-    new ActionRowBuilder().addComponents(btn('dry'), btn('gains'), btn('pbs')),
+    new ActionRowBuilder().addComponents(btn('dry'), btn('gains')),
   ];
 }
 
@@ -5590,11 +5499,6 @@ async function hubTabCard(st, userId) {
       return { files: p.files, rows: [new ActionRowBuilder().addComponents(
         btn('day'), btn('week'), btn('month'), btn('year'))] };
     }
-    case 'pbs': {
-      const card = await fetchCard('/pb-notice', { rsn, badge: cardBadgeFor(rsn, null) });
-      if (card) return { files: [new AttachmentBuilder(card, { name: 'pb.png' })], rows: [] };
-      return { content: PLUGIN_LINE, rows: [] };
-    }
     case 'overview':
     default: {
       const p = await profilePayload(rsn, userId);
@@ -5707,7 +5611,7 @@ async function hubUpdate(interaction, st) {
   await interaction.deferUpdate().catch(() => {});
   const payload = await hubRender(st, interaction.user.id);
   if (!payload) return;
-  if (payload.files || st.tab === 'pbs') {
+  if (payload.files) {
     await interaction.editReply(hubMsg(payload)).catch(() => {});
   } else {
     await interaction.followUp({ ...payload, ephemeral: true }).catch(() => {});
@@ -5719,7 +5623,7 @@ async function hubUpdate(interaction, st) {
 async function hubEditReply(interaction, st) {
   const payload = await hubRender(st, interaction.user.id);
   if (!payload) return;
-  if (payload.files || st.tab === 'pbs') {
+  if (payload.files) {
     await interaction.editReply(hubMsg(payload)).catch(() => {});
   } else {
     await interaction.followUp({ ...payload, ephemeral: true }).catch(() => {});
@@ -5728,8 +5632,7 @@ async function hubEditReply(interaction, st) {
 
 // The board matching the hub's tab: Overview -> Overall,
 // Skills -> Skills, Clogs -> Clogs, Dry -> Driest, Gains ->
-// Gains, PvM -> the open boss's board (variant included),
-// PBs -> Overall.
+// Gains, PvM -> the open boss's board (variant included).
 function hubBoardStateFor(st) {
   const lb = lbDefaultState();
   if (st.tab === 'skills') {
@@ -6171,4 +6074,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handlePbCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, pbPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };

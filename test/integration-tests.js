@@ -253,11 +253,12 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     const names = commands.map((c) => c.data.name);
     const dupes = names.filter((n, i) => names.indexOf(n) !== i);
     assert.strictEqual(dupes.length, 0, `duplicate command names: ${dupes.join(',')}`);
-    // Key commands present: exactly the twelve of the Dec 14, 2026
-    // restructure (the ten showoff cards, /help, /activity).
+    // Key commands present: the twelve of the Dec 14, 2026
+    // restructure minus /pb, retired Dec 16, 2026 (it could never
+    // answer - no clan plugin, its flag file never existed).
     assert.deepStrictEqual([...names].sort(),
-      ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'pb', 'profile', 'skills', 'total'],
-      'the twelve commands of the Dec 14, 2026 restructure');
+      ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'profile', 'skills', 'total'],
+      'the eleven commands after the /pb retirement');
     // Retired in the Dec 10, 2026 command cleanup: the ten /setup-*
     // commands (three live on as the Owner Controls Repost panels
     // button, seven as /setup choices), /poll-close (now the Close

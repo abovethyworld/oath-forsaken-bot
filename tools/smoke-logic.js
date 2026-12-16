@@ -488,7 +488,7 @@ function sec(name) {
 
     // Welcome posts: linked members are not told to link.
     ok('prelink: initiate welcome swaps the link bullet', U.buildInitiateWelcome('111', ['Found Name']).includes('**Your RSN is already linked:** **Found Name**')
-      && U.buildInitiateWelcome('111').includes('Hit **Link RSN**'));
+      && U.buildInitiateWelcome('111').includes('Run /profile and hit **Link RSN**'));
     ok('promotion welcome: exact approved wording, real Initiate emoji, literal label',
       U.buildPromotionWelcome('123456789012345678') ===
         '<:initiate:1558454896095797259> Initiate\n⛧ ━━━━━━━━━━ ⛧\n\n<@123456789012345678> has now become a member of Oath Forsaken.\n\n⛧ Welcome officially to the Forsaken ⛧');
@@ -1685,7 +1685,8 @@ function sec(name) {
     JSON.stringify(setupBtns));
   ok('help: setup card carries the DropTracker steps from the guide page',
     !!setupDesc
-      && setupDesc.includes('DropTracker is a separate RuneLite plugin.')
+      && setupDesc.includes('DropTracker is a separate RuneLite plugin made by other people.')
+      && setupDesc.includes('It is not the clan bot.')
       && setupDesc.includes('Install the plugin:')
       && setupDesc.includes('5. In the DropTracker settings, open the Advanced section and turn on Use API.')
       && setupDesc.includes('Run `/claim-rsn` with your in-game name.')
@@ -1726,7 +1727,7 @@ function sec(name) {
     const key = 'guide.getting-started';
     const before = pt.get(key);
     ok('panel-text: guide get serves the bundled text before any edit',
-      typeof before === 'string' && before.includes('In three steps:'), String(before).slice(0, 80));
+      typeof before === 'string' && before.includes('In four steps:'), String(before).slice(0, 80));
     const setRes = pt.set(key, 'Officer wording line one\nOfficer line two');
     const stored = JSON.parse(fs.readFileSync(path.join(tmp, 'panel-text.json'), 'utf8'));
     ok('panel-text: guide set lands in the flat overrides map, never a guide copy',
@@ -3909,11 +3910,11 @@ function sec(name) {
       const ac6 = acIx('skill', 'att', UZ); await S.handleAutocomplete(ac6);
       ok('player autocomplete: the skill box still returns skills', ac6.responded.length > 0 && !ac6.responded.some((c) => /^Z/.test(c.value)));
       const cmds = S.commands.map((c) => c.data.toJSON());
-      const withAc = ['total', 'skills', 'profile', 'kc', 'gains', 'clog', 'pb', 'dry'].every((n) => {
+      const withAc = ['total', 'skills', 'profile', 'kc', 'gains', 'clog', 'dry'].every((n) => {
         const o = cmds.find((c) => c.name === n).options.find((x) => x.name === 'player');
         return o && o.autocomplete === true;
       });
-      ok('player autocomplete: enabled on total, skills, profile, kc, gains, clog, pb, dry', withAc);
+      ok('player autocomplete: enabled on total, skills, profile, kc, gains, clog, dry', withAc);
     } finally {
       womZ.getStats = realGetStatsZ;
       womZ.searchPlayers = realSearchZ;
