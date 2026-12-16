@@ -12,7 +12,6 @@ const ROSTERS_FILE = path.join(__dirname, '..', 'data', 'rosters.json');
 const HOLDS_FILE = path.join(__dirname, '..', 'data', 'seniority-holds.json');
 const ASSIGNED_FILE = path.join(__dirname, '..', 'data', 'seniority-assigned.json');
 const MEMBERSHIP_FILE = path.join(__dirname, '..', 'data', 'membership.json');
-const FRIEND_MOVE_FILE = path.join(__dirname, '..', 'data', 'friend-move-blocks.json');
 
 // B20: one policy for every loader that would otherwise read a corrupt file
 // as "empty" and let the next save write over the real data. On a non-ENOENT
@@ -125,17 +124,6 @@ function pruneRosterRecords(all) {
     }
   }
   return changed;
-}
-
-// B-9 helper (see the Move-to-Friend block methods on the store):
-// remove one block entry if present. loadJson throws on a corrupt
-// block file, so callers that must not fail wrap this themselves.
-function clearFriendMoveBlockEntry(guildId, userId) {
-  const data = loadJson(FRIEND_MOVE_FILE);
-  if (data[guildId] && data[guildId][userId]) {
-    delete data[guildId][userId];
-    saveJson(FRIEND_MOVE_FILE, data);
-  }
 }
 
 module.exports = {
@@ -322,12 +310,6 @@ module.exports = {
     data[guildId] ??= {};
     data[guildId][userId] = { standing, at: Date.now(), via };
     saveJson(MEMBERSHIP_FILE, data);
-    // A fresh member/guest record supersedes a staff Move-to-Friend
-    // block (B-9 below): staff, an approval, or a role sync decided
-    // the standing again, so the self-serve gate lifts.
-    if (standing === 'member' || standing === 'guest') {
-      try { clearFriendMoveBlockEntry(guildId, userId); } catch { /* block cleanup never blocks a standing write */ }
-    }
   },
   // The Website controls panel's hand fix: drop one member's
   // record entirely. Only ever run by a staff tap; nothing calls
@@ -336,33 +318,6 @@ module.exports = {
     const data = loadJson(MEMBERSHIP_FILE);
     if (data[guildId]) delete data[guildId][userId];
     saveJson(MEMBERSHIP_FILE, data);
-  },
-
-  // ---- Staff Move-to-Friend blocks: { guildId: { userId: { at, by } } } ----
-  // (Dec 16, 2026, security hunt B-9.) Friend standing has no
-  // membership record - the record is cleared on the move - so the
-  // fact that STAFF moved this person to Friend (Website controls
-  // Move to Friend, or a standing-watch Record of a hand role
-  // change) needs its own record. Without it, the self-serve
-  // Become a Member button silently undid a staff move (the
-  // Mr Squirrel case, Dec 11, 2026). The block only gates the
-  // self-serve flow while the person holds the Friend role and not
-  // the Member role; ordinary Friends (application path, no block)
-  // keep the existing flow untouched. Any member/guest standing
-  // write clears it (see setMembershipStanding above).
-  markFriendMoveBlock(guildId, userId, by) {
-    const data = loadJson(FRIEND_MOVE_FILE);
-    data[guildId] ??= {};
-    data[guildId][userId] = { at: Date.now(), by: by || null };
-    saveJson(FRIEND_MOVE_FILE, data);
-  },
-  clearFriendMoveBlock(guildId, userId) {
-    clearFriendMoveBlockEntry(guildId, userId);
-  },
-  getFriendMoveBlock(guildId, userId) {
-    const data = loadJson(FRIEND_MOVE_FILE);
-    const entry = data[guildId] && data[guildId][userId];
-    return entry && typeof entry === 'object' ? entry : null;
   },
 
   // (The poll store lived here until Dec 15, 2026: the /poll

@@ -361,26 +361,6 @@ function cleanupCaseRefusal(userId) {
   return null;
 }
 
-// A member STAFF moved to Friend of the Clan must not undo that
-// move with this button (Dec 16, 2026, security hunt B-9; the
-// Mr Squirrel case, Dec 11, 2026: a staff Move to Friend was
-// silently reversed by a self-promotion the same day). The block
-// is recorded by the staff move itself (store.markFriendMoveBlock)
-// and cleared by any later member/guest standing write, so
-// ordinary Friends - who arrived by application and carry no
-// block - keep this flow exactly as before. DRAFT wording in the
-// same pattern as the cleanup refusal above; flagged for the owner.
-function friendMoveRefusal(guildId, member) {
-  try {
-    if (!store.getFriendMoveBlock(guildId, member.id)) return null;
-    const friendRole = config.roles && config.roles.friend;
-    if (friendRole && member.roles.cache.has(friendRole) && !holdsMemberRole(member)) {
-      return 'Staff moved you to Friend of the Clan, so this one is theirs to change. Ask in Contact Staff and they will sort it.';
-    }
-  } catch { /* no block state readable: the role gates decide */ }
-  return null;
-}
-
 // Become a Member: guest picks iron/main, bot promotes instantly
 async function showMemberSelect(interaction) {
   const types = config.recruit?.types || {};
@@ -392,11 +372,6 @@ async function showMemberSelect(interaction) {
   const caseRefusal = cleanupCaseRefusal(member.id);
   if (caseRefusal) {
     await interaction.reply({ content: caseRefusal, ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
-    return;
-  }
-  const friendRefusal = friendMoveRefusal(interaction.guild.id, member);
-  if (friendRefusal) {
-    await interaction.reply({ content: friendRefusal, ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
   if (holdsMemberRole(member)) {
@@ -433,13 +408,6 @@ async function handleMemberSelect(interaction) {
   const member = interaction.member;
   if (!types.guest?.roleId) {
     await interaction.reply({ content: 'The guest role is not set up. Tell staff.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
-    return;
-  }
-  // B-9 re-check at the pick, same as the door: a staff Move to
-  // Friend between opening the menu and picking still blocks.
-  const friendRefusalPick = friendMoveRefusal(interaction.guild.id, member);
-  if (friendRefusalPick) {
-    await interaction.reply({ content: friendRefusalPick, ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
   // Re-verify guest status: they may have been approved via normal application
@@ -511,11 +479,6 @@ async function handleMemberConfirm(interaction) {
   // Re-verify before executing: roles may have changed since the pick.
   const types = config.recruit?.types || {};
   const member = interaction.member;
-  const friendRefusalConfirm = friendMoveRefusal(interaction.guild.id, member);
-  if (friendRefusalConfirm) {
-    await interaction.update({ content: friendRefusalConfirm, components: [] }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
-    return;
-  }
   if (holdsMemberRole(member)) {
     await interaction.update({ content: 'You are already a member of the clan.', components: [] }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
@@ -547,14 +510,6 @@ async function executePromotion(interaction, choice) {
   // record over an open case.
   if (cleanupCaseRefusal(member.id)) {
     await interaction.editReply({ content: 'Your clan standing is being reviewed by staff right now, so this cannot go through. Ask in Contact Staff and they will sort it.', components: [] }).catch((e) => console.error('[tickets.js] Non-fatal error:', e.message));
-    return;
-  }
-
-  // Same re-check for a staff Move to Friend (B-9): the block may
-  // have landed between the confirm tap and execution.
-  const friendRefusalExec = friendMoveRefusal(guild.id, member);
-  if (friendRefusalExec) {
-    await interaction.editReply({ content: friendRefusalExec, components: [] }).catch((e) => console.error('[tickets.js] Non-fatal error:', e.message));
     return;
   }
 
