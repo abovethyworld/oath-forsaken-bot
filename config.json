@@ -721,7 +721,8 @@
     "owner": "1558578603359207555"
   },
   "womSync": {
-    "panelChannelId": "1573498380510826567"
+    "panelChannelId": "1573498380510826567",
+    "pingRoleId": "1558578613404696596"
   },
   "reminders": {
     "panelChannelId": "1573498380510826567",
@@ -732,6 +733,9 @@
     "logChannelId": "1558881164452696105"
   },
   "pluginConnect": {
+    "logChannelId": "1558881164452696105"
+  },
+  "websiteControls": {
     "logChannelId": "1558881164452696105"
   },
   "modmail": {
@@ -872,6 +876,7 @@
     "high": "1575939053985996860"
   },
   "suggestions": {
+    "logChannelId": "1558881164452696105",
     "emojiIds": {
       "bluepartyhat": "1559102058555113583",
       "fishing": "1574219634838732884",

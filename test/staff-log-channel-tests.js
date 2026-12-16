@@ -67,6 +67,48 @@ test('note posts still resolve through config.channels.modLog', () => {
   assert.ok(src.includes('config.channels.modLog'), 'notes.js keeps the notes-channel key');
 });
 
+// ---- Second half of the reroute (Dec 16, 2026): the two direct
+// readers b6f9a06 deliberately left - website-controls' Set standing
+// audit lines and suggestions' anonymous-author record. Both now
+// resolve through their own section-scoped logChannelId keys to the
+// real Mod-Log, on the same precedent. Note posts still stay.
+const wc = require('../src/website-controls');
+const sugg = require('../src/suggestions');
+
+test('website-controls audit lines resolve to the real Mod-Log', () => {
+  assert.strictEqual(wc.modLogChannelId(), MOD_LOG_ID);
+  assert.strictEqual(config.websiteControls.logChannelId, MOD_LOG_ID);
+  assert.notStrictEqual(wc.modLogChannelId(), config.channels.modLog);
+});
+
+test('postModLog sends the audit line to Mod-Log, never the notes channel', async () => {
+  const sent = [];
+  const mkChan = (id) => ({ send: async (payload) => { sent.push({ id, payload }); } });
+  const cache = new Map([[MOD_LOG_ID, mkChan(MOD_LOG_ID)], [NOTES_ID, mkChan(NOTES_ID)]]);
+  const interaction = { guild: { channels: { cache: { get: (id) => cache.get(id) } } } };
+  await wc.postModLog(interaction, 'Website controls: test audit line');
+  assert.deepStrictEqual(sent, [{ id: MOD_LOG_ID, payload: { content: 'Website controls: test audit line' } }]);
+});
+
+test('website-controls no longer reads the notes channel for its audit log', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'website-controls.js'), 'utf8');
+  assert.ok(!src.includes('cache.get(config.channels.modLog)'), 'postModLog must not fetch via channels.modLog');
+  assert.ok(src.includes('config.websiteControls.logChannelId') || src.includes('websiteControls && config.websiteControls'),
+    'the accessor reads the websiteControls key');
+});
+
+test('suggestions author record resolves to the real Mod-Log', () => {
+  assert.strictEqual(sugg.anonLogChannelId(), MOD_LOG_ID);
+  assert.strictEqual(config.suggestions.logChannelId, MOD_LOG_ID);
+  assert.notStrictEqual(sugg.anonLogChannelId(), config.channels.modLog);
+});
+
+test('suggestions no longer reads the notes channel for the author record', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'suggestions.js'), 'utf8');
+  assert.ok(src.includes('const logId = anonLogChannelId();'), 'the anon block resolves through the accessor');
+  assert.ok(!src.includes('const logId = config.channels'), 'the old channels.modLog read is gone');
+});
+
 (async () => {
   for (const f of queue) await f();
   console.log(`\nstaff-log-channel: ${passed} passed, ${failed} failed`);

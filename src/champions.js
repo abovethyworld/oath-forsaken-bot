@@ -194,7 +194,23 @@ function ownersMap(deps) {
   for (const [userId, entry] of Object.entries(loadLinks())) {
     for (const rsn of entryRsns(entry)) if (!owners.has(normName(rsn))) owners.set(normName(rsn), userId);
   }
-  return owners;
+  // B-12 guard (Dec 16, 2026): an empty links read is a FAILED read,
+  // never a roster of zero. The links file always holds the clan's
+  // links; if it loads empty (corrupt file quarantined, read error),
+  // every winner looks unlinked and the role sync would strip every
+  // winner role while the title pushes file work for nobody real.
+  // Return null instead: every caller skips its sweep untouched.
+  return owners.size ? owners : null;
+}
+
+// Shared bail-out for the B-12 guard: log it, alert Bot-Health once
+// per throttle window, and let the caller skip without acting.
+async function linksGuardTrip(client, where) {
+  console.error(`Champions: ${where} skipped - RSN links read came back empty (treated as a failed read, B-12 guard).`);
+  try {
+    await require('./bot-health').alertHealth(client, 'champions:links-guard',
+      'Champions: a sweep was skipped because the RSN links read came back empty. Winner roles and title filings were left untouched; the next sweep retries.');
+  } catch {}
 }
 
 function normOf(deps) {
@@ -292,6 +308,7 @@ async function syncWinnerRoles(client, recorded, deps = {}) {
     const members = await getMembers(guild);
     if (!members) return;
     const owners = ownersMap(deps);
+    if (!owners) { await linksGuardTrip(client, 'winner role sync'); return; }
     const norm = normOf(deps);
     const now = nowOf(deps);
     const gone = goneIndex(deps);
@@ -444,6 +461,7 @@ async function fileTitleSets(client, entries, deps = {}) {
     const guild = guildOf(client);
     if (!guild) return false;
     const owners = ownersMap(deps);
+    if (!owners) { await linksGuardTrip(client, 'title set filing'); return false; }
     const norm = normOf(deps);
     const staff = await staffUserIds(guild, deps);
     const gone = goneIndex(deps);
@@ -511,6 +529,7 @@ async function fileTitleOffs(client, recorded, deps = {}) {
     const guild = guildOf(client);
     if (!guild) return false;
     const owners = ownersMap(deps);
+    if (!owners) { await linksGuardTrip(client, 'title off filing'); return false; }
     const norm = normOf(deps);
     const now = nowOf(deps);
     const staff = await staffUserIds(guild, deps);
