@@ -163,11 +163,15 @@ client.once(Events.ClientReady, async (c) => {
   // heartbeat fresh and hide a freeze from the healthcheck (two silent
   // freezes, Oct 17/18). Now the healthcheck fails within ~3 min and Docker
   // restarts the bot on its own.
+  const { touchBootSession } = require('./bot-health');
   const heartbeat = () => {
     if (!c.isReady()) return;
     try {
       require('node:fs').writeFileSync('/tmp/bot-heartbeat', String(Date.now()));
     } catch {}
+    // Same 60s tick keeps the boot-session stamp fresh, so the next
+    // boot can report how long this run was up (see bot-health.js).
+    touchBootSession();
   };
   heartbeat();
   setInterval(heartbeat, 60 * 1000);
@@ -175,7 +179,10 @@ client.once(Events.ClientReady, async (c) => {
   // Job tracking: records last success/failure per job and tells staff
   // about failures in the health channel.
   const jobStatus = require('./job-status');
-  const { ensureHealthChannel, alertHealth } = require('./bot-health');
+  const { ensureHealthChannel, alertHealth, beginBootSession, formatUptime } = require('./bot-health');
+  // Measure the previous run BEFORE this run's stamps overwrite its
+  // state file; the boot post below reports that figure.
+  const prevRunSecs = beginBootSession();
   healthClient = client;
   require('./store').setHealthClient(client);
   const failOpts = (name, label) => ({
@@ -211,7 +218,11 @@ client.once(Events.ClientReady, async (c) => {
     const ch = await ensureHealthChannel(client);
     if (ch) {
       const when = new Date().toISOString().replace('T', ' ').slice(0, 16);
-      await alertHealth(client, 'boot', `The bot is up. Started ${when} UTC.`);
+      // The uptime line reports the PREVIOUS run: this run is seconds
+      // old by definition, so its own figure was always 0m/1m. No prior
+      // session on record -> no uptime line at all.
+      const suffix = prevRunSecs === null ? '' : `\nLast run: ${formatUptime(prevRunSecs)}`;
+      await alertHealth(client, 'boot', `The bot is up. Started ${when} UTC.`, { suffix });
     }
   })().catch((e) => console.error('Health start-up note failed:', e.message));
 
