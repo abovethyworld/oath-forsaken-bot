@@ -274,7 +274,7 @@ function restoreFile(file, orig) {
       };
       await modmail.handleModmailMessage(message);
       assert.strictEqual(sentToUser.length, 1, 'the member got exactly one failure notice');
-      assert.ok(String(sentToUser[0].content).includes('did not reach the staff team'));
+      assert.ok(String(sentToUser[0].content).includes('didn\'t reach staff'));
       const logFile = path.join(DATA, 'modmail-log.json');
       const log = fs.existsSync(logFile) ? JSON.parse(fs.readFileSync(logFile, 'utf8')) : {};
       const lines = log['user-b5-test'] || [];

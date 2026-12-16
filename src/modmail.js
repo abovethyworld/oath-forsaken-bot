@@ -149,7 +149,7 @@ const TEXT = {
   // DRAFT (Dec 16, 2026, security hunt B-5): sent when a member's DM
   // could not be turned into a thread, so the message is never
   // dropped in silence again. Awaiting the owner's wording approval.
-  openFailedDmBody: 'Your message did not reach the staff team - the bot could not open your modmail thread just now. Please try again in a few minutes.',
+  openFailedDmBody: 'Your message didn\'t reach staff. Try again in a few minutes.',
   closedLogTitle: '⛧ Modmail closed ⛧',
   headerTitle: '⛧ Modmail ⛧',
   headerHint: 'Type here to message them by DM.\nLines starting with // stay in this thread.',
