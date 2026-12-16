@@ -13,8 +13,10 @@ const config = require('./config');
 const store = require('./store');
 
 const STATE_FILE = path.join(__dirname, '..', 'data', 'comp-reminders.json');
-const RITUALIST_ROLE_ID = '1558578610988916736';
-const LORD_OF_CHAOS_ROLE_ID = '1558578603359207555';
+// Ritualist + Lord of Chaos, from config (the id lint keeps raw
+// Discord ids out of src/).
+const PING_ROLE_IDS = (config.compReminders && config.compReminders.pingRoleIds) || [];
+const PING_LEAD = PING_ROLE_IDS.map((id) => `<@&${id}>`).join(' ');
 const COMP_NAMES = ['Boss of the Week', 'Skill of the Week', 'Raid of the Week'];
 const ANCHOR_YMD = '2026-12-11'; // cycle day 0: a Boss of the Week Friday
 const CYCLE = new Map([[0, 'Boss of the Week'], [21, 'Skill of the Week'], [28, 'Raid of the Week']]);
@@ -83,12 +85,12 @@ function staffText(name, when) {
   // calendar event, per the cron's adjustment rule.
   const day = when ? `this ${when.weekday}` : 'this Friday';
   const time = when ? when.timeLabel : '10am ET';
-  return `<@&${RITUALIST_ROLE_ID}> <@&${LORD_OF_CHAOS_ROLE_ID}> ${name} will be starting ${day} at ${time}. Make sure you put up polls today and have the Wise Old Man comp created.`;
+  return `${PING_LEAD} ${name} will be starting ${day} at ${time}. Make sure you put up polls today and have the Wise Old Man comp created.`;
 }
 
 function startText(name, when) {
   const time = when ? when.timeLabel : '10am ET';
-  return `<@&${RITUALIST_ROLE_ID}> <@&${LORD_OF_CHAOS_ROLE_ID}> ${name} starts today at ${time}.`;
+  return `${PING_LEAD} ${name} starts today at ${time}.`;
 }
 
 // Pure decision: which posts are due at `now`, given the calendar
@@ -148,7 +150,7 @@ async function runCompReminders(client, now = new Date()) {
   for (const post of due) {
     await channel.send({
       content: post.text,
-      allowedMentions: { roles: [RITUALIST_ROLE_ID, LORD_OF_CHAOS_ROLE_ID] },
+      allowedMentions: { roles: PING_ROLE_IDS },
     });
     state.posted[post.key] = new Date().toISOString();
     store.saveJson(STATE_FILE, state);
