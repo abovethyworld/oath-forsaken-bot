@@ -114,7 +114,7 @@ async function main() {
   const recoloured = character.designFromApi({ sex: 'm', kits: { hair: 0, jaw: 10 }, colours: { hair: 1 } }, cat);
   assert.deepStrictEqual(character.designToApi(recoloured, cat), recoloured, 'a recolour alone is a real design');
   const switched = character.switchSex({ sex: 'm', kits: { hair: 1, jaw: 10 }, colours: { hair: 0 } }, 'f', cat);
-  assert.strictEqual(switched.kits.hair, 46, 'sex switch keeps the variant position (index 1 -> id 46)');
+  assert.strictEqual(switched.kits.hair, 46, 'sex switch keeps the style by name (Hair 2 -> id 46)');
 
   // --- pet ownership: quantity > 0 only, deduped across RSNs ---
   clogPages.set('MainName', { items: [
@@ -267,7 +267,45 @@ async function main() {
     reply: async () => { throw new Error('sex select should update'); },
   });
   assert.strictEqual(s4.design.sex, 'f');
-  assert.strictEqual(s4.design.kits.hair, 46, 'hair remapped to the female list at the same position');
+  assert.strictEqual(s4.design.kits.hair, 46, 'hair remapped to the female style of the same name');
+
+  // --- F6 (audit, Dec 14 2026): the body-type switch maps styles by NAME, never by list position ---
+  {
+    const raw = JSON.parse(JSON.stringify(RAW_CAT));
+    raw.design.parts[0].variants = {
+      m: [{ id: 0, name: 'Bald' }, { id: 1, name: 'Mohawk' }, { id: 2, name: 'Quiff' }, { id: 3, name: 'Afro (variant)', hidden: true }],
+      f: [{ id: 45, name: 'Bald' }, { id: 46, name: 'Plaits' }, { id: 47, name: 'Quiff' }, { id: 48, name: 'Mohawk' }, { id: 49, name: 'Afro (variant)', hidden: true }],
+    };
+    const c = character.normalizeCatalogue(raw);
+    const sw = (kit, sexFrom = 'm') => character.switchSex({ sex: sexFrom, kits: { hair: kit, jaw: sexFrom === 'm' ? 10 : 292 }, colours: { hair: 1 } }, sexFrom === 'm' ? 'f' : 'm', c);
+    assert.strictEqual(sw(1).kits.hair, 48, 'Mohawk is list position 1 on the male list and position 3 on the female one: it keeps its name');
+    assert.strictEqual(sw(2).kits.hair, 47, 'Quiff keeps its name');
+    assert.strictEqual(sw(3).kits.hair, 49, 'a hidden hat variant also keeps its name (a saved design may wear one)');
+    assert.strictEqual(sw(0).kits.hair, 45, 'Bald keeps its name');
+    assert.strictEqual(sw(46, 'f').kits.hair, 0, 'Plaits has no male counterpart: the part default (the first male style)');
+    assert.strictEqual(sw(1).colours.hair, 1, 'colours are kept');
+    assert.strictEqual(sw(1).kits.jaw, 292, 'a part with one entry per list still maps');
+    assert.strictEqual(character.switchSex({ sex: 'm', kits: { hair: 1, jaw: 10 }, colours: {} }, 'm', c).kits.hair, 1, 'same body type: untouched');
+    // F5/F7: hidden entries are not offered in the style picker (unless worn); colour labels use the catalogue's names
+    const draft = { outfit: [0, 0, 0, 0, 0, 0, 0, 0], design: { sex: 'm', kits: { hair: 1, jaw: 10 }, colours: { hair: 0 } }, pet: null };
+    assert.deepStrictEqual(character.offered(c.design.parts[0].variants.m, 1).map((v) => v.id), [0, 1, 2], 'the hat variant leaves the picker');
+    assert.deepStrictEqual(character.offered(c.design.parts[0].variants.m, 3).map((v) => v.id), [0, 1, 2, 3], '...but stays when the draft wears it');
+    const raw2 = JSON.parse(JSON.stringify(raw));
+    raw2.items.push({ id: 8864, name: 'Crate of fish', slot: 3, covers: [], hidden: 'carried' }, { id: 4501, name: 'Null', slot: 3, covers: [], hidden: 'unnamed' });
+    raw2.design.palettes.hair = [{ index: 0, rgb: [78, 59, 22], name: 'Dark brown' }, { index: 1, rgb: [227, 223, 223] }];
+    const c2 = character.normalizeCatalogue(raw2);
+    const weapons = c2.slots.find((x) => x.slot === 3).items;
+    assert.deepStrictEqual(character.offered(weapons, 0).map((i) => i.id), [4151], 'carried objects and unnamed entries leave the weapon picker');
+    assert.deepStrictEqual(character.offered(weapons, 8864).map((i) => i.id).sort(), [4151, 8864], '...but the worn one stays visible');
+    const s5 = character.newSession('111111111111111111', draft, c2);
+    s5.section = 'colours';
+    const labels = JSON.stringify(character.editorPayload(s5, c2).components.map((r) => r.toJSON()));
+    assert.ok(labels.includes('"label":"Dark brown"'), 'a named colour shows its name');
+    assert.ok(labels.includes('"label":"Colour 2"'), 'an unnamed colour keeps the numbered label');
+    s5.section = 'style'; s5.stylePart = 'hair';
+    const styleLabels = JSON.stringify(character.editorPayload(s5, c2).components.map((r) => r.toJSON()));
+    assert.ok(styleLabels.includes('"label":"Mohawk"') && !styleLabels.includes('Afro (variant)'), 'the style picker does not list the hat variant');
+  }
 
   console.log('character-tests: all passed');
 }
