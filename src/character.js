@@ -73,16 +73,16 @@ async function getCatalogue() {
 }
 
 // The single seam between the Worker's catalogue shape and this module.
-// Worker: { slots:[{slot,name}], items:[{id,name,slot,covers}],
-//   design:{ parts:[{part,label,variants:{m:[{id,name}],f:[...]}}],
-//            colourGroups:[{id,size}], palettes:{groupId:[{index,rgb}]} },
+// Worker: { slots:[{slot,name}], items:[{id,name,slot,covers,hidden?}],
+//   design:{ parts:[{part,label,variants:{m:[{id,name,hidden?}],f:[...]}}],
+//            colourGroups:[{id,size}], palettes:{groupId:[{index,rgb,name}]} },
 //   pets:[{id,name}] }
 function normalizeCatalogue(raw) {
   if (!raw || !Array.isArray(raw.items) || !Array.isArray(raw.slots)) return null;
   const bySlot = new Map(raw.slots.map((s) => [s.slot, []]));
   for (const item of raw.items) {
     if (!bySlot.has(item.slot)) bySlot.set(item.slot, []);
-    bySlot.get(item.slot).push({ id: item.id, name: item.name });
+    bySlot.get(item.slot).push({ id: item.id, name: item.name, ...(item.hidden ? { hidden: true } : {}) });
   }
   for (const list of bySlot.values()) list.sort((a, b) => a.name.localeCompare(b.name));
   const slots = raw.slots.map((s) => ({ slot: s.slot, name: s.name, items: bySlot.get(s.slot) || [] }));
@@ -100,7 +100,7 @@ function normalizeDesign(design) {
       const list = Array.isArray(p.variants[sex]) ? p.variants[sex] : [];
       variants[sex] = list
         .filter((v) => v && Number.isFinite(v.id))
-        .map((v) => ({ id: v.id, name: String(v.name || `${p.label || p.part} ${v.id}`) }));
+        .map((v) => ({ id: v.id, name: String(v.name || `${p.label || p.part} ${v.id}`), ...(v.hidden ? { hidden: true } : {}) }));
     }
     if (variants.m.length || variants.f.length) parts.push({ part: p.part, label: p.label || p.part, variants });
   }
@@ -110,7 +110,7 @@ function normalizeDesign(design) {
       const palette = (design.palettes && design.palettes[g.id]) || [];
       const colours = palette
         .filter((e) => e && Number.isFinite(e.index))
-        .map((e) => ({ index: e.index, rgb: Array.isArray(e.rgb) ? e.rgb : null }))
+        .map((e) => ({ index: e.index, rgb: Array.isArray(e.rgb) ? e.rgb : null, name: typeof e.name === 'string' && e.name ? e.name : null }))
         .sort((a, b) => a.index - b.index);
       if (colours.length) colourGroups.push({ id: g.id, label: COLOUR_GROUP_LABELS[g.id] || g.id, colours });
     }
@@ -160,17 +160,27 @@ function designToApi(design, catalogue) {
   return isDefault ? null : { sex: design.sex, kits: { ...design.kits }, colours: { ...design.colours } };
 }
 
-// Switching body type keeps each part at the same position in its list.
+// Switching body type maps each part by style NAME: the other body's style with the same name, or, when it has none
+// (the two lists are not the same set), that part's default for the new body. Colours are kept. (Audit F6: mapping by
+// list position kept the name for 1 of 71 hairstyles.) Hidden entries (hat variants) are matched too: a saved design may wear one.
 function switchSex(design, sex, catalogue) {
   if (design.sex === sex) return design;
+  const fallback = defaultDesign(catalogue, sex);
   const kits = {};
   for (const part of catalogue.design.parts) {
     const from = part.variants[design.sex] || [];
     const to = part.variants[sex] || [];
-    const idx = from.findIndex((v) => v.id === design.kits[part.part]);
-    kits[part.part] = to.length ? to[Math.min(Math.max(idx, 0), to.length - 1)].id : 0;
+    const cur = from.find((v) => v.id === design.kits[part.part]);
+    const same = cur ? to.find((v) => v.name === cur.name) : null;
+    kits[part.part] = same ? same.id : fallback.kits[part.part];
   }
   return { sex, kits, colours: { ...design.colours } };
+}
+
+// What a picker offers: hidden entries (hat variants of a hairstyle, carried objects, unnamed cache entries) are left
+// out unless the draft already wears one, so the current choice stays visible and changeable.
+function offered(list, currentId) {
+  return list.filter((v) => !v.hidden || v.id === currentId);
 }
 
 // ---------- pet ownership ----------
@@ -417,7 +427,8 @@ function editorPayload(s, catalogue, note) {
 
   if (s.section === 'gear') {
     const slotDef = catalogue.slots.find((x) => x.slot === s.slot) || catalogue.slots[0];
-    const items = slotDef ? slotDef.items : [];
+    const worn = slotDef ? s.outfit[LOOK_SLOTS.indexOf(slotDef.slot)] : 0;
+    const items = slotDef ? offered(slotDef.items, worn) : [];
     const { slice, page, pages } = pageSlice(items, s.page);
     s.page = page;
     embed.setDescription(`**${slotDef ? slotDef.name : ''}** — page ${page + 1} of ${pages}. Pick a slot, then a piece.`);
@@ -440,7 +451,7 @@ function editorPayload(s, catalogue, note) {
     rows.push(actionRow({ kind: 'page', prevLabel: '◀ Pieces', nextLabel: 'Pieces ▶', page, pages }));
   } else if (s.section === 'style') {
     const part = catalogue.design.parts.find((p) => p.part === s.stylePart) || catalogue.design.parts[0];
-    const variants = part ? (part.variants[s.design.sex] || []) : [];
+    const variants = part ? offered(part.variants[s.design.sex] || [], s.design.kits[part.part]) : [];
     const { slice, page, pages } = pageSlice(variants, s.stylePage);
     s.stylePage = page;
     embed.setDescription(`**${part ? part.label : ''}** — page ${page + 1} of ${pages}.`);
@@ -485,7 +496,7 @@ function editorPayload(s, catalogue, note) {
         new StringSelectMenuBuilder()
           .setCustomId(`char:dcolour:${s.token}`)
           .setPlaceholder(`Choose a ${group.label.toLowerCase()}`)
-          .addOptions(slice.map((c) => ({ label: `Colour ${c.index + 1}`, value: String(c.index), default: s.design.colours[group.id] === c.index }))),
+          .addOptions(slice.map((c) => ({ label: (c.name || `Colour ${c.index + 1}`).slice(0, 100), value: String(c.index), default: s.design.colours[group.id] === c.index }))),
       ));
     }
     rows.push(actionRow({ kind: 'cpage', prevLabel: '◀ Colours', nextLabel: 'Colours ▶', page, pages }));
@@ -646,6 +657,7 @@ module.exports = {
   designToApi,
   defaultDesign,
   switchSex,
+  offered,
   ownedPets,
   activeRsnFor,
   totalsFromWom,
