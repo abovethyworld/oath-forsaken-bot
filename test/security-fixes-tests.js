@@ -101,27 +101,81 @@ function restoreFile(file, orig) {
     });
   }
 
-  // ---- B-9: staff Move-to-Friend block lifecycle -------------------
-  console.log('\nB-9 friend-move block');
+  // ---- B-9 reversal: a staff-moved Friend CAN become a member ------
+  // The Dec 16, 2026 security hunt added a block store: staff Move to
+  // Friend wrote a block and the Become a Member flow refused at four
+  // points. Gavin ruled the same day: "Friend of the clan can become
+  // member." The block store, its writes, and all four checks are
+  // removed; this test drives the exact state B-9 used to refuse - a
+  // Friend whose membership record was cleared by a staff move -
+  // through the whole flow and requires the promotion to land.
+  console.log('\nB-9 reversal: staff-moved Friend completes Become a Member');
   {
     const store = require('../src/store');
-    const G = 'guild-b9-test';
-    const U = 'user-b9-test';
-    await t('block is set by a staff move and cleared by a member/guest record', async () => {
-      store.clearFriendMoveBlock(G, U);
-      assert.strictEqual(store.getFriendMoveBlock(G, U), null);
-      store.markFriendMoveBlock(G, U, 'staff-1');
-      const entry = store.getFriendMoveBlock(G, U);
-      assert.ok(entry && entry.by === 'staff-1');
-      // A 'left' record does not lift the block; member/guest does.
-      store.setMembershipStanding(G, U, 'left', 'test');
-      assert.ok(store.getFriendMoveBlock(G, U), 'block survives a left record');
-      store.setMembershipStanding(G, U, 'member', 'test');
-      assert.strictEqual(store.getFriendMoveBlock(G, U), null, 'member record clears the block');
-      store.markFriendMoveBlock(G, U, 'staff-1');
-      store.setMembershipStanding(G, U, 'guest', 'test');
-      assert.strictEqual(store.getFriendMoveBlock(G, U), null, 'guest record clears the block');
-      store.clearFriendMoveBlock(G, U);
+    const tickets = require('../src/tickets');
+    const G = config.guildId;
+    const U = 'user-b9-regression';
+    await t('block store API is gone from the store', async () => {
+      assert.strictEqual(typeof store.markFriendMoveBlock, 'undefined');
+      assert.strictEqual(typeof store.getFriendMoveBlock, 'undefined');
+      assert.strictEqual(typeof store.clearFriendMoveBlock, 'undefined');
+    });
+    await t('staff-moved Friend promotes end to end', async () => {
+      // The staff-move end state: Friend role held, record cleared.
+      store.clearMembershipStanding(G, U);
+      assert.strictEqual(store.getMembership(G)[U], undefined);
+      const roleIds = [
+        config.roles.member,
+        config.roles.friend,
+        config.recruit.types.guest.roleId,
+        config.recruit.types.iron.roleId,
+        config.recruit.types.main.roleId,
+        ...((config.seniorityRanks || []).map((r) => r.roleId)),
+      ];
+      const guild = {
+        id: G,
+        roles: { cache: new Collection(roleIds.map((id) => [id, { id }])) },
+        channels: { cache: new Collection() },
+      };
+      const held = new Collection([[config.roles.friend, { id: config.roles.friend }]]);
+      const member = {
+        id: U,
+        roles: {
+          cache: held,
+          add: async (id) => { held.set(id, { id }); },
+          remove: async (id) => { held.delete(id); },
+        },
+      };
+      // Door: the panel button must offer the account-type menu,
+      // not the old staff-move refusal.
+      let door = null;
+      await tickets.handleTicketButton({
+        customId: 'ticket:create:member',
+        member, guild, guildId: G,
+        reply: async (p) => { door = p; },
+      });
+      assert.ok(door, 'the button answered');
+      assert.ok(!String(door.content || '').includes('Staff moved you'), 'no refusal at the door');
+      assert.ok(Array.isArray(door.components) && door.components.length === 1, 'account-type menu offered');
+      // Pick: no RSN on file for this user, so the pick runs the
+      // promotion directly.
+      let final = null;
+      await tickets.handleMemberSelect({
+        customId: 'member:select',
+        values: ['iron'],
+        member, guild, guildId: G,
+        reply: async (p) => { final = p; },
+        update: async (p) => { final = p; },
+        deferReply: async () => {},
+        editReply: async (p) => { final = p; },
+      });
+      assert.ok(final && String(final.content || '').includes('Welcome aboard'), 'promotion completed');
+      assert.ok(held.has(config.roles.member), 'Member role added');
+      assert.ok(held.has(config.recruit.types.iron.roleId), 'Ironman label added');
+      assert.ok(!held.has(config.roles.friend), 'Friend role removed by the promotion');
+      const rec = store.getMembership(G)[U];
+      assert.ok(rec && rec.standing === 'member' && rec.via === 'promotion', 'membership record written');
+      store.clearMembershipStanding(G, U);
     });
   }
 

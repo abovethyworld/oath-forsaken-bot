@@ -200,14 +200,6 @@ async function handleFriendMove(interaction, targetId) {
     await interaction.reply({ content: 'The record could not be saved. Nothing changed.', ephemeral: true });
     return;
   }
-  // B-9 (Dec 16, 2026): remember that STAFF made this move, so the
-  // self-serve Become a Member button cannot silently undo it.
-  // Best-effort: the move itself has already landed.
-  try {
-    store.markFriendMoveBlock(guildId, targetId, interaction.user.id);
-  } catch (err) {
-    console.error(`${TAG} friend-move block write failed:`, err.message);
-  }
   try {
     require('./comp-roster').scheduleRefresh(interaction.guild);
   } catch (e) {
