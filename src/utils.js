@@ -78,14 +78,13 @@ function buildInitiateWelcome(userId, linkedNames) {
     ? `https://discord.com/channels/${config.guildId}/${introduceId}/${introGuideId}`
     : null;
   const rolesId = config.channels?.roles;
-  const botGuideId = config.channels?.botGuide;
   const staffId = config.roles?.staff?.[0];
   const initiateId = config.seniorityRanks?.find((r) => r.minMonths === 0)?.roleId;
   // Pre-linked applicants (application flow, Nov 5, 2026) already have
   // their names on file: telling them to hit Link RSN would be wrong.
   const linkBullet = linkedNames && linkedNames.length
     ? `• **Your RSN is already linked:** **${linkedNames.join(', ')}**`
-    : `• Hit **Link RSN** in <#${botGuideId}> so the clan bot knows your name`;
+    : '• Run /profile and hit **Link RSN** so the clan bot knows your name';
 
   return (
     `⛧ Welcome ⛧\n` +

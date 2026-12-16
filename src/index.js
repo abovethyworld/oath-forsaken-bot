@@ -35,7 +35,7 @@ const { syncDrift } = require('./permissions');
 const { getPingRole } = require('./utils');
 const { scheduleEphemeralDelete, scheduleMessageDelete, isPlainEphemeralNote, delayForNote } = require('./auto-delete');
 const store = require('./store');
-const { handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handlePbCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleAutocomplete, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapModal, handleLeaderboardSelect, handleDryPickSelect, handleHubSelect, handleHubModal, handleLbProfileSelect, kcEntry, refreshProfileLuck, syncWomGains } = require('./showoff');
+const { handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleAutocomplete, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapModal, handleLeaderboardSelect, handleDryPickSelect, handleHubSelect, handleHubModal, handleLbProfileSelect, kcEntry, refreshProfileLuck, syncWomGains } = require('./showoff');
 // /character dispatch is off (Dec 14, 2026, owner order); only the
 // pet-ownership sync is still taken from src/character.js.
 const { syncAllPets } = require('./character');
@@ -464,6 +464,14 @@ client.once(Events.ClientReady, async (c) => {
     if (!ok) throw new Error('reminder sweep skipped: panel thread or member list unavailable');
   }, 'Reminder panel sweep failed'), 3600 * 1000);
 
+  // Comp-cycle staff reminders (Dec 16, 2026: moved off the Muse
+  // cron onto the bot). Checks every 30 minutes; the module itself
+  // gates on the Tuesday/Friday morning window in ET and dedupes by
+  // comp start date, so idle checks record nothing and post nothing.
+  setInterval(() => run('comp-reminders', async () => {
+    await require('./comp-reminders').runCompReminders(client);
+  }, 'Comp reminder check failed'), 30 * 60 * 1000);
+
   // B36b: stale-job watchdog. Hourly, alert Bot Health for any job whose
   // lastOk is older than twice its period (a loop that silently died).
   const PERIODS = {
@@ -482,6 +490,7 @@ client.once(Events.ClientReady, async (c) => {
     'wom-sync-sweep': jobs.DAY_MS,
     'reminder-panel': jobs.HOUR_MS,
     'role-watch-sweep': jobs.DAY_MS,
+    'comp-reminders': 30 * 60 * 1000,
   };
   const watchdog = setInterval(() => {
     const stale = jobs.staleJobs(jobStatus.readStatus(), PERIODS);
@@ -695,7 +704,6 @@ client.on(Events.MessageCreate, async (message) => {
     else if (cmd === 'clog') await handleClogCommand(message, parts.slice(1));
     else if (cmd === 'profile') await handleProfileCommand(message, parts.slice(1));
     else if (cmd === 'leaderboard') await handleLeaderboardCommand(message, parts.slice(1));
-    else if (cmd === 'pb') await handlePbCommand(message, parts.slice(1));
     else if (cmd === 'skills') await handleSkillsCommand(message, parts.slice(1));
     else if (cmd === 'total') await handleTotalCommand(message, parts.slice(1));
     else if (cmd === 'compare') await handleCompareCommand(message, parts.slice(1));

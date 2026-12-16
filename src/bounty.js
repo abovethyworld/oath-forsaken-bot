@@ -95,6 +95,15 @@ function claimPingUserId() {
   return process.env.FAILSAFE_PING_USER_ID || null;
 }
 
+// Dec 16, 2026 (full audit finding 3): the Inquisitor role is pinged
+// alongside the owner on a claim and on the proof check, and every
+// staff-role holder is added to the proof thread at creation - a
+// claim only the owner could see could sit unseen for a month while
+// he is away. Set bounty.claimPingRoleId in config (Inquisitor).
+function claimPingRoleId() {
+  return bountyConfig().claimPingRoleId || null;
+}
+
 // The title role for a lane. PvM falls back to the legacy bounty role
 // config (the original champion role, renamed Reaper of Chaos).
 function laneRole(guild, lane) {
@@ -560,20 +569,30 @@ async function handleClaim(interaction, bountyId) {
     } else {
       console.warn('[bounty] claim opened but FAILSAFE_PING_USER_ID is not set; the owner was not pinged');
     }
+    // Staff join the thread too (Dec 16, 2026, audit finding 3): the
+    // same ensure-staff pass tickets and modmail run at creation, so
+    // Louie and Kyle can see and work a claim without the owner.
+    await require('./tickets').ensureStaffInTicketThread(interaction.guild, thread, interaction.user.id)
+      .catch((e) => console.error('[bounty] staff thread ensure failed:', e.message));
 
     const claim = { bountyId, claimerId: interaction.user.id, status: 'pending', createdAt: Date.now() };
     state.claims[thread.id] = claim;
     saveState(state);
     try {
       const pl = proofLine(bounty.proof);
+      const pingRoleId = claimPingRoleId();
       await thread.send({
         content:
           `<@${interaction.user.id}> is submitting proof for **${bounty.target}**.\n` +
           `Post your screenshot here. The drop has to be from after the contract was posted.` +
           (pl ? `\n${pl.replace(/\*\*/g, '')}` : '') +
           `\nPress Done - Check My Proof and the bot checks the clan feeds for the drop. Staff cross-check and make the final call.` +
-          (pingUserId ? `\n<@${pingUserId}> New bounty claim.` : ''),
-        allowedMentions: { users: pingUserId ? [interaction.user.id, pingUserId] : [interaction.user.id] },
+          (pingUserId ? `\n<@${pingUserId}> New bounty claim.` : '') +
+          (pingRoleId ? ` <@&${pingRoleId}>` : ''),
+        allowedMentions: {
+          users: pingUserId ? [interaction.user.id, pingUserId] : [interaction.user.id],
+          roles: pingRoleId ? [pingRoleId] : [],
+        },
         components: reviewButtons(thread.id),
       });
     } catch {
@@ -885,13 +904,18 @@ async function handleDone(interaction, threadId) {
     .catch(() => {});
   // Ping the owner that a proof check has landed (ruling 2026-11-24).
   // A plain thread message: an interaction reply does not reliably
-  // notify, and he is already a member of the claim thread.
+  // notify, and he is already a member of the claim thread. The
+  // Inquisitor role is pinged alongside him (Dec 16, 2026).
   const donePingUserId = claimPingUserId();
-  if (donePingUserId && interaction.channel && interaction.channel.isThread()) {
+  const donePingRoleId = claimPingRoleId();
+  if ((donePingUserId || donePingRoleId) && interaction.channel && interaction.channel.isThread()) {
     await interaction.channel
       .send({
-        content: `<@${donePingUserId}> Proof check posted for **${bounty.target}**.`,
-        allowedMentions: { users: [donePingUserId] },
+        content: `${donePingUserId ? `<@${donePingUserId}> ` : ''}${donePingRoleId ? `<@&${donePingRoleId}> ` : ''}Proof check posted for **${bounty.target}**.`,
+        allowedMentions: {
+          users: donePingUserId ? [donePingUserId] : [],
+          roles: donePingRoleId ? [donePingRoleId] : [],
+        },
       })
       .catch(() => {});
   }
@@ -1072,4 +1096,4 @@ async function handleBountyButton(interaction) {
   if (action === 'lock') return handleLock(interaction, id);
 }
 
-module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract, _internals: { fetchFeedLines } };
+module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract, _internals: { fetchFeedLines, claimPingRoleId, claimPingUserId } };

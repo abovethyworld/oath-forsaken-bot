@@ -1,9 +1,13 @@
 // Reminder panel (owner ruling, Dec 10, 2026): one standing panel in
 // its own "Reminders" thread under Bot-Commands-Staff
 // (config.reminders.panelChannelId), modelled on the WOM Sync panel
-// (src/wom-sync-alerts.js). It tracks two groups and pings ONLY the
-// clan owner (config.reminders.pingUserId) when someone crosses a
-// stage:
+// (src/wom-sync-alerts.js). It tracks two groups and pings when
+// someone crosses a stage. The pings went to the clan owner alone
+// (config.reminders.pingUserId) until Dec 16, 2026; they now follow
+// the WOM Sync repoint pattern - while config.reminders.pingRoleId
+// is set (Inquisitor, for January), the pings mention that role,
+// plus the owner himself when he does not hold the role. Removing
+// pingRoleId restores owner-only pings:
 //
 //  - Not applied: members holding the "Not in the Clan Yet" marker
 //    role (src/not-in-clan.js) with no standing record in
@@ -30,7 +34,7 @@
 //
 // The bot sends NOTHING to the tracked people: no DMs, no kicks, no
 // auto messages of any kind. The only ping is a short post in the
-// panel thread mentioning the owner alone. A row clears on its own
+// panel thread mentioning the ping target. A row clears on its own
 // once the person gains standing (not applied) or stops being a
 // guest / leaves the server (guests). Sent stages live in
 // data/reminder-panel.json so a restart never re-pings a stage.
@@ -111,11 +115,11 @@ const TEXT = {
   empty: '⛧ All caught up. Nobody is waiting on a check-in.',
   notAppliedRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? ` · joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
   guestRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? ` · guest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
-  pingLead: (ownerId) => `<@${ownerId}> New reminders:`,
+  pingLead: (lead) => `${lead} New reminders:`,
   pingItem: (name, kind, stage) => `${name} (${kind === 'na' ? 'not applied' : 'guest check-in'}, day ${stage})`,
   goneQuietHeading: 'Gone quiet',
   goneQuietRow: (n, who, row) => `**${n}.** ${who} — ${row.days} days quiet (${row.lastActive ? `last active ${fmtDayLong(row.lastActive)}` : 'never active'}) · ${row.standing}`,
-  goneQuietPingLead: (ownerId) => `<@${ownerId}> Gone quiet:`,
+  goneQuietPingLead: (lead) => `${lead} Gone quiet:`,
   goneQuietPingItem: (name, standing, mark) => `${name} (${standing}, ${mark} days quiet)`,
   contactedNote: (at) => ` · contacted <t:${Math.floor(at / 1000)}:R>`,
   contactButtonLabel: 'Mark contacted',
@@ -126,6 +130,35 @@ const TEXT = {
 
 function ownerId() {
   return (config.reminders && config.reminders.pingUserId) || null;
+}
+
+function pingRoleId() {
+  return (config.reminders && config.reminders.pingRoleId) || null;
+}
+
+// Who the grouped pings mention, as { lead, allowedMentions } - or
+// null when nobody is configured. With pingRoleId set (Inquisitor
+// for January, the WOM Sync pattern), the lead is the role mention;
+// the owner is mentioned alongside it when he does not hold the
+// role himself, checked against the sweep's live member map - when
+// his membership cannot be read, he is mentioned too rather than
+// risk the ping reaching nobody he expects. Mark contacted stays
+// owner-only either way (canMarkContact below).
+function pingTarget(members) {
+  const owner = ownerId();
+  const roleId = pingRoleId();
+  if (!roleId) return owner ? { lead: `<@${owner}>`, allowedMentions: { users: [owner] } } : null;
+  let ownerAlso = !!owner;
+  if (owner && members && typeof members.get === 'function') {
+    const m = members.get(owner);
+    if (m && m.roles && m.roles.cache && typeof m.roles.cache.has === 'function') {
+      ownerAlso = !m.roles.cache.has(roleId);
+    }
+  }
+  return {
+    lead: `<@&${roleId}>${ownerAlso ? ` <@${owner}>` : ''}`,
+    allowedMentions: { roles: [roleId], ...(ownerAlso ? { users: [owner] } : {}) },
+  };
 }
 
 function excludedIds() {
@@ -322,10 +355,10 @@ function goneQuietSentFromRows(rows) {
 // One grouped ping message for a sweep's gone-quiet crossings:
 // the owner mentioned once, each crossing one compact item (the
 // tracked people themselves are never mentioned). Pure.
-function buildGoneQuietPingMessage(pings, ownerId, nameFor) {
-  if (!pings || !pings.length || !ownerId) return null;
+function buildGoneQuietPingMessage(pings, lead, nameFor) {
+  if (!pings || !pings.length || !lead) return null;
   const items = pings.map((p) => TEXT.goneQuietPingItem(nameFor(p.userId), p.standing, p.mark));
-  return `${TEXT.goneQuietPingLead(ownerId)} ${items.join(' • ')}`;
+  return `${TEXT.goneQuietPingLead(lead)} ${items.join(' • ')}`;
 }
 
 // Build the tracked rows from plain inputs. Pure: callers pass the
@@ -399,7 +432,8 @@ function pruneContacted(rows, contacted) {
   return out;
 }
 
-// Only the owner the pings go to can mark someone contacted.
+// Only the clan owner can mark someone contacted (unchanged by the
+// ping repoint: the Inquisitors get the pings, the mark stays his).
 function canMarkContact(userId) {
   const owner = ownerId();
   return !!owner && userId === owner;
@@ -507,13 +541,13 @@ function buildEmbed(rows, contacted) {
   return embed;
 }
 
-// One grouped ping message for a whole sweep: the owner is
+// One grouped ping message for a whole sweep: the ping target is
 // mentioned once, then each crossing is one compact item (display
 // names only - tracked people are never mentioned). Pure.
-function buildPingMessage(pings, ownerId, nameFor) {
-  if (!pings || !pings.length || !ownerId) return null;
+function buildPingMessage(pings, lead, nameFor) {
+  if (!pings || !pings.length || !lead) return null;
   const items = pings.map((p) => TEXT.pingItem(nameFor(p.userId), p.kind, p.stage));
-  return `${TEXT.pingLead(ownerId)} ${items.join(' • ')}`;
+  return `${TEXT.pingLead(lead)} ${items.join(' • ')}`;
 }
 
 // ---- State --------------------------------------------------------------
@@ -721,8 +755,8 @@ async function sweepReminders(client) {
   if (!loaded) { saveState(state); return false; }
   const { members, rows } = loaded;
 
-  const owner = ownerId();
-  const pings = owner ? newStagePings(rows, state.pinged, state.contacted) : [];
+  const target = pingTarget(members);
+  const pings = target ? newStagePings(rows, state.pinged, state.contacted) : [];
   if (pings.length) {
     // One grouped message per sweep, owner mentioned once. Stages
     // are only marked sent when the message actually lands, so a
@@ -734,7 +768,7 @@ async function sweepReminders(client) {
     // the live member is only the fallback for a row without one.
     const rowById = new Map();
     for (const r of [...rows.notApplied, ...rows.guests]) rowById.set(r.userId, r);
-    const content = buildPingMessage(pings, owner, (id) => {
+    const content = buildPingMessage(pings, target.lead, (id) => {
       const row = rowById.get(id);
       if (row && row.name) return row.name;
       if (row && row.rsn) return row.rsn;
@@ -752,7 +786,7 @@ async function sweepReminders(client) {
       people.push({ kind: ping.kind, userId: ping.userId, num: numByKey.get(ping.key) });
     }
     try {
-      await thread.send({ content, components: buildContactRows(people), allowedMentions: { users: [owner] } });
+      await thread.send({ content, components: buildContactRows(people), allowedMentions: target.allowedMentions });
       for (const ping of pings) {
         const done = new Set(Array.isArray(state.pinged[ping.key]) ? state.pinged[ping.key] : []);
         done.add(ping.stage);
@@ -767,11 +801,11 @@ async function sweepReminders(client) {
   // is rebuilt from the current rows only when the message lands
   // (or none was owed), so a failed send retries next sweep and a
   // landed one never repeats for the same spell.
-  const gqPings = owner ? newGoneQuietPings(rows.goneQuiet, state.goneQuiet) : [];
+  const gqPings = target ? newGoneQuietPings(rows.goneQuiet, state.goneQuiet) : [];
   let gqSettled = !gqPings.length;
   if (gqPings.length) {
     const gqRowById = new Map(rows.goneQuiet.map((r) => [r.userId, r]));
-    const content = buildGoneQuietPingMessage(gqPings, owner, (id) => {
+    const content = buildGoneQuietPingMessage(gqPings, target.lead, (id) => {
       const row = gqRowById.get(id);
       if (row && row.name) return row.name;
       if (row && row.rsn) return row.rsn;
@@ -779,7 +813,7 @@ async function sweepReminders(client) {
       return member ? (member.displayName || member.user.username) : id;
     });
     try {
-      await thread.send({ content, allowedMentions: { users: [owner] } });
+      await thread.send({ content, allowedMentions: target.allowedMentions });
       gqSettled = true;
     } catch (err) {
       console.error(`${TAG} gone-quiet ping failed:`, err.message);
@@ -862,6 +896,7 @@ module.exports = {
   contactedStage,
   pruneContacted,
   canMarkContact,
+  pingTarget,
   contactButtonId,
   buildContactRows,
   trackedPeople,

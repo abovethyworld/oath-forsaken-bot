@@ -643,7 +643,7 @@
     "sections": [
       {
         "heading": "Clan Ranks",
-        "body": "<:destroyer:1558454830056476672> **Godslayer (1 year+)**\n<:unholy:1558454842094256208> **Heretic (9-11 months)**\n<:wrath:1558454818396176394> **Zealot (6-8 months)**\n<:skulled:1558454852596531310> **Devout (3-5 months)**\n<:imp:1558454873924833457> **Acolyte (1-2 months)**\n<:necromancer:1558454896095797259> **Initiate (Under 1 month)**\n\n_Automatic. Based on how long you have been in the server._",
+        "body": "<:destroyer:1558454830056476672> **Godslayer (1 year+)**\n<:unholy:1558454842094256208> **Heretic (9-11 months)**\n<:wrath:1558454818396176394> **Zealot (6-8 months)**\n<:skulled:1558454852596531310> **Devout (3-5 months)**\n<:imp:1558454873924833457> **Acolyte (1-2 months)**\n<:necromancer:1558454896095797259> **Initiate (Under 1 month)**\n\n_Automatic. Based on how long you have been in the clan chat._",
         "divider_before": true
       },
       {
@@ -685,6 +685,7 @@
   },
   "bounty": {
     "_comment": "Bounty board.",
+    "claimPingRoleId": "1558578613404696596",
     "channelId": "1560854941642399776",
     "roleId": "1560855011163115586",
     "roleName": "Reaper of Chaos",
@@ -727,7 +728,10 @@
   "reminders": {
     "panelChannelId": "1573498380510826567",
     "pingUserId": "385447896822054913",
-    "excludeUserIds": ["261537945943539712"]
+    "pingRoleId": "1558578613404696596",
+    "excludeUserIds": [
+      "261537945943539712"
+    ]
   },
   "standingWatch": {
     "logChannelId": "1558881164452696105"
@@ -882,5 +886,8 @@
       "fishing": "1574219634838732884",
       "tokjad": "1574230189456760862"
     }
+  },
+  "compReminders": {
+    "channelId": "1573498380510826567"
   }
 }

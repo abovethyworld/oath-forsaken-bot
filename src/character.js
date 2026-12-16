@@ -28,6 +28,8 @@ const {
   ButtonStyle,
   StringSelectMenuBuilder,
 } = require('discord.js');
+const path = require('node:path');
+const store = require('./store');
 const { ZAMORAK_RED } = require('./utils');
 const { linkedRsns } = require('./role-watch');
 const { getRsnEntry } = require('./teams');
@@ -210,19 +212,30 @@ async function syncPetsFor(userId) {
 }
 
 // Daily job: keep every linked member's synced pet set fresh from cache.
+// Dec 16, 2026 (full audit finding 2): this read used to go through
+// require('./io') - a helper from the fitness-side codebase this
+// module was ported from (commit cae0f94) that was never created in
+// this repo. The require threw, the catch read it as "no links", the
+// sync pushed nothing, returned 0, and the daily job recorded OK.
+// The read now goes through the store loader (a corrupt links file
+// is quarantined and Bot Health told, per the B-6 policy), and a
+// failed read or a failed Worker push THROWS, so the job records
+// the failure instead of another false OK.
+const LINKS_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
 async function syncAllPets() {
-  let links = {};
-  try {
-    links = require('./io').readJson(require('path').join(__dirname, '..', 'data', 'rsn-links.json'), {});
-  } catch { links = {}; }
+  const links = store.loadJsonSafe(LINKS_FILE, () => null,
+    (v) => !!v && typeof v === 'object' && !Array.isArray(v));
+  if (!links) throw new Error('pet sync: rsn-links.json could not be read');
   const entries = [];
-  for (const [userId, entry] of Object.entries(links || {})) {
+  for (const [userId, entry] of Object.entries(links)) {
     if (!entry || typeof entry !== 'object') continue;
     entries.push({ discordId: userId, pets: ownedPets(userId).map((p) => p.id) });
   }
   for (let i = 0; i < entries.length; i += 50) {
-    await api('/api/bot/pets/sync', { method: 'POST', body: { entries: entries.slice(i, i + 50) } });
+    const res = await api('/api/bot/pets/sync', { method: 'POST', body: { entries: entries.slice(i, i + 50) } });
+    if (res === null) throw new Error('pet sync: a pets/sync push to the Worker failed');
   }
+  console.log(`[character] Pet sync: pushed pet sets for ${entries.length} linked member(s).`);
   return entries.length;
 }
 

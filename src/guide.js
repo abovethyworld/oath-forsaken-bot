@@ -104,7 +104,6 @@ const MEMBER_GROUPS = [
     ['total', 'Posts the in-game skills tab card for you or another player.'],
     ['gains', 'Posts the XP and KC gained over the last day, week, month, or year.'],
     ['profile', 'Posts the profile card for you or another player.'],
-    ['pb', 'Posts the personal best card for you or another player.'],
     ['leaderboard', 'Posts the clan leaderboards.'],
     ['compare', 'Compares two players on one card.'],
     ['activity', 'Pulls up your activity card: messages, voice time, clan chat.'],
@@ -170,7 +169,7 @@ function droptrackerParts() {
   if (!page) return [];
   const parts = [];
   for (const line of page.short || []) {
-    if (line.startsWith('DropTracker is a separate RuneLite plugin.')) {
+    if (line.startsWith('DropTracker is a separate RuneLite plugin')) {
       parts.push(line);
     } else if (line === 'Install the plugin:' || line === 'Claim your name:') {
       parts.push(line);
