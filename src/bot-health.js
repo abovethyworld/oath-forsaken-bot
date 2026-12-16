@@ -23,6 +23,70 @@ function formatUptime(seconds) {
 }
 let pending = null;
 
+// Boot session stamps (data/boot-state.json): when this run came up and
+// when it was last seen alive. The boot post reports the PREVIOUS run's
+// uptime, measured from these stamps — a post written at boot can only
+// ever say the new run is 0m old. lastSeenAt rides the gateway heartbeat
+// (60s tick in index.js), so even a crashed run leaves an honest end
+// stamp for the next boot to measure.
+const STATE_FILE = path.join(__dirname, '..', 'data', 'boot-state.json');
+let stateFile = STATE_FILE;
+let session = null; // { startedAt, prevSeconds } once beginBootSession runs
+
+// Previous run's uptime in seconds from stored stamps, or null when the
+// stamps are missing, malformed, or impossible (lastSeen before start,
+// or either stamp ahead of now — a skewed clock wrote them).
+function previousRunSeconds(state, now = Date.now()) {
+  if (!state || typeof state !== 'object') return null;
+  const { startedAt, lastSeenAt } = state;
+  if (!Number.isFinite(startedAt) || !Number.isFinite(lastSeenAt)) return null;
+  if (startedAt > now || lastSeenAt > now || lastSeenAt < startedAt) return null;
+  return Math.floor((lastSeenAt - startedAt) / 1000);
+}
+
+function readBootState() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    return raw && typeof raw === 'object' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeBootState(state) {
+  try {
+    store.atomicWrite(stateFile, state);
+  } catch (e) {
+    console.error('Boot state write failed:', e.message);
+  }
+}
+
+// Once per process, before the boot post: measure the previous run from
+// its stamps, then start this run's stamps (read BEFORE overwriting).
+// Returns the previous run's uptime in seconds, or null when there is no
+// usable prior session.
+function beginBootSession(now = Date.now()) {
+  if (session) return session.prevSeconds;
+  const prevSeconds = previousRunSeconds(readBootState(), now);
+  session = { startedAt: now, prevSeconds };
+  writeBootState({ startedAt: now, lastSeenAt: now });
+  return prevSeconds;
+}
+
+// Keeps lastSeenAt fresh while the gateway is up (called from the 60s
+// heartbeat in index.js). No-op until beginBootSession has run.
+function touchBootSession(now = Date.now()) {
+  if (!session) return;
+  writeBootState({ startedAt: session.startedAt, lastSeenAt: now });
+}
+
+// Test seam (same pattern as reminder-panel's exported seams): point the
+// session code at a temp state file and forget any begun session.
+function _resetBootSessionForTest(file) {
+  stateFile = file || STATE_FILE;
+  session = null;
+}
+
 function readSaved() {
   try {
     return JSON.parse(fs.readFileSync(FILE, 'utf8')).channelId || null;
@@ -75,8 +139,10 @@ function ensureHealthChannel(client) {
   return pending;
 }
 
-// Same key at most once an hour. Never throws.
-async function alertHealth(client, key, text) {
+// Same key at most once an hour. Never throws. opts.suffix replaces the
+// usual current-uptime line (the boot post passes the previous run's
+// figure instead; '' posts no uptime line at all).
+async function alertHealth(client, key, text, opts = {}) {
   try {
     const now = Date.now();
     const last = lastSent.get(key);
@@ -84,7 +150,7 @@ async function alertHealth(client, key, text) {
     lastSent.set(key, now);
     const channel = await ensureHealthChannel(client);
     if (!channel) return false;
-    const suffix = `\nUptime: ${formatUptime(process.uptime())}`;
+    const suffix = opts.suffix !== undefined ? opts.suffix : `\nUptime: ${formatUptime(process.uptime())}`;
     await channel.send({ content: String(text).slice(0, 1900) + suffix });
     return true;
   } catch (e) {
@@ -93,4 +159,4 @@ async function alertHealth(client, key, text) {
   }
 }
 
-module.exports = { ensureHealthChannel, alertHealth, CHANNEL_NAME };
+module.exports = { ensureHealthChannel, alertHealth, CHANNEL_NAME, formatUptime, previousRunSeconds, beginBootSession, touchBootSession, _resetBootSessionForTest };
