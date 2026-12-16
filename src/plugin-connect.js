@@ -235,12 +235,25 @@ async function publishRolesSnapshot(client) {
 }
 
 // ─── Staff log ────────────────────────────────────────────────────────
+// The real Mod-Log channel, for every staff-log notice this module
+// posts (plugin sync verified/held lines, unlink notices, and the
+// rename notices rename-watch.js sends through staffLog). This is
+// its own config key on purpose: config.channels.modLog points at
+// Mod-And-Notes (the known trap - notes.js reads it deliberately,
+// note posts belong there) and must never be used here. Same
+// precedent as config.standingWatch.logChannelId and
+// config.modmail.logChannelId. (Dec 16, 2026: these notices posted
+// into the notes channel until the key split.)
+function staffLogChannelId() {
+  return (config.pluginConnect && config.pluginConnect.logChannelId) || null;
+}
+
 // Returns true only when the post actually landed (Dec 9, 2026):
 // callers that advance a cursor over posted lines need the truth,
 // not a swallowed failure.
 async function staffLog(client, text) {
   try {
-    const channel = await client.channels.fetch(config.channels.modLog);
+    const channel = await client.channels.fetch(staffLogChannelId());
     if (!channel) return false;
     await channel.send(text);
     return true;
@@ -466,4 +479,4 @@ function archiveRecordsFor(rsns) {
   return moved;
 }
 
-module.exports = { archiveRecordsFor, commands, revokeCodeFor, reconcileVerifiedLinks, verifyFromHeldPosts, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags, staffLog, unlinkOwnRsn, unlinkResultText, forceUnlinkRsn, forceUnlinkResultText, openForceUnlink, handleForceUnlinkSelect, handleForceUnlinkRsnSelect, handleForceUnlinkButton, storedRsn, _internals: { recordHasSyncData } };
+module.exports = { archiveRecordsFor, commands, revokeCodeFor, reconcileVerifiedLinks, verifyFromHeldPosts, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags, staffLog, staffLogChannelId, unlinkOwnRsn, unlinkResultText, forceUnlinkRsn, forceUnlinkResultText, openForceUnlink, handleForceUnlinkSelect, handleForceUnlinkRsnSelect, handleForceUnlinkButton, storedRsn, _internals: { recordHasSyncData } };
