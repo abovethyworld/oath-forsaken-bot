@@ -518,19 +518,21 @@ function buildPingMessage(pings, ownerId, nameFor) {
 
 // ---- State --------------------------------------------------------------
 function loadState() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    if (raw && typeof raw === 'object') {
-      return {
-        threadId: raw.threadId || null,
-        messageId: raw.messageId || null,
-        sig: raw.sig || null,
-        pinged: raw.pinged && typeof raw.pinged === 'object' ? raw.pinged : {},
-        contacted: raw.contacted && typeof raw.contacted === 'object' ? raw.contacted : {},
-        goneQuiet: raw.goneQuiet && typeof raw.goneQuiet === 'object' ? raw.goneQuiet : {},
-      };
-    }
-  } catch { /* first run or unreadable: start empty */ }
+  // B20 policy (Dec 16, 2026, security hunt B-6): a corrupt state
+  // file is quarantined and Bot Health told, never read as empty -
+  // the next saveState would have wiped the ping memory and the
+  // sweep would re-ping the owner for every stage.
+  const raw = store.loadJsonSafe(STATE_FILE, () => null, (v) => v && typeof v === 'object');
+  if (raw) {
+    return {
+      threadId: raw.threadId || null,
+      messageId: raw.messageId || null,
+      sig: raw.sig || null,
+      pinged: raw.pinged && typeof raw.pinged === 'object' ? raw.pinged : {},
+      contacted: raw.contacted && typeof raw.contacted === 'object' ? raw.contacted : {},
+      goneQuiet: raw.goneQuiet && typeof raw.goneQuiet === 'object' ? raw.goneQuiet : {},
+    };
+  }
   return { threadId: null, messageId: null, sig: null, pinged: {}, contacted: {}, goneQuiet: {} };
 }
 

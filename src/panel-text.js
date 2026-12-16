@@ -123,8 +123,12 @@ function createPanelText(opts = {}) {
   let warned = false;
   function loadOverrides() {
     if (!fs.existsSync(overridesFile)) return {};
-    const j = readJson(overridesFile);
-    if (!j || typeof j !== 'object' || Array.isArray(j)) {
+    // B20 policy (Dec 16, 2026, security hunt B-6): a corrupt
+    // overrides file is quarantined by the store loader and Bot
+    // Health told, instead of reading as empty here and letting
+    // the next set() save over every other override.
+    const j = require('./store').loadJsonSafe(overridesFile, () => null, (v) => v && typeof v === 'object' && !Array.isArray(v));
+    if (!j) {
       if (!warned) { warned = true; console.error('[panel-text] panel-text.json is missing or invalid; using the built-in wording.'); }
       return {};
     }

@@ -23,8 +23,15 @@ const CH_B = '222222222222222222';
 const CH_C = '333333333333333333';
 
 function fresh(now = NOW) {
-  T.reset();
-  T.ensureLoaded(now);
+  // wipe(), not reset()+ensureLoaded(): reset reloads data/activity.json
+  // from disk, and a previous direct (non-sandbox) run of this file left
+  // a fixture message in the standing copy's data dir, which then leaked
+  // into the counts (the phantom 4th message, Dec 16, 2026). wipe starts
+  // from a pristine in-memory store; startedAt is stamped to `now`
+  // because the backfill merge reads cc.startedAt as its floor.
+  T.wipe();
+  T.raw().startedAt = now;
+  T.raw().cc.startedAt = now;
 }
 
 async function run() {

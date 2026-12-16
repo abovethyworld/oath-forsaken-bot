@@ -18,8 +18,8 @@ const {
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
-const { verifyProof, resolveRsn } = require('./bounty-verify');
-const { atomicWrite } = require('./store');
+const { verifyProof, resolveRsn, dropsTrustedFor } = require('./bounty-verify');
+const { atomicWrite, loadJsonSafe } = require('./store');
 const { isStaff, ZAMORAK_RED, getRoleById, DAY_MS, deleteThreadNotification } = require('./utils');
 
 const STATE_FILE = path.join(__dirname, '..', 'data', 'bounties.json');
@@ -718,11 +718,10 @@ async function handleGrant(interaction, threadId) {
     // Winners log for the website hall: one record per grant, in order.
     try {
       const winnersFile = path.join(__dirname, '..', 'data', 'bounty-winners.json');
-      let log = [];
-      try {
-        const parsed = JSON.parse(fs.readFileSync(winnersFile, 'utf8'));
-        if (Array.isArray(parsed)) log = parsed;
-      } catch {}
+      // B20 policy (Dec 16, 2026): a corrupt winners log is moved
+      // aside and Bot Health told, never silently read as empty and
+      // overwritten with just the new entry.
+      const log = loadJsonSafe(winnersFile, () => [], (v) => Array.isArray(v));
       log.push({
         target: bounty.target,
         lane,
@@ -803,14 +802,21 @@ async function handleGrant(interaction, threadId) {
 }
 
 
-// Flatten recent clan chat relay messages (TrackScape) into text lines
-// the proof checker can search. Pages back until it covers the time
-// since the contract was posted, capped so a long contract stays cheap.
+// Flatten recent clan chat relay messages into text lines the proof
+// checker can search. Pages back until it covers the time since the
+// contract was posted, capped so a long contract stays cheap.
+// ONLY the DropTracker relay account's posts count (Dec 16, 2026,
+// security hunt B-2): #clan-chat also carries ordinary member posts,
+// and the old code flattened every message in the channel, so a
+// member typing their own name and the item name in the channel
+// forged the bot's "proven" verdict. The CC counter in activity.js
+// has always gated on this same author id.
 async function fetchFeedLines(client, sinceMs) {
   const channelId = config.channels && config.channels.clanChat;
   if (!channelId) return [];
   const chan = await client.channels.fetch(channelId).catch(() => null);
   if (!chan || !chan.isTextBased()) return [];
+  const relayId = config.droptrackerUserId || null;
   const lines = [];
   let before;
   for (let page = 0; page < 6; page += 1) {
@@ -821,6 +827,7 @@ async function fetchFeedLines(client, sinceMs) {
     let oldest = Infinity;
     for (const m of batch.values()) {
       oldest = Math.min(oldest, m.createdTimestamp);
+      if (!relayId || !m.author || m.author.id !== relayId) continue;
       const parts = [m.content || ''];
       for (const e of m.embeds || []) {
         if (e.title) parts.push(e.title);
@@ -865,6 +872,7 @@ async function handleDone(interaction, threadId) {
     proof: bounty.proof,
     postedAt: bounty.createdAt,
     feedLines,
+    dropsTrusted: dropsTrustedFor(claim.claimerId, rsn),
   }).catch((err) => ({ status: 'unknown', lines: [`Checker failed: ${err.message}`] }));
   const header =
     result.status === 'proven'
@@ -1064,4 +1072,4 @@ async function handleBountyButton(interaction) {
   if (action === 'lock') return handleLock(interaction, id);
 }
 
-module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract };
+module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract, _internals: { fetchFeedLines } };

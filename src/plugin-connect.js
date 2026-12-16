@@ -16,7 +16,7 @@ const {
 } = require('discord.js');
 const { atomicWrite } = require('./store');
 const config = require('./config');
-const { getRsnEntry, removeRsn, markVerified } = require('./teams');
+const { getRsnEntry, removeRsn, markVerified, verifiedOwnerOf } = require('./teams');
 const { getPlayerIdentity } = require('./wom');
 const { normName } = require('./membership');
 
@@ -90,6 +90,26 @@ function clearRecordOwner(rsn, discordId) {
   return true;
 }
 
+// Does a member record carry data a real plugin sync wrote? A bare
+// owner stamp with no synced data behind it proves nothing: before
+// the Dec 16, 2026 fix (security hunt B-1), a website self-claim
+// could stamp a record it had never played, and this reconcile then
+// stamped the link verified off the stamp alone. Synced data -
+// collection log entries, PBs, skill progress, slayer kills, diary
+// completions - only lands when the plugin actually ran on the
+// account under the member's code.
+function recordHasSyncData(record) {
+  const clogItems = (record.collectionLog || {}).items;
+  if (clogItems && typeof clogItems === 'object' && Object.keys(clogItems).length) return true;
+  if (record.personalBests && typeof record.personalBests === 'object' && Object.keys(record.personalBests).length) return true;
+  const skills = (record.progress || {}).skills;
+  if (skills && typeof skills === 'object' && Object.keys(skills).length) return true;
+  const monsters = (record.slayerLog || {}).monsters;
+  if (monsters && typeof monsters === 'object' && Object.keys(monsters).length) return true;
+  if (record.diaries && Array.isArray(record.diaries.done) && record.diaries.done.length) return true;
+  return false;
+}
+
 // Verified links come from member records now: a record stamped with a
 // Discord id means that member played the RSN under their own code.
 // Runs at startup so links catch up with whatever the API recorded.
@@ -129,8 +149,64 @@ async function reconcileVerifiedLinks() {
         } catch { /* the stamp lands on a later sweep */ }
       }
     }
+    // B-1 gate (Dec 16, 2026): the stamp alone no longer verifies.
+    // The record must carry data a real sync wrote (recordHasSyncData);
+    // first syncs now verify through verifyFromHeldPosts below,
+    // which reads the API's held-post log instead.
+    if (!recordHasSyncData(record)) continue;
     if (markVerified(record.discordId, record.rsn, womId)) changed++;
   }
+  return changed;
+}
+
+const HELD_VERIFY_STATE_FILE = path.join(__dirname, '..', 'data', 'held-verify-state.json');
+
+// B-1 bootstrap (Dec 16, 2026, security hunt): the API now refuses
+// a first sync for an unverified RSN and appends the post to
+// held.jsonl instead of stamping the record. That held post is the
+// sync-code proof the link system always rested on - it exists only
+// because a code-authenticated plugin reported the account being
+// played - so the bot verifies the link from it, and the member's
+// next sync lands. Two cases stay staff matters, never auto-verified:
+// the record is owned by a different member, and the name sits on
+// another member's link list (markVerified's H2 guard refuses those
+// itself). Departed members are skipped like the reconcile above.
+// A cursor (held-verify-state.json) keeps the hourly sweep from
+// re-walking old lines; a line skipped over a rival claim that later
+// clears is a staff link, surfaced by surfaceHeldPosts as before.
+async function verifyFromHeldPosts() {
+  let lines = [];
+  try {
+    lines = fs.readFileSync(HELD_FILE, 'utf8').split('\n').filter(Boolean);
+  } catch {
+    return 0;
+  }
+  let cursor = 0;
+  try {
+    cursor = JSON.parse(fs.readFileSync(HELD_VERIFY_STATE_FILE, 'utf8')).cursor || 0;
+  } catch { /* first run */ }
+  if (cursor > lines.length) cursor = lines.length;
+  const { buildGoneIndex, goneUser } = require('./actionable');
+  const gone = buildGoneIndex();
+  let changed = 0;
+  for (const line of lines.slice(cursor)) {
+    cursor++;
+    let entry = null;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (!entry || !entry.discordId || !entry.rsn) continue;
+    if (goneUser(gone, entry.discordId)) continue;
+    const record = readRecord(entry.rsn);
+    if (record && record.discordId && record.discordId !== entry.discordId) continue;
+    let womId = record && typeof record.womId === 'number' ? record.womId : null;
+    if (womId === null) {
+      const ident = await getPlayerIdentity(entry.rsn).catch(() => null);
+      if (ident) womId = ident.id;
+    }
+    if (markVerified(entry.discordId, entry.rsn, womId)) changed++;
+  }
+  try {
+    atomicWrite(HELD_VERIFY_STATE_FILE, { cursor });
+  } catch { /* the next sweep re-walks; markVerified is idempotent */ }
   return changed;
 }
 
@@ -199,9 +275,16 @@ async function surfaceHeldPosts(client) {
   for (const line of lines.slice(reported)) {
     let entry = null;
     try { entry = JSON.parse(line); } catch { cursor++; continue; }
-    const okPost = await staffLog(client,
-      `Plugin sync held: <@${entry.discordId}> synced **${entry.rsn}** (${entry.field}), ` +
-      'but that record belongs to another member. Nothing was merged.');
+    // Since Dec 16, 2026 (B-1), a held line is usually a first sync:
+    // verifyFromHeldPosts has already verified the link from the
+    // same line by the time this runs, so say that instead of the
+    // old rival-claim wording, which is kept for genuine conflicts.
+    const verifiedNow = entry.rsn && verifiedOwnerOf(entry.rsn) === entry.discordId;
+    const okPost = await staffLog(client, verifiedNow
+      ? `Plugin sync: <@${entry.discordId}> played **${entry.rsn}** (${entry.field}) under their own code - ` +
+        'the link is verified now, so the next sync lands. The first post was held, not merged.'
+      : `Plugin sync held: <@${entry.discordId}> synced **${entry.rsn}** (${entry.field}), ` +
+        'but that name is claimed by another member. Nothing was merged.');
     if (!okPost) break;
     posted++;
     cursor++;
@@ -383,4 +466,4 @@ function archiveRecordsFor(rsns) {
   return moved;
 }
 
-module.exports = { archiveRecordsFor, commands, revokeCodeFor, reconcileVerifiedLinks, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags, staffLog, unlinkOwnRsn, unlinkResultText, forceUnlinkRsn, forceUnlinkResultText, openForceUnlink, handleForceUnlinkSelect, handleForceUnlinkRsnSelect, handleForceUnlinkButton, storedRsn };
+module.exports = { archiveRecordsFor, commands, revokeCodeFor, reconcileVerifiedLinks, verifyFromHeldPosts, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags, staffLog, unlinkOwnRsn, unlinkResultText, forceUnlinkRsn, forceUnlinkResultText, openForceUnlink, handleForceUnlinkSelect, handleForceUnlinkRsnSelect, handleForceUnlinkButton, storedRsn, _internals: { recordHasSyncData } };

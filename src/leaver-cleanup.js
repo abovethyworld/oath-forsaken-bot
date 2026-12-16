@@ -611,11 +611,11 @@ async function restoreCase(client, guild, userId, member) {
 
 // ---- Day-7 close ----------------------------------------------------------
 function loadClosed() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(CLOSED_FILE, 'utf8'));
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
-  } catch { /* none yet */ }
-  return {};
+  // B20 policy (Dec 16, 2026, security hunt B-6): a corrupt
+  // tombstone file is quarantined and Bot Health told, never read
+  // as empty - the next close would have saved over the departed
+  // index's memory of who left.
+  return require('./store').loadJsonSafe(CLOSED_FILE, () => ({}), (raw) => raw && typeof raw === 'object' && !Array.isArray(raw));
 }
 
 // B22: when a leaver case closes, drop that user's applications.json record
