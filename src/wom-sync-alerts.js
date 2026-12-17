@@ -102,12 +102,11 @@ const TEXT = {
   cancelled: 'Cancelled.',
 };
 
-// The only role a WOM sync post may ping. Normally Lord of Chaos,
-// the clan owner (config.roles.owner). config.womSync.pingRoleId
-// overrides it: for January 2027 the pings point at Inquisitor
-// (Louie + Kyle) while the owner is away. REVERT after January by
-// removing womSync.pingRoleId from config.json (or setting it back
-// to the Lord of Chaos id 1558578603359207555) and restarting.
+// The only role a WOM sync post may ping: Lord of Chaos, the clan
+// owner (config.roles.owner). A config.womSync.pingRoleId override
+// pointed the pings at Inquisitor on Dec 16, 2026; the owner removed
+// it on Dec 17, 2026 ("don't ping them for wom sync"), so case pings
+// go to the owner role again. Setting pingRoleId re-points them.
 const PING_ROLE_ID = (config.womSync && config.womSync.pingRoleId) || (config.roles && config.roles.owner) || null;
 
 const LINES = {

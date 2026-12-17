@@ -16,11 +16,11 @@ const bounty = require('../src/bounty');
 const config = require('../src/config');
 
 function main() {
-  // The claim ping role comes from config and is the Inquisitor role
-  // (the same role the WOM Sync and Reminders repoints use).
+  // The claim ping role comes from the bounty's own config key and
+  // is the Inquisitor role.
   assert.strictEqual(bounty._internals.claimPingRoleId(), '1558578613404696596');
-  assert.strictEqual(bounty._internals.claimPingRoleId(), config.womSync.pingRoleId,
-    'the bounty claim ping role matches the January repoint role');
+  assert.strictEqual(bounty._internals.claimPingRoleId(), config.bounty.claimPingRoleId,
+    'the bounty claim ping role matches its own config key');
 
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'bounty.js'), 'utf8');
   // Staff are added to the proof thread at creation.
