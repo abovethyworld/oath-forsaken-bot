@@ -1,8 +1,8 @@
-// Regression tests for the January WOM Sync ping repoint (Dec 16,
-// 2026): case pings resolve through config.womSync.pingRoleId
-// (Inquisitor, while the owner is away) instead of always hitting
-// Lord of Chaos. Removing the key falls back to the owner role -
-// that fallback is the documented revert, so pin both halves.
+// Regression tests for the WOM Sync ping target: case pings go to
+// the owner role (Lord of Chaos). A config.womSync.pingRoleId
+// override pointed them at Inquisitor on Dec 16, 2026; the owner
+// removed it on Dec 17, 2026 ("don't ping them for wom sync"), so
+// the fallback to the owner role is the live state - pin it.
 const assert = require('node:assert');
 
 let passed = 0; let failed = 0; const queue = [];
@@ -14,20 +14,20 @@ const wom = require('../src/wom-sync-alerts');
 const INQUISITOR_ID = '1558578613404696596';
 const OWNER_ID = '1558578603359207555';
 
-test('config carries the January ping target', () => {
-  assert.strictEqual(config.womSync.pingRoleId, INQUISITOR_ID);
-  assert.strictEqual(config.roles.owner, OWNER_ID, 'owner role unchanged - the revert target');
+test('config carries no ping override for wom sync', () => {
+  assert.ok(!config.womSync.pingRoleId, 'no womSync.pingRoleId is configured');
+  assert.strictEqual(config.roles.owner, OWNER_ID, 'owner role unchanged - the ping target');
 });
 
-test('the module resolves the ping role from womSync.pingRoleId', () => {
-  assert.strictEqual(wom.PING_ROLE_ID, INQUISITOR_ID);
+test('the module falls back to the owner role', () => {
+  assert.strictEqual(wom.PING_ROLE_ID, OWNER_ID);
 });
 
-test('a case ping mentions Inquisitor and allows only that role', () => {
+test('a case ping mentions the owner role and allows only that role', () => {
   const payload = wom.buildPingPayload({ text: 'someone: add SomeName to the group.' });
-  assert.ok(payload.content.startsWith(`<@&${INQUISITOR_ID}> `), `ping leads with the Inquisitor mention: ${payload.content}`);
-  assert.deepStrictEqual(payload.allowedMentions, { roles: [INQUISITOR_ID] });
-  assert.ok(!payload.content.includes(OWNER_ID), 'the owner is not pinged while the repoint stands');
+  assert.ok(payload.content.startsWith(`<@&${OWNER_ID}> `), `ping leads with the owner mention: ${payload.content}`);
+  assert.deepStrictEqual(payload.allowedMentions, { roles: [OWNER_ID] });
+  assert.ok(!payload.content.includes(INQUISITOR_ID), 'Inquisitor is not pinged for wom sync');
 });
 
 (async () => {
