@@ -75,12 +75,12 @@ async function fetchEvents() {
     return null;
   }
   const now = new Date();
-  const twoWeeks = new Date(now.getTime() + 14 * 24 * 3600 * 1000);
+  const thirtyDays = new Date(now.getTime() + 30 * 24 * 3600 * 1000);
   const url =
     `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(CALENDAR_ID)}/events` +
     `?key=${API_KEY}` +
-    `&timeMin=${now.toISOString()}&timeMax=${twoWeeks.toISOString()}` +
-    `&singleEvents=true&orderBy=startTime&maxResults=25`;
+    `&timeMin=${now.toISOString()}&timeMax=${thirtyDays.toISOString()}` +
+    `&singleEvents=true&orderBy=startTime&maxResults=50`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
@@ -111,14 +111,14 @@ function buildEmbed(events, thumbnailUrl = THUMBNAIL_URL, bannerUrl = BANNER_URL
   const embed = new EmbedBuilder()
     .setTitle('⛧ Event Calendar ⛧')
     .setColor(ZAMORAK_RED)
-    .setDescription('*Next two weeks. Times show in your own timezone.*')
+    .setDescription('*Next 30 days. Times show in your own timezone.*')
     .setTimestamp();
 
   if (thumbnailUrl) embed.setThumbnail(thumbnailUrl);
   if (bannerUrl) embed.setImage(bannerUrl);
 
   if (events.length === 0) {
-    embed.addFields({ name: '\u200b', value: '*No events scheduled for the next two weeks.*' });
+    embed.addFields({ name: '\u200b', value: '*No events scheduled for the next 30 days.*' });
     return { embed, components: [viewCalendarButton()] };
   }
 
@@ -126,7 +126,7 @@ function buildEmbed(events, thumbnailUrl = THUMBNAIL_URL, bannerUrl = BANNER_URL
   // whole payload past that, which silently stops the sync. Budget the
   // sections: add them one at a time and stop once the next one would push
   // the assembled description (header + separators + sections) over the cap.
-  const header = '*Next two weeks. Times show in your own timezone.*';
+  const header = '*Next 30 days. Times show in your own timezone.*';
   const separator = '\n\n⛧ ━━━━━━━━━━━━━━━━ ⛧\n\n';
   const DESCRIPTION_MAX = 4096;
   const sections = [];
