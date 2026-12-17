@@ -1,0 +1,50 @@
+// Regression tests for the member-acceptance ping (owner ruling,
+// Dec 17, 2026): when a new member is accepted (an iron or main
+// application is approved), the decision log post pings the
+// Inquisitor role from config.tickets.acceptPingRoleId. Guest
+// approvals and denials ping no role.
+const assert = require('node:assert');
+
+let passed = 0; let failed = 0; const queue = [];
+const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
+
+const config = require('../src/config');
+const recruit = require('../src/recruit');
+
+const INQUISITOR_ID = '1558578613404696596';
+const USER = '424242424242424242';
+
+test('config carries the acceptance ping role', () => {
+  assert.strictEqual(config.tickets.acceptPingRoleId, INQUISITOR_ID);
+  assert.strictEqual(recruit.acceptPingRoleId(), INQUISITOR_ID);
+});
+
+test('a member approval (iron) leads with the Inquisitor mention', () => {
+  const p = recruit.decisionLogPayload({ decision: 'approve', type: 'iron', label: 'Ironman', userId: USER, decidedByTag: 'staffer' });
+  assert.ok(p.content.startsWith(`<@&${INQUISITOR_ID}> `), `ping leads the post: ${p.content}`);
+  assert.deepStrictEqual(p.allowedMentions, { users: [USER], roles: [INQUISITOR_ID] });
+  assert.ok(p.content.includes(`<@${USER}>`), 'the new member is still named in the post');
+});
+
+test('a member approval (main) pings Inquisitor too', () => {
+  const p = recruit.decisionLogPayload({ decision: 'approve', type: 'main', label: 'Main', userId: USER, decidedByTag: 'staffer' });
+  assert.deepStrictEqual(p.allowedMentions, { users: [USER], roles: [INQUISITOR_ID] });
+});
+
+test('a guest approval pings no role', () => {
+  const p = recruit.decisionLogPayload({ decision: 'approve', type: 'guest', label: 'Guest', userId: USER, decidedByTag: 'staffer' });
+  assert.ok(!p.content.includes('<@&'), `no role mention: ${p.content}`);
+  assert.deepStrictEqual(p.allowedMentions, { users: [USER] });
+});
+
+test('a denial pings no role, even for a member application', () => {
+  const p = recruit.decisionLogPayload({ decision: 'deny', type: 'iron', label: 'Ironman', userId: USER, decidedByTag: 'staffer' });
+  assert.ok(!p.content.includes('<@&'), `no role mention: ${p.content}`);
+  assert.deepStrictEqual(p.allowedMentions, { users: [USER] });
+});
+
+(async () => {
+  for (const f of queue) await f();
+  console.log(`\naccept-ping: ${passed} passed, ${failed} failed`);
+  if (failed) process.exitCode = 1;
+})();

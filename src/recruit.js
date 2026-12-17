@@ -953,6 +953,22 @@ async function runApprovalPrelink(client, target, appAnswers) {
   return result;
 }
 
+// Who gets pinged on a decision log post. Member approvals (iron and
+// main applications) ping the role in config.tickets.acceptPingRoleId
+// (Inquisitor; owner ruling, Dec 17, 2026: ping them when new members
+// get accepted). Guest approvals and denials ping no role. Without a
+// configured role id, member approvals ping nobody either.
+function acceptPingRoleId() {
+  return (config.tickets && config.tickets.acceptPingRoleId) || null;
+}
+
+function decisionLogPayload({ decision, type, label, userId, decidedByTag }) {
+  const text = `Application **${decision}d** (${label || type}): <@${userId}> by ${decidedByTag}`;
+  const roleId = decision === 'approve' && type !== 'guest' ? acceptPingRoleId() : null;
+  if (!roleId) return { content: text, allowedMentions: { users: [userId] } };
+  return { content: `<@&${roleId}> ${text}`, allowedMentions: { users: [userId], roles: [roleId] } };
+}
+
 async function handleDecision(interaction) {
   // customId: apply:approve:<userId>:<type>:<bracket> or apply:deny:<userId>:<type>:<bracket>
   const [, decision, userId, type, bracket] = interaction.customId.split(':');
@@ -1186,7 +1202,7 @@ async function handleDecision(interaction) {
 
   const log = guild.channels.cache.get(config.tickets.logChannelId);
   if (log) {
-    await log.send(`Application **${decision}d** (${t.label || type}): <@${userId}> by ${interaction.user.tag}`).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+    await log.send(decisionLogPayload({ decision, type, label: t.label, userId, decidedByTag: interaction.user.tag })).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
   }
 
   // Record for the Apply stats button
@@ -1369,4 +1385,6 @@ module.exports = {
   youngAccountFlag,
   accountAgeDays,
   pendingApps,
+  acceptPingRoleId,
+  decisionLogPayload,
 };
