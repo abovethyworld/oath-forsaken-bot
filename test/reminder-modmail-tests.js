@@ -323,22 +323,14 @@ check('grouped ping: one message, ping target mentioned once, tracked people nev
   assert.strictEqual(buildPingMessage([], '<@999>', () => 'x'), null);
 });
 
-check('ping target: the configured role leads; the owner joins only when he lacks the role', () => {
+check('ping target: owner only - no role is configured for reminders (Gavin, Dec 17, 2026)', () => {
   const owner = config.reminders.pingUserId;
-  const roleId = config.reminders.pingRoleId;
-  assert.ok(owner && roleId, 'the live config carries both ping ids');
-  const memberWith = (has) => ({ roles: { cache: { has: (id) => id === roleId && has } } });
-  // Owner holds the role: role mention only.
-  let t = pingTarget(new Map([[owner, memberWith(true)]]));
-  assert.strictEqual(t.lead, `<@&${roleId}>`);
-  assert.deepStrictEqual(t.allowedMentions, { roles: [roleId] });
-  // Owner lacks the role: role + owner mentions.
-  t = pingTarget(new Map([[owner, memberWith(false)]]));
-  assert.strictEqual(t.lead, `<@&${roleId}> <@${owner}>`);
-  assert.deepStrictEqual(t.allowedMentions, { roles: [roleId], users: [owner] });
-  // Membership unreadable: owner mentioned too, rather than risk silence.
-  t = pingTarget(new Map());
-  assert.strictEqual(t.lead, `<@&${roleId}> <@${owner}>`);
+  assert.ok(owner, 'the live config carries the owner ping id');
+  assert.ok(!config.reminders.pingRoleId, 'no ping role is configured for reminders');
+  // With no role set, the target is the owner alone, whatever the member map says.
+  const t = pingTarget(new Map());
+  assert.strictEqual(t.lead, `<@${owner}>`);
+  assert.deepStrictEqual(t.allowedMentions, { users: [owner] });
 });
 
 // ---- gone quiet (Dec 15, 2026) ----------------------------------------------

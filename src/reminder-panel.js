@@ -2,12 +2,12 @@
 // its own "Reminders" thread under Bot-Commands-Staff
 // (config.reminders.panelChannelId), modelled on the WOM Sync panel
 // (src/wom-sync-alerts.js). It tracks two groups and pings when
-// someone crosses a stage. The pings went to the clan owner alone
-// (config.reminders.pingUserId) until Dec 16, 2026; they now follow
-// the WOM Sync repoint pattern - while config.reminders.pingRoleId
-// is set (Inquisitor, for January), the pings mention that role,
-// plus the owner himself when he does not hold the role. Removing
-// pingRoleId restores owner-only pings:
+// someone crosses a stage. The pings go to the clan owner alone
+// (config.reminders.pingUserId). A pingRoleId repoint to Inquisitor
+// ran for one day (Dec 16, 2026) and was removed at the owner's
+// ruling on Dec 17, 2026 - reminders never ping a role. If a
+// pingRoleId is ever set again, the pings mention that role, plus
+// the owner himself when he does not hold the role:
 //
 //  - Not applied: members holding the "Not in the Clan Yet" marker
 //    role (src/not-in-clan.js) with no standing record in
