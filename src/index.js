@@ -240,7 +240,10 @@ client.once(Events.ClientReady, async (c) => {
     { name: 'total-roles', fn: () => syncTotalRoles(client) },
     { name: 'wom-group', fn: () => syncWomGroup() },
     { name: 'comp-roster', fn: () => refreshCompRoster(guildNow()) },
-    { name: 'champions', fn: () => syncChampions(client) },
+    // Champions runs hourly, not daily: comps end Friday 10am ET and
+    // the daily slot landed 19 minutes before the Dec 18, 2026 BOTW
+    // end, which left the winners unfiled for a full day.
+    { name: 'champions', fn: () => syncChampions(client), periodMs: jobs.HOUR_MS },
     { name: 'competitions', fn: () => syncCompetitions() },
     { name: 'wom-warm', fn: () => warmMemberStats(), label: 'WOM member warm failed' },
     { name: 'profiles', fn: () => warmProfiles() },
@@ -249,7 +252,7 @@ client.once(Events.ClientReady, async (c) => {
     { name: 'thread-keepawake', fn: () => keepThreadAwake(client) },
     { name: 'rename-watch', fn: () => watchRenames(client), label: 'Rename watch failed' },
     { name: 'pet-sync', fn: () => syncAllPets(), label: 'Pet ownership sync failed' },
-  ].map((j) => ({ ...j, periodMs: jobs.DAY_MS }));
+  ].map((j) => ({ periodMs: jobs.DAY_MS, ...j }));
   const scheduler = jobs.createDueScheduler({ table: DAILY, run, runSync, readStatus: jobStatus.readStatus });
 
   // Startup sweep: single shared guild fetch, then run all one-time jobs.
