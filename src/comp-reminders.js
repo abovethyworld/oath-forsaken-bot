@@ -153,7 +153,7 @@ async function runCompReminders(client, now = new Date()) {
       allowedMentions: { roles: PING_ROLE_IDS },
     });
     state.posted[post.key] = new Date().toISOString();
-    store.saveJson(STATE_FILE, state);
+    store.atomicWrite(STATE_FILE, state);
     console.log(`[comp-reminders] posted ${post.key} to Bot-Commands-Staff`);
   }
   return due.length;
