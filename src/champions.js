@@ -1,5 +1,5 @@
 // Hall of champions for the website. Comps are created on Wise Old Man
-// by staff; the bot archives the results. On the startup sweep and daily,
+// by staff; the bot archives the results. On the startup sweep and hourly,
 // any group competition that has ended and is not yet recorded gets its
 // top 3 by gained progress written to data/champions.json, which the
 // site exporter publishes as the hall of champions. The same sweep also
@@ -16,6 +16,7 @@ const { totalGainedOf, perMetricOf } = require('./competitions');
 
 const CHAMPIONS_FILE = path.join(__dirname, '..', 'data', 'champions.json');
 const RESULTS_FILE = path.join(__dirname, '..', 'data', 'comp-results.json');
+const RANKS_FILE = path.join(__dirname, '..', 'data', 'rank-holders.json');
 
 function loadChampions() {
   return loadJsonSafe(CHAMPIONS_FILE, () => [], Array.isArray); // B20
@@ -385,6 +386,34 @@ async function syncWinnerRoles(client, recorded, deps = {}) {
   }
 }
 
+// Current in-game ranks, as the seniority sync publishes them
+// (data/rank-holders.json: [{ discordId, rank, rsn, rsns }]). A
+// title-set entry carries the winner's real current rank as its old
+// rank; only a winner who holds no rank files as 'None' (which the
+// checklist renders as "New"). A missing or unreadable file yields
+// an empty index and every filing falls back to 'None'.
+// deps.rankIndex ({ byUser, byRsn }) overrides the file for tests.
+function loadRankIndex(deps, norm) {
+  const empty = { byUser: new Map(), byRsn: new Map() };
+  if (deps.rankIndex) return deps.rankIndex;
+  let rows;
+  try {
+    rows = loadJsonSafe(RANKS_FILE, () => [], Array.isArray);
+  } catch {
+    return empty;
+  }
+  if (!Array.isArray(rows)) return empty;
+  const byUser = new Map();
+  const byRsn = new Map();
+  for (const r of rows) {
+    if (!r || !r.rank) continue;
+    if (r.discordId) byUser.set(String(r.discordId), r.rank);
+    const names = Array.isArray(r.rsns) ? r.rsns : (r.rsn ? [r.rsn] : []);
+    for (const n of names) byRsn.set(norm(n), r.rank);
+  }
+  return { byUser, byRsn };
+}
+
 // Winners of an entry the title push covers: matched ones as userId
 // targets, unlinked ones as RSN targets. A winner counts as title-filed
 // when they are in EITHER guard (ccFiled by userId, ccFiledRsns by
@@ -463,6 +492,7 @@ async function fileTitleSets(client, entries, deps = {}) {
     const owners = ownersMap(deps);
     if (!owners) { await linksGuardTrip(client, 'title set filing'); return false; }
     const norm = normOf(deps);
+    const rankIndex = loadRankIndex(deps, norm);
     const staff = await staffUserIds(guild, deps);
     const gone = goneIndex(deps);
     const now = nowOf(deps);
@@ -483,7 +513,8 @@ async function fileTitleSets(client, entries, deps = {}) {
         if (t.filed) continue;
         if (t.userId && (!staff || staff.has(t.userId))) continue; // staff/owner: no entry, no guard
         if (goneUser(gone, t.userId) || (!t.userId && goneRsn(gone, norm, t.rsn))) continue; // left the clan: no entry, no guard
-        items.push({ entry, userId: t.userId, rsn: t.rsn, oldRank: 'None', newRank: wk.name, what: `title set (${wk.name})` });
+        const currentRank = (t.userId && rankIndex.byUser.get(String(t.userId))) || rankIndex.byRsn.get(norm(t.rsn)) || null;
+        items.push({ entry, userId: t.userId, rsn: t.rsn, oldRank: currentRank || 'None', newRank: wk.name, what: `title set (${wk.name})` });
       }
     }
     if (!items.length) return false;
@@ -769,6 +800,6 @@ function clearFiledGuardsForRemoved(removed, deps = {}) {
 
 module.exports = {
   loadChampions, loadResults, syncChampions, winnersOf, resultsOf,
-  perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist, fileTitleSets, fileTitleOffs, goneIndex,
+  perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist, fileTitleSets, fileTitleOffs, goneIndex, loadRankIndex,
   clearFiledGuardsForRemoved,
 };

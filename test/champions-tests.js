@@ -380,6 +380,24 @@ test('unlinked winner: RSN entry (no userId entry), guarded, no refiling', withC
   assert.strictEqual(b.log.length, 1);
 }));
 
+test('title-set carries the winner current rank as the old rank', withConfig(async () => {
+  const { client, deps } = setup([], ['1']);
+  const e = mk(1, END, ['Foo', 'Nobody']);
+  const b = batchStub();
+  const rankIndex = { byUser: new Map([['1', 'Acolyte']]), byRsn: new Map([['nobody', 'Initiate']]) };
+  const d = { ...deps, ...b, now: END + D, rankIndex };
+  assert.strictEqual(await champions.fileTitleSets(client, [e], d), true);
+  const byRsn = Object.fromEntries(b.log[0].map((x) => [x.rsn, x.o]));
+  assert.strictEqual(byRsn.Foo, 'Acolyte', 'linked winner files with the rank they hold');
+  assert.strictEqual(byRsn.Nobody, 'Initiate', 'unlinked winner files with the rank they hold');
+  // A winner holding no rank still files as None.
+  const e2 = mk(2, END, ['Foo']);
+  const b2 = batchStub();
+  const d2 = { ...deps, ...b2, now: END + D, rankIndex: { byUser: new Map(), byRsn: new Map() } };
+  assert.strictEqual(await champions.fileTitleSets(client, [e2], d2), true);
+  assert.strictEqual(b2.log[0][0].o, 'None');
+}));
+
 test('still-unlinked at +14d files the RSN title-off entry', withConfig(async () => {
   const { client, deps } = setup([], ['1']);
   const e = mk(1, END, ['Nobody'], { ccFiledRsns: ['nobody'] });
