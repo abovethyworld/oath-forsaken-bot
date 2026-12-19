@@ -321,7 +321,42 @@ async function sweepThreadNotifications(channel, opts = {}) {
   return deleted;
 }
 
+// The bottom rung of the tenure ladder (config.seniorityRanks): the
+// rank every new member starts at. Null when the ladder is missing
+// or has no zero-month rung.
+function bottomRankEntry() {
+  const ladder = Array.isArray(config.seniorityRanks) ? config.seniorityRanks : [];
+  return ladder.find((r) => r && r.minMonths === 0) || null;
+}
+
+// The short form of a ladder rank name ("Initiate", not the
+// config's "Initiate (Under 1 month)"): the form rank-holders.json,
+// the CC checklist and the in-game ranks use.
+function rankShortName(name) {
+  return name ? String(name).split(' ')[0] : null;
+}
+
+// The ladder rank a guild member holds right now, from their roles,
+// in short form. Highest rung held wins. Null when they hold none
+// or the member's roles cannot be read.
+function heldRankShortOf(member) {
+  try {
+    if (!member || !member.roles || !member.roles.cache || typeof member.roles.cache.has !== 'function') return null;
+    const ladder = Array.isArray(config.seniorityRanks) ? config.seniorityRanks : [];
+    let best = null;
+    for (const r of ladder) {
+      if (r && r.roleId && member.roles.cache.has(r.roleId) && (!best || (r.minMonths || 0) > (best.minMonths || 0))) best = r;
+    }
+    return best ? rankShortName(best.name) : null;
+  } catch {
+    return null;
+  }
+}
+
 module.exports = {
+  bottomRankEntry,
+  rankShortName,
+  heldRankShortOf,
   fetchChannelById,
   needChannel,
   THREAD_CREATED_TYPE,

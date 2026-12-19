@@ -60,7 +60,7 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./config');
 const store = require('./store');
-const { safeFetch, buildPromotionWelcome } = require('./utils');
+const { safeFetch, buildPromotionWelcome, bottomRankEntry, rankShortName, heldRankShortOf } = require('./utils');
 const { addEntry: addCcEntry } = require('./cc-checklist');
 const { getRsnEntry } = require('./teams');
 const { loadSettled, isUserSettled } = require('./sync-settled');
@@ -222,15 +222,22 @@ async function applyPromotion(client, guild, userId, member, { welcome }) {
     }
   } catch { /* no cleanup state readable: the standing read decides */ }
   store.setMembershipStanding(guild.id, userId, 'member', 'role-watch');
+  const bottomEntry = bottomRankEntry();
+  const heldRank = heldRankShortOf(member);
   if (member && member.roles && typeof member.roles.add === 'function') {
-    const entry = (config.seniorityRanks || []).find((r) => r.minMonths === 0);
-    if (entry && entry.roleId && !roleIdsOf(member).has(entry.roleId)) {
-      await member.roles.add(entry.roleId, 'Role sync: member promotion')
+    if (bottomEntry && bottomEntry.roleId && !roleIdsOf(member).has(bottomEntry.roleId)) {
+      await member.roles.add(bottomEntry.roleId, 'Role sync: member promotion')
         .catch((e) => console.error('[role-watch] Initiate add failed:', e.message));
     }
   }
-  await addCcEntry(guild, userId, 'None', 'Initiate')
-    .catch((e) => console.error('[role-watch] CC checklist entry failed:', e.message));
+  // The entry names the rank the member actually holds (a returning
+  // member may hold one) and the ladder's real bottom rung.
+  if (bottomEntry) {
+    await addCcEntry(guild, userId, heldRank || 'None', rankShortName(bottomEntry.name))
+      .catch((e) => console.error('[role-watch] CC checklist entry failed:', e.message));
+  } else {
+    console.error('[role-watch] No bottom tenure rank in config; CC checklist entry skipped for', userId);
+  }
   try {
     require('./comp-roster').scheduleRefresh(guild);
   } catch (e) {
