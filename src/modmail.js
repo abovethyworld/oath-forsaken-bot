@@ -6,8 +6,8 @@
 // which is where config.channels.modLog points - it is NOT the
 // Mod-Log channel).
 // Messages the user DMs to the bot land in their thread; messages
-// the owner types in the thread are relayed to the user's DMs by the
-// bot, so the conversation never touches the owner's personal
+// staff type in the thread are relayed to the user's DMs by the
+// bot, so the conversation never touches a staff member's personal
 // account. Closing archives the thread and the full conversation is
 // kept in a local transcript log (data/modmail-log.json).
 //
@@ -68,12 +68,11 @@
 // the optional first message, and the confirmation answers as a
 // card too. Every answer and error in the flow is an ephemeral
 // pop-up in place - the flow itself posts nothing publicly (the
-// thread it opens is the product). The /modmail command already
-// takes Discord's user option (the slash-command member picker),
-// so both doors are pick-first. The name/RSN text resolution
-// survives only as an internal fallback (resolveStartTarget,
-// reusing the notes / RSN Lookup matcher); no type-a-name form
-// is a shipped door.
+// thread it opens is the product). The panel picker is the only
+// start door. The removed /modmail slash handler and the name/RSN
+// text resolver were archived on Dec 19, 2026 (modmail pass
+// session 2, class 17) in src/modmail-archive.js - kept for the
+// record per the archive-don't-delete rule, wired to nothing.
 //
 // Presentation rework (Dec 10, 2026, owner: "examine photos of how
 // those bots work"): every relay is an EMBED, modelled on the
@@ -104,7 +103,6 @@ const config = require('./config');
 const { atomicWrite, loadJsonSafe } = require('./store');
 const { alertHealth } = require('./bot-health');
 const { isStaff, deleteThreadNotification } = require('./utils');
-const { resolveMemberQuery } = require('./notes');
 
 const TAG = '[modmail]';
 const STATE_FILE = path.join(__dirname, '..', 'data', 'modmail.json');
@@ -134,12 +132,18 @@ const TEXT = {
   pickBody: 'Pick a member below. You can add a first message, then the thread opens under Modmail.',
   pickPlaceholder: 'Pick a member',
   messageLabel: 'First message (optional)',
-  // Internal fallback resolver wording (mirrors the notes system's
-  // resolveOrReply text); no shipped door shows these today.
-  noMatch: (query) => `No member matches "${query}". Try their Discord name, a linked RSN, or paste their Discord ID.`,
-  ambiguous: (lines) => `That name matches more than one member. Run it again with the exact name, or paste their Discord ID:\n${lines}`,
   staffOnly: 'Only staff can use modmail.',
-  badUser: 'That user ID does not match a member of this server.',
+  // Staff pick members with Discord's picker and never type an ID
+  // (the typed-ID door is gone), so this names what actually
+  // happened: the picked member could not be fetched (Dec 19,
+  // 2026, modmail pass session 2, class 19).
+  badUser: 'That member could not be found. They may have just left the server.',
+  // Staff-side thread notices for the failure paths (Dec 19, 2026,
+  // modmail pass session 2): a relay that fails must say so where
+  // staff can see it, never just vanish.
+  dmNotDelivered: '⚠️ That message was **not** delivered to the member. Their DMs may be closed, or the send failed. It is not in their inbox.',
+  notRelayable: '⚠️ That message type (sticker, forward, or poll) cannot be relayed on its own. Type the words out and they will go through.',
+  closedNone: (name) => `There is no open modmail with ${name} to close.`,
   dmFailed: 'Could not DM them. They may have DMs from server members turned off. Nothing was sent.',
   dmAuthor: 'Oath Forsaken Staff',
   // DRAFT (Dec 10, 2026): the ONE system-written user message, sent
@@ -185,9 +189,14 @@ const THREAD_ADD_EXCLUDED_USER_IDS = new Set(
 );
 
 function parentChannelId() {
-  return (config.modmail && config.modmail.parentChannelId)
-    || (config.channels && config.channels.modLog)
-    || null;
+  // ONLY the modmail key. This used to fall back to
+  // config.channels.modLog (Mod-And-Notes) - the known trap the
+  // header warns about: if the modmail key were ever dropped or
+  // renamed, threads, the relay filter, and the panel would all
+  // quietly move to Mod-And-Notes. Fail closed instead (Dec 19,
+  // 2026, modmail pass session 2, class 18): no key, no parent,
+  // opens fail with the member notice and the panel does not post.
+  return (config.modmail && config.modmail.parentChannelId) || null;
 }
 
 // The real Mod-Log channel, for closing transcripts. This is its
@@ -219,12 +228,51 @@ function shouldRelayThreadMessage({ staff, isBot, content }) {
   return true;
 }
 
-// The message text the user receives: exactly what the owner typed,
-// plus any attachment URLs on their own lines.
+// The message text the user receives: exactly what the staff
+// member typed, plus any attachment URLs on their own lines.
 function relayText(content, attachments) {
   const urls = (attachments || []).map((a) => a && a.url).filter(Boolean);
   const base = typeof content === 'string' ? content : '';
   return urls.length ? [base, ...urls].filter(Boolean).join('\n') : base;
+}
+
+// Text for a message whose own content relays as empty: a forwarded
+// message (its words live in the message snapshot, not in content),
+// a sticker, or a poll. Returns '' when the message carries nothing
+// relayable at all. (Dec 19, 2026, modmail pass session 2, class
+// 5: these used to be dropped in silence by the empty-text return.)
+function relayFallbackText(message) {
+  try {
+    const snaps = message && message.messageSnapshots;
+    const first = snaps && typeof snaps.first === 'function' ? snaps.first() : null;
+    if (first) {
+      const urls = [...(first.attachments ? (typeof first.attachments.values === 'function' ? first.attachments.values() : first.attachments) : [])]
+        .map((a) => a && a.url).filter(Boolean);
+      const base = typeof first.content === 'string' ? first.content : '';
+      const joined = [base, ...urls].filter(Boolean).join('\n');
+      if (joined) return joined;
+    }
+    const stickers = message && message.stickers;
+    const sticker = stickers && typeof stickers.first === 'function' ? stickers.first() : null;
+    if (sticker && sticker.name) return `[Sticker: ${sticker.name}]`;
+    const poll = message && message.poll;
+    const question = poll && poll.question && typeof poll.question.text === 'string' ? poll.question.text : '';
+    if (question) return `[Poll: ${question}]`;
+  } catch { /* fall through to empty */ }
+  return '';
+}
+
+// Whether a message carries anything at all (sticker, forward,
+// poll, embed) even when no text can be relayed from it - the line
+// between "nothing to relay" and "something arrived that could not
+// be delivered", which must never be silent.
+function messageHasContent(message) {
+  if (!message) return false;
+  if (message.stickers && message.stickers.size) return true;
+  if (message.messageSnapshots && message.messageSnapshots.size) return true;
+  if (message.poll) return true;
+  if (message.embeds && message.embeds.length) return true;
+  return false;
 }
 
 function threadNameFor(username) {
@@ -246,8 +294,14 @@ function makeRelayEmbed({ color, authorName, authorIcon, footerText, text, attac
   const embed = new EmbedBuilder()
     .setColor(color)
     .setAuthor({ name: String(authorName || 'Modmail'), iconURL: authorIcon || undefined })
-    .setDescription(body || '(no text)')
     .setTimestamp(new Date());
+  // No "(no text)" placeholder (Dec 19, 2026, modmail pass
+  // session 2, class 12): when the picture carries the message the
+  // description is simply left off. The placeholder stays only as
+  // the last resort for a message with neither words nor an image,
+  // which current callers never produce.
+  if (body) embed.setDescription(body);
+  else if (!image) embed.setDescription('(no text)');
   if (footerText) embed.setFooter({ text: footerText });
   if (image) embed.setImage(image.url);
   return embed;
@@ -267,7 +321,7 @@ function buildStaffDmEmbed({ guildName, guildIcon, text, attachments } = {}) {
 }
 
 // The same staff message as it appears inside the staff thread
-// (first message sent from the panel/command): staff side keeps the
+// (first message sent from the panel flow): staff side keeps the
 // author's identity, like the reference bots' named replies.
 function buildStaffThreadEmbed({ staffName, staffAvatar, text, attachments } = {}) {
   return makeRelayEmbed({
@@ -363,7 +417,7 @@ function buildClosingLogEmbed({ username, userId, openedAt, closedAt, closedBy }
 // glance. Trimmed to the essentials (owner ruling, Dec 11, 2026):
 // the member, their standing, and the past modmail count - no
 // user ID, dates, or role list. Pure: callers pass plain shapes.
-function buildHeaderEmbed({ user, standing, history } = {}) {
+function buildHeaderEmbed({ user, standing, history, standingFailed } = {}) {
   const embed = new EmbedBuilder()
     .setColor(USER_COLOR)
     .setTitle(TEXT.headerTitle)
@@ -372,15 +426,27 @@ function buildHeaderEmbed({ user, standing, history } = {}) {
     .addFields(
       { name: 'Member', value: user ? `<@${user.id}>` : 'Unknown', inline: true },
       {
+        // A failed lookup must not read as "no record" (Dec 19,
+        // 2026, modmail pass session 2, class 13): the membership
+        // read throws on a corrupt file, and staff were shown a
+        // stranger's header for a full member.
         name: 'Standing',
-        value: standing && standing.standing
-          ? `${standing.standing}${Number.isFinite(Number(standing.at)) && Number(standing.at) > 0 ? ` since <t:${Math.floor(Number(standing.at) / 1000)}:D>` : ''}`
-          : 'No record',
+        value: standingFailed
+          ? 'Lookup failed'
+          : standing && standing.standing
+            ? `${standing.standing}${Number.isFinite(Number(standing.at)) && Number(standing.at) > 0 ? ` since <t:${Math.floor(Number(standing.at) / 1000)}:D>` : ''}`
+            : 'No record',
         inline: true,
       },
       {
+        // Same distinction for the history (class 14): a
+        // quarantined transcript log reads as unavailable, never
+        // as a false "None". Callers pass history: null when the
+        // log could not be read.
         name: 'Past modmails',
-        value: history && history.count > 0 ? `${history.count}` : 'None',
+        value: history === null
+          ? 'Log unavailable'
+          : history && history.count > 0 ? `${history.count}` : 'None',
         inline: true,
       },
     )
@@ -444,8 +510,29 @@ function loadLog() {
   return raw || {};
 }
 
+// Whether the transcript log can actually be read right now: no
+// file yet is fine (no history), but a file that exists and does
+// not parse means the log was quarantined as corrupt - callers
+// must say "unavailable", never a false "no history" (Dec 19,
+// 2026, modmail pass session 2, class 14).
+function logAvailable() {
+  try {
+    if (!fs.existsSync(LOG_FILE)) return true;
+    const raw = JSON.parse(fs.readFileSync(LOG_FILE, 'utf8'));
+    return !!(raw && typeof raw === 'object' && !Array.isArray(raw));
+  } catch {
+    return false;
+  }
+}
+
 // Append one line to the user's transcript. Best-effort: a failed log
 // write must never break the relay itself.
+// SERIALIZATION WARNING (Dec 19, 2026, modmail pass session 2):
+// this load -> push -> write is safe only because every step is
+// synchronous - no other mutation can interleave in Node's single
+// thread. Adding an await anywhere between the loadLog() and the
+// atomicWrite() below silently breaks that and loses lines; route
+// through mutateModmail instead if this ever needs to go async.
 function logLine(userId, from, text) {
   try {
     const log = loadLog();
@@ -465,50 +552,9 @@ function conversationForThread(state, threadId) {
   return null;
 }
 
-// ---- Internal member resolution (fallback only) ---------------------------
-// The shipped start doors are Discord's own pickers (the panel's
-// user select menu, the command's user option) - nobody types a
-// name. This resolver survives for any future surface that can only
-// offer text: it is the notes system's resolveMemberQuery over the
-// same inputs (the RSN Lookup matcher across Discord names +
-// linked RSNs, a direct name pass for unlinked members, and a
-// pasted Discord ID taken as-is). Returns the notes shape:
-// { status: 'id'|'one'|'many'|'none', userId?, candidates }.
-const LINKS_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
-
-function loadLinks() {
-  const d = loadJsonSafe(LINKS_FILE, () => ({}));
-  return d && typeof d === 'object' ? d : {};
-}
-
-// The membersById shape findMatches/resolveMemberQuery read, built
-// from the guild member cache (same shape as the notes system's).
-function membersByIdOf(guild) {
-  const out = {};
-  const cache = guild && guild.members && guild.members.cache;
-  if (cache && typeof cache.forEach === 'function') {
-    cache.forEach((m) => {
-      out[m.id] = { username: m.user ? m.user.username : '', displayName: m.displayName || '' };
-    });
-  }
-  return out;
-}
-
-function resolveStartTarget(guild, query, injected = {}) {
-  const links = injected.links !== undefined ? injected.links : loadLinks();
-  const membersById = injected.membersById !== undefined ? injected.membersById : membersByIdOf(guild);
-  return resolveMemberQuery(query, links, membersById);
-}
-
-// Candidate lines for the fallback's ambiguous answer (display
-// name, active RSN when linked, and the ID to paste for an exact
-// retry) - same rendering as the notes system's candidate list.
-function candidateLines(candidates) {
-  return (candidates || []).slice(0, 5).map((c) => {
-    const rsn = c.activeRsn ? ` (RSN: ${c.activeRsn})` : '';
-    return `• ${c.displayName || c.userId}${rsn} — \`${c.userId}\``;
-  }).join('\n');
-}
+// The name/RSN text resolver that used to sit here was archived
+// on Dec 19, 2026 (modmail pass session 2, class 17) - see
+// src/modmail-archive.js. No live caller remained.
 
 // ---- Conversation plumbing ----------------------------------------------
 async function findParent(client) {
@@ -593,10 +639,31 @@ async function openConversationInner(client, user, openedBy) {
     let fetchErr = null;
     try { thread = await client.channels.fetch(existing.threadId); } catch (err) { fetchErr = err; }
     if (thread) {
-      if (thread.archived) { try { await thread.setArchived(false); } catch { /* ignore */ } }
+      if (thread.archived) {
+        try {
+          await thread.setArchived(false);
+        } catch (err) {
+          // A thread that cannot be unarchived cannot be posted
+          // to either (locked, or the bot lost Manage Threads):
+          // keeping the conversation and relaying into it dropped
+          // every later DM in silence (Dec 19, 2026, modmail pass
+          // session 2, class 3). Fail the open instead - the
+          // caller runs the failure notice.
+          console.error(`${TAG} existing thread unarchive failed for ${user.id}:`, err.message);
+          return { thread: null, state, fresh: false, openFailed: true };
+        }
+      }
       return { thread, state, fresh: false };
     }
-    if (fetchErr && fetchErr.code !== 10003) {
+    // Permanent fetch errors: 10003 Unknown Channel (the thread is
+    // gone), 50001 Missing Access and 50013 Missing Permissions
+    // (the bot can never read it again). All three prove the
+    // recorded thread is unusable, so the record drops and a fresh
+    // open is attempted below - the same treatment 10003 always
+    // had (class 3: a permanent error used to be read as transient
+    // forever, and the member could never reach staff).
+    const PERMANENT_FETCH_CODES = new Set([10003, 50001, 50013]);
+    if (fetchErr && !PERMANENT_FETCH_CODES.has(fetchErr.code)) {
       // Transient Discord error, not a proven-gone thread: keep the
       // recorded conversation and open nothing. Dropping the record
       // here would create a second thread for the same person and
@@ -638,18 +705,36 @@ async function openConversationInner(client, user, openedBy) {
     await ensureStaffInModmailThread(guild, thread);
   } catch { /* the open proceeds either way */ }
   state.conversations[user.id] = { threadId: thread.id, openedAt: Date.now(), openedBy };
-  saveState(state);
+  try {
+    saveState(state);
+  } catch (err) {
+    // The thread exists but could not be recorded: an unrecorded
+    // thread is an orphan whose replies fail the lookup, and the
+    // caller's message would vanish into the handler's catch-all
+    // (Dec 19, 2026, modmail pass session 2, class 4). Archive
+    // the orphan so it does not sit looking live, and fail the
+    // open so the caller runs the failure notice.
+    console.error(`${TAG} state save failed after thread create for ${user.id}:`, err.message);
+    try { await thread.setArchived(true, 'Modmail open failed'); } catch { /* best-effort cleanup */ }
+    return { thread: null, state, fresh: false, openFailed: true };
+  }
   // Thread-open header embed: member, standing, past modmail
   // count. The standing lookup is best-effort: the header still
-  // posts with whatever could be found.
+  // posts with whatever could be found - but a FAILED lookup is
+  // marked as failed, never shown as "no record" (class 13).
   let standing = null;
+  let standingFailed = false;
   try {
     const guild = client.guilds.cache.get(config.guildId);
     if (guild) {
       try {
         const { getMembership } = require('./store');
         standing = (getMembership(guild.id) || {})[user.id] || null;
-      } catch { /* standing is a nice-to-have on the header */ }
+      } catch (err) {
+        standingFailed = true;
+        console.error(`${TAG} standing lookup failed for ${user.id}:`, err.message);
+        await alertHealth(client, 'modmail-standing-failed', `Modmail: the standing lookup failed for user ${user.id} (${err.message}). The thread header says "Lookup failed" instead of a standing.`).catch(() => {});
+      }
     }
   } catch { /* header posts without the extras */ }
   const headerEmbed = buildHeaderEmbed({
@@ -659,12 +744,22 @@ async function openConversationInner(client, user, openedBy) {
       avatarUrl: typeof user.displayAvatarURL === 'function' ? user.displayAvatarURL() : undefined,
     },
     standing,
-    history: modmailHistory(loadLog(), user.id),
+    standingFailed,
+    history: logAvailable() ? modmailHistory(loadLog(), user.id) : null,
   });
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`modmail:close:${user.id}`).setLabel(TEXT.closeButton).setStyle(ButtonStyle.Danger),
   );
-  await thread.send({ embeds: [headerEmbed], components: [row], allowedMentions: { parse: [] } });
+  try {
+    await thread.send({ embeds: [headerEmbed], components: [row], allowedMentions: { parse: [] } });
+  } catch (err) {
+    // A failed header must not kill the open (class 4): the
+    // conversation is recorded, and the ping + opening DM below
+    // still run - before this, a header throw lost all three and
+    // the member's first message with them.
+    console.error(`${TAG} header post failed for ${user.id}:`, err.message);
+    await alertHealth(client, 'modmail-header-failed', `Modmail: the header post failed in the new thread for user ${user.id} (${err.message}). The conversation is open; the header is missing.`).catch(() => {});
+  }
   if (openedBy === 'user') {
     const owner = ownerId();
     if (owner) {
@@ -678,7 +773,14 @@ async function openConversationInner(client, user, openedBy) {
         allowedMentions: roleId
           ? { users: [owner], roles: [roleId] }
           : { users: [owner] },
-      }).catch(() => {});
+      }).catch(async (err) => {
+        // A failed opening ping used to vanish into an empty
+        // catch (Dec 19, 2026, modmail pass session 2, class 8):
+        // the thread existed but nobody was notified. Log it and
+        // alert Bot Health - the thread itself stays open.
+        console.error(`${TAG} opening ping failed for ${user.id}:`, err.message);
+        await alertHealth(client, 'modmail-ping-failed', `Modmail: the opening ping for user ${user.id} failed to post (${err.message}). The thread is open but staff may not have been notified.`).catch(() => {});
+      });
     }
     // The one approved system-written user message: tell the user
     // they are in a modmail. Best-effort - a closed DM must not
@@ -753,6 +855,23 @@ async function postCloseToModLog(client, { userId, username, openedAt, closedAt,
 // B11) so it can never be overwritten by an in-flight open's save;
 // the slow follow-up work (transcript post) stays outside the
 // queue so it never blocks other mutations.
+// The last "Conversation opened" line in a user's transcript -
+// the fallback open time for a record that lost its openedAt
+// (legacy or hand-edited state). Without it the close record said
+// "Opened: Unknown" and the transcript swept in the member's
+// whole history (Dec 19, 2026, modmail pass session 2, class 15).
+function lastOpenedAtFromLog(userId) {
+  const entries = loadLog()[userId] || [];
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e && e.from === 'system' && typeof e.text === 'string'
+      && e.text.startsWith('Conversation opened') && Number.isFinite(e.at)) {
+      return e.at;
+    }
+  }
+  return null;
+}
+
 async function closeConversation(client, userId, closedBy) {
   const removed = await mutateModmail(async () => {
     const state = loadState();
@@ -764,15 +883,19 @@ async function closeConversation(client, userId, closedBy) {
     return { openedAt };
   });
   if (!removed) return null;
-  const openedAt = removed.openedAt;
+  let openedAt = removed.openedAt;
   logLine(userId, 'system', 'Conversation closed by staff.');
+  if (!openedAt) openedAt = lastOpenedAtFromLog(userId);
   let username = userId;
   try { username = (await client.users.fetch(userId)).username; } catch { /* keep the id */ }
   const closedAt = Date.now();
-  await postCloseToModLog(client, {
+  const logPosted = await postCloseToModLog(client, {
     userId, username, openedAt, closedAt, closedBy: closedBy || 'Staff',
   });
-  return { username, openedAt, closedAt };
+  // logPosted rides back so the closer can be told when the
+  // transcript did not reach Mod-Log (class 11) - the close still
+  // completes either way.
+  return { username, openedAt, closedAt, logPosted };
 }
 
 // Replace a staff member's plain typed thread message with the red
@@ -787,16 +910,31 @@ async function replaceWithStaffEmbed(message) {
     return 'kept';
   }
   const attachments = [...(message.attachments ? message.attachments.values() : [])];
-  await message.channel.send({
-    embeds: [buildStaffThreadEmbed({
-      staffName: message.author.username,
-      staffAvatar: typeof message.author.displayAvatarURL === 'function'
-        ? message.author.displayAvatarURL() : undefined,
-      text: message.content,
-      attachments,
-    })],
-    allowedMentions: { parse: [] },
-  });
+  try {
+    await message.channel.send({
+      embeds: [buildStaffThreadEmbed({
+        staffName: message.author.username,
+        staffAvatar: typeof message.author.displayAvatarURL === 'function'
+          ? message.author.displayAvatarURL() : undefined,
+        text: message.content,
+        attachments,
+      })],
+      allowedMentions: { parse: [] },
+    });
+  } catch (err) {
+    // The delete already went through: without a fallback the
+    // staffer's words would vanish from the thread entirely (the
+    // member got the DM, but no staff reader could see what was
+    // said) - Dec 19, 2026, modmail pass session 2, class 7. Post
+    // the words as a plain line so they survive in the thread.
+    console.error(`${TAG} staff mirror post failed after delete:`, err.message);
+    const words = relayText(message.content, attachments);
+    await message.channel.send({
+      content: `**${message.author.username}:** ${words}`,
+      allowedMentions: { parse: [] },
+    }).catch((e) => console.error(`${TAG} staff mirror fallback post failed:`, e.message));
+    return 'fallback';
+  }
   return 'replaced';
 }
 
@@ -823,7 +961,16 @@ function panelPayload() {
 // live panel instead of only on a future repost.
 async function ensureModmailPanel(client) {
   const parent = await findParent(client);
-  if (!parent) return false;
+  if (!parent) {
+    // With the Mod-And-Notes fallback gone (class 18), a missing
+    // modmail parent key is a configuration break, not a quiet
+    // skip: name it in Bot Health once (alertHealth throttles).
+    if (!parentChannelId()) {
+      console.error(`${TAG} config.modmail.parentChannelId is not set; the modmail panel cannot post and opens will fail closed`);
+      await alertHealth(client, 'modmail-parent-missing', 'Modmail: config.modmail.parentChannelId is not set. The panel cannot post and member DMs will get the failure notice until it is restored.').catch(() => {});
+    }
+    return false;
+  }
   const state = loadState();
   if (state.panelMessageId) {
     try {
@@ -875,15 +1022,21 @@ function pickerPayload() {
   return { embeds: [embed], components: [row], ephemeral: true, allowedMentions: { parse: [] } };
 }
 
-// The start confirmation, as a card on both doors (panel flow and
-// /modmail): who the modmail is with and where the thread lives.
-// failed = the thread could not be opened at all.
-function buildStartedCard({ username, threadId, failed } = {}) {
+// The start confirmation card: who the modmail is with and where
+// the thread lives. failed = the thread could not be opened at
+// all. sentFirst = a first message was already delivered to the
+// member before the open failed - the card must say so, because
+// the plain failed text used to hide it and staff retried,
+// sending the member the same message twice (Dec 19, 2026,
+// modmail pass session 2, class 10).
+function buildStartedCard({ username, threadId, failed, sentFirst } = {}) {
   const embed = new EmbedBuilder()
     .setColor(STAFF_COLOR)
     .setTitle(TEXT.panelTitle)
     .setTimestamp(new Date());
-  if (failed) {
+  if (failed && sentFirst) {
+    embed.setDescription(`Your message was sent to **${username}**, but the modmail thread could not be opened. Pick them again with Start modmail to open the thread.`);
+  } else if (failed) {
     embed.setDescription(`Could not open the modmail thread for ${username}.`);
   } else if (threadId) {
     embed.setDescription(`Modmail started with **${username}**: <#${threadId}>`);
@@ -910,16 +1063,47 @@ async function handleModmailButton(interaction) {
       interaction.client, userId, interaction.user.username,
     );
     if (!closed) {
-      await interaction.reply({ content: TEXT.closed('that member'), ephemeral: true });
+      // Nothing was open: say so plainly, with the member's real
+      // name - this used to claim "Closed the modmail with that
+      // member" when nothing had closed at all (Dec 19, 2026,
+      // modmail pass session 2, class 16). A still-open thread
+      // (its record was lost) is archived so it stops looking
+      // live.
+      let name = 'that member';
+      try { name = (await interaction.client.users.fetch(userId)).username; } catch { /* keep the fallback */ }
+      const thread = interaction.channel;
+      if (thread && thread.isThread()) {
+        await thread.setArchived(true, 'Modmail closed').catch(() => {});
+      }
+      await interaction.reply({ content: TEXT.closedNone(name), ephemeral: true });
       return;
     }
     const name = closed.username;
-    await interaction.reply({ content: TEXT.closed(name) });
+    // Thread follow-ups run BEFORE the reply so the reply can
+    // carry their outcome (class 11): a failed archive or a
+    // failed Mod-Log transcript post is told to the closer, not
+    // swallowed.
+    let archiveFailed = false;
+    let closeEmbedFailed = false;
     const thread = interaction.channel;
     if (thread && thread.isThread()) {
-      await thread.send({ embeds: [buildCloseEmbed(name)], allowedMentions: { parse: [] } }).catch(() => {});
-      await thread.setArchived(true, 'Modmail closed').catch(() => {});
+      await thread.send({ embeds: [buildCloseEmbed(name)], allowedMentions: { parse: [] } }).catch((err) => {
+        closeEmbedFailed = true;
+        console.error(`${TAG} close embed post failed for ${userId}:`, err.message);
+      });
+      await thread.setArchived(true, 'Modmail closed').catch(async (err) => {
+        archiveFailed = true;
+        console.error(`${TAG} close archive failed for ${userId}:`, err.message);
+        await alertHealth(interaction.client, 'modmail-close-archive-failed', `Modmail: the closed thread for user ${userId} could not be archived (${err.message}). It may need a manual archive.`).catch(() => {});
+      });
     }
+    const notes = [];
+    if (closed.logPosted === false) notes.push('The transcript could not be posted to Mod-Log.');
+    if (closeEmbedFailed) notes.push('The closing marker could not be posted in the thread.');
+    if (archiveFailed) notes.push('The thread could not be archived - it may need a manual archive.');
+    await interaction.reply({
+      content: notes.length ? `${TEXT.closed(name)}\n${notes.join('\n')}` : TEXT.closed(name),
+    });
   }
 }
 
@@ -976,7 +1160,15 @@ async function handleModmailModal(interaction) {
       return;
     }
   }
-  const { thread } = await openConversation(interaction.client, member.user, 'staff');
+  const { thread, openFailed } = await openConversation(interaction.client, member.user, 'staff');
+  if (openFailed) {
+    // The staff path gets the same Bot-Health alert the DM path
+    // has had since B-5 (Dec 19, 2026, modmail pass session 2,
+    // class 10) - and the card below says whether the first
+    // message already reached the member, so nobody retries
+    // blind and sends it twice.
+    await alertHealth(interaction.client, 'modmail-open-failed', `Modmail: a staff-started thread could not be opened for user ${userId}. ${hasFirstMessage ? 'The first message WAS delivered to the member.' : 'Nothing was sent to the member.'}`).catch(() => {});
+  }
   if (hasFirstMessage) {
     logLine(userId, 'staff', firstMessage);
     if (thread) {
@@ -987,19 +1179,51 @@ async function handleModmailModal(interaction) {
           text: firstMessage,
         })],
         allowedMentions: { parse: [] },
-      }).catch(() => {});
+      }).catch(async (err) => {
+        // The mirror of the first message failed silently before
+        // (class 9): the member was DMed and the card claimed
+        // success, but the thread opened without the message.
+        // Post the words as a plain line so the thread holds them.
+        console.error(`${TAG} first-message mirror failed for ${userId}:`, err.message);
+        await thread.send({
+          content: `**${interaction.user.username}:** ${firstMessage}`,
+          allowedMentions: { parse: [] },
+        }).catch((e) => console.error(`${TAG} first-message mirror fallback failed for ${userId}:`, e.message));
+      });
     }
   }
   await interaction.editReply({
-    embeds: [buildStartedCard({ username: member.user.username, threadId: thread ? thread.id : null, failed: !thread })],
+    embeds: [buildStartedCard({
+      username: member.user.username,
+      threadId: thread ? thread.id : null,
+      failed: !thread,
+      sentFirst: hasFirstMessage,
+    })],
   });
 }
 
 // ---- Message relay ------------------------------------------------------------
+// The failure trio (B-5 pattern, Dec 16, 2026): the member is told
+// their message did not reach staff, the transcript notes it, and
+// Bot Health is alerted (alertHealth throttles per key, so an
+// outage cannot spam the channel). Shared by the open-failure
+// path and - since Dec 19, 2026 (modmail pass session 2, class
+// 2) - the post-open relay failure and no-relayable-text paths,
+// which used to drop the message in silence.
+async function notifyDmNotDelivered(message, { logText, alertKey, alertText }) {
+  await message.author.send({ content: TEXT.openFailedDmBody }).catch(() => {});
+  logLine(message.author.id, 'system', logText);
+  await alertHealth(message.client, alertKey, alertText).catch(() => {});
+}
+
 // One entry for every MessageCreate: DMs to the bot open/relay into
-// the user's thread; owner posts inside an open modmail thread relay
-// out to the user's DMs. Everything else is ignored.
-async function handleModmailMessage(message) {
+// the user's thread; staff posts inside an open modmail thread relay
+// out to the user's DMs. Everything else is ignored. opts.viaRouter
+// is set by the index.js text-command router when it hands over a
+// "!" DM no command claimed - the prefix filter below is skipped
+// for those, because the router already decided it is not a
+// command (Dec 19, 2026, session 2, class 6).
+async function handleModmailMessage(message, opts = {}) {
   try {
     if (message.author.bot) return;
     // User DM to the bot: mirrored into the thread as a gold embed
@@ -1011,20 +1235,47 @@ async function handleModmailMessage(message) {
       // answers those. Without this filter, !kc in a DM ALSO opened a
       // staff thread and pinged Doorman + the owner.
       const rawText = String(message.content || '').trimStart();
-      if (rawText.startsWith('!') || rawText.startsWith('/!')) return;
+      if (!opts.viaRouter && (rawText.startsWith('!') || rawText.startsWith('/!'))) return;
       const attachments = [...message.attachments.values()];
-      const text = relayText(message.content, attachments);
-      if (!text) return;
+      let text = relayText(message.content, attachments);
+      let embedText = message.content;
+      let embedAttachments = attachments;
+      if (!text) {
+        // Stickers, forwards, and polls carry no relayable content
+        // text (class 5): take the words from the snapshot /
+        // sticker / poll instead of dropping the message.
+        const fallback = relayFallbackText(message);
+        if (fallback) {
+          text = fallback;
+          embedText = fallback;
+          const snaps = message.messageSnapshots;
+          const firstSnap = snaps && typeof snaps.first === 'function' ? snaps.first() : null;
+          if (firstSnap && firstSnap.attachments) {
+            embedAttachments = [...(typeof firstSnap.attachments.values === 'function'
+              ? firstSnap.attachments.values() : firstSnap.attachments)];
+          }
+        }
+      }
+      if (!text) {
+        // Nothing relayable, but something WAS sent: never silence.
+        if (messageHasContent(message)) {
+          await notifyDmNotDelivered(message, {
+            logText: 'A message with no relayable text (sticker, forward, or poll) was not delivered and the member was sent the failure notice.',
+            alertKey: 'modmail-relay-failed',
+            alertText: `Modmail: a member's DM had no relayable text and was not delivered (user ${message.author.id}). The member was sent the failure notice.`,
+          });
+        }
+        return;
+      }
       const { thread, openFailed } = await openConversation(message.client, message.author, 'user');
       if (!thread) {
         // B-5 (Dec 16, 2026): never drop a member's DM in silence.
-        // Tell them it did not reach staff, note it in the
-        // transcript, and alert Bot Health (alertHealth throttles
-        // per key, so an outage cannot spam the channel).
         if (openFailed) {
-          await message.author.send({ content: TEXT.openFailedDmBody }).catch(() => {});
-          logLine(message.author.id, 'system', 'Modmail thread could not be opened; this message was not delivered and the member was sent the failure notice.');
-          await alertHealth(message.client, 'modmail-open-failed', `Modmail: a member's DM could not be opened into a thread (user ${message.author.id}). The message was not delivered; the member was sent the failure notice.`).catch(() => {});
+          await notifyDmNotDelivered(message, {
+            logText: 'Modmail thread could not be opened; this message was not delivered and the member was sent the failure notice.',
+            alertKey: 'modmail-open-failed',
+            alertText: `Modmail: a member's DM could not be opened into a thread (user ${message.author.id}). The message was not delivered; the member was sent the failure notice.`,
+          });
         }
         return;
       }
@@ -1034,11 +1285,26 @@ async function handleModmailMessage(message) {
           username: message.author.username,
           avatarUrl: message.author.displayAvatarURL(),
         },
-        text: message.content,
-        attachments,
+        text: embedText,
+        attachments: embedAttachments,
       });
-      const files = attachments.map((a) => a.url).filter(Boolean);
-      await thread.send({ embeds: [embed], files, allowedMentions: { parse: [] } });
+      const files = embedAttachments.map((a) => a.url).filter(Boolean);
+      try {
+        await thread.send({ embeds: [embed], files, allowedMentions: { parse: [] } });
+      } catch (err) {
+        // The open succeeded but the post into the thread failed
+        // (oversize file, over-long embed, a locked thread, a
+        // transient error): the B-5 notice covered only a failed
+        // OPEN, so this dropped the DM in silence (class 2). Run
+        // the same trio.
+        console.error(`${TAG} thread relay post failed for ${message.author.id}:`, err.message);
+        await notifyDmNotDelivered(message, {
+          logText: 'The thread was open but this message could not be posted into it; it was not delivered and the member was sent the failure notice.',
+          alertKey: 'modmail-relay-failed',
+          alertText: `Modmail: a member's DM could not be posted into their open thread (user ${message.author.id}). The message was not delivered; the member was sent the failure notice.`,
+        });
+        return;
+      }
       logLine(message.author.id, 'user', text);
       return;
     }
@@ -1066,12 +1332,36 @@ async function handleModmailMessage(message) {
     }
     const attachments = [...message.attachments.values()];
     const text = relayText(message.content, attachments);
-    if (!text) return;
+    if (!text) {
+      // A sticker, forward, or poll in the thread relays nothing
+      // on its own (class 5, staff side): tell the staffer in the
+      // thread instead of letting it look sent.
+      if (messageHasContent(message) && canUse(message.member)) {
+        await message.channel.send({ content: TEXT.notRelayable, allowedMentions: { parse: [] } })
+          .catch((e) => console.error(`${TAG} not-relayable notice failed:`, e.message));
+      }
+      return;
+    }
     if (!shouldRelayThreadMessage({ staff: canUse(message.member), isBot: false, content: message.content })) return;
-    await relayToUser(message.client, found.userId, message.content, {
-      guild: message.guild,
-      attachments,
-    });
+    try {
+      await relayToUser(message.client, found.userId, message.content, {
+        guild: message.guild,
+        attachments,
+      });
+    } catch (err) {
+      // The DM send failed (the member's DMs are closed, they
+      // blocked the bot, an attachment is too big): before Dec 19,
+      // 2026 (session 2, class 1) this reached only the catch-all
+      // console log - the staffer saw their message sit in the
+      // thread and believed it sent. Say so IN the thread, note
+      // it in the transcript, and do not mirror the message (it
+      // was not delivered).
+      console.error(`${TAG} DM relay failed for ${found.userId}:`, err.message);
+      logLine(found.userId, 'system', 'A staff message was not delivered to the member (the DM send failed).');
+      await message.channel.send({ content: TEXT.dmNotDelivered, allowedMentions: { parse: [] } })
+        .catch((e) => console.error(`${TAG} not-delivered notice failed:`, e.message));
+      return;
+    }
     logLine(found.userId, 'staff', text);
     // Reference-bot style: the plain typed message is replaced in
     // the thread by the red staff embed (real staff identity on
@@ -1085,60 +1375,13 @@ async function handleModmailMessage(message) {
   }
 }
 
-// ---- Slash command --------------------------------------------------------
-// /modmail <user> [message]: the staff-side start the owner pictured.
-// Creates (or reuses) the user's thread under the Modmail channel; when a
-// first message is given it is relayed to the user word for word,
-// otherwise the thread just opens and staff type in it.
-async function modmailCommand(interaction) {
-  if (!canUse(interaction)) {
-    await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
-    return;
-  }
-  const target = interaction.options.getUser('user');
-  const firstMessage = interaction.options.getString('message');
-  let member = null;
-  try { member = await interaction.guild.members.fetch(target.id); } catch { member = null; }
-  if (!member) {
-    await interaction.reply({ content: TEXT.badUser, ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  if (firstMessage) {
-    try {
-      await relayToUser(interaction.client, target.id, firstMessage, { guild: interaction.guild });
-    } catch {
-      await interaction.editReply({ content: TEXT.dmFailed });
-      return;
-    }
-  }
-  const { thread } = await openConversation(interaction.client, target, 'staff');
-  if (firstMessage) {
-    logLine(target.id, 'staff', firstMessage);
-    if (thread) {
-      await thread.send({
-        embeds: [buildStaffThreadEmbed({
-          staffName: interaction.user.username,
-          staffAvatar: interaction.user.displayAvatarURL(),
-          text: firstMessage,
-        })],
-        allowedMentions: { parse: [] },
-      }).catch(() => {});
-    }
-  }
-  await interaction.editReply({
-    embeds: [buildStartedCard({
-      username: target.username,
-      threadId: thread ? thread.id : null,
-      failed: !thread,
-    })],
-  });
-}
-
 // No slash commands: /modmail was removed in the Dec 14, 2026
 // restructure (owner order); the Modmail panel's Start modmail
-// picker is the only door. modmailCommand stays for the tests and
-// shares its card with the picker flow.
+// picker is the only door. The old slash handler was archived on
+// Dec 19, 2026 (modmail pass session 2, class 17) in
+// src/modmail-archive.js - it had no live route, and keeping it
+// here meant the tests exercised an unfixed twin of the start
+// flow.
 const commands = [];
 
 module.exports = {
@@ -1171,12 +1414,12 @@ module.exports = {
   panelPayload,
   pickerPayload,
   buildStartedCard,
-  resolveStartTarget,
-  candidateLines,
   handleModmailButton,
   handleModmailSelect,
   handleModmailModal,
   handleModmailMessage,
   openConversation,
-  modmailCommand,
+  relayFallbackText,
+  messageHasContent,
+  logAvailable,
 };

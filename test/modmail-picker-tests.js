@@ -3,10 +3,12 @@
 // answers with an ephemeral CARD (house-style embed) carrying
 // Discord's user select menu (modmail:pick); the pick opens a modal
 // holding only the optional first message (modmail:start:<userId>);
-// the /modmail command keeps Discord's user option. Confirmations
+// the panel picker is the only door. Confirmations
 // answer as cards, errors as ephemeral pop-ups, and the flow posts
-// nothing publicly. The name/RSN resolver survives only as the
-// internal fallback (resolveStartTarget over the notes matcher).
+// nothing publicly. (The /modmail slash handler and the name/RSN
+// resolver were archived Dec 19, 2026 in src/modmail-archive.js;
+// their cases were retired with them - the live modal flow below
+// covers the same behaviours.)
 // Run with: node test/modmail-picker-tests.js
 // Stubs only: fake client/guild/thread/users. State writes land in
 // the sandbox data/ when run under tools/run-suites.sh. No Discord.
@@ -29,8 +31,6 @@ const {
   TEXT,
   pickerPayload,
   buildStartedCard,
-  resolveStartTarget,
-  candidateLines,
   handleModmailButton,
   handleModmailSelect,
   handleModmailModal,
@@ -184,7 +184,8 @@ async function main() {
 
   await check('no /modmail slash command registers (Dec 14, 2026 restructure)', () => {
     assert.deepStrictEqual(commands, [], 'the panel picker is the only door');
-    assert.strictEqual(typeof modmail.modmailCommand, 'function', 'the command handler stays, shared with the picker flow');
+    assert.strictEqual(modmail.modmailCommand, undefined, 'the slash handler was archived Dec 19, 2026 (src/modmail-archive.js)');
+    assert.strictEqual(modmail.resolveStartTarget, undefined, 'the text resolver was archived with it');
   });
 
   // ─── Start button ─────────────────────────────────────────────────
@@ -367,103 +368,6 @@ async function main() {
     assert.strictEqual(rec.calls.reply[0].content, TEXT.staffOnly);
     assert.strictEqual(world.parent.created.length, 0);
     assert.strictEqual(target.sent.length, 0);
-  });
-
-  // ─── /modmail command (user option door) ──────────────────────────
-  await check('/modmail command: user option opens and relays, card confirmation', async () => {
-    const target = targetUser('200000000000000021', 'cmdperson');
-    const world = makeWorld([target]);
-    const rec = recorder();
-    await modmail.modmailCommand({
-      user: STAFF_USER,
-      member: staffMember(true),
-      guild: world.guild,
-      client: world.client,
-      options: {
-        getUser: () => target,
-        getString: () => 'First words',
-      },
-      ...rec,
-    });
-    assert.strictEqual(target.sent.length, 1);
-    assert.strictEqual(target.sent[0].embeds[0].data.description, 'First words');
-    assert.strictEqual(world.parent.created.length, 1);
-    const card = rec.calls.editReply[0].embeds[0];
-    assert.ok(card.data.description.includes('**cmdperson**'));
-    assert.ok(card.data.description.includes('<#thread1>'));
-  });
-
-  await check('/modmail command: picked user not in the server gets the bad-user pop-up', async () => {
-    const ghost = targetUser('200000000000000022', 'ghost');
-    const world = makeWorld([]);
-    const rec = recorder();
-    await modmail.modmailCommand({
-      user: STAFF_USER,
-      member: staffMember(true),
-      guild: world.guild,
-      client: world.client,
-      options: {
-        getUser: () => ghost,
-        getString: () => null,
-      },
-      ...rec,
-    });
-    assert.strictEqual(rec.calls.reply.length, 1);
-    assert.strictEqual(rec.calls.reply[0].content, TEXT.badUser);
-    assert.strictEqual(world.parent.created.length, 0);
-  });
-
-  // ─── Internal fallback resolver ───────────────────────────────────
-  const LINKS = {
-    '300000000000000001': { rsns: ['Zezima'], active: 'Zezima' },
-    '300000000000000002': { rsns: ['Lynx Titan'], active: 'Lynx Titan' },
-  };
-  const MEMBERS = {
-    '300000000000000001': { username: 'zezima_fan', displayName: 'Zez' },
-    '300000000000000002': { username: 'lynx', displayName: 'Lynx' },
-    '300000000000000004': { username: 'sam', displayName: 'Sam' },
-    '300000000000000005': { username: 'sammy', displayName: 'Sammy' },
-  };
-  const resolve = (q) => resolveStartTarget(null, q, { links: LINKS, membersById: MEMBERS });
-
-  await check('fallback resolver: exact Discord display name resolves to one', () => {
-    const res = resolve('Zez');
-    assert.strictEqual(res.status, 'one');
-    assert.strictEqual(res.userId, '300000000000000001');
-  });
-
-  await check('fallback resolver: exact RSN resolves to one', () => {
-    const res = resolve('Lynx Titan');
-    assert.strictEqual(res.status, 'one');
-    assert.strictEqual(res.userId, '300000000000000002');
-  });
-
-  await check('fallback resolver: unlinked member found by Discord name', () => {
-    const res = resolve('Sam');
-    assert.strictEqual(res.status, 'one');
-    assert.strictEqual(res.userId, '300000000000000004');
-  });
-
-  await check('fallback resolver: pasted Discord ID passes through as an ID', () => {
-    const res = resolve('300000000000000002');
-    assert.strictEqual(res.status, 'id');
-    assert.strictEqual(res.userId, '300000000000000002');
-  });
-
-  await check('fallback resolver: ambiguous partial name returns candidates', () => {
-    const res = resolve('sa');
-    assert.strictEqual(res.status, 'many');
-    assert.strictEqual(res.candidates.length, 2);
-    const lines = candidateLines(res.candidates);
-    assert.ok(lines.includes('Sam'));
-    assert.ok(lines.includes('Sammy'));
-    assert.ok(TEXT.ambiguous(lines).includes('more than one member'));
-  });
-
-  await check('fallback resolver: unknown name matches nobody', () => {
-    const res = resolve('zzz nobody');
-    assert.strictEqual(res.status, 'none');
-    assert.ok(TEXT.noMatch('zzz nobody').includes('No member matches'));
   });
 
   console.log(`\n${passed} checks passed`);
