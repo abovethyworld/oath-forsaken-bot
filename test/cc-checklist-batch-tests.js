@@ -42,6 +42,11 @@ const womPath = require.resolve('../src/wom');
 require.cache[womPath] = { id: womPath, filename: womPath, loaded: true, exports: { getGroupCompetitions: async () => [], getCompetition: async () => null } };
 
 const cc = require('../src/cc-checklist');
+// The panel renders as a card now (Dec 19, 2026); these tests read
+// the panel's words, so pin the card fetch off and let the panel
+// use its embed fallback, whose text is what is asserted here.
+// The card payload itself is pinned in staff-cards-tests.js.
+require('../src/showoff').fetchCard = async () => null;
 const config = require('../src/config');
 const champions = require('../src/champions');
 const guild = { id: 'g', client: {} };
