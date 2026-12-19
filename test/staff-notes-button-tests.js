@@ -1,9 +1,12 @@
-// Tests for the Staff Controls Notes button flow (Dec 11, 2026):
-// the Notes button on the Staff Controls panel opens a member-query
-// modal, resolves the member with the same matcher /note uses, and
-// hands back Add / View / Remove action buttons wired to the SAME
-// notes store, add modal, view embed and removal as the slash
-// command — no parallel implementation. Staff-gated at every step.
+// Tests for the Staff Controls Notes button flow (Dec 11, 2026;
+// reshaped Dec 19, 2026): the Notes button on the Staff Controls
+// panel opens Discord's person picker (no typing — the old
+// member-query modal was the friction the owner called "too hard"),
+// hands back Add / View / Remove action buttons, and Remove shows
+// the same note picker menu as /note remove. Everything is wired
+// to the SAME notes store, add modal, view embed and removal as
+// the slash command — no parallel implementation, and both doors
+// work the same way. Staff-gated at every step.
 // Run with: node test/staff-notes-button-tests.js
 // Stubs only: in-memory JSON store in place of the data files, fake
 // guild/channel/interactions. No Discord, no real data/ writes.
@@ -100,8 +103,10 @@ function baseIx({ user, staff }) {
     guildId: 'guild1',
     client: fakeClient,
     replies: [],
+    updates: [],
     modal: null,
     reply: async (payload) => { ix.replies.push(payload); return payload; },
+    update: async (payload) => { ix.updates.push(payload); return payload; },
     showModal: async (modal) => { ix.modal = modal; },
     deferReply: async () => {},
     editReply: async (payload) => { ix.replies.push(payload); return payload; },
@@ -115,10 +120,17 @@ const panelTap = (opts, customId) => {
   return ix;
 };
 
-const pickSubmit = (opts, query) => {
+const memberSelect = (opts, targetId) => {
   const ix = baseIx(opts);
-  ix.customId = 'note:pick';
-  ix.fields = { getTextInputValue: (id) => (id === 'member' ? query : '') };
+  ix.customId = 'note:pickmember';
+  ix.values = [targetId];
+  return ix;
+};
+
+const removePick = (opts, targetId, noteId) => {
+  const ix = baseIx(opts);
+  ix.customId = `note:rm:${targetId}`;
+  ix.values = [String(noteId)];
   return ix;
 };
 
@@ -186,63 +198,49 @@ async function runTests() {
     ok('panel gate: non-staff tap refused, no picker opens');
   }
 
-  // ── Panel tap (staff): the member-query modal opens ──────────────
+  // ── Panel tap (staff): the person picker opens, no typing ───────
   {
     const guild = makeGuild();
     const ix = panelTap({ user: AUTHOR, staff: true }, 'sctl:notes');
     ix.guild = guild;
     await staffControls.handleStaffControlsButton(ix);
-    assert.ok(ix.modal, 'staff tap opens the picker modal');
-    assert.strictEqual(ix.modal.data.custom_id, 'note:pick');
-    ok('panel tap: staff get the member-query modal');
+    assert.strictEqual(ix.modal, null, 'no modal opens — nothing to type');
+    assert.strictEqual(ix.replies.length, 1);
+    assert.strictEqual(ix.replies[0].ephemeral, true, 'the picker is private');
+    const menu = ix.replies[0].components[0].components[0].toJSON();
+    assert.strictEqual(menu.custom_id, 'note:pickmember');
+    assert.strictEqual(menu.type, 5, 'a native User select (person picker)');
+    ok('panel tap: staff get the person picker, no typing step');
   }
 
-  // ── Picker gate: a non-staff submit is refused, nothing happens ──
+  // ── Picker gate: a non-staff pick is refused, nothing happens ────
   {
     const guild = makeGuild();
-    const ix = pickSubmit({ user: NONSTAFF, staff: false }, 'IronTester');
+    const ix = memberSelect({ user: NONSTAFF, staff: false }, MEMBER_USER.id);
     ix.guild = guild;
-    const handled = await notes.handleNoteModal(ix);
+    const handled = await notes.handleNoteMemberSelect(ix);
     assert.strictEqual(handled, true);
     assert.match(ix.replies[0].content, /for staff/);
-    assert.strictEqual(buttonIds(ix.replies[0]).length, 0, 'no action buttons for non-staff');
+    assert.strictEqual(ix.updates.length, 0, 'no action buttons for non-staff');
     assert.strictEqual(files.has(notes.NOTES_FILE), false, 'nothing was stored');
     assert.strictEqual(modLogPosts.length, 0, 'nothing was posted');
-    ok('picker gate: non-staff submit refused before anything is shown');
+    ok('picker gate: non-staff pick refused before anything is shown');
   }
 
-  // ── Picker: a linked RSN resolves to the action buttons ──────────
+  // ── Picker: a pick hands back the action buttons ─────────────────
   {
     const guild = makeGuild();
-    const ix = pickSubmit({ user: AUTHOR, staff: true }, 'IronTester');
+    const ix = memberSelect({ user: AUTHOR, staff: true }, MEMBER_USER.id);
     ix.guild = guild;
-    await notes.handleNoteModal(ix);
-    assert.strictEqual(ix.replies.length, 1);
-    assert.strictEqual(ix.replies[0].ephemeral, true, 'the picker answer is private');
-    assert.match(ix.replies[0].content, /memberone#0003/);
-    assert.deepStrictEqual(buttonIds(ix.replies[0]), [
+    await notes.handleNoteMemberSelect(ix);
+    assert.strictEqual(ix.updates.length, 1, 'the picker message becomes the action step');
+    assert.match(ix.updates[0].content, /memberone#0003/);
+    assert.deepStrictEqual(buttonIds(ix.updates[0]), [
       `note:act:add:${MEMBER_USER.id}`,
       `note:act:view:${MEMBER_USER.id}`,
       `note:act:remove:${MEMBER_USER.id}`,
     ]);
-    ok('picker: a linked RSN resolves to Add / View / Remove buttons');
-  }
-
-  // ── Picker: ambiguity and no-match answer like /note does ────────
-  {
-    const guild = makeGuild();
-    const many = pickSubmit({ user: AUTHOR, staff: true }, 'r');
-    many.guild = guild;
-    await notes.handleNoteModal(many);
-    assert.match(many.replies[0].content, /matches more than one member/);
-    assert.strictEqual(buttonIds(many.replies[0]).length, 0, 'no action buttons on ambiguity');
-
-    const none = pickSubmit({ user: AUTHOR, staff: true }, 'nobody by this name');
-    none.guild = guild;
-    await notes.handleNoteModal(none);
-    assert.match(none.replies[0].content, /No member matches/);
-    assert.strictEqual(buttonIds(none.replies[0]).length, 0);
-    ok('picker: ambiguity asks for an exact name; no-match says so');
+    ok('picker: a pick resolves to Add / View / Remove buttons');
   }
 
   // ── Add through the buttons: same modal, same store + post ───────
@@ -301,36 +299,26 @@ async function runTests() {
     ok('action gate: non-staff refused on add, view and remove');
   }
 
-  // ── Remove through the buttons: number modal, same removal ───────
+  // ── Remove through the buttons: the shared note menu, same removal ─
   {
     const guild = makeGuild();
     const rmBtn = actButton({ user: AUTHOR, staff: true }, 'remove', MEMBER_USER.id);
     rmBtn.guild = guild;
     await notes.handleNoteButton(rmBtn);
-    assert.ok(rmBtn.modal, 'Remove opens a modal');
-    assert.strictEqual(rmBtn.modal.data.custom_id, `note:remove:${MEMBER_USER.id}`);
+    assert.strictEqual(rmBtn.modal, null, 'Remove no longer opens a typing modal');
+    const menu = rmBtn.replies[0].components[0].components[0].toJSON();
+    assert.strictEqual(menu.custom_id, `note:rm:${MEMBER_USER.id}`, 'the SAME remove menu /note remove shows');
+    assert.strictEqual(menu.options[0].value, '1');
 
-    const bad = modalSubmit({ user: AUTHOR, staff: true }, `note:remove:${MEMBER_USER.id}`, 'number', 'abc');
-    bad.guild = guild;
-    await notes.handleNoteModal(bad);
-    assert.match(bad.replies[0].content, /is not a note number/);
-    assert.strictEqual(storedNotes(MEMBER_USER.id).length, 1, 'a bad number removes nothing');
-
-    const missing = modalSubmit({ user: AUTHOR, staff: true }, `note:remove:${MEMBER_USER.id}`, 'number', '99');
-    missing.guild = guild;
-    await notes.handleNoteModal(missing);
-    assert.match(missing.replies[0].content, /No note #99/);
-    assert.strictEqual(storedNotes(MEMBER_USER.id).length, 1);
-
-    const submit = modalSubmit({ user: AUTHOR, staff: true }, `note:remove:${MEMBER_USER.id}`, 'number', '1');
-    submit.guild = guild;
-    await notes.handleNoteModal(submit);
-    assert.match(submit.replies[0].content, /Removed note #1 for memberone#0003\./);
+    const pick = removePick({ user: AUTHOR, staff: true }, MEMBER_USER.id, 1);
+    pick.guild = guild;
+    await notes.handleNoteRemoveSelect(pick);
+    assert.match(pick.updates[0].content, /Removed note #1 for memberone#0003\./);
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
     assert.deepStrictEqual(modLogDeletes, ['post1'], 'the channel post came down with the note');
     const audit = modLogPosts[modLogPosts.length - 1];
     assert.match(audit.content, /Note #1 for memberone#0003 removed by staffer#0001/);
-    ok('remove: the button flow removes the note, its post, and audits it');
+    ok('remove: the button flow removes through the shared menu, post and audit included');
   }
 
   console.log(`\nstaff-notes-button-tests: ${passed} groups passed`);
