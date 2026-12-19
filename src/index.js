@@ -244,7 +244,11 @@ client.once(Events.ClientReady, async (c) => {
     // the daily slot landed 19 minutes before the Dec 18, 2026 BOTW
     // end, which left the winners unfiled for a full day.
     { name: 'champions', fn: () => syncChampions(client), periodMs: jobs.HOUR_MS },
-    { name: 'competitions', fn: () => syncCompetitions() },
+    // Competitions runs every 3 hours, matching the standings
+    // snapshot cadence the module is built for (one snapshot per
+    // comp per 3 hours); daily left the live page and the momentum
+    // view up to a day behind the comps it serves.
+    { name: 'competitions', fn: () => syncCompetitions(), periodMs: 3 * jobs.HOUR_MS },
     { name: 'wom-warm', fn: () => warmMemberStats(), label: 'WOM member warm failed' },
     { name: 'profiles', fn: () => warmProfiles() },
     { name: 'drift', fn: () => syncDrift(client) },
@@ -481,7 +485,6 @@ client.once(Events.ClientReady, async (c) => {
     ...Object.fromEntries(DAILY.map((j) => [j.name, j.periodMs])),
     'site-link-merge': 60 * 1000,
     'gains-snapshot': 6 * jobs.HOUR_MS,
-    countdown: 30 * 60 * 1000,
     'bump-tool': 10 * 60 * 1000,
     'bounties-sweep': 6 * jobs.HOUR_MS,
     'bounty-sync': jobs.DAY_MS,

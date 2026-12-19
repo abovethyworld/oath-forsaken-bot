@@ -1423,6 +1423,27 @@ function msUntilNextSweep(now = new Date()) {
   return delay;
 }
 
+// The most recent daily slot (SWEEP_HOUR_UTC) that has already
+// arrived. A boot after the slot used to wait for tomorrow's slot
+// even when today's pass never ran (a deploy near 14:00 UTC skipped
+// a full day of drift and role repair); the start check below
+// compares the recorded lastOk against this.
+function lastSlotMs(now = new Date()) {
+  const slot = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), SWEEP_HOUR_UTC, 0, 0, 0);
+  return now.getTime() >= slot ? slot : slot - 24 * 3600 * 1000;
+}
+
+function sweepDue(now = new Date()) {
+  try {
+    const st = require('./job-status').readStatus();
+    const lastOk = st && st['wom-sync-sweep'] && st['wom-sync-sweep'].lastOk;
+    const t = lastOk ? Date.parse(lastOk) : NaN;
+    return !Number.isFinite(t) || t < lastSlotMs(now);
+  } catch {
+    return false;
+  }
+}
+
 function startWomSyncAlerts(client, run) {
   // One daily pass for both membership-sync sweeps: the WOM drift
   // check above and the role watch in src/role-watch.js.
@@ -1433,12 +1454,20 @@ function startWomSyncAlerts(client, run) {
     track('wom-sync-sweep', () => runSweep(client, { rethrow: true }));
     track('role-watch-sweep', () => roleWatch.runSweep(client, { rethrow: true }));
   };
-  const timer = setTimeout(() => {
-    runDailyPass();
-    const daily = setInterval(runDailyPass, 24 * 3600 * 1000);
-    if (typeof daily.unref === 'function') daily.unref();
-  }, msUntilNextSweep());
-  if (typeof timer.unref === 'function') timer.unref();
+  // Re-anchor to the wall-clock slot after every pass (the old
+  // setInterval drifted by each pass's runtime), and if today's
+  // slot already passed without a recorded run, catch up shortly
+  // after boot instead of waiting for tomorrow.
+  const scheduleNext = () => {
+    const t = setTimeout(() => { runDailyPass(); scheduleNext(); }, msUntilNextSweep());
+    if (typeof t.unref === 'function') t.unref();
+  };
+  if (sweepDue()) {
+    const t0 = setTimeout(() => { runDailyPass(); scheduleNext(); }, 60 * 1000);
+    if (typeof t0.unref === 'function') t0.unref();
+  } else {
+    scheduleNext();
+  }
 }
 
 module.exports = {
@@ -1479,6 +1508,8 @@ module.exports = {
   onMemberRejoin,
   runSweep,
   msUntilNextSweep,
+  lastSlotMs,
+  sweepDue,
   startWomSyncAlerts,
   APPROVAL_AGE_MS,
 };
