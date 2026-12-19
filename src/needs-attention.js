@@ -1,0 +1,453 @@
+// Needs Attention panel (overnight betterment scan item 2; Gavin,
+// Dec 19, 2026: "build the Needs Attention inbox; no new pings, no
+// changed ping targets; it is a window only"). One pinned staff
+// panel in Bot-Commands-Staff (config.staffControls.parentChannelId,
+// the same home the Staff Controls panel hangs off; never
+// Staff-Chat) rolling the staff queues into one look: per queue, how
+// many items are waiting and which one has waited longest, a link
+// button straight to that queue, and a Refresh button.
+//
+// A WINDOW ONLY. This module reads the stores the queue-owning
+// modules already keep and writes none of them. It never quarantines
+// or moves another module's file: a missing or unreadable store
+// shows "unavailable" on its line and the rest of the panel renders.
+// Its only write is its own panel record (panel-store key
+// 'needs-attention'). It sends no pings: every payload carries
+// allowedMentions { parse: [] } and the jump buttons are Link
+// buttons (no interaction, nothing posted).
+//
+// Waiting, per queue, by the owning module's own definition:
+//  - Applications (src/recruit.js, data/applications.json): a record
+//    with submitted === true and no standing record in
+//    data/membership.json. That is the open-application rule
+//    recruit.handleApplicantLeave uses; keys starting "__" (the
+//    __decided thread marks) are not applicants. The record carries
+//    no submit time, so the application's forum thread id (created
+//    at submit and stamped on the record) gives it: a Discord id
+//    encodes its creation time.
+//  - CC Rank Checklist (src/cc-checklist.js, data/cc-checklist.json):
+//    every entry on the list. Done removes an entry; a held entry is
+//    still on the list, so it still waits. `at` is in seconds.
+//  - WOM Sync (src/wom-sync-alerts.js, data/wom-sync-alerts.json):
+//    every case on the panel (state.cases). The case's first-ping
+//    time (state.sent[key]) is when it opened.
+//  - Modmail (src/modmail.js, data/modmail.json): every conversation
+//    in state.conversations (closing deletes it). Opened at openedAt,
+//    else the thread's creation time.
+//
+// NOT BUILT (named blockers, see the job report): Reminders and
+// Quiet crossings. Neither has a stored list of waiting items to
+// read: the Reminders rows and the Gone quiet rows are computed live
+// from the guild member list on each sweep, the "reminders due ...
+// not done" and "not yet actioned" definitions the brief names do
+// not exist in src/reminder-panel.js or src/quiet-roster.js, and
+// data/reminders.json does not exist. QUEUES below is the one place
+// a queue is added once its definition is ruled on.
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+} = require('discord.js');
+const fs = require('node:fs');
+const path = require('node:path');
+const config = require('./config');
+const store = require('./store');
+const { postOrEdit } = require('./panel-store');
+const { ZAMORAK_RED, isStaff } = require('./utils');
+
+const TAG = '[needs-attention]';
+const PANEL_KEY = 'needs-attention';
+const REFRESH_MS = 30 * 60 * 1000;
+const DATA_DIR = path.join(__dirname, '..', 'data');
+const PANEL_FILE = path.join(DATA_DIR, 'panel-messages.json');
+const HOUR_MS = 3600 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const DISCORD_EPOCH = 1420070400000n;
+
+// The stores this panel reads (read-only). Membership is read for
+// the applications rule only.
+const FILES = {
+  applications: path.join(DATA_DIR, 'applications.json'),
+  membership: path.join(DATA_DIR, 'membership.json'),
+  checklist: path.join(DATA_DIR, 'cc-checklist.json'),
+  wom: path.join(DATA_DIR, 'wom-sync-alerts.json'),
+  modmail: path.join(DATA_DIR, 'modmail.json'),
+};
+
+// Panel order. Each queue: key, the name staff see, the jump button
+// label.
+const QUEUES = [
+  { key: 'applications', name: 'Applications', button: 'Applications' },
+  { key: 'checklist', name: 'CC Rank Checklist', button: 'CC Checklist' },
+  { key: 'wom', name: 'WOM Sync', button: 'WOM Sync' },
+  { key: 'modmail', name: 'Modmail', button: 'Modmail' },
+];
+
+// =====================================================================
+// PANEL TEXT. Plain words, no em dashes, no store or class names.
+// =====================================================================
+const TEXT = {
+  title: 'Needs Attention',
+  intro: 'What is waiting on staff right now. Tap a button to jump to that queue.',
+  unavailable: (name) => `**${name}:** unavailable`,
+  none: (name) => `**${name}:** nothing waiting`,
+  line: (name, count, oldest) => `**${name}:** ${count} waiting${oldest ? `. Oldest: ${oldest}` : ''}`,
+  oldest: (label, waited) => (waited ? `${label}, waiting ${waited}` : label),
+  footer: 'Refreshes every 30 minutes, or tap Refresh.',
+  refresh: 'Refresh',
+  staffOnly: 'That button is for staff only.',
+  refreshed: 'Needs Attention is up to date.',
+  refreshFailed: 'Could not refresh the panel right now. Try again in a bit.',
+};
+
+// ---- Small helpers ------------------------------------------------------
+
+// Creation time (ms) encoded in a Discord id, or null.
+function idTime(id) {
+  if (typeof id !== 'string' || !/^\d{15,22}$/.test(id)) return null;
+  try {
+    return Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
+  } catch {
+    return null;
+  }
+}
+
+// "under an hour" / "5 hours" / "2 days".
+function fmtWaited(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  if (ms < HOUR_MS) return 'under an hour';
+  if (ms < DAY_MS) {
+    const h = Math.floor(ms / HOUR_MS);
+    return `${h} hour${h === 1 ? '' : 's'}`;
+  }
+  const d = Math.floor(ms / DAY_MS);
+  return `${d} day${d === 1 ? '' : 's'}`;
+}
+
+function cleanName(v) {
+  if (typeof v !== 'string') return null;
+  const s = v.replace(/_/g, ' ').replace(/[*`~|<>@#]/g, '').trim();
+  if (!s || /^\d{15,22}$/.test(s)) return null; // never a raw user id as a label
+  return s.slice(0, 40);
+}
+
+function listNames(names) {
+  const list = (Array.isArray(names) ? names : []).map(cleanName).filter(Boolean);
+  if (!list.length) return null;
+  return list.length > 3 ? `${list.slice(0, 3).join(', ')} and ${list.length - 3} more` : list.join(', ');
+}
+
+function isObj(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function link(guildId, channelId, messageId) {
+  if (!guildId || !channelId) return null;
+  return `https://discord.com/channels/${guildId}/${channelId}${messageId ? `/${messageId}` : ''}`;
+}
+
+// Read one store without side effects: missing, unreadable or
+// non-object content is null (shown as "unavailable"). Unlike
+// store.loadJsonSafe this never moves the file aside: the file
+// belongs to another module, and this panel only looks.
+function readStore(file) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return isObj(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function readStores(files = FILES) {
+  const out = {};
+  for (const [k, f] of Object.entries(files)) out[k] = readStore(f);
+  return out;
+}
+
+// Pick the earliest-created item; items without a time sort last.
+function oldestOf(items) {
+  let best = null;
+  for (const it of items) {
+    if (!best) { best = it; continue; }
+    const a = Number.isFinite(it.at) ? it.at : Infinity;
+    const b = Number.isFinite(best.at) ? best.at : Infinity;
+    if (a < b) best = it;
+  }
+  return best;
+}
+
+// ---- Per-queue counts (pure) ----------------------------------------------
+
+function countApplications(apps, membership, { guildId, nameFor }) {
+  if (!isObj(apps) || !isObj(membership)) return null;
+  const records = isObj(apps[guildId]) ? apps[guildId] : {};
+  const standing = isObj(membership[guildId]) ? membership[guildId] : {};
+  const items = [];
+  for (const [userId, rec] of Object.entries(records)) {
+    if (userId.startsWith('__')) continue; // __decided thread marks
+    if (!isObj(rec) || rec.submitted !== true) continue;
+    if (standing[userId]) continue; // decided: not an open application
+    const answers = isObj(rec.answers) ? rec.answers : {};
+    const rsn = typeof answers.rsn === 'string' ? answers.rsn.split(/[,/]/)[0] : null;
+    const who = cleanName(rsn) || cleanName(nameFor(userId));
+    items.push({
+      at: idTime(rec.channelId),
+      label: who ? `${who}'s application` : 'an application',
+    });
+  }
+  return { items };
+}
+
+function countChecklist(data, { nameFor }) {
+  if (!isObj(data)) return null;
+  const entries = Array.isArray(data.entries) ? data.entries : [];
+  const items = [];
+  for (const e of entries) {
+    if (!isObj(e)) continue;
+    const who = cleanName(e.name) || cleanName(e.filedRsn) || cleanName(e.rsn)
+      || (e.userId ? cleanName(nameFor(e.userId)) : null) || 'a member';
+    const rank = cleanName(e.newRank);
+    const what = e.newRank === 'Remove' ? 'remove CC rank' : rank ? `to ${rank}` : null;
+    items.push({
+      at: Number.isFinite(e.at) ? e.at * 1000 : null,
+      label: what ? `${who} (${what})` : who,
+    });
+  }
+  return { items };
+}
+
+const WOM_LABEL = {
+  remove: (n) => (n ? `${n} left, still in the group` : 'a leaver still in the group'),
+  missing: (n) => (n ? `${n} missing from the group` : 'a member missing from the group'),
+  rename: (n) => (n ? `${n} looks renamed` : 'a possible rename'),
+  unknown: (n) => (n ? `unknown names in the group (${n})` : 'unknown names in the group'),
+  applicant: () => 'an applicant name not found on Wise Old Man',
+};
+
+function countWom(state) {
+  if (!isObj(state)) return null;
+  const cases = Array.isArray(state.cases) ? state.cases : [];
+  const sent = isObj(state.sent) ? state.sent : {};
+  const items = [];
+  for (const c of cases) {
+    if (!isObj(c) || typeof c.key !== 'string') continue;
+    const names = listNames(c.rsns || c.settle);
+    const fn = WOM_LABEL[c.kind] || (() => 'a sync case');
+    items.push({ at: Number.isFinite(sent[c.key]) ? sent[c.key] : null, label: fn(names) });
+  }
+  return { items };
+}
+
+function countModmail(state, { nameFor }) {
+  if (!isObj(state)) return null;
+  const convs = isObj(state.conversations) ? state.conversations : {};
+  const items = [];
+  for (const [userId, conv] of Object.entries(convs)) {
+    if (!isObj(conv)) continue;
+    const who = cleanName(nameFor(userId));
+    items.push({
+      at: Number.isFinite(conv.openedAt) ? conv.openedAt : idTime(conv.threadId),
+      label: who ? `modmail with ${who}` : 'a modmail',
+      threadId: typeof conv.threadId === 'string' ? conv.threadId : null,
+    });
+  }
+  return { items };
+}
+
+// The pure counts function. `stores` holds the parsed store contents
+// (null for a store that is missing or unreadable); `opts` carries
+// the guild id, the config to link from, the clock, and a name
+// lookup (userId -> display name or null; never shown as an id).
+// Returns one row per queue in panel order:
+//   { key, name, button, available, count, oldestLabel, oldestAt, url }
+// Never throws: a queue that fails to read is unavailable.
+function computeCounts(stores = {}, opts = {}) {
+  const cfg = opts.config || config;
+  const guildId = opts.guildId || cfg.guildId;
+  const now = Number.isFinite(opts.now) ? opts.now : Date.now();
+  const nameFor = (id) => {
+    try { return typeof opts.nameFor === 'function' ? opts.nameFor(id) : null; } catch { return null; }
+  };
+  const ctx = { guildId, nameFor };
+  const s = stores || {};
+
+  const urls = {
+    applications: () => link(guildId, cfg.recruit && cfg.recruit.applicationsChannelId),
+    checklist: () => {
+      const threadId = cfg.ccChecklist && cfg.ccChecklist.threadId;
+      const msgId = isObj(s.checklist) && typeof s.checklist.messageId === 'string' ? s.checklist.messageId : null;
+      return link(guildId, threadId, msgId);
+    },
+    wom: () => {
+      const st = isObj(s.wom) ? s.wom : {};
+      if (typeof st.threadId === 'string') return link(guildId, st.threadId, typeof st.messageId === 'string' ? st.messageId : null);
+      return link(guildId, cfg.womSync && cfg.womSync.panelChannelId);
+    },
+    modmail: (oldest) => {
+      if (oldest && oldest.threadId) return link(guildId, oldest.threadId);
+      return link(guildId, cfg.modmail && cfg.modmail.parentChannelId);
+    },
+  };
+
+  const counters = {
+    applications: () => countApplications(s.applications, s.membership, ctx),
+    checklist: () => countChecklist(s.checklist, ctx),
+    wom: () => countWom(s.wom),
+    modmail: () => countModmail(s.modmail, ctx),
+  };
+
+  return QUEUES.map((q) => {
+    let res = null;
+    try { res = counters[q.key](); } catch (err) {
+      console.error(`${TAG} ${q.key} count failed:`, err.message);
+      res = null;
+    }
+    const base = { key: q.key, name: q.name, button: q.button };
+    if (!res) {
+      let url = null;
+      try { url = urls[q.key](null); } catch { url = null; }
+      return { ...base, available: false, count: null, oldestLabel: null, oldestAt: null, url };
+    }
+    const oldest = res.items.length ? oldestOf(res.items) : null;
+    let url = null;
+    try { url = urls[q.key](oldest); } catch { url = null; }
+    return {
+      ...base,
+      available: true,
+      count: res.items.length,
+      oldestLabel: oldest ? oldest.label : null,
+      oldestAt: oldest && Number.isFinite(oldest.at) ? oldest.at : null,
+      waited: oldest && Number.isFinite(oldest.at) ? fmtWaited(now - oldest.at) : null,
+      url,
+    };
+  });
+}
+
+// ---- Render ----------------------------------------------------------------
+
+function lineFor(row) {
+  if (!row.available) return TEXT.unavailable(row.name);
+  if (!row.count) return TEXT.none(row.name);
+  return TEXT.line(row.name, row.count, row.oldestLabel ? TEXT.oldest(row.oldestLabel, row.waited) : null);
+}
+
+// Embed + components for a set of rows. One Link button per queue
+// (Link buttons carry a URL only: no handler, nothing posted, no
+// ping) and the staff-gated Refresh button on its own row.
+function render(rows, { now = Date.now(), guildId = config.guildId } = {}) {
+  const embed = new EmbedBuilder()
+    .setTitle(TEXT.title)
+    .setColor(ZAMORAK_RED)
+    .setDescription([TEXT.intro, '', ...rows.map(lineFor), '', `Last refreshed <t:${Math.floor(now / 1000)}:R>`].join('\n'))
+    .setFooter({ text: TEXT.footer });
+  const fallback = link(guildId, config.staffControls && config.staffControls.parentChannelId)
+    || `https://discord.com/channels/${guildId}`;
+  const linkButtons = rows.map((row) => new ButtonBuilder()
+    .setStyle(ButtonStyle.Link)
+    .setLabel(row.button)
+    .setURL(row.url || fallback));
+  const components = [];
+  for (let i = 0; i < linkButtons.length; i += 5) {
+    components.push(new ActionRowBuilder().addComponents(...linkButtons.slice(i, i + 5)));
+  }
+  components.push(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('needs:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Primary),
+  ));
+  return { embeds: [embed], components, allowedMentions: { parse: [] } };
+}
+
+// ---- Ensure / refresh ----------------------------------------------------
+
+// The panel's home: Bot-Commands-Staff. Never Staff-Chat (ruling,
+// Dec 3, 2026): a config that points the panel there is refused.
+function homeChannelId(cfg = config) {
+  const id = cfg.staffControls && cfg.staffControls.parentChannelId;
+  if (!id) return null;
+  const staffChat = cfg.ccChecklist && cfg.ccChecklist.staffChatId;
+  if (staffChat && id === staffChat) return null;
+  return id;
+}
+
+function recordedMessageId(channelId) {
+  const all = store.loadJsonSafe(PANEL_FILE, () => ({}), (v) => v && typeof v === 'object');
+  const rec = all && all[PANEL_KEY];
+  return rec && rec.channelId === channelId ? rec.messageId || null : null;
+}
+
+// Display names for user ids, from what the bot already has cached:
+// the guild member's display name, else the cached user's name.
+function nameLookup(client, guild) {
+  return (id) => {
+    const m = guild && guild.members && guild.members.cache && guild.members.cache.get(id);
+    if (m) return m.displayName || (m.user && m.user.username) || null;
+    const u = client && client.users && client.users.cache && client.users.cache.get(id);
+    return u ? u.globalName || u.username || null : null;
+  };
+}
+
+async function doRefresh(client, { files = FILES, now = Date.now() } = {}) {
+  try {
+    const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
+    if (!guild) return false;
+    const channelId = homeChannelId();
+    if (!channelId) {
+      console.error(`${TAG} no panel home (config.staffControls.parentChannelId missing, or it is Staff-Chat)`);
+      return false;
+    }
+    const channel = await client.channels.fetch(channelId).catch(() => null);
+    if (!channel || typeof channel.send !== 'function' || channel.id !== channelId) return false;
+    const rows = computeCounts(readStores(files), { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
+    const payload = render(rows, { now, guildId: guild.id });
+    const before = recordedMessageId(channel.id);
+    const msg = await postOrEdit(channel, PANEL_KEY, payload);
+    if (!msg) return false; // transient fetch failure: the recorded panel stays, nothing posted
+    // A fresh post (first run, or the recorded one was deleted) is
+    // pinned once. An edit in place leaves the pin state alone.
+    if (msg.id !== before && typeof msg.pin === 'function') {
+      await msg.pin().catch((err) => console.error(`${TAG} pin failed:`, err.message));
+    }
+    return true;
+  } catch (err) {
+    console.error(`${TAG} refresh failed:`, err.message);
+    return false;
+  }
+}
+
+// One refresh at a time, so the boot ensure, the timer and a Refresh
+// tap can never post the panel twice.
+let chain = Promise.resolve();
+function refresh(client, opts) {
+  const run = chain.then(() => doRefresh(client, opts));
+  chain = run.catch(() => false);
+  return run.catch(() => false);
+}
+
+// ---- Button --------------------------------------------------------------
+async function handleNeedsAttentionButton(interaction) {
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
+    return;
+  }
+  await interaction.deferReply({ ephemeral: true });
+  const ok = await refresh(interaction.client);
+  await interaction.editReply(ok ? TEXT.refreshed : TEXT.refreshFailed);
+}
+
+module.exports = {
+  PANEL_KEY,
+  REFRESH_MS,
+  QUEUES,
+  TEXT,
+  FILES,
+  idTime,
+  fmtWaited,
+  readStore,
+  readStores,
+  computeCounts,
+  render,
+  homeChannelId,
+  refresh,
+  handleNeedsAttentionButton,
+};
