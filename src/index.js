@@ -51,7 +51,7 @@ const { syncTotalRoles } = require('./total-roles');
 const { refreshCompRoster } = require('./comp-roster');
 const { mergeSiteLinkRequests } = require('./link-requests');
 const { handleStaffLinkSelect, handleStaffLinkModal } = require('./staff-link');
-const { handleNoteModal, handleNoteRemoveSelect } = require('./notes');
+const { handleNoteModal, handleNoteRemoveSelect, handleNoteMemberSelect } = require('./notes');
 const { handleWebsiteControlsSelect } = require('./website-controls');
 const { refreshChecklist } = require('./cc-checklist');
 const { refresh: refreshStaffControlsPanel } = require('./staff-controls');
@@ -609,7 +609,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
         console.warn(`[index.js] Unhandled select menu: ${interaction.customId}`);
       }
     } else if (interaction.isUserSelectMenu()) {
-      if (interaction.customId === 'stafflink:member') {
+      if (interaction.customId === 'note:pickmember') {
+        await handleNoteMemberSelect(interaction);
+      } else if (interaction.customId === 'stafflink:member') {
         await handleStaffLinkSelect(interaction);
       } else if (interaction.customId === 'forceunlink:member') {
         await handleForceUnlinkSelect(interaction);

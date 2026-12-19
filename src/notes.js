@@ -50,6 +50,7 @@ const {
   TextInputBuilder,
   TextInputStyle,
   ActionRowBuilder,
+  UserSelectMenuBuilder,
 } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
@@ -252,29 +253,6 @@ async function targetTag(interaction, userId) {
   if (member) return member.user.tag;
   const user = await interaction.client.users.fetch(userId).catch(() => null);
   return user ? user.tag : userId;
-}
-
-// Shared first step for all three subcommands: resolve the member
-// option to one Discord ID, or answer with why not and return null.
-async function resolveOrReply(interaction, query) {
-  const res = resolveMemberQuery(query, loadLinks(), membersByIdOf(interaction.guild));
-  if (res.status === 'id' || res.status === 'one') return res.userId;
-  if (res.status === 'many') {
-    const lines = res.candidates.slice(0, 5).map((c) => {
-      const rsn = c.activeRsn ? ` (RSN: ${c.activeRsn})` : '';
-      return `• ${c.displayName || c.userId}${rsn} — \`${c.userId}\``;
-    });
-    await interaction.reply({
-      content: `That name matches more than one member. Run it again with the exact name, or paste their Discord ID:\n${lines.join('\n')}`,
-      ephemeral: true,
-    });
-    return null;
-  }
-  await interaction.reply({
-    content: `No member matches "${String(query || '').trim()}". Try their Discord name, a linked RSN, or paste their Discord ID.`,
-    ephemeral: true,
-  });
-  return null;
 }
 
 async function postToModLog(interaction, payload) {
@@ -535,20 +513,9 @@ async function noteCommand(interaction) {
       await interaction.reply({ content: `${tag} has no notes.`, ephemeral: true });
       return;
     }
-    const options = notes.slice().sort((a, b) => b.id - a.id).slice(0, 25).map((n) => ({
-      label: `#${n.id} — ${String(n.text || '').replace(/\s+/g, ' ').trim().slice(0, 70)}`.slice(0, 100),
-      description: `${noteDate(n.at)} · by ${n.authorTag || 'unknown'}`.slice(0, 100),
-      value: String(n.id),
-    }));
-    const row = new ActionRowBuilder().addComponents(
-      new StringSelectMenuBuilder()
-        .setCustomId(`note:rm:${userId}`)
-        .setPlaceholder('Pick the note to remove')
-        .addOptions(options),
-    );
     await interaction.reply({
       content: `Pick the note to remove for **${tag}**:`,
-      components: [row],
+      components: [buildRemoveMenuRow(userId, notes)],
       ephemeral: true,
     });
     return;
@@ -564,6 +531,23 @@ async function noteCommand(interaction) {
     : null;
   setPendingAdd(interaction.user.id, userId, { door: 'slash', attachment: snapshotAttachment(att) });
   await interaction.showModal(buildNoteModal(userId, tag));
+}
+
+// The remove picker, shared by both doors: a select menu of the
+// member's notes, newest first (number + text preview, date +
+// author), capped at the menu's 25 options.
+function buildRemoveMenuRow(userId, notes) {
+  const options = notes.slice().sort((a, b) => b.id - a.id).slice(0, 25).map((n) => ({
+    label: `#${n.id} — ${String(n.text || '').replace(/\s+/g, ' ').trim().slice(0, 70)}`.slice(0, 100),
+    description: `${noteDate(n.at)} · by ${n.authorTag || 'unknown'}`.slice(0, 100),
+    value: String(n.id),
+  }));
+  return new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(`note:rm:${userId}`)
+      .setPlaceholder('Pick the note to remove')
+      .addOptions(options),
+  );
 }
 
 // The /note remove select: one pick runs the same removal as every
@@ -597,45 +581,10 @@ async function handleNoteModal(interaction) {
     await interaction.reply({ content: 'This is for staff.', ephemeral: true }).catch(() => {});
     return true;
   }
-  // Staff Controls button flow: the member-query modal. Resolve the
-  // typed name/RSN/ID exactly like the slash command does, then hand
-  // back the per-member action buttons (all ephemeral).
-  if (parts[1] === 'pick') {
-    const query = interaction.fields.getTextInputValue('member');
-    const userId = await resolveOrReply(interaction, query);
-    if (!userId) return true;
-    const tag = await targetTag(interaction, userId);
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`note:act:add:${userId}`).setLabel('Add note').setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId(`note:act:view:${userId}`).setLabel('View notes').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId(`note:act:remove:${userId}`).setLabel('Remove a note').setStyle(ButtonStyle.Danger),
-    );
-    await interaction.reply({
-      content: `Notes for **${tag}** — pick an action. Remove asks for the note number (shown by View notes).`,
-      components: [row],
-      ephemeral: true,
-    });
-    return true;
-  }
-  // Staff Controls button flow: the remove-by-number modal.
-  if (parts[1] === 'remove') {
-    const userId = parts[2];
-    if (!userId || !ID_RE.test(userId)) return true;
-    const raw = interaction.fields.getTextInputValue('number');
-    const noteId = Number.parseInt(String(raw || '').trim(), 10);
-    if (!Number.isInteger(noteId) || noteId < 1) {
-      await interaction.reply({ content: `"${String(raw || '').trim()}" is not a note number. View the notes to see the numbers.`, ephemeral: true });
-      return true;
-    }
-    const removed = await removeNoteEverywhere(interaction, userId, noteId);
-    if (!removed) {
-      await interaction.reply({ content: `No note #${noteId} for that member. Run /note view to see the numbers.`, ephemeral: true });
-      return true;
-    }
-    const tag = await targetTag(interaction, userId);
-    await interaction.reply({ content: `Removed note #${removed.id} for ${tag}.`, ephemeral: true });
-    return true;
-  }
+  // Only the add modal remains: the button door's old member-query
+  // modal and remove-by-number modal were retired Dec 19, 2026 when
+  // the button flow moved to the person picker and the shared
+  // remove menu (Gavin: the button was "too hard" — no typing).
   if (parts[1] !== 'add') return true;
   const userId = parts[2];
   if (!userId || !ID_RE.test(userId)) return true;
@@ -737,29 +686,53 @@ async function submitNoteAdd(interaction, userId) {
 // Dec 11, 2026: button tool on Staff Controls only — nothing in
 // modmail). The panel handler gates isStaff before dispatching, and
 // every step here gates again, exactly like /note: a forwarded
-// component id gains a non-staff member nothing. The flow: tap →
-// member query modal (note:pick, same resolver as the slash command)
-// → per-member action buttons (note:act:…) → Add opens the same
-// note:add modal the slash command uses, View answers with the same
-// notes embed, Remove asks for the note number in a modal and runs
-// the same removal as /note remove.
+// component id gains a non-staff member nothing. The flow (Dec 19,
+// 2026, same shape as the slash door so staff learn it once): tap →
+// Discord's person picker (note:pickmember, no typing) → per-member
+// action buttons (note:act:…) → Add opens the same note:add modal
+// the slash command uses, View answers with the same notes embed,
+// Remove shows the same note picker menu as /note remove. The old
+// type-a-name modal and remove-by-number modal were retired the
+// same day (Gavin: the button was "too hard").
 async function openNotesPicker(interaction) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: 'This is for staff.', ephemeral: true });
     return;
   }
-  const modal = new ModalBuilder()
-    .setCustomId('note:pick')
-    .setTitle('Staff notes')
-    .addComponents(new ActionRowBuilder().addComponents(
-      new TextInputBuilder()
-        .setCustomId('member')
-        .setLabel('Member: Discord name, linked RSN, or ID')
-        .setStyle(TextInputStyle.Short)
-        .setRequired(true)
-        .setMaxLength(100),
-    ));
-  await interaction.showModal(modal);
+  const row = new ActionRowBuilder().addComponents(
+    new UserSelectMenuBuilder()
+      .setCustomId('note:pickmember')
+      .setPlaceholder('Pick the person')
+      .setMaxValues(1),
+  );
+  await interaction.reply({
+    content: 'Staff notes — pick the person:',
+    components: [row],
+    ephemeral: true,
+  });
+}
+
+// The person pick: hand back the per-member action buttons in place
+// of the picker (all ephemeral), exactly the step the old query
+// modal produced.
+async function handleNoteMemberSelect(interaction) {
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: 'This is for staff.', ephemeral: true }).catch(() => {});
+    return true;
+  }
+  const userId = String((interaction.values || [])[0] || '');
+  if (!ID_RE.test(userId)) return true;
+  const tag = await targetTag(interaction, userId);
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`note:act:add:${userId}`).setLabel('Add note').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`note:act:view:${userId}`).setLabel('View notes').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`note:act:remove:${userId}`).setLabel('Remove a note').setStyle(ButtonStyle.Danger),
+  );
+  await interaction.update({
+    content: `Notes for **${tag}** — pick an action.`,
+    components: [row],
+  }).catch(() => {});
+  return true;
 }
 
 async function handleNoteButton(interaction) {
@@ -791,18 +764,16 @@ async function handleNoteButton(interaction) {
     return true;
   }
   if (action === 'remove') {
-    const modal = new ModalBuilder()
-      .setCustomId(`note:remove:${userId}`)
-      .setTitle(`Remove a note: ${tag}`.slice(0, 45))
-      .addComponents(new ActionRowBuilder().addComponents(
-        new TextInputBuilder()
-          .setCustomId('number')
-          .setLabel('Note number (shown by View notes)')
-          .setStyle(TextInputStyle.Short)
-          .setRequired(true)
-          .setMaxLength(10),
-      ));
-    await interaction.showModal(modal);
+    const notes = getNotes(loadNotes(), userId);
+    if (notes.length === 0) {
+      await interaction.reply({ content: `${tag} has no notes.`, ephemeral: true });
+      return true;
+    }
+    await interaction.reply({
+      content: `Pick the note to remove for **${tag}**:`,
+      components: [buildRemoveMenuRow(userId, notes)],
+      ephemeral: true,
+    });
     return true;
   }
   return true;
@@ -839,6 +810,7 @@ module.exports = {
   commands,
   handleNoteModal,
   handleNoteRemoveSelect,
+  handleNoteMemberSelect,
   openNotesPicker,
   handleNoteButton,
   // For tests.

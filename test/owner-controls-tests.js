@@ -229,9 +229,10 @@ test('the covered slash commands are absent from the registration list and dispa
   // reset-application retired Dec 9, 2026 (owner ruling: applications
   // self-manage, the command must never be needed again).
   assert.ok(!names.includes('reset-application'), 'reset-application is retired');
-  // Exactly eleven commands remain (/pb retired Dec 16, 2026).
+  // Exactly twelve commands remain (/pb retired Dec 16, 2026;
+  // /note returned Dec 19, 2026 at Gavin's order).
   assert.deepStrictEqual([...names].sort(),
-    ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'profile', 'skills', 'total']);
+    ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total']);
 });
 test('removed slash run functions are gone from source; guide names no removed command', () => {
   const rd = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
@@ -286,13 +287,14 @@ test('a non-staff tap on Calendar sync is refused and nothing runs', async () =>
   assert.deepStrictEqual(ix.log.replies, [{ content: staffControls.TEXT.staffOnly, ephemeral: true }]);
   assert.deepStrictEqual(calls, {});
 });
-test('staff tap on Notes opens the notes member-query modal', async () => {
+test('staff tap on Notes opens the notes person picker (Dec 19, 2026: no typing modal)', async () => {
   reset();
   const ix = staff('sctl:notes');
   await routeButton(ix);
-  assert.strictEqual(ix.log.modals.length, 1);
-  assert.strictEqual(ix.log.modals[0].toJSON().custom_id, 'note:pick');
-  assert.deepStrictEqual(ix.log.replies, []);
+  assert.strictEqual(ix.log.modals.length, 0);
+  assert.strictEqual(ix.log.replies.length, 1);
+  const menu = ix.log.replies[0].components[0].components[0].toJSON();
+  assert.strictEqual(menu.custom_id, 'note:pickmember');
 });
 test('a non-staff tap on Notes is refused and no modal opens', async () => {
   reset();

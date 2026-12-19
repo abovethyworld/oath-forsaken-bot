@@ -161,6 +161,8 @@ test('the router sends note:rm: selects to the notes handler', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
   assert.ok(src.includes("interaction.customId.startsWith('note:rm:')"), 'select route present');
   assert.ok(src.includes('handleNoteRemoveSelect'), 'handler imported and routed');
+  assert.ok(src.includes("interaction.customId === 'note:pickmember'"), 'person-picker route present');
+  assert.ok(src.includes('handleNoteMemberSelect'), 'member select handler imported and routed');
 });
 
 (async () => {
