@@ -13,6 +13,7 @@
 // own and never pings. the owner posts the real winners himself.
 
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const config = require('./config');
 const wom = require('./wom');
 const rsnLinks = require('./rsn-links');
 const staffCard = require('./staff-card');
@@ -92,10 +93,11 @@ function tagFor(row, mentions) {
 // standout shoutout, the week as Discord timestamps, warm close.
 // Built only from the comp data and the link map; no hand numbers.
 function announcementText(model, mentions) {
-  const WINNER_EMOJI = '<:botwwinner:1559070945400987740>';
-  const BOTW_ROLE = '<@&1558399089815724062>';
+  const demoCfg = (config && config.wrappedDemo) || {};
+  const WINNER_EMOJI = demoCfg.winnerEmoji || '';
+  const BOTW_ROLE = demoCfg.announceRoleId ? `<@&${demoCfg.announceRoleId}>` : '';
   const lines = [];
-  lines.push(`# ${WINNER_EMOJI} BOSS OF THE WEEK WINNERS ${WINNER_EMOJI}`);
+  lines.push(WINNER_EMOJI ? `# ${WINNER_EMOJI} BOSS OF THE WEEK WINNERS ${WINNER_EMOJI}` : '# BOSS OF THE WEEK WINNERS');
   lines.push('');
   const tookPart = model.comps[0] ? model.comps[0].tookPart : 0;
   lines.push(`The first Boss of the Week in Oath Forsaken history is done, and it went OFF. Both tiers ran all week, with ${tookPart} of the Forsaken in the field. Here are the two who took it home.`);
@@ -124,7 +126,7 @@ function announcementText(model, mentions) {
     lines.push(`**The week ran <t:${first.startsAt}:F> to <t:${first.endsAt}:F>.**`);
   }
   lines.push('');
-  lines.push(`${BOTW_ROLE} Winners, your BOTW Winner ranks are already on the board. Everyone else: flip through the slides under this post for the full week in numbers, then get ready. The next one is already calling.`);
+  lines.push(`${BOTW_ROLE ? `${BOTW_ROLE} ` : ''}Winners, your BOTW Winner ranks are already on the board. Everyone else: flip through the slides under this post for the full week in numbers, then get ready. The next one is already calling.`);
   lines.push('');
   lines.push('⛧ **Oath Forsaken** ⛧');
   return lines.join('\n');
