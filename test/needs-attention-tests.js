@@ -544,6 +544,20 @@ async function runTests() {
       na.plainLineFor({ name: 'WOM Sync', available: false, count: null, oldestLabel: null, waited: null }),
       { name: 'WOM Sync', status: 'unavailable' },
     );
+    // The card's structured rows: count, oldest and wait travel as
+    // separate parts so the card can weight them (Dec 19 rework).
+    assert.deepStrictEqual(
+      na.cardRowFor({ name: 'Applications', available: true, count: 3, oldestLabel: 'Kit', waited: '2 days' }),
+      { name: 'Applications', count: 3, countText: '3 waiting', detail: 'Oldest: Kit', waitText: 'waiting 2 days' },
+    );
+    assert.deepStrictEqual(
+      na.cardRowFor({ name: 'Modmail', available: true, count: 0, oldestLabel: null, waited: null }),
+      { name: 'Modmail', count: 0, countText: 'nothing waiting', detail: null, waitText: null },
+    );
+    assert.deepStrictEqual(
+      na.cardRowFor({ name: 'WOM Sync', available: false, count: null, oldestLabel: null, waited: null }),
+      { name: 'WOM Sync', count: null, countText: 'count unavailable', detail: null, waitText: null },
+    );
 
     // The card payload: picture attached, no embed, same buttons.
     const rows = na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor: () => null });

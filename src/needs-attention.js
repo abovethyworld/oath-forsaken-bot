@@ -449,6 +449,21 @@ function render(rows, { now = Date.now(), guildId = config.guildId } = {}) {
 
 // The same line as the embed shows, in plain words for the card
 // (no markdown: the card draws the text itself).
+// The card's structured row (Dec 19, 2026 readability rework): the
+// count, the oldest case and the wait travel as separate parts so
+// the card can give each its own weight instead of one long line.
+function cardRowFor(row) {
+  if (!row.available) return { name: row.name, count: null, countText: 'count unavailable', detail: null, waitText: null };
+  if (!row.count) return { name: row.name, count: 0, countText: 'nothing waiting', detail: null, waitText: null };
+  return {
+    name: row.name,
+    count: row.count,
+    countText: `${row.count} waiting`,
+    detail: row.oldestLabel ? `Oldest: ${row.oldestLabel}` : null,
+    waitText: row.waited ? `waiting ${row.waited}` : null,
+  };
+}
+
 function plainLineFor(row) {
   if (!row.available) return { name: row.name, status: 'unavailable' };
   if (!row.count) return { name: row.name, status: 'nothing waiting' };
@@ -468,7 +483,7 @@ async function renderCard(rows, { now = Date.now(), guildId = config.guildId, fe
   const png = await get('/needs-attention', {
     title: TEXT.title,
     intro: TEXT.intro,
-    rows: rows.map(plainLineFor),
+    rows: rows.map(cardRowFor),
     footer: TEXT.footer,
     refreshedText: `Last refreshed ${stamp} ET`,
   });
@@ -596,6 +611,7 @@ module.exports = {
   render,
   renderCard,
   plainLineFor,
+  cardRowFor,
   CARD_TRIAL,
   homeChannelId,
   refresh,
