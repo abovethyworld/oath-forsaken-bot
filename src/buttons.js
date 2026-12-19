@@ -27,6 +27,7 @@ const { handleActivityButton } = require('./activity');
 const { handleQuietRosterButton } = require('./quiet-roster');
 const { handleNeedsAttentionButton } = require('./needs-attention');
 const { handleStaffHubButton } = require('./staff-hub');
+const { handleWrappedButton } = require('./wrapped-demo');
 const { handleMember360Button } = require('./member-360');
 const { handleCompHubButton } = require('./comp-hub');
 // No 'char' button route: /character is unregistered (Dec 14, 2026)
@@ -64,6 +65,7 @@ async function routeButton(interaction) {
   if (kind === 'quiet') return handleQuietRosterButton(interaction);
   if (kind === 'needs') return handleNeedsAttentionButton(interaction);
   if (kind === 'hub') return handleStaffHubButton(interaction);
+  if (kind === 'wrapped') return handleWrappedButton(interaction);
   // Member 360: the Staff Controls button (m360:open) and the card's
   // View notes / Start modmail buttons (m360:notes:<id>, m360:mm:<id>).
   if (kind === 'm360') return handleMember360Button(interaction);
