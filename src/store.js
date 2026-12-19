@@ -203,6 +203,12 @@ module.exports = {
     const data = loadJson(APPS_FILE);
     return !!(data[guildId] && data[guildId][userId] && data[guildId][userId].submitted);
   },
+  // The decided-thread marks ({ threadId: mark }) kept on the
+  // applications store under the reserved "__decided" key.
+  getDecidedThreads(guildId) {
+    const data = loadJson(APPS_FILE);
+    return (data[guildId] && data[guildId].__decided) || {};
+  },
   removeApplication(guildId, userId) {
     const data = loadJson(APPS_FILE);
     if (data[guildId]) delete data[guildId][userId];

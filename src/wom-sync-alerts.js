@@ -60,6 +60,7 @@ const store = require('./store');
 const { atomicWrite } = require('./store');
 const { safeFetch, safeFetchResult, needChannel, isStaff, deleteThreadNotification } = require('./utils');
 const { normName, entryRsns, loadLinks } = require('./membership');
+const { isOpenApplication } = require('./application-open');
 const { loadSettled, settleRsns } = require('./sync-settled');
 const { loadDeparted, saveDeparted, recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('./departed');
 const wom = require('./wom');
@@ -664,10 +665,17 @@ async function addApplicantNameCase(client, { userId, typed, names } = {}) {
     // application never gets a case - before tonight the case was
     // filed on the caller's word alone and could outlive the
     // application by weeks.
-    const standing = (store.getMembership(config.guildId) || {})[id];
-    if (standing) return false; // any record means the application already resolved (or they left)
+    // The one open-application rule (src/application-open.js): a
+    // case is filed only for an application that is actually open;
+    // a decided application (approved Friend included) never gets
+    // a case.
     const app = store.getApplicationFull(config.guildId, id);
-    if (!app || app.submitted !== true) return false;
+    const openCtx = {
+      standing: store.getMembership(config.guildId) || {},
+      decidedThreads: store.getDecidedThreads(config.guildId),
+      decisions: store.getApplicationStats(config.guildId),
+    };
+    if (!isOpenApplication(id, app, openCtx)) return false;
     try {
       const guild = client.guilds && client.guilds.cache ? client.guilds.cache.get(config.guildId) : null;
       const { presenceOf } = require('./actionable');

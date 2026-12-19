@@ -35,6 +35,7 @@ const path = require('path');
 const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, bottomRankEntry, rankShortName, heldRankShortOf } = require('./utils');
 const { postOrEdit } = require('./panel-store');
 const { getStats } = require('./wom');
+const { isOpenApplication } = require('./application-open');
 const { addRsn, setActiveRsn, verifiedOwnerOf, otherLinkHolderOf, setStatedBadge, syncModeRoles, BADGES } = require('./teams');
 const { addEntry: addCcEntry } = require('./cc-checklist');
 
@@ -717,9 +718,15 @@ async function handleApplicantLeave(client, member) {
     if (!member || !member.id) return false;
     const guildId = (member.guild && member.guild.id) || config.guildId;
     const app = store.getApplicationFull(guildId, member.id);
-    if (!app || app.submitted !== true) return false;
-    const rec = (store.getMembership(guildId) || {})[member.id];
-    if (rec) return false; // decided already: not an open application
+    // The one open-application rule (src/application-open.js): a
+    // decided application is not open, even when the person holds
+    // no membership record (an approved Friend of the Clan).
+    const openCtx = {
+      standing: store.getMembership(guildId) || {},
+      decidedThreads: store.getDecidedThreads(guildId),
+      decisions: store.getApplicationStats(guildId),
+    };
+    if (!isOpenApplication(member.id, app, openCtx)) return false;
     store.removeApplication(guildId, member.id);
     try {
       await require('./wom-sync-alerts').clearApplicantNameCase(client, member.id);

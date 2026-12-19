@@ -17,14 +17,18 @@
 // buttons (no interaction, nothing posted).
 //
 // Waiting, per queue, by the owning module's own definition:
-//  - Applications (src/recruit.js, data/applications.json): a record
-//    with submitted === true and no standing record in
-//    data/membership.json. That is the open-application rule
-//    recruit.handleApplicantLeave uses; keys starting "__" (the
-//    __decided thread marks) are not applicants. The record carries
-//    no submit time, so the application's forum thread id (created
-//    at submit and stamped on the record) gives it: a Discord id
-//    encodes its creation time.
+//  - Applications (src/recruit.js, data/applications.json): an OPEN
+//    application, by the one rule in src/application-open.js (the
+//    same rule recruit.handleApplicantLeave and the WOM applicant
+//    cases use): submitted, no standing record, no decided mark on
+//    its thread, and no decision row for this submission. An
+//    approved application counts as closed even when the person
+//    holds no membership record (Friends of the Clan never do).
+//    Keys starting "__" (the __decided thread marks) are not
+//    applicants. The record carries no submit time, so the
+//    application's forum thread id (created at submit and stamped
+//    on the record) gives it: a Discord id encodes its creation
+//    time.
 //  - CC Rank Checklist (src/cc-checklist.js, data/cc-checklist.json):
 //    every entry on the list. Done removes an entry; a held entry is
 //    still on the list, so it still waits. `at` is in seconds.
@@ -59,6 +63,7 @@ const config = require('./config');
 const store = require('./store');
 const { postOrEdit } = require('./panel-store');
 const { ZAMORAK_RED, isStaff } = require('./utils');
+const { isOpenApplication } = require('./application-open');
 
 const TAG = '[needs-attention]';
 const PANEL_KEY = 'needs-attention';
@@ -74,6 +79,7 @@ const DISCORD_EPOCH = 1420070400000n;
 const FILES = {
   applications: path.join(DATA_DIR, 'applications.json'),
   membership: path.join(DATA_DIR, 'membership.json'),
+  appStats: path.join(DATA_DIR, 'application-stats.json'),
   checklist: path.join(DATA_DIR, 'cc-checklist.json'),
   wom: path.join(DATA_DIR, 'wom-sync-alerts.json'),
   modmail: path.join(DATA_DIR, 'modmail.json'),
@@ -187,15 +193,19 @@ function oldestOf(items) {
 
 // ---- Per-queue counts (pure) ----------------------------------------------
 
-function countApplications(apps, membership, { guildId, nameFor }) {
+function countApplications(apps, membership, appStats, { guildId, nameFor }) {
   if (!isObj(apps) || !isObj(membership)) return null;
   const records = isObj(apps[guildId]) ? apps[guildId] : {};
-  const standing = isObj(membership[guildId]) ? membership[guildId] : {};
+  const ctx = {
+    standing: isObj(membership[guildId]) ? membership[guildId] : {},
+    decidedThreads: isObj(records.__decided) ? records.__decided : {},
+    decisions: isObj(appStats) && Array.isArray(appStats[guildId]) ? appStats[guildId] : [],
+  };
   const items = [];
   for (const [userId, rec] of Object.entries(records)) {
     if (userId.startsWith('__')) continue; // __decided thread marks
-    if (!isObj(rec) || rec.submitted !== true) continue;
-    if (standing[userId]) continue; // decided: not an open application
+    if (!isObj(rec)) continue;
+    if (!isOpenApplication(userId, rec, ctx)) continue; // decided: not an open application
     const answers = isObj(rec.answers) ? rec.answers : {};
     const rsn = typeof answers.rsn === 'string' ? answers.rsn.split(/[,/]/)[0] : null;
     const who = cleanName(rsn) || cleanName(nameFor(userId));
@@ -355,7 +365,7 @@ function computeCounts(stores = {}, opts = {}) {
   };
 
   const counters = {
-    applications: () => countApplications(s.applications, s.membership, ctx),
+    applications: () => countApplications(s.applications, s.membership, s.appStats, ctx),
     checklist: () => countChecklist(s.checklist, ctx),
     wom: () => countWom(s.wom),
     modmail: () => countModmail(s.modmail, ctx),

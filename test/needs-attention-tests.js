@@ -470,6 +470,63 @@ async function runTests() {
     ok('registrations: Refresh routed, due job every 30 minutes, ensure at boot');
   }
 
+  // ---- 9. the open-application rule (the owner, Dec 19, 2026) ---------------
+  {
+    const T_OLD = NOW - 60 * DAY; // a launch-era decision time
+    const T_NEW = NOW - 2 * DAY; // a fresh thread time
+    const mk = (records, membership, rows) => ({
+      applications: { [GUILD]: records },
+      membership: { [GUILD]: membership },
+      appStats: { [GUILD]: rows },
+      checklist: { entries: [], messageId: null },
+      wom: { cases: [], sent: {} },
+      modmail: { conversations: {} },
+      reminderPanel: {},
+      reminderRows: { notApplied: [], guests: [], goneQuiet: [] },
+    });
+    const count = (stores) => byKey(na.computeCounts(stores, { guildId: GUILD, now: NOW, nameFor })).applications.count;
+
+    // Approved Friend of the Clan: threadless record, no membership
+    // record, one approve row from the launch era: closed.
+    assert.strictEqual(count(mk(
+      { [U1]: { channelId: null, submitted: true, answers: { rsn: 'Sam' } } },
+      {},
+      [{ userId: U1, type: 'main', decision: 'approve', decidedBy: U5, submittedAt: null, decidedAt: T_OLD + DAY }],
+    )), 0, 'approved friend (no membership record) is closed');
+
+    // Approved guest: the decided mark on its thread closes it,
+    // with no stats row and no membership record.
+    const guestThread = idAt(T_NEW);
+    assert.strictEqual(count(mk(
+      { [U2]: { channelId: guestThread, submitted: true }, __decided: { [guestThread]: { decision: 'approve', by: U5, at: T_NEW + HOUR, done: true } } },
+      {},
+      [],
+    )), 0, 'a decided thread mark closes the application');
+
+    // Approved with a thread and a stats row decided after it: closed.
+    assert.strictEqual(count(mk(
+      { [U3]: { channelId: idAt(T_NEW), submitted: true } },
+      {},
+      [{ userId: U3, type: 'iron', decision: 'approve', decidedBy: U5, submittedAt: null, decidedAt: T_NEW + HOUR }],
+    )), 0, 'a decision row after the thread closes the application');
+
+    // A re-application is not closed by the earlier decision: the
+    // row predates the new thread.
+    assert.strictEqual(count(mk(
+      { [U4]: { channelId: idAt(T_NEW), submitted: true } },
+      {},
+      [{ userId: U4, type: 'iron', decision: 'deny', decidedBy: U5, submittedAt: null, decidedAt: T_OLD + DAY }],
+    )), 1, 'an earlier decision does not close a re-application');
+
+    // Undecided with no membership record: still open.
+    assert.strictEqual(count(mk(
+      { [U5]: { channelId: idAt(T_NEW), submitted: true } },
+      {},
+      [],
+    )), 1, 'an undecided application stays open');
+    ok('open rule: approved counts as closed (friend, guest mark, stats row); re-applications and undecided stay open');
+  }
+
   console.log(`\nneeds-attention-tests: ${passed} groups passed`);
 }
 
