@@ -1,6 +1,6 @@
 // Tests for the Needs Attention panel (src/needs-attention.js, Dec 19,
 // 2026): the pure counts function over fixture stores (every built
-// queue, an empty queue, a missing store, a corrupt store), the
+// queue including Reminders and Gone Quiet over hand-built rows, an empty queue, a missing store, a corrupt store), the
 // render (one line and one Link button per queue plus Refresh, no
 // pings), the staff gate on Refresh, the Staff-Chat refusal, and
 // the post / pin-once / edit-in-place refresh against a fake channel.
@@ -91,6 +91,30 @@ function fixtures() {
         [U5]: { threadId: idAt(NOW - 30 * HOUR), openedBy: 'staff' }, // legacy: no openedAt, no cached name
       },
     },
+    // The Reminders panel's own state file: read for its thread only.
+    reminderPanel: { threadId: idAt(NOW - 50 * DAY), messageId: idAt(NOW - 49 * DAY), pinged: {}, contacted: {}, goneQuiet: {} },
+    // Hand-built rows in reminder-panel loadRows(client).rows shape.
+    reminderRows: reminderRows(),
+  };
+}
+
+function reminderRows() {
+  return {
+    notApplied: [
+      { userId: U1, name: 'Sam', rsn: null, since: NOW - 8 * DAY, stage: 7 },
+      { userId: U2, name: null, rsn: 'Rowan_Rs', since: NOW - 2 * DAY, stage: 1 },
+    ],
+    guests: [
+      // the longest wait: guest for 15 days, though its stage list differs
+      { userId: U3, name: 'Kit', rsn: 'Kit_Pk', since: NOW - 15 * DAY, stage: 14 },
+    ],
+    goneQuiet: [
+      { userId: U4, name: 'Ash', rsn: null, standing: 'Member', days: 95, mark: 90, lastActive: '2026-09-15', spell: 'l:2026-09-15' },
+      { userId: U5, name: null, rsn: null, standing: 'Friend of the Clan', days: 40, mark: 30, lastActive: null, spell: 'a:1' },
+      // not past a quiet mark: never counts, though its day count is the largest
+      { userId: U1, name: 'Sam', rsn: null, standing: 'Guest', days: 120, mark: 0, lastActive: null, spell: 'a:2' },
+      { userId: U2, name: 'Rowan', rsn: null, standing: 'Member', days: 200, lastActive: null, spell: 'a:3' },
+    ],
   };
 }
 
@@ -131,6 +155,21 @@ async function runTests() {
     assert.strictEqual(r.modmail.url, `https://discord.com/channels/${GUILD}/${fixtures().modmail.conversations[U5].threadId}`);
     ok('modmail: every open conversation; legacy record timed from its thread; links the oldest thread');
 
+    const rp = fixtures().reminderPanel;
+    assert.strictEqual(r.reminders.available, true);
+    assert.strictEqual(r.reminders.count, 3, 'notApplied + guests');
+    assert.strictEqual(r.reminders.oldestLabel, 'Kit (guest check-in)', 'oldest by earliest since');
+    assert.strictEqual(r.reminders.waited, '15 days');
+    assert.strictEqual(r.reminders.url, `https://discord.com/channels/${GUILD}/${rp.threadId}/${rp.messageId}`);
+    ok('reminders: everyone on the Reminders panel (not applied + guests); oldest by since; links the Reminders panel');
+
+    assert.strictEqual(r.gonequiet.available, true);
+    assert.strictEqual(r.gonequiet.count, 2, 'rows with no quiet mark do not count');
+    assert.strictEqual(r.gonequiet.oldestLabel, 'Ash (Member)', 'oldest by largest days among counted rows');
+    assert.strictEqual(r.gonequiet.waited, '95 days');
+    assert.strictEqual(r.gonequiet.url, r.reminders.url);
+    ok('gone quiet: rows past a quiet mark only; oldest by largest days; links the Reminders panel');
+
     for (const row of rows) {
       assert.ok(!ID_LIKE.test(row.oldestLabel || ''), `no user id in a label: ${row.oldestLabel}`);
     }
@@ -151,6 +190,8 @@ async function runTests() {
       checklist: { entries: [], messageId: null },
       wom: { cases: [], sent: {} },
       modmail: { conversations: {} },
+      reminderPanel: {},
+      reminderRows: { notApplied: [], guests: [], goneQuiet: [] },
     };
     const rows = na.computeCounts(empty, { guildId: GUILD, now: NOW, nameFor });
     for (const row of rows) {
@@ -163,7 +204,44 @@ async function runTests() {
     r = byKey(rows);
     assert.strictEqual(r.modmail.url, `https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`, 'no open modmail: link the channel');
     assert.strictEqual(r.checklist.url, `https://discord.com/channels/${GUILD}/${config.ccChecklist.threadId}`, 'no recorded message: link the thread');
+    const home = `https://discord.com/channels/${GUILD}/${config.staffControls.parentChannelId}`;
+    assert.strictEqual(r.reminders.url, home, 'no Reminders thread recorded: Bot-Commands-Staff');
+    assert.strictEqual(r.gonequiet.url, home);
     ok('empty queues: count 0, no oldest, the jump falls back to the channel');
+
+    // Name fallbacks: RSN, then the cached name, never the id.
+    const nf = fixtures();
+    nf.reminderRows.guests = [];
+    nf.reminderRows.notApplied = [{ userId: U5, name: null, rsn: null, since: NOW - DAY, stage: 1 }];
+    nf.reminderRows.goneQuiet = [{ userId: U5, standing: 'Member', days: 31, mark: 30 }];
+    const nr = byKey(na.computeCounts(nf, { guildId: GUILD, now: NOW, nameFor }));
+    assert.strictEqual(nr.reminders.oldestLabel, 'a member (not applied)');
+    assert.strictEqual(nr.gonequiet.oldestLabel, 'a member (Member)');
+    ok('reminders / gone quiet: no name known reads "a member", never the id');
+
+    // Against the Reminders panel's REAL row builders (the shapes
+    // loadRows returns): the fields this panel reads are the ones
+    // those builders emit.
+    const rp = require('../src/reminder-panel');
+    const realRows = rp.computeRows({
+      members: [{ id: U1, bot: false, roleIds: [], joinedAtMs: NOW - 10 * DAY, displayName: 'Sam' }],
+      membership: { [U1]: { standing: 'guest', at: NOW - 10 * DAY } },
+      joinDateFor: () => null, rsnFor: () => null, now: NOW,
+    });
+    realRows.goneQuiet = rp.computeGoneQuiet({
+      sections: { members: [{ userId: U2, name: 'Rowan', lastActive: '2026-10-01' }, { userId: U3, name: 'Kit', lastActive: '2026-12-10' }], guests: [], friends: [] },
+      membership: {}, joinMsFor: () => null, rsnFor: () => null, now: NOW,
+    });
+    const rr = byKey(na.computeCounts({ ...fixtures(), reminderRows: realRows }, { guildId: GUILD, now: NOW, nameFor }));
+    assert.strictEqual(rr.reminders.count, realRows.notApplied.length + realRows.guests.length);
+    assert.strictEqual(rr.reminders.count, 1);
+    assert.strictEqual(rr.reminders.oldestLabel, 'Sam (guest check-in)');
+    assert.strictEqual(rr.reminders.waited, '10 days');
+    assert.strictEqual(rr.gonequiet.count, realRows.goneQuiet.length);
+    assert.strictEqual(rr.gonequiet.count, 1, 'Kit (9 days) is under every mark');
+    assert.strictEqual(rr.gonequiet.oldestLabel, 'Rowan (Member)');
+    assert.strictEqual(rr.gonequiet.waited, `${realRows.goneQuiet[0].days} days`);
+    ok('reminders / gone quiet: counts match rows from the real Reminders panel builders');
   }
 
   // ---- 3. missing / corrupt stores -------------------------------------------
@@ -179,6 +257,25 @@ async function runTests() {
     assert.strictEqual(r.applications.available, false);
     assert.strictEqual(r.checklist.available, true, 'one bad store never blanks the others');
     assert.strictEqual(r.modmail.available, true);
+
+    // A failed loadRows (null rows): only Reminders and Gone Quiet go
+    // unavailable, and they still link the Reminders panel.
+    const g = fixtures();
+    g.reminderRows = null;
+    const gr = byKey(na.computeCounts(g, { guildId: GUILD, now: NOW, nameFor }));
+    assert.strictEqual(gr.reminders.available, false);
+    assert.strictEqual(gr.gonequiet.available, false);
+    for (const k of ['applications', 'checklist', 'wom', 'modmail']) assert.strictEqual(gr[k].available, true, k);
+    assert.ok(gr.reminders.url && gr.gonequiet.url);
+    const gdesc = na.render(Object.values(gr), { now: NOW, guildId: GUILD }).embeds[0].data.description;
+    assert.match(gdesc, /\*\*Reminders:\*\* unavailable/);
+    assert.match(gdesc, /\*\*Gone Quiet:\*\* unavailable/);
+    // Wrong-shaped rows are unavailable too, never a throw.
+    g.reminderRows = { notApplied: 'x', goneQuiet: 5 };
+    const wr = byKey(na.computeCounts(g, { guildId: GUILD, now: NOW, nameFor }));
+    assert.strictEqual(wr.reminders.available, false);
+    assert.strictEqual(wr.gonequiet.available, false);
+    ok('failed reminder rows: Reminders and Gone Quiet unavailable, the other four still render');
 
     // Wrong-shaped content and a throwing name lookup never throw either.
     const junk = { applications: 'x', membership: [], checklist: { entries: 'nope' }, wom: { cases: [null, 5, { kind: 'missing' }] }, modmail: { conversations: [1, 2] } };
@@ -216,6 +313,10 @@ async function runTests() {
     assert.strictEqual(lines.length, na.QUEUES.length, 'one line per queue');
     assert.ok(lines.includes("**Applications:** 2 waiting. Oldest: Sam Iron's application, waiting 2 days"), lines.join('\n'));
     assert.ok(lines.includes('**Modmail:** 2 waiting. Oldest: a modmail, waiting 1 day'), lines.join('\n'));
+    assert.strictEqual(lines.length, 6, 'six queues');
+    assert.ok(lines.includes('**Reminders:** 3 waiting. Oldest: Kit (guest check-in), waiting 15 days'), lines.join('\n'));
+    assert.ok(lines.includes('**Gone Quiet:** 2 waiting. Oldest: Ash (Member), waiting 95 days'), lines.join('\n'));
+    assert.ok(payload.components.length <= 5, 'within Discord\'s five action rows');
 
     const buttons = payload.components.flatMap((row) => row.components.map((c) => c.data));
     const links = buttons.filter((b) => b.style === ButtonStyle.Link);
@@ -307,6 +408,8 @@ async function runTests() {
       },
     };
     const fetched = [];
+    let loadCalls = 0;
+    const loadRows = async (c) => { loadCalls += 1; assert.strictEqual(c, client); return { guild, members: new Map(), rows: reminderRows() }; };
     const guild = { id: GUILD, members: { cache: new Map([[U3, { displayName: 'Kit' }]]) } };
     const client = {
       guilds: { cache: new Map([[GUILD, guild]]) },
@@ -314,7 +417,8 @@ async function runTests() {
       channels: { fetch: async (id) => { fetched.push(id); return id === homeId ? channel : null; } },
     };
 
-    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW }), true);
+    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW, loadRows }), true);
+    assert.strictEqual(loadCalls, 1, 'one loadRows call per refresh, shared by both queues');
     assert.strictEqual(sent.length, 1, 'first run posts');
     assert.deepStrictEqual(pins, ['m1'], 'and pins');
     assert.deepStrictEqual(fetched, [homeId], 'only the Bot-Commands-Staff channel is touched');
@@ -322,25 +426,36 @@ async function runTests() {
     const desc1 = sent[0].payload.embeds[0].data.description;
     assert.match(desc1, /\*\*WOM Sync:\*\* unavailable/, 'the corrupt store reads unavailable');
     assert.match(desc1, /\*\*CC Rank Checklist:\*\* 3 waiting/);
+    assert.match(desc1, /\*\*Reminders:\*\* 3 waiting/);
+    assert.match(desc1, /\*\*Gone Quiet:\*\* 2 waiting/);
     assert.deepStrictEqual(sent[0].payload.allowedMentions, { parse: [] });
 
-    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + HOUR }), true);
+    // A throwing loadRows: Reminders and Gone Quiet unavailable, the rest render.
+    const throwing = async () => { loadCalls += 1; throw new Error('members fetch failed'); };
+    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows: throwing }), true);
+    assert.strictEqual(loadCalls, 2, 'again exactly one call');
     assert.strictEqual(sent.length, 1, 'second run posts nothing new');
+    const desc2 = edits[0].p.embeds[0].data.description;
+    assert.match(desc2, /\*\*Reminders:\*\* unavailable/);
+    assert.match(desc2, /\*\*Gone Quiet:\*\* unavailable/);
+    assert.match(desc2, /\*\*CC Rank Checklist:\*\* 3 waiting/);
+    assert.match(desc2, /\*\*Modmail:\*\* 2 waiting/);
     assert.strictEqual(edits.length, 1, 'it edits in place');
     assert.deepStrictEqual(pins, ['m1'], 'an edit does not re-pin');
 
     msgs.delete('m1'); // deleted by hand
-    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + 2 * HOUR }), true);
+    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + 2 * HOUR , loadRows }), true);
     assert.strictEqual(sent.length, 2, 'a deleted panel is re-posted');
     assert.deepStrictEqual(pins, ['m1', 'm2'], 'and re-pinned once');
-    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + 3 * HOUR }), true);
+    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + 3 * HOUR , loadRows }), true);
     assert.deepStrictEqual(pins, ['m1', 'm2'], 'no further pins');
 
     // The queue stores were only read.
     assert.strictEqual(fs.readFileSync(qfiles.wom, 'utf8'), '{ broken');
     assert.strictEqual(fs.readFileSync(qfiles.modmail, 'utf8'), JSON.stringify(f.modmail));
+    assert.strictEqual(fs.readFileSync(qfiles.reminderPanel, 'utf8'), JSON.stringify(f.reminderPanel), 'the Reminders state file is only read');
     fs.rmSync(dir, { recursive: true, force: true });
-    ok('refresh: posts and pins once, edits in place after, re-posts and re-pins a deleted panel once, reads stores only');
+    ok('refresh: one loadRows per refresh; a throwing loadRows blanks only its two queues; posts and pins once, edits in place after, re-posts and re-pins a deleted panel once, reads stores only');
   }
 
   // ---- 8. registrations --------------------------------------------------------

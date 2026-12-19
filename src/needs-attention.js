@@ -35,14 +35,18 @@
 //    in state.conversations (closing deletes it). Opened at openedAt,
 //    else the thread's creation time.
 //
-// NOT BUILT (named blockers, see the job report): Reminders and
-// Quiet crossings. Neither has a stored list of waiting items to
-// read: the Reminders rows and the Gone quiet rows are computed live
-// from the guild member list on each sweep, the "reminders due ...
-// not done" and "not yet actioned" definitions the brief names do
-// not exist in src/reminder-panel.js or src/quiet-roster.js, and
-// data/reminders.json does not exist. QUEUES below is the one place
-// a queue is added once its definition is ruled on.
+//  - Reminders and Gone Quiet (the owner, Dec 19, 2026: "Reminders
+//    counts everyone currently on the Reminders panel as waiting;
+//    Gone Quiet counts everyone past a quiet mark as waiting"). No
+//    store holds these: they are live counts from the Reminders
+//    panel's own row computation (src/reminder-panel.js loadRows),
+//    called ONCE per refresh and shared by both queues. Reminders =
+//    rows.notApplied + rows.guests; Gone Quiet = rows.goneQuiet past
+//    a quiet mark (row.mark set). Oldest: Reminders by the row's
+//    `since` (earliest start), Gone Quiet by the row's `days`
+//    (largest). This panel only reads what the sweep computes: no
+//    pings, no write to the sweep's state. Both jump to the Reminders
+//    panel thread (data/reminder-panel.json threadId).
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -73,6 +77,7 @@ const FILES = {
   checklist: path.join(DATA_DIR, 'cc-checklist.json'),
   wom: path.join(DATA_DIR, 'wom-sync-alerts.json'),
   modmail: path.join(DATA_DIR, 'modmail.json'),
+  reminderPanel: path.join(DATA_DIR, 'reminder-panel.json'),
 };
 
 // Panel order. Each queue: key, the name staff see, the jump button
@@ -82,6 +87,8 @@ const QUEUES = [
   { key: 'checklist', name: 'CC Rank Checklist', button: 'CC Checklist' },
   { key: 'wom', name: 'WOM Sync', button: 'WOM Sync' },
   { key: 'modmail', name: 'Modmail', button: 'Modmail' },
+  { key: 'reminders', name: 'Reminders', button: 'Reminders' },
+  { key: 'gonequiet', name: 'Gone Quiet', button: 'Gone Quiet' },
 ];
 
 // =====================================================================
@@ -256,6 +263,50 @@ function countModmail(state, { nameFor }) {
   return { items };
 }
 
+// Reminders and Gone Quiet read the Reminders panel's own rows
+// (reminder-panel loadRows(client).rows), passed in as
+// stores.reminderRows; null (a failed or skipped loadRows) makes
+// both queues unavailable.
+function rowWho(row, nameFor) {
+  return cleanName(row.name) || cleanName(row.rsn) || cleanName(nameFor(row.userId));
+}
+
+const REMINDER_KIND = { na: 'not applied', guest: 'guest check-in' };
+
+function countReminders(rows, { nameFor }) {
+  if (!isObj(rows) || !Array.isArray(rows.notApplied) || !Array.isArray(rows.guests)) return null;
+  const items = [];
+  const add = (list, kind) => {
+    for (const r of list) {
+      const who = isObj(r) ? rowWho(r, nameFor) : null;
+      items.push({
+        at: isObj(r) && Number.isFinite(r.since) ? r.since : null,
+        label: `${who || 'a member'} (${REMINDER_KIND[kind]})`,
+      });
+    }
+  };
+  add(rows.notApplied, 'na');
+  add(rows.guests, 'guest');
+  return { items };
+}
+
+function countGoneQuiet(rows, { nameFor, now }) {
+  if (!isObj(rows) || !Array.isArray(rows.goneQuiet)) return null;
+  const items = [];
+  for (const r of rows.goneQuiet) {
+    if (!isObj(r) || !(Number(r.mark) > 0)) continue; // not past a quiet mark
+    const who = rowWho(r, nameFor) || 'a member';
+    const standing = cleanName(r.standing);
+    items.push({
+      // `days` quiet as a start time, so the oldest pick (earliest
+      // start) is the largest day count and the line reads "N days".
+      at: Number.isFinite(r.days) ? now - r.days * DAY_MS : null,
+      label: standing ? `${who} (${standing})` : who,
+    });
+  }
+  return { items };
+}
+
 // The pure counts function. `stores` holds the parsed store contents
 // (null for a store that is missing or unreadable); `opts` carries
 // the guild id, the config to link from, the clock, and a name
@@ -270,8 +321,18 @@ function computeCounts(stores = {}, opts = {}) {
   const nameFor = (id) => {
     try { return typeof opts.nameFor === 'function' ? opts.nameFor(id) : null; } catch { return null; }
   };
-  const ctx = { guildId, nameFor };
+  const ctx = { guildId, nameFor, now };
   const s = stores || {};
+
+  // The Reminders panel thread; no recorded thread falls back to
+  // Bot-Commands-Staff.
+  const reminderPanelUrl = () => {
+    const st = isObj(s.reminderPanel) ? s.reminderPanel : {};
+    if (typeof st.threadId === 'string' && st.threadId) {
+      return link(guildId, st.threadId, typeof st.messageId === 'string' ? st.messageId : null);
+    }
+    return link(guildId, cfg.staffControls && cfg.staffControls.parentChannelId);
+  };
 
   const urls = {
     applications: () => link(guildId, cfg.recruit && cfg.recruit.applicationsChannelId),
@@ -289,6 +350,8 @@ function computeCounts(stores = {}, opts = {}) {
       if (oldest && oldest.threadId) return link(guildId, oldest.threadId);
       return link(guildId, cfg.modmail && cfg.modmail.parentChannelId);
     },
+    reminders: () => reminderPanelUrl(),
+    gonequiet: () => reminderPanelUrl(),
   };
 
   const counters = {
@@ -296,6 +359,8 @@ function computeCounts(stores = {}, opts = {}) {
     checklist: () => countChecklist(s.checklist, ctx),
     wom: () => countWom(s.wom),
     modmail: () => countModmail(s.modmail, ctx),
+    reminders: () => countReminders(s.reminderRows, ctx),
+    gonequiet: () => countGoneQuiet(s.reminderRows, ctx),
   };
 
   return QUEUES.map((q) => {
@@ -387,7 +452,21 @@ function nameLookup(client, guild) {
   };
 }
 
-async function doRefresh(client, { files = FILES, now = Date.now() } = {}) {
+// The Reminders panel's rows, ONE loadRows call per refresh, shared
+// by the Reminders and Gone Quiet queues. Null on a skipped pass or
+// any throw (both queues then read "unavailable").
+async function loadReminderRows(client, loader) {
+  try {
+    const fn = typeof loader === 'function' ? loader : require('./reminder-panel').loadRows;
+    const loaded = await fn(client);
+    return loaded && isObj(loaded.rows) ? loaded.rows : null;
+  } catch (err) {
+    console.error(`${TAG} reminder rows failed:`, err.message);
+    return null;
+  }
+}
+
+async function doRefresh(client, { files = FILES, now = Date.now(), loadRows = null } = {}) {
   try {
     const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
     if (!guild) return false;
@@ -398,7 +477,9 @@ async function doRefresh(client, { files = FILES, now = Date.now() } = {}) {
     }
     const channel = await client.channels.fetch(channelId).catch(() => null);
     if (!channel || typeof channel.send !== 'function' || channel.id !== channelId) return false;
-    const rows = computeCounts(readStores(files), { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
+    const stores = readStores(files);
+    stores.reminderRows = await loadReminderRows(client, loadRows);
+    const rows = computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
     const payload = render(rows, { now, guildId: guild.id });
     const before = recordedMessageId(channel.id);
     const msg = await postOrEdit(channel, PANEL_KEY, payload);

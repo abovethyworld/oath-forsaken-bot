@@ -891,4 +891,5 @@ module.exports = {
   handleReminderButton,
   findPanelThread,
   updatePanel,
+  loadRows,
 };
