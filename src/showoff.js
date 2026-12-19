@@ -5558,6 +5558,117 @@ function hubComparePickerRows(st, userId) {
   return rows;
 }
 
+// ---- Rank progress on the profile (betterment scan item 5, Dec 19, 2026)
+// One line and one bar under the Overview card's text: current rank,
+// time banked, next rank, and the calendar date the member reaches
+// it. The ladder is config.seniorityRanks (the one definition the
+// seniority sync reads, src/seniority.js rankForMonths); banked time
+// is the tenure ledger (src/tenure.js accruedMs), whose leave/rejoin
+// freeze-resume keeps the date honest. A member with no tenure
+// record gets no line at all. The bar uses one fill glyph only
+// (the settled one-fill-colour rule); empty blocks are plain.
+const { DAY_MS, MONTH_MS, rankShortName } = require('./utils');
+const RANK_BAR_BLOCKS = 10;
+const RANK_BAR_FILL = '█';
+const RANK_BAR_EMPTY = '░';
+
+// Pure: banked ms + ladder + now -> { current, next, bankedMs,
+// neededMs, reachDate, fraction }. Rank pick matches the seniority
+// sync (months = ms / MONTH_MS, highest rung with months >= minMonths).
+// next is null at the top rank (neededMs 0, reachDate null, fraction 1).
+// Null when the ladder is empty or has no rung at or below the time.
+function rankProgress(bankedMs, ladder, nowMs) {
+  const banked = Number.isFinite(bankedMs) && bankedMs > 0 ? bankedMs : 0;
+  const rungs = (Array.isArray(ladder) ? ladder : [])
+    .filter((r) => r && Number.isFinite(r.minMonths))
+    .sort((a, b) => a.minMonths - b.minMonths);
+  const months = banked / MONTH_MS;
+  let i = -1;
+  for (let k = 0; k < rungs.length; k++) if (months >= rungs[k].minMonths) i = k;
+  if (i < 0) return null;
+  const current = rungs[i];
+  const next = rungs[i + 1] || null;
+  if (!next) return { current, next: null, bankedMs: banked, neededMs: 0, reachDate: null, fraction: 1 };
+  const fromMs = current.minMonths * MONTH_MS;
+  const toMs = next.minMonths * MONTH_MS;
+  const neededMs = Math.max(0, toMs - banked);
+  const fraction = Math.min(1, Math.max(0, (banked - fromMs) / (toMs - fromMs)));
+  return { current, next, bankedMs: banked, neededMs, reachDate: new Date(nowMs + neededMs), fraction };
+}
+
+function rankProgressBar(fraction) {
+  const f = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0;
+  const filled = f >= 1 ? RANK_BAR_BLOCKS : Math.floor(f * RANK_BAR_BLOCKS);
+  return RANK_BAR_FILL.repeat(filled) + RANK_BAR_EMPTY.repeat(RANK_BAR_BLOCKS - filled);
+}
+
+function rankPlural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+// Time banked in plain words: days under a month, months under a
+// year, then years and months (rounded down: never overstates).
+function rankBankedWords(ms) {
+  const months = Math.floor(ms / MONTH_MS);
+  if (months < 1) {
+    const days = Math.floor(ms / DAY_MS);
+    return days < 1 ? 'less than a day' : rankPlural(days, 'day');
+  }
+  if (months < 12) return rankPlural(months, 'month');
+  const years = Math.floor(months / 12);
+  const rest = months % 12;
+  return rest ? `${rankPlural(years, 'year')} ${rankPlural(rest, 'month')}` : rankPlural(years, 'year');
+}
+
+// Time still needed in plain words (rounded up to whole days, so the
+// words never promise the rank sooner than the date does).
+function rankNeededWords(ms) {
+  if (ms < MONTH_MS) return rankPlural(Math.max(1, Math.ceil(ms / DAY_MS)), 'day');
+  const months = Math.floor(ms / MONTH_MS);
+  const days = Math.min(30, Math.ceil((ms - months * MONTH_MS) / DAY_MS));
+  return days ? `${rankPlural(months, 'month')} and ${rankPlural(days, 'day')}` : rankPlural(months, 'month');
+}
+
+function rankDateWords(date) {
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+
+// The line plus the bar under it, from a rankProgress result.
+function rankProgressText(p) {
+  if (!p) return null;
+  const cur = rankShortName(p.current.name);
+  const banked = rankBankedWords(p.bankedMs);
+  const line = p.next
+    ? `Rank progress: ${cur}, ${banked} banked. Next rank ${rankShortName(p.next.name)} in ${rankNeededWords(p.neededMs)}, on ${rankDateWords(p.reachDate)}.`
+    : `Rank progress: ${cur}, ${banked} banked. You hold the top rank.`;
+  return `${line}\n${rankProgressBar(p.fraction)}`;
+}
+
+// The progress text for the person who owns an RSN, or null when no
+// one owns it or they have no tenure record. deps are for tests.
+function rankProgressForRsn(rsn, nowMs = Date.now(), deps = {}) {
+  try {
+    const membershipMod = require('./membership');
+    const tenure = require('./tenure');
+    const links = deps.links || membershipMod.loadLinks();
+    const owner = membershipMod.computeOwnerMap(links).get(membershipMod.normName(rsn));
+    if (!owner) return null;
+    const rec = (deps.getRecord || tenure.getRecord)(owner);
+    if (!rec) return null;
+    const ladder = deps.ladder || config.seniorityRanks;
+    return rankProgressText(rankProgress(tenure.accruedMs(rec, nowMs), ladder, nowMs));
+  } catch (e) {
+    return null; // never break the card over the progress line
+  }
+}
+
+// Appends the progress text to a rendered hub payload's content.
+// Null text returns the payload untouched (same object).
+function withRankProgress(out, text) {
+  if (!text) return out;
+  return { ...out, content: out.content ? `${out.content}\n${text}` : text };
+}
+
 async function hubRender(st, userId) {
   const card = await hubTabCard(st, userId);
   if (!card) return null;
@@ -5577,6 +5688,7 @@ async function hubRender(st, userId) {
     const line = updatedLineFor(st.rsn);
     if (line) out.content = line;
   }
+  if ((st.tab || 'overview') === 'overview') return withRankProgress(out, rankProgressForRsn(st.rsn));
   return out;
 }
 
@@ -6074,4 +6186,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
