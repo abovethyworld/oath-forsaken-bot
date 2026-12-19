@@ -361,6 +361,13 @@ function modmailHistory(log, userId) {
   };
 }
 
+// Live reader for callers outside this module (Member 360 card):
+// the same history the thread header shows, read through this
+// module's own log loader so there is one reader of the log file.
+function modmailHistoryFor(userId) {
+  return modmailHistory(loadLog(), userId);
+}
+
 // The full transcript of one conversation as a markdown document
 // (the VEH-style close attachment). Entries are the user's log
 // lines from openedAt onward. Pure: tests drive this.
@@ -1397,6 +1404,7 @@ module.exports = {
   conversationForThread,
   modmailLogChannelId,
   modmailHistory,
+  modmailHistoryFor,
   buildTranscript,
   buildOpenedDmEmbed,
   buildClosingLogEmbed,

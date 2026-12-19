@@ -67,6 +67,7 @@ const TEXT = {
     'Notes - Add or read staff notes on a member.',
     'Comp roster - Rebuilds the competition roster and sends the current files.',
     'Force unlink - Clears an RSN link for a member.',
+    'Member 360 - One private card with everything on a member: standing, RSNs, rank, notes, modmails, status and activity.',
   ],
   buttons: {
     pool: 'Reload bounties',
@@ -75,6 +76,7 @@ const TEXT = {
     notes: 'Notes',
     comproster: 'Comp roster',
     forceunlink: 'Force unlink',
+    member360: 'Member 360',
   },
   staffOnly: 'That button is for staff only.',
   poolDone: 'Bounty pool synced from the sheet.',
@@ -127,6 +129,7 @@ function buildButtons() {
     new ActionRowBuilder().addComponents(
       btn('sctl:comproster', TEXT.buttons.comproster, ButtonStyle.Primary),
       btn('sctl:forceunlink', TEXT.buttons.forceunlink, ButtonStyle.Danger),
+      btn('m360:open', TEXT.buttons.member360, ButtonStyle.Primary),
     ),
   ];
 }

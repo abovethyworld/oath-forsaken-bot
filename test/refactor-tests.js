@@ -329,7 +329,7 @@ console.log('\nrun async tests...');
     const rows = staffControls.buildButtons().map((r) => r.toJSON());
     assert.strictEqual(rows.length, 2);
     const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
-    assert.deepStrictEqual(ids, ['sctl:pool', 'stafflink:open', 'sctl:calendar', 'sctl:notes', 'sctl:comproster', 'sctl:forceunlink']);
+    assert.deepStrictEqual(ids, ['sctl:pool', 'stafflink:open', 'sctl:calendar', 'sctl:notes', 'sctl:comproster', 'sctl:forceunlink', 'm360:open']);
   });
 
   await atest('staff-controls: resolveThread returns the stored thread', async () => {
