@@ -74,6 +74,11 @@ const PANEL_KEY = 'needs-attention';
 // back (the embed payload clears the picture). If the card service
 // is down, a refresh falls back to the embed on its own.
 const CARD_TRIAL = true;
+// Retired (the owner, Dec 19, 2026): the Staff Hub card replaced this
+// panel in Bot-Commands-Staff and holds everything it had. The
+// panel no longer posts or refreshes; the machinery stays in code
+// so it can come back with one flip if the owner ever wants it.
+const PANEL_LIVE = false;
 const REFRESH_MS = 30 * 60 * 1000;
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const PANEL_FILE = path.join(DATA_DIR, 'panel-messages.json');
@@ -539,7 +544,9 @@ async function loadReminderRows(client, loader) {
   }
 }
 
-async function doRefresh(client, { files = FILES, now = Date.now(), loadRows = null, card = null, fetchCard = null } = {}) {
+async function doRefresh(client, { files = FILES, now = Date.now(), loadRows = null, card = null, fetchCard = null, live = null } = {}) {
+  const isLive = live === null ? PANEL_LIVE : live;
+  if (!isLive) return false; // retired: the Staff Hub holds these queues now
   try {
     const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
     if (!guild) return false;
@@ -613,6 +620,7 @@ module.exports = {
   plainLineFor,
   cardRowFor,
   CARD_TRIAL,
+  PANEL_LIVE,
   homeChannelId,
   refresh,
   handleNeedsAttentionButton,
