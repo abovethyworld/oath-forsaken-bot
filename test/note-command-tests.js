@@ -85,7 +85,7 @@ function removeInteraction(user, staff) {
     member: fakeMember(user, staff),
     guild: makeGuild(),
     guildId: 'guild1',
-    options: { getSubcommand: () => 'remove', getUser: () => MEMBER_USER, getAttachment: () => null },
+    options: { getSubcommand: () => 'remove', getUser: () => MEMBER_USER, getString: () => null, getAttachment: () => null },
     replies: [],
     reply: async (p) => { ix.replies.push(p); },
     client: fakeClient,
@@ -93,22 +93,67 @@ function removeInteraction(user, staff) {
   return ix;
 }
 
-test('command shape: /note with add/view/remove, person picker everywhere, photo on add', () => {
+test('command shape: /note with add/view/remove/banned, picker + typed note text', () => {
   assert.strictEqual(notes.commands.length, 1);
   const json = notes.commands[0].data.toJSON();
   assert.strictEqual(json.name, 'note');
   const subs = Object.fromEntries(json.options.map((o) => [o.name, o]));
   assert.deepStrictEqual(Object.keys(subs).sort(), ['add', 'banned', 'remove', 'view']);
-  assert.strictEqual((subs.banned.options || []).length, 0, 'banned is a picker entry, no options');
   for (const name of ['add', 'view', 'remove']) {
     const member = subs[name].options.find((o) => o.name === 'member');
     assert.ok(member, `${name} has a member option`);
     assert.strictEqual(member.type, 6, `${name} member is a User option (the person picker)`);
     assert.strictEqual(member.required, true, `${name} member is required`);
   }
+  // Dec 19, 2026 amendment: the note text is typed in the command.
+  const noteOpt = subs.add.options.find((o) => o.name === 'note');
+  assert.ok(noteOpt && noteOpt.type === 3 && noteOpt.required === true, 'add takes the note as a required string option');
+  const banNote = (subs.banned.options || []).find((o) => o.name === 'note');
+  assert.ok(banNote && banNote.type === 3 && !banNote.required, 'banned takes the note as an optional string option');
   const photo = subs.add.options.find((o) => o.name === 'photo');
   assert.ok(photo && photo.type === 11 && photo.required === false, 'add keeps the optional photo attachment');
   assert.strictEqual(typeof notes.commands[0].run, 'function');
+});
+
+function addInteraction(noteText) {
+  const ix = {
+    user: AUTHOR,
+    member: fakeMember(AUTHOR, true),
+    guild: makeGuild(),
+    guildId: 'guild1',
+    options: {
+      getSubcommand: () => 'add',
+      getUser: () => MEMBER_USER,
+      getString: (name) => (name === 'note' ? noteText : null),
+      getAttachment: () => null,
+    },
+    replies: [],
+    modal: null,
+    reply: async (p) => { ix.replies.push(p); },
+    showModal: async (m) => { ix.modal = m; },
+    client: fakeClient,
+  };
+  return ix;
+}
+
+test('add: submitting the command saves at once — no modal anywhere (Dec 19 amendment)', async () => {
+  files.clear();
+  notes.clearPendingAdds();
+  const ix = addInteraction('Typed right in the command.');
+  await notes.noteCommand(ix);
+  assert.strictEqual(ix.modal, null, 'no popup opens');
+  assert.match(ix.replies[0].content, /Note #1 saved for memberone#0003\./);
+  const stored = notes.getNotes(files.get(notes.NOTES_FILE), MEMBER_USER.id);
+  assert.strictEqual(stored.length, 1);
+  assert.strictEqual(stored[0].text, 'Typed right in the command.');
+});
+
+test('add: whitespace-only text saves nothing', async () => {
+  files.clear();
+  const ix = addInteraction('   ');
+  await notes.noteCommand(ix);
+  assert.match(ix.replies[0].content, /note is empty/);
+  assert.strictEqual(files.has(notes.NOTES_FILE), false);
 });
 
 test('remove menu: newest first, preview and date on each option, capped at 25', async () => {
