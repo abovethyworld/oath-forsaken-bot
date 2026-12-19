@@ -398,6 +398,51 @@ test('title-set carries the winner current rank as the old rank', withConfig(asy
   assert.strictEqual(b2.log[0][0].o, 'None');
 }));
 
+const INITIATE_ROLE = config.seniorityRanks.find((r) => r.minMonths === 0).roleId;
+function mkRankedMember(id, roleIds) {
+  const roles = new Set(roleIds);
+  return {
+    id, calls: [], permissions: { has: () => false },
+    roles: {
+      cache: { has: (r) => roles.has(r), some: (f) => [...roles].some((r) => f({ id: r })) },
+      add: async () => {}, remove: async () => {},
+    },
+  };
+}
+
+test('title-set prefers the live role rank over a stale snapshot', withConfig(async () => {
+  const { client, deps, sent } = setup([], ['1']);
+  const members = new Map([['1', mkRankedMember('1', [INITIATE_ROLE])]]);
+  const e = mk(1, END, ['Foo']);
+  const b = batchStub();
+  const d = { ...deps, ...b, now: END + D, getMembers: async () => members, rankIndex: { byUser: new Map([['1', 'Zealot']]), byRsn: new Map() } };
+  assert.strictEqual(await champions.fileTitleSets(client, [e], d), true);
+  assert.strictEqual(b.log[0][0].o, 'Initiate', 'live role rank wins over the snapshot');
+  assert.strictEqual(sent.length, 0, 'no hold notice when a rank resolved');
+}));
+
+test('untrusted rank snapshot holds the filing instead of filing New', withConfig(async () => {
+  const { client, deps, sent } = setup([], ['1']);
+  const e = mk(1, END, ['Foo']);
+  const b = batchStub();
+  const d = { ...deps, ...b, now: END + D, rankIndex: { byUser: new Map(), byRsn: new Map(), ok: false } };
+  assert.strictEqual(await champions.fileTitleSets(client, [e], d), false);
+  assert.strictEqual(b.log.length, 0, 'nothing filed while the snapshot is untrusted');
+  assert.strictEqual(e.ccFiled, undefined, 'no guard written, a later sweep retries');
+  assert.strictEqual(sent.length, 1, 'staff got the hold notice');
+  assert.ok(sent[0].content.includes('held this sweep'));
+}));
+
+test('untrusted snapshot still files when the live role rank resolves', withConfig(async () => {
+  const { client, deps } = setup([], ['1']);
+  const members = new Map([['1', mkRankedMember('1', [INITIATE_ROLE])]]);
+  const e = mk(1, END, ['Foo']);
+  const b = batchStub();
+  const d = { ...deps, ...b, now: END + D, getMembers: async () => members, rankIndex: { byUser: new Map(), byRsn: new Map(), ok: false } };
+  assert.strictEqual(await champions.fileTitleSets(client, [e], d), true);
+  assert.strictEqual(b.log[0][0].o, 'Initiate');
+}));
+
 test('still-unlinked at +14d files the RSN title-off entry', withConfig(async () => {
   const { client, deps } = setup([], ['1']);
   const e = mk(1, END, ['Nobody'], { ccFiledRsns: ['nobody'] });

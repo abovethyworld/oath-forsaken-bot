@@ -426,7 +426,7 @@ function main() {
   write('membership.json', {});
   write('seniority-holds.json', {});
   write('seniority-assigned.json', {});
-  write('rank-holders.json', {});
+  write('rank-holders.json', []);
   write('friends.json', []);
   write('join-dates.json', {});
   write('application-stats.json', {});

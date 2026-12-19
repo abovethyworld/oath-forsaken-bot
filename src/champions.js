@@ -386,16 +386,36 @@ async function syncWinnerRoles(client, recorded, deps = {}) {
   }
 }
 
-// Current in-game ranks, as the seniority sync publishes them
-// (data/rank-holders.json: [{ discordId, rank, rsn, rsns }]). A
-// title-set entry carries the winner's real current rank as its old
-// rank; only a winner who holds no rank files as 'None' (which the
-// checklist renders as "New"). A missing or unreadable file yields
-// an empty index and every filing falls back to 'None'.
-// deps.rankIndex ({ byUser, byRsn }) overrides the file for tests.
+// Current in-game ranks, as the friends sweep publishes them
+// (src/friends.js writes data/rank-holders.json daily:
+// [{ discordId, rank, rsn, rsns }]). A title-set entry carries the
+// winner's real current rank as its old rank; only a winner who
+// holds no rank files as 'None' (which the checklist renders as
+// "New"). The snapshot is the FALLBACK, not the source: a winner in
+// hand resolves live from their roles first (liveRankOf), and when
+// neither source can speak and the snapshot itself failed to load
+// (ok: false), the filing is held for a later sweep and staff get a
+// notice, instead of every winner silently filing as 'None'.
+// deps.rankIndex ({ byUser, byRsn, ok }) overrides the file for tests.
 function loadRankIndex(deps, norm) {
-  const empty = { byUser: new Map(), byRsn: new Map() };
-  if (deps.rankIndex) return deps.rankIndex;
+  if (deps.rankIndex) {
+    const r = deps.rankIndex;
+    return { byUser: r.byUser || new Map(), byRsn: r.byRsn || new Map(), ok: r.ok !== false };
+  }
+  // The snapshot is trusted only when the file on disk really is
+  // the published array: a missing file, or one that does not parse
+  // as an array, means the publish never landed or was damaged, and
+  // filings depending on it are held (see fileTitleSets). Checked
+  // with a direct read because the store loader deliberately
+  // returns an empty array for a corrupt file, which is exactly
+  // the case that must not look like "nobody holds a rank".
+  let ok = false;
+  try {
+    ok = Array.isArray(JSON.parse(fs.readFileSync(RANKS_FILE, 'utf8')));
+  } catch {
+    ok = false;
+  }
+  const empty = { byUser: new Map(), byRsn: new Map(), ok };
   let rows;
   try {
     rows = loadJsonSafe(RANKS_FILE, () => [], Array.isArray);
@@ -411,7 +431,14 @@ function loadRankIndex(deps, norm) {
     const names = Array.isArray(r.rsns) ? r.rsns : (r.rsn ? [r.rsn] : []);
     for (const n of names) byRsn.set(norm(n), r.rank);
   }
-  return { byUser, byRsn };
+  return { byUser, byRsn, ok };
+}
+
+// The rank a guild member holds right now, from their roles on the
+// seniority ladder. The shared helper lives in utils
+// (heldRankShortOf); this name stays for champions' callers/tests.
+function liveRankOf(member) {
+  return require('./utils').heldRankShortOf(member);
 }
 
 // Winners of an entry the title push covers: matched ones as userId
@@ -493,10 +520,24 @@ async function fileTitleSets(client, entries, deps = {}) {
     if (!owners) { await linksGuardTrip(client, 'title set filing'); return false; }
     const norm = normOf(deps);
     const rankIndex = loadRankIndex(deps, norm);
+    // Live members for live rank resolution; a failed fetch leaves
+    // the snapshot as the only source, which its ok flag judges.
+    let members = null;
+    try {
+      const getMembers = deps.getMembers || require('./guild-cache').getMembers;
+      members = await getMembers(guild);
+    } catch {
+      members = null;
+    }
+    const liveRank = (userId) => {
+      const m = members && typeof members.get === 'function' ? members.get(String(userId)) : null;
+      return liveRankOf(m);
+    };
     const staff = await staffUserIds(guild, deps);
     const gone = goneIndex(deps);
     const now = nowOf(deps);
     const items = [];
+    const held = [];
     for (const entry of entries) {
       if (!entry || !entry.perMetric) continue;
       const wk = winnerKinds().find((k) => k.re.test(entry.title || ''));
@@ -513,9 +554,18 @@ async function fileTitleSets(client, entries, deps = {}) {
         if (t.filed) continue;
         if (t.userId && (!staff || staff.has(t.userId))) continue; // staff/owner: no entry, no guard
         if (goneUser(gone, t.userId) || (!t.userId && goneRsn(gone, norm, t.rsn))) continue; // left the clan: no entry, no guard
-        const currentRank = (t.userId && rankIndex.byUser.get(String(t.userId))) || rankIndex.byRsn.get(norm(t.rsn)) || null;
+        const snapRank = (t.userId && rankIndex.byUser.get(String(t.userId))) || rankIndex.byRsn.get(norm(t.rsn)) || null;
+        const currentRank = (t.userId ? liveRank(t.userId) : null) || snapRank;
+        // No rank from either source while the snapshot itself is
+        // untrusted: hold the filing (no item, no guard) so a later
+        // sweep retries, rather than filing a placeholder 'None'.
+        if (!currentRank && !rankIndex.ok) { held.push(t.rsn); continue; }
         items.push({ entry, userId: t.userId, rsn: t.rsn, oldRank: currentRank || 'None', newRank: wk.name, what: `title set (${wk.name})` });
       }
+    }
+    if (held.length) {
+      console.error(`Champions: held ${held.length} title filing(s), rank snapshot untrusted: ${held.join(', ')}`);
+      await postStaffNotice(client, `Champions: the rank snapshot (data/rank-holders.json) is missing or unreadable, so title entries for ${held.join(', ')} were held this sweep instead of being filed as "New". They will file on a later sweep once the snapshot is back.`, deps);
     }
     if (!items.length) return false;
     let handled;
@@ -800,6 +850,6 @@ function clearFiledGuardsForRemoved(removed, deps = {}) {
 
 module.exports = {
   loadChampions, loadResults, syncChampions, winnersOf, resultsOf,
-  perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist, fileTitleSets, fileTitleOffs, goneIndex, loadRankIndex,
+  perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist, fileTitleSets, fileTitleOffs, goneIndex, loadRankIndex, liveRankOf,
   clearFiledGuardsForRemoved,
 };
