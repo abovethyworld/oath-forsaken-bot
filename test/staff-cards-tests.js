@@ -19,6 +19,8 @@ const DAY = 24 * 60 * 60 * 1000;
 // ---- cleanWho -----------------------------------------------------------------
 {
   assert.strictEqual(staffCard.cleanWho('Gamma [Bud Curzon]', 'Bud Curzon'), 'Gamma [Bud Curzon]');
+  assert.strictEqual(staffCard.cleanWho('Odin [Bax Da Boy]', 'Bax da boy'), 'Odin [Bax Da Boy]',
+    'a filed bracket in different casing is the same RSN, shown once');
   assert.strictEqual(staffCard.cleanWho('Gamma [Bud Curzon] [Bud Curzon]', 'Bud Curzon'), 'Gamma [Bud Curzon]');
   assert.strictEqual(staffCard.cleanWho('haaqo', 'haaqo'), 'haaqo');
   assert.strictEqual(staffCard.cleanWho('Katie', 'Lawdawg'), 'Katie [Lawdawg]');

@@ -304,7 +304,7 @@ function buildCard(entries, page, now) {
       ? { title: 'Waiting', groups: [{ entries: items }] }
       : { title: 'Waiting', calm: 'All caught up. No pending in-game rank updates.' }],
     refreshedText: 'CC Rank Checklist panel',
-    footer: 'Update their in-game clan chat rank, then tap the check button. The pause button holds an entry. Clear All clears the list.',
+    footer: 'Update their in-game rank, then tap the check button.',
   };
 }
 

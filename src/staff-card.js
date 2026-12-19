@@ -68,8 +68,18 @@ function cleanWho(name, rsn) {
   let n = typeof name === 'string' ? name.trim() : '';
   const r = typeof rsn === 'string' ? rsn.trim() : '';
   if (r) {
-    const suffix = ` [${r}]`;
-    while (n.endsWith(suffix)) n = n.slice(0, -suffix.length).trim();
+    // Drop every trailing bracket that repeats the RSN (rows can
+    // arrive pre-bracketed, sometimes twice), then add it back
+    // once, keeping the filed casing: "Odin [Bax Da Boy]" filed
+    // with "Bax da boy" linked is the same RSN shown once.
+    let filedBracket = null;
+    for (;;) {
+      const m = / \[([^\]]+)\]$/.exec(n);
+      if (!m || m[1].toLowerCase() !== r.toLowerCase()) break;
+      if (filedBracket === null) filedBracket = m[1];
+      n = n.slice(0, -m[0].length).trim();
+    }
+    if (filedBracket !== null) return n ? `${n} [${filedBracket}]` : filedBracket;
   }
   if (!n) n = r;
   if (!n) return 'Someone';
