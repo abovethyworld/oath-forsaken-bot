@@ -98,7 +98,8 @@ test('command shape: /note with add/view/remove, person picker everywhere, photo
   const json = notes.commands[0].data.toJSON();
   assert.strictEqual(json.name, 'note');
   const subs = Object.fromEntries(json.options.map((o) => [o.name, o]));
-  assert.deepStrictEqual(Object.keys(subs).sort(), ['add', 'remove', 'view']);
+  assert.deepStrictEqual(Object.keys(subs).sort(), ['add', 'banned', 'remove', 'view']);
+  assert.strictEqual((subs.banned.options || []).length, 0, 'banned is a picker entry, no options');
   for (const name of ['add', 'view', 'remove']) {
     const member = subs[name].options.find((o) => o.name === 'member');
     assert.ok(member, `${name} has a member option`);

@@ -493,6 +493,12 @@ async function noteCommand(interaction) {
     return;
   }
   const sub = interaction.options.getSubcommand();
+  // The banned path has no member option: banned users are not in
+  // the server to pick. It answers with the ban list instead.
+  if (sub === 'banned') {
+    await sendBanPicker(interaction);
+    return;
+  }
   const picked = interaction.options.getUser('member', true);
   const userId = picked.id;
   const tag = await targetTag(interaction, userId);
@@ -705,11 +711,34 @@ async function openNotesPicker(interaction) {
       .setPlaceholder('Pick the person')
       .setMaxValues(1),
   );
+  const banRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('note:banned').setLabel('Banned users').setStyle(ButtonStyle.Secondary),
+  );
   await interaction.reply({
     content: 'Staff notes — pick the person:',
-    components: [row],
+    components: [row, banRow],
     ephemeral: true,
   });
+}
+
+// The per-person action step, shared by the member pick and the
+// banned pick: hand back the Add / View / Remove buttons in place
+// of the picker (all ephemeral).
+function buildActionRow(userId) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`note:act:add:${userId}`).setLabel('Add note').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`note:act:view:${userId}`).setLabel('View notes').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`note:act:remove:${userId}`).setLabel('Remove a note').setStyle(ButtonStyle.Danger),
+  );
+}
+
+async function showActionStep(interaction, userId) {
+  const tag = await targetTag(interaction, userId);
+  await interaction.update({
+    content: `Notes for **${tag}** — pick an action.`,
+    components: [buildActionRow(userId)],
+  }).catch(() => {});
+  return true;
 }
 
 // The person pick: hand back the per-member action buttons in place
@@ -722,26 +751,87 @@ async function handleNoteMemberSelect(interaction) {
   }
   const userId = String((interaction.values || [])[0] || '');
   if (!ID_RE.test(userId)) return true;
-  const tag = await targetTag(interaction, userId);
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`note:act:add:${userId}`).setLabel('Add note').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId(`note:act:view:${userId}`).setLabel('View notes').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`note:act:remove:${userId}`).setLabel('Remove a note').setStyle(ButtonStyle.Danger),
-  );
-  await interaction.update({
-    content: `Notes for **${tag}** — pick an action.`,
-    components: [row],
-  }).catch(() => {});
-  return true;
+  return showActionStep(interaction, userId);
 }
 
-async function handleNoteButton(interaction) {
-  const parts = String(interaction.customId || '').split(':');
-  if (parts[0] !== 'note' || parts[1] !== 'act') return false;
+// ─── Banned users ───────────────────────────────────────────────────
+// Banned people are exactly who staff need lasting notes on (why
+// banned, never unban), but they are not in the server, so neither
+// person picker can reach them. Both doors carry a banned path
+// alongside the member pick: the server's ban list as a select
+// menu (name, plus the ban reason when there is one), and a pick
+// lands on the same action step as a member pick — the notes are
+// keyed by user ID in the same store, so they persist while the
+// person is banned and follow them automatically if they are ever
+// unbanned and rejoin.
+async function fetchBanList(guild) {
+  if (!guild || !guild.bans || typeof guild.bans.fetch !== 'function') return null;
+  const bans = await guild.bans.fetch().catch((e) => {
+    console.error('[notes] ban list fetch failed:', e.message);
+    return null;
+  });
+  if (!bans) return null;
+  const list = [];
+  bans.forEach((ban) => {
+    if (ban && ban.user && ban.user.id) {
+      list.push({ id: ban.user.id, tag: ban.user.tag || ban.user.username || ban.user.id, reason: ban.reason || '' });
+    }
+  });
+  return list.sort((a, b) => a.tag.toLowerCase().localeCompare(b.tag.toLowerCase()));
+}
+
+async function sendBanPicker(interaction) {
+  const bans = await fetchBanList(interaction.guild);
+  if (bans === null) {
+    await interaction.reply({ content: 'I could not read the ban list. Try again in a moment.', ephemeral: true });
+    return;
+  }
+  if (bans.length === 0) {
+    await interaction.reply({ content: 'There are no banned users.', ephemeral: true });
+    return;
+  }
+  const options = bans.slice(0, 25).map((b) => ({
+    label: b.tag.slice(0, 100),
+    description: (b.reason ? `Ban reason: ${b.reason}` : 'No reason recorded').slice(0, 100),
+    value: b.id,
+  }));
+  const row = new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId('note:bansel')
+      .setPlaceholder('Pick the banned user')
+      .addOptions(options),
+  );
+  const extra = bans.length > 25 ? ` Showing the first 25 of ${bans.length}.` : '';
+  await interaction.reply({
+    content: `Banned users — pick the person:${extra}`,
+    components: [row],
+    ephemeral: true,
+  });
+}
+
+async function handleBanSelect(interaction) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: 'This is for staff.', ephemeral: true }).catch(() => {});
     return true;
   }
+  const userId = String((interaction.values || [])[0] || '');
+  if (!ID_RE.test(userId)) return true;
+  return showActionStep(interaction, userId);
+}
+
+async function handleNoteButton(interaction) {
+  const parts = String(interaction.customId || '').split(':');
+  if (parts[0] !== 'note') return false;
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: 'This is for staff.', ephemeral: true }).catch(() => {});
+    return true;
+  }
+  // The Banned users button beside the person picker.
+  if (parts[1] === 'banned') {
+    await sendBanPicker(interaction);
+    return true;
+  }
+  if (parts[1] !== 'act') return false;
   const action = parts[2];
   const userId = parts[3];
   if (!userId || !ID_RE.test(userId)) return true;
@@ -801,7 +891,10 @@ const commands = [
       .addSubcommand((s) => s
         .setName('remove')
         .setDescription('Remove one of a member\'s notes')
-        .addUserOption((o) => o.setName('member').setDescription('Whose note to remove').setRequired(true))),
+        .addUserOption((o) => o.setName('member').setDescription('Whose note to remove').setRequired(true)))
+      .addSubcommand((s) => s
+        .setName('banned')
+        .setDescription('Notes on a banned user (pick from the ban list)')),
     run: noteCommand,
   },
 ];
@@ -811,6 +904,9 @@ module.exports = {
   handleNoteModal,
   handleNoteRemoveSelect,
   handleNoteMemberSelect,
+  handleBanSelect,
+  sendBanPicker,
+  fetchBanList,
   openNotesPicker,
   handleNoteButton,
   // For tests.
