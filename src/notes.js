@@ -26,9 +26,9 @@
 //
 // Photos (Gavin approved Dec 11, 2026, both doors): a note can carry
 // ONE photo. The slash door takes it as the command's optional photo
-// attachment — the modal submit is a separate interaction, so the
-// attachment is stashed when the modal opens and consumed when it
-// submits. Modals cannot take uploads, so the button door instead
+// attachment, downloaded at save time (since the Dec 19, 2026
+// amendment the command saves directly — the note text is typed in
+// the command, no modal on that door at all). Modals cannot take uploads, so the button door instead
 // prompts after the note saves: the staffer posts the photo as their
 // next message in the Staff Controls thread within two minutes, and
 // the bot takes it, deletes their message, and attaches the file to
@@ -295,6 +295,30 @@ function takePendingAdd(authorId, userId) {
 
 function clearPendingAdds() {
   pendingAdds.clear();
+  pendingCommandNotes.clear();
+}
+
+// The /note banned typed-text stash (Dec 19, 2026 amendment): the
+// command carries note text typed in the command bar, but the
+// banned person is only picked afterwards, so the text waits here
+// under the staffer's ID. The next Add tap from that staffer (the
+// action step the ban pick lands on) saves it with no popup; View
+// and Remove taps leave it in place, and it expires like the
+// pending-add stash. Only the command door sets it — the button
+// door's Add keeps its modal unless the staffer just typed text
+// into /note banned, in which case saving that text IS the intent.
+const pendingCommandNotes = new Map();
+
+function setCommandNote(authorId, text) {
+  pendingCommandNotes.set(authorId, { text, at: Date.now() });
+}
+
+function takeCommandNote(authorId) {
+  const entry = pendingCommandNotes.get(authorId);
+  if (!entry) return null;
+  pendingCommandNotes.delete(authorId);
+  if (Date.now() - entry.at > PENDING_ADD_TTL_MS) return null;
+  return entry;
 }
 
 // Keep only the plain fields the submit needs — the live Attachment
@@ -494,8 +518,14 @@ async function noteCommand(interaction) {
   }
   const sub = interaction.options.getSubcommand();
   // The banned path has no member option: banned users are not in
-  // the server to pick. It answers with the ban list instead.
+  // the server to pick. It answers with the ban list instead. Note
+  // text typed in the command waits in the command-note stash; the
+  // Add tap after the pick saves it with no popup.
   if (sub === 'banned') {
+    const typed = interaction.options.getString
+      ? String(interaction.options.getString('note') || '').trim()
+      : '';
+    if (typed) setCommandNote(interaction.user.id, typed);
     await sendBanPicker(interaction);
     return;
   }
@@ -527,16 +557,20 @@ async function noteCommand(interaction) {
     return;
   }
 
-  // sub === 'add': the note text goes in a modal (long notes need the
-  // room, and the modal keeps the text out of the command line). The
-  // optional photo rides the command itself — the modal submit is a
-  // separate interaction that cannot see it, so it is stashed here
-  // and consumed by the submit.
+  // sub === 'add' (Dec 19, 2026 amendment, Gavin's ruling: "type
+  // the note right in the command, no popup"): the text is a
+  // required option on the command itself and submitting saves
+  // immediately — no modal anywhere in this flow. The optional
+  // photo still rides the command as an attachment option.
+  const text = String(interaction.options.getString('note', true) || '').trim();
+  if (!text) {
+    await interaction.reply({ content: 'The note is empty — nothing was saved.', ephemeral: true });
+    return;
+  }
   const att = typeof interaction.options.getAttachment === 'function'
     ? interaction.options.getAttachment('photo')
     : null;
-  setPendingAdd(interaction.user.id, userId, { door: 'slash', attachment: snapshotAttachment(att) });
-  await interaction.showModal(buildNoteModal(userId, tag));
+  await saveNoteNow(interaction, userId, text, { attachment: snapshotAttachment(att), door: 'slash' });
 }
 
 // The remove picker, shared by both doors: a select menu of the
@@ -598,25 +632,25 @@ async function handleNoteModal(interaction) {
   return true;
 }
 
-// The note:add modal submit, shared by both doors: save the note,
-// post its copy (with the slash door's photo re-uploaded onto it
-// when one was stashed), and — for the button door — offer the
-// post-the-photo prompt.
-async function submitNoteAdd(interaction, userId) {
-  const text = interaction.fields.getTextInputValue('text');
+// The one save path every add lands on: settle the photo (when one
+// rides along), save the note, post its copy to Mod-And-Notes,
+// confirm privately. Callers: the note:add modal submit (button
+// door), /note add itself (Dec 19, 2026 amendment — the text is
+// typed in the command, no popup), and the Add button after a
+// /note banned pick when text was typed in that command.
+async function saveNoteNow(interaction, userId, text, opts = {}) {
   const tag = await targetTag(interaction, userId);
-  // Whatever the opening door stashed for this submit: the slash
-  // door's photo attachment, or the button door's marker.
-  const pending = takePendingAdd(interaction.user.id, userId);
+  const attachment = opts.attachment || null;
+  const door = opts.door || null;
 
-  // Slash door: settle the photo before anything is saved, so a bad
-  // file never leaves a half-claim behind. Any failure leaves the
-  // note text-only and is explained in the reply.
+  // Settle the photo before anything is saved, so a bad file never
+  // leaves a half-claim behind. Any failure leaves the note
+  // text-only and is explained in the reply.
   let photoFile = null;
   let photoProblem = '';
   let deferred = false;
-  if (pending && pending.attachment) {
-    const att = pending.attachment;
+  if (attachment) {
+    const att = attachment;
     if (!isImageAttachment(att)) {
       photoProblem = ' The photo was not attached: only image files (png, jpg, gif, webp) work.';
     } else if (att.size && att.size > MAX_PHOTO_BYTES) {
@@ -661,7 +695,7 @@ async function submitNoteAdd(interaction, userId) {
     if (posted && posted.id) dirty = setNotePostId(fresh, userId, note.id, posted.id);
     // If a photo was attempted but did not land on a post, the
     // record must not claim one.
-    if (pending && pending.attachment && !photoFile) {
+    if (attachment && !photoFile) {
       dirty = setNoteAttachmentName(fresh, userId, note.id, null) || dirty;
     }
     if (dirty) saveNotes(fresh);
@@ -670,7 +704,7 @@ async function submitNoteAdd(interaction, userId) {
   // Button door: no attachment can ride a modal, so after the save
   // the staffer is prompted to post the photo in this thread.
   let promptText = '';
-  if (!photoFile && !photoProblem && pending && pending.door === 'button') {
+  if (!photoFile && !photoProblem && door === 'button') {
     promptText = ' To add a photo, post it as your next message here within 2 minutes'
       + ' — I will attach it to the note and take your message down.';
   }
@@ -685,6 +719,18 @@ async function submitNoteAdd(interaction, userId) {
   if (promptText) {
     startPhotoPrompt({ interaction, userId, noteId: note.id });
   }
+}
+
+// The note:add modal submit (button door only since the Dec 19,
+// 2026 amendment took the popup out of the command door): read the
+// typed text and run the shared save.
+async function submitNoteAdd(interaction, userId) {
+  const text = interaction.fields.getTextInputValue('text');
+  const pending = takePendingAdd(interaction.user.id, userId);
+  await saveNoteNow(interaction, userId, text, {
+    attachment: pending ? pending.attachment : null,
+    door: pending ? pending.door : null,
+  });
 }
 
 // ─── Staff Controls button flow ─────────────────────────────────────
@@ -846,9 +892,19 @@ async function handleNoteButton(interaction) {
     return true;
   }
   if (action === 'add') {
-    // Mark the door before the modal opens: the shared submit reads
-    // it and, with no photo stashed, offers the post-the-photo
-    // prompt this flow uses instead (modals cannot take uploads).
+    // Text typed into /note banned rides the stash: save it right
+    // here, no popup (Dec 19, 2026 amendment).
+    const cmdNote = takeCommandNote(interaction.user.id);
+    if (cmdNote) {
+      await saveNoteNow(interaction, userId, cmdNote.text, { attachment: null, door: 'slash' });
+      return true;
+    }
+    // Otherwise the modal: Discord buttons cannot take typed text
+    // without one — a platform limit, not a choice (on record in
+    // the Dec 19, 2026 report). Mark the door before it opens: the
+    // shared submit reads it and, with no photo stashed, offers
+    // the post-the-photo prompt this flow uses instead (modals
+    // cannot take uploads).
     setPendingAdd(interaction.user.id, userId, { door: 'button', attachment: null });
     await interaction.showModal(buildNoteModal(userId, tag));
     return true;
@@ -883,6 +939,7 @@ const commands = [
         .setName('add')
         .setDescription('Add a note about a member')
         .addUserOption((o) => o.setName('member').setDescription('Who the note is about').setRequired(true))
+        .addStringOption((o) => o.setName('note').setDescription('The note — typed here, saved on submit, no popup').setRequired(true).setMaxLength(4000))
         .addAttachmentOption((o) => o.setName('photo').setDescription('Optional photo to attach to the note').setRequired(false)))
       .addSubcommand((s) => s
         .setName('view')
@@ -894,7 +951,8 @@ const commands = [
         .addUserOption((o) => o.setName('member').setDescription('Whose note to remove').setRequired(true)))
       .addSubcommand((s) => s
         .setName('banned')
-        .setDescription('Notes on a banned user (pick from the ban list)')),
+        .setDescription('Notes on a banned user (pick from the ban list)')
+        .addStringOption((o) => o.setName('note').setDescription('Optional: note text — Add after the pick saves this, no popup').setRequired(false).setMaxLength(4000))),
     run: noteCommand,
   },
 ];

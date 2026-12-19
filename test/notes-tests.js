@@ -98,7 +98,7 @@ const fakeClient = {
 // Discord's person picker, so the fake's getUser returns the user
 // object for the given id. Name/RSN resolution is the button
 // door's path and is covered directly in the resolution block.
-function makeInteraction({ user, staff, subcommand, memberQuery }) {
+function makeInteraction({ user, staff, subcommand, memberQuery, noteText }) {
   const ix = {
     user,
     member: fakeMember(user, staff),
@@ -107,6 +107,7 @@ function makeInteraction({ user, staff, subcommand, memberQuery }) {
     options: {
       getSubcommand: () => subcommand,
       getUser: (name) => (name === 'member' ? USERS[memberQuery] || null : null),
+      getString: (name) => (name === 'note' ? (noteText ?? 'A note.') : null),
       getAttachment: () => null,
     },
     replies: [],
@@ -228,34 +229,33 @@ async function runTests() {
     ok('gates: non-staff are refused add, view, remove and the modal submit');
   }
 
-  // ── Add flow: modal opens, submit stores + posts to Mod-And-Notes ─
+  // ── Add flow: the command saves at once (Dec 19, 2026 amendment —
+  // text typed in the command, no popup); the modal submit is the
+  // button door's path onto the same save ─────────────────────────
   {
     resetWorld();
     const guild = makeGuild();
-    const ix = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'add', memberQuery: MEMBER_USER.id });
+    const ix = makeInteraction({
+      user: AUTHOR, staff: true, subcommand: 'add', memberQuery: MEMBER_USER.id,
+      noteText: 'Kept DMs open after a scam warning.',
+    });
     ix.guild = guild;
     await notes.noteCommand(ix);
-    assert.ok(ix.modal, 'staff add opens the note modal');
-    assert.strictEqual(ix.modal.data.custom_id, `note:add:${MEMBER_USER.id}`);
-
-    const submit = makeModalSubmit({ user: AUTHOR, staff: true, targetId: MEMBER_USER.id, text: 'Kept DMs open after a scam warning.' });
-    submit.guild = guild;
-    const handled = await notes.handleNoteModal(submit);
-    assert.strictEqual(handled, true);
+    assert.strictEqual(ix.modal, null, 'the command door opens no modal anymore');
+    assert.match(ix.replies[0].content, /Note #1 saved/);
     assert.strictEqual(modLogPosts.length, 1, 'the note was posted to Mod-And-Notes');
     const post = modLogPosts[0];
     assert.deepStrictEqual(post.allowedMentions, { parse: [] }, 'the channel post pings nobody');
     const embedJson = post.embeds[0].toJSON();
     assert.match(embedJson.title, /Note #1: memberone#0003/);
     assert.match(embedJson.description, /scam warning/);
-    assert.match(submit.replies[0].content, /Note #1 saved/);
 
     const stored = storedNotes(MEMBER_USER.id);
     assert.strictEqual(stored.length, 1);
     assert.strictEqual(stored[0].authorId, AUTHOR.id);
     assert.ok(stored[0].at > 0, 'the note carries a timestamp');
     assert.strictEqual(stored[0].postId, 'post1', 'the channel post id is kept on the note');
-    ok('add: modal submit stores the note and posts a copy to Mod-And-Notes');
+    ok('add: the command saves the note and posts a copy to Mod-And-Notes');
   }
 
   // ── View: staff see the history, answered from data ──────────────

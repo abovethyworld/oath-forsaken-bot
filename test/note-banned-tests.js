@@ -115,7 +115,11 @@ test('command shape: a banned subcommand with no member option', () => {
   const json = notes.commands[0].data.toJSON();
   const subs = Object.fromEntries(json.options.map((o) => [o.name, o]));
   assert.deepStrictEqual(Object.keys(subs).sort(), ['add', 'banned', 'remove', 'view']);
-  assert.strictEqual((subs.banned.options || []).length, 0, 'banned takes no options — the list is the picker');
+  const banOpts = subs.banned.options || [];
+  assert.strictEqual(banOpts.length, 1, 'banned takes only the optional note text (Dec 19 amendment)');
+  assert.strictEqual(banOpts[0].name, 'note');
+  assert.strictEqual(banOpts[0].type, 3);
+  assert.ok(!banOpts[0].required, 'the text is optional — view and remove need none');
 });
 
 test('/note banned shows the ban list with reasons, privately', async () => {
@@ -216,6 +220,38 @@ test('button door: the picker carries a Banned users button that opens the same 
   await notes.handleNoteButton(badClick);
   assert.match(badClick.replies[0].content, /for staff/);
   assert.strictEqual(badClick.replies[0].components, undefined, 'no ban list for non-staff');
+});
+
+test('banned with text typed in the command: Add after the pick saves it, no popup', async () => {
+  resetWorld([{ user: BANNED, reason: 'Scam links in clan chat' }]);
+  const cmd = baseIx(AUTHOR, true);
+  cmd.options = {
+    getSubcommand: () => 'banned',
+    getUser: () => null,
+    getString: (name) => (name === 'note' ? 'Banned for scam links. Never unban.' : null),
+    getAttachment: () => null,
+  };
+  await notes.noteCommand(cmd);
+  assert.ok(cmd.replies[0].components, 'the ban list still shows');
+
+  const pick = baseIx(AUTHOR, true);
+  pick.customId = 'note:bansel';
+  pick.values = [BANNED.id];
+  await notes.handleBanSelect(pick);
+
+  const addBtn = baseIx(AUTHOR, true);
+  addBtn.customId = `note:act:add:${BANNED.id}`;
+  await notes.handleNoteButton(addBtn);
+  assert.strictEqual(addBtn.modal, null, 'no popup — the typed text saves directly');
+  assert.match(addBtn.replies[0].content, /Note #1 saved for badactor#0005\./);
+  assert.strictEqual(storedNotes(BANNED.id)[0].text, 'Banned for scam links. Never unban.');
+  assert.strictEqual(modLogPosts.length, 1, 'the copy posted to Mod-And-Notes');
+
+  // The stash is spent: a second Add (button door) opens the modal.
+  const addBtn2 = baseIx(AUTHOR, true);
+  addBtn2.customId = `note:act:add:${BANNED.id}`;
+  await notes.handleNoteButton(addBtn2);
+  assert.ok(addBtn2.modal, 'with no typed text waiting, Add opens the modal as usual');
 });
 
 test('the router sends note:bansel picks to the notes handler', () => {

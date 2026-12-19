@@ -107,7 +107,7 @@ const fakeClient = {
   },
 };
 
-function makeSlashAdd({ user, staff, attachment }) {
+function makeSlashAdd({ user, staff, attachment, text }) {
   const ix = {
     user,
     member: fakeMember(user, staff),
@@ -116,11 +116,15 @@ function makeSlashAdd({ user, staff, attachment }) {
     options: {
       getSubcommand: () => 'add',
       getUser: (name) => (name === 'member' ? MEMBER_USER : null),
+      getString: (name) => (name === 'note' ? (text || 'A note.') : null),
       getAttachment: (name) => (name === 'photo' ? attachment : null),
     },
     replies: [],
     modal: null,
+    deferredWith: null,
     reply: async (payload) => { ix.replies.push(payload); return payload; },
+    deferReply: async (p) => { ix.deferredWith = p; },
+    editReply: async (p) => { ix.replies.push(p); return p; },
     showModal: async (modal) => { ix.modal = modal; },
     client: fakeClient,
   };
@@ -237,23 +241,21 @@ async function runTests() {
   }
 
   // ── Slash door: photo rides the post, record names the file ──────
+  // (Dec 19, 2026 amendment: the command saves directly — the text
+  // is an option on the command, no modal, no submit step.)
   {
     resetWorld();
     stubFetchOk();
     const guild = makeGuild();
     const att = { name: 'evidence.png', url: 'https://cdn.example.test/evidence.png', size: 4096, contentType: 'image/png' };
-    const ix = makeSlashAdd({ user: AUTHOR, staff: true, attachment: att });
+    const ix = makeSlashAdd({ user: AUTHOR, staff: true, attachment: att, text: 'Photo note.' });
     ix.guild = guild;
     await notes.noteCommand(ix);
-    assert.ok(ix.modal, 'the modal still opens');
-
-    const submit = makeSubmit({ user: AUTHOR, staff: true, text: 'Photo note.' });
-    submit.guild = guild;
-    await notes.handleNoteModal(submit);
+    assert.strictEqual(ix.modal, null, 'no modal on the command door anymore');
     assert.deepStrictEqual(fetchCalls, ['https://cdn.example.test/evidence.png'], 'the original file was downloaded once');
-    assert.ok(submit.deferredWith && submit.deferredWith.ephemeral, 'the reply was deferred while the photo downloaded');
-    assert.match(submit.replies[0].content, /Note #1 saved/);
-    assert.match(submit.replies[0].content, /Photo attached: evidence\.png/);
+    assert.ok(ix.deferredWith && ix.deferredWith.ephemeral, 'the reply was deferred while the photo downloaded');
+    assert.match(ix.replies[0].content, /Note #1 saved/);
+    assert.match(ix.replies[0].content, /Photo attached: evidence\.png/);
 
     assert.strictEqual(modLogPosts.length, 1);
     const post = modLogPosts[0];
@@ -335,14 +337,11 @@ async function runTests() {
     stubFetchOk();
     const guild = makeGuild();
     const att = { name: 'log.pdf', url: 'https://cdn.example.test/log.pdf', size: 100, contentType: 'application/pdf' };
-    const ix = makeSlashAdd({ user: AUTHOR, staff: true, attachment: att });
+    const ix = makeSlashAdd({ user: AUTHOR, staff: true, attachment: att, text: 'Text survives.' });
     ix.guild = guild;
     await notes.noteCommand(ix);
-    const submit = makeSubmit({ user: AUTHOR, staff: true, text: 'Text survives.' });
-    submit.guild = guild;
-    await notes.handleNoteModal(submit);
-    assert.match(submit.replies[0].content, /Note #1 saved/);
-    assert.match(submit.replies[0].content, /only image files/, 'the refusal is explained');
+    assert.match(ix.replies[0].content, /Note #1 saved/);
+    assert.match(ix.replies[0].content, /only image files/, 'the refusal is explained');
     assert.strictEqual(fetchCalls.length, 0, 'a non-image is never downloaded');
     assert.strictEqual(modLogPosts[0].files, undefined, 'no file on the post');
     assert.strictEqual(storedNotes(MEMBER_USER.id)[0].attachmentName, null, 'the record claims no photo');
@@ -360,14 +359,11 @@ async function runTests() {
       size: notes.MAX_PHOTO_BYTES + 1,
       contentType: 'image/png',
     };
-    const ix = makeSlashAdd({ user: AUTHOR, staff: true, attachment: att });
+    const ix = makeSlashAdd({ user: AUTHOR, staff: true, attachment: att, text: 'Big file note.' });
     ix.guild = guild;
     await notes.noteCommand(ix);
-    const submit = makeSubmit({ user: AUTHOR, staff: true, text: 'Big file note.' });
-    submit.guild = guild;
-    await notes.handleNoteModal(submit);
-    assert.match(submit.replies[0].content, /Note #1 saved/);
-    assert.match(submit.replies[0].content, /25 MB upload limit/, 'the size reason is given');
+    assert.match(ix.replies[0].content, /Note #1 saved/);
+    assert.match(ix.replies[0].content, /25 MB upload limit/, 'the size reason is given');
     assert.strictEqual(fetchCalls.length, 0, 'an oversize file is never downloaded');
     assert.strictEqual(storedNotes(MEMBER_USER.id)[0].attachmentName, null);
     ok('slash door: oversize photo refused with the reason, note saves');
