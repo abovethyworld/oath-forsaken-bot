@@ -27,6 +27,7 @@ const { handleActivityButton } = require('./activity');
 const { handleQuietRosterButton } = require('./quiet-roster');
 const { handleNeedsAttentionButton } = require('./needs-attention');
 const { handleMember360Button } = require('./member-360');
+const { handleCompHubButton } = require('./comp-hub');
 // No 'char' button route: /character is unregistered (Dec 14, 2026)
 // and its Edit picker buttons go inert with it.
 const config = require('./config');
@@ -64,6 +65,9 @@ async function routeButton(interaction) {
   // Member 360: the Staff Controls button (m360:open) and the card's
   // View notes / Start modmail buttons (m360:notes:<id>, m360:mm:<id>).
   if (kind === 'm360') return handleMember360Button(interaction);
+  // /comp card's Refresh (comphub:refresh:<callerId>): re-reads and
+  // edits the card in place; anyone may tap it.
+  if (kind === 'comphub') return handleCompHubButton(interaction);
   if (kind === 'apply') return handleApplyButton(interaction);
   if (kind === 'cc') return handleCcButton(interaction);
   if (kind === 'womsync') return handleWomSyncButton(interaction);

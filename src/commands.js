@@ -30,6 +30,7 @@ const ownerControls = require('./owner-controls');
 const notes = require('./notes');
 const activity = require('./activity');
 const commandUsage = require('./command-usage');
+const compHub = require('./comp-hub');
 // /character is NOT registered (Dec 14, 2026, owner order: "remove
 // character command its not ready"). src/character.js stays in place
 // - its pet-ownership sync still runs from index.js and the shared
@@ -159,6 +160,9 @@ const commands = [
   ...modmail.commands,
   ...notes.commands,
   ...activity.commands,
+  // /comp (Dec 19, 2026, betterment scan item 4): the live comp card,
+  // read-only (src/comp-hub.js). The thirteenth command.
+  ...compHub.commands,
 ];
 
 async function handleCommand(interaction) {

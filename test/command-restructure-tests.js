@@ -12,7 +12,7 @@ const test = (n, f) => queue.push(async () => { try { await f(); passed++; conso
 test('exactly the twelve commands register', () => {
   const { commands } = require('../src/commands');
   const names = commands.map((c) => c.data.name).sort();
-  assert.deepStrictEqual(names, ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total']);
+  assert.deepStrictEqual(names, ['activity', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total']);
 });
 
 test('removed modules export no slash commands', () => {

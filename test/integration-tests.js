@@ -258,8 +258,8 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     // answer - no clan plugin, its flag file never existed), plus
     // /note, returned Dec 19, 2026 at the owner's order.
     assert.deepStrictEqual([...names].sort(),
-      ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total'],
-      'the twelve commands after the /pb retirement and the /note return');
+      ['activity', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total'],
+      'the thirteen commands after the /pb retirement, the /note return and the /comp addition');
     // Retired in the Dec 10, 2026 command cleanup: the ten /setup-*
     // commands (three live on as the Owner Controls Repost panels
     // button, seven as /setup choices), /poll-close (now the Close
