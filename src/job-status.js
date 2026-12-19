@@ -27,12 +27,25 @@ function write(name, patch) {
 }
 
 function recordOk(name) {
-  write(name, { lastOk: new Date().toISOString() });
+  // A success closes any open failure streak.
+  write(name, { lastOk: new Date().toISOString(), firstFail: null, fails: 0 });
 }
 
 function recordFail(name, err) {
   const msg = String((err && err.message) || err || 'unknown error').slice(0, 200);
-  write(name, { lastFail: new Date().toISOString(), lastError: msg });
+  const prev = readStatus()[name] || {};
+  const nowIso = new Date().toISOString();
+  // firstFail/fails: the streak since the last success. The stale
+  // watchdog needs them: a job that has NEVER succeeded has no
+  // lastOk to age, and without the streak it was invisible to the
+  // watchdog no matter how long it had been failing.
+  const streakOpen = (prev.fails || 0) > 0 && prev.firstFail;
+  write(name, {
+    lastFail: nowIso,
+    lastError: msg,
+    firstFail: streakOpen ? prev.firstFail : nowIso,
+    fails: (prev.fails || 0) + 1,
+  });
   return msg;
 }
 

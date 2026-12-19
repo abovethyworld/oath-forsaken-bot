@@ -29,10 +29,18 @@ function isDue(lastOk, periodMs, now = Date.now()) {
 function staleJobs(status, periods, now = Date.now()) {
   const stale = [];
   for (const [name, periodMs] of Object.entries(periods)) {
-    const lastOk = status && status[name] && status[name].lastOk;
-    const t = Date.parse(lastOk);
-    if (!Number.isFinite(t)) continue;
-    if (now - t > 2 * periodMs) stale.push(name);
+    const rec = (status && status[name]) || {};
+    const t = Date.parse(rec.lastOk);
+    if (Number.isFinite(t)) {
+      if (now - t > 2 * periodMs) stale.push(name);
+      continue;
+    }
+    // Never succeeded: judge by the failure streak instead. A job
+    // failing since its first deploy has no lastOk to age, and the
+    // old rule skipped it forever. A job with no record at all (not
+    // yet run since boot) is not stale.
+    const f = Date.parse(rec.firstFail);
+    if (Number.isFinite(f) && now - f > 2 * periodMs) stale.push(name);
   }
   return stale;
 }

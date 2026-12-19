@@ -158,7 +158,12 @@ async function refreshPublicPanel(client, state, mayRecreate = true) {
     }
     return;
   }
-  await msg.edit({ content: '', embeds: [embed], components: [bumpButton()] }).catch(() => {});
+  const edited = await msg.edit({ content: '', embeds: [embed], components: [bumpButton()] })
+    .catch((e) => { console.error('[bump-tool] Panel edit failed:', e.message); return null; });
+  // Only a confirmed edit earns the rendered stamp: a swallowed
+  // edit failure used to be recorded as rendered, so the panel
+  // stayed wrong until the underlying status flipped again.
+  if (!edited) return;
   const fresh = loadState();
   fresh.lastPublicRender = render;
   saveState(fresh);
@@ -271,7 +276,8 @@ async function ensureBumpTool(client) {
 // Called on an interval. Posts at most one reminder per call, and
 // never while one is already live.
 async function checkBumpTool(client) {
-  await refreshPublicPanel(client, loadState()).catch(() => {});
+  await refreshPublicPanel(client, loadState())
+    .catch((e) => { console.error('[bump-tool] Panel refresh failed:', e.message); });
   const s = settings();
   if (!s.publicChannelId || !Array.isArray(s.times)) return;
   const now = DateTime.now().setZone(ZONE);
@@ -380,7 +386,8 @@ async function handleBumpButton(interaction) {
     // the live reminder if one is sitting there.
     await deleteReminder(interaction.client, loadState()).catch(() => {});
   }
-  await refreshPublicPanel(interaction.client, loadState()).catch(() => {});
+  await refreshPublicPanel(interaction.client, loadState())
+    .catch((e) => { console.error('[bump-tool] Panel refresh after bump failed:', e.message); });
   await interaction.reply({ content: `Logged. Next bump ready <t:${due}:R>.`, ephemeral: true });
 }
 

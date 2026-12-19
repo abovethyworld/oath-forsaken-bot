@@ -37,10 +37,11 @@ function loadState(file) {
 function saveState(state, file) {
   const target = file || STATE_PATH;
   try {
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    const tmp = `${target}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(state));
-    fs.renameSync(tmp, target);
+    // The store's atomic write (unique per-process tmp + fsync):
+    // this hand-rolled copy used one fixed tmp name for every
+    // writer and never flushed, so two writers could collide and
+    // a crash could leave a renamed-but-unflushed file.
+    require('./store').atomicWrite(target, state);
   } catch (err) {
     console.error('refresh state save failed:', err.message);
   }
