@@ -1,12 +1,14 @@
 // Staff notes: private notes about members, staff-only, never sent to
 // the member. Built to the design sketched Dec 3, 2026 (memory
 // 2026-12-03): /note add/view/remove, notes keyed to the member's
-// Discord ID, the member found by name search (Discord names + linked
-// RSNs, reusing the RSN Lookup matcher) or by pasting their Discord
-// ID, and every note saved with its author and timestamp. Notes
-// REPLACE the strike system (the owner's ruling Dec 9, 2026; strikes were
-// removed Dec 11, 2026) — a note is a record for staff, not a step on
-// a ladder, and nothing about a note ever reaches the member.
+// Discord ID, and every note saved with its author and timestamp.
+// The slash door (returned Dec 19, 2026) picks the member with
+// Discord's person picker; the Staff Controls button door finds
+// them by name search (Discord names + linked RSNs, reusing the RSN
+// Lookup matcher) or a pasted Discord ID. Notes REPLACE the strike
+// system (the owner's ruling Dec 9, 2026; strikes were removed Dec 11,
+// 2026) — a note is a record for staff, not a step on a ladder, and
+// nothing about a note ever reaches the member.
 //
 // Storage is the bot's own data file (data/staff-notes.json): the
 // record of truth. Every added note is also posted to Mod-And-Notes
@@ -44,6 +46,7 @@ const {
   EmbedBuilder,
   ModalBuilder,
   SlashCommandBuilder,
+  StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
   ActionRowBuilder,
@@ -500,39 +503,54 @@ async function removeNoteEverywhere(interaction, userId, noteId) {
 }
 
 // ─── Handlers ───────────────────────────────────────────────────────
+// The slash door (returned Dec 19, 2026, the owner's order: "needs a
+// command and be easier to use"). Every subcommand takes the member
+// through Discord's own person picker (a required User option) —
+// no typed names, no pasted IDs on this door; the button door keeps
+// its name/RSN/ID search. Remove answers with a select menu of the
+// member's notes (newest first) instead of a typed note number.
 async function noteCommand(interaction) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: 'This command is for staff.', ephemeral: true });
     return;
   }
   const sub = interaction.options.getSubcommand();
-  const query = interaction.options.getString('member', true);
+  const picked = interaction.options.getUser('member', true);
+  const userId = picked.id;
+  const tag = await targetTag(interaction, userId);
 
   if (sub === 'view') {
-    const userId = await resolveOrReply(interaction, query);
-    if (!userId) return;
     const notes = getNotes(loadNotes(), userId);
     if (notes.length === 0) {
-      const tag = await targetTag(interaction, userId);
       await interaction.reply({ content: `${tag} has no notes.`, ephemeral: true });
       return;
     }
-    const tag = await targetTag(interaction, userId);
     await interaction.reply({ embeds: [notesEmbed(tag, notes)], ephemeral: true });
     return;
   }
 
   if (sub === 'remove') {
-    const userId = await resolveOrReply(interaction, query);
-    if (!userId) return;
-    const noteId = interaction.options.getInteger('number', true);
-    const removed = await removeNoteEverywhere(interaction, userId, noteId);
-    if (!removed) {
-      await interaction.reply({ content: `No note #${noteId} for that member. Run /note view to see the numbers.`, ephemeral: true });
+    const notes = getNotes(loadNotes(), userId);
+    if (notes.length === 0) {
+      await interaction.reply({ content: `${tag} has no notes.`, ephemeral: true });
       return;
     }
-    const tag = await targetTag(interaction, userId);
-    await interaction.reply({ content: `Removed note #${removed.id} for ${tag}.`, ephemeral: true });
+    const options = notes.slice().sort((a, b) => b.id - a.id).slice(0, 25).map((n) => ({
+      label: `#${n.id} — ${String(n.text || '').replace(/\s+/g, ' ').trim().slice(0, 70)}`.slice(0, 100),
+      description: `${noteDate(n.at)} · by ${n.authorTag || 'unknown'}`.slice(0, 100),
+      value: String(n.id),
+    }));
+    const row = new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`note:rm:${userId}`)
+        .setPlaceholder('Pick the note to remove')
+        .addOptions(options),
+    );
+    await interaction.reply({
+      content: `Pick the note to remove for **${tag}**:`,
+      components: [row],
+      ephemeral: true,
+    });
     return;
   }
 
@@ -541,14 +559,35 @@ async function noteCommand(interaction) {
   // optional photo rides the command itself — the modal submit is a
   // separate interaction that cannot see it, so it is stashed here
   // and consumed by the submit.
-  const userId = await resolveOrReply(interaction, query);
-  if (!userId) return;
-  const tag = await targetTag(interaction, userId);
   const att = typeof interaction.options.getAttachment === 'function'
     ? interaction.options.getAttachment('photo')
     : null;
   setPendingAdd(interaction.user.id, userId, { door: 'slash', attachment: snapshotAttachment(att) });
   await interaction.showModal(buildNoteModal(userId, tag));
+}
+
+// The /note remove select: one pick runs the same removal as every
+// other door (store, Mod-And-Notes post, audit line) and rewrites
+// the picker message with the outcome.
+async function handleNoteRemoveSelect(interaction) {
+  const parts = String(interaction.customId || '').split(':');
+  if (parts[0] !== 'note' || parts[1] !== 'rm') return false;
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: 'This is for staff.', ephemeral: true }).catch(() => {});
+    return true;
+  }
+  const userId = parts[2];
+  if (!userId || !ID_RE.test(userId)) return true;
+  const noteId = Number.parseInt(String((interaction.values || [])[0] || ''), 10);
+  if (!Number.isInteger(noteId) || noteId < 1) return true;
+  const removed = await removeNoteEverywhere(interaction, userId, noteId);
+  if (!removed) {
+    await interaction.update({ content: 'That note is already gone.', components: [] }).catch(() => {});
+    return true;
+  }
+  const tag = await targetTag(interaction, userId);
+  await interaction.update({ content: `Removed note #${removed.id} for ${tag}.`, components: [] }).catch(() => {});
+  return true;
 }
 
 async function handleNoteModal(interaction) {
@@ -769,15 +808,37 @@ async function handleNoteButton(interaction) {
   return true;
 }
 
-// No slash commands: /note was removed in the Dec 14, 2026
-// restructure (owner order); the Staff Controls Notes button
-// (openNotesPicker) is the only door, and noteCommand's logic is
-// what the picker flow runs.
-const commands = [];
+// The slash command (one door of two onto this store; the other
+// is the Staff Controls Notes button). /note was removed in the
+// Dec 14, 2026 restructure and returned Dec 19, 2026 at the owner's
+// order ("needs a command and be easier to use"), rebuilt around
+// Discord's person picker and a select-menu remove.
+const commands = [
+  {
+    data: new SlashCommandBuilder()
+      .setName('note')
+      .setDescription('Staff notes about members (staff only, always private)')
+      .addSubcommand((s) => s
+        .setName('add')
+        .setDescription('Add a note about a member')
+        .addUserOption((o) => o.setName('member').setDescription('Who the note is about').setRequired(true))
+        .addAttachmentOption((o) => o.setName('photo').setDescription('Optional photo to attach to the note').setRequired(false)))
+      .addSubcommand((s) => s
+        .setName('view')
+        .setDescription("See a member's notes")
+        .addUserOption((o) => o.setName('member').setDescription('Whose notes to see').setRequired(true)))
+      .addSubcommand((s) => s
+        .setName('remove')
+        .setDescription('Remove one of a member\'s notes')
+        .addUserOption((o) => o.setName('member').setDescription('Whose note to remove').setRequired(true))),
+    run: noteCommand,
+  },
+];
 
 module.exports = {
   commands,
   handleNoteModal,
+  handleNoteRemoveSelect,
   openNotesPicker,
   handleNoteButton,
   // For tests.

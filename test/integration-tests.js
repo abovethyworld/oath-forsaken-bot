@@ -255,10 +255,11 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     assert.strictEqual(dupes.length, 0, `duplicate command names: ${dupes.join(',')}`);
     // Key commands present: the twelve of the Dec 14, 2026
     // restructure minus /pb, retired Dec 16, 2026 (it could never
-    // answer - no clan plugin, its flag file never existed).
+    // answer - no clan plugin, its flag file never existed), plus
+    // /note, returned Dec 19, 2026 at the owner's order.
     assert.deepStrictEqual([...names].sort(),
-      ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'profile', 'skills', 'total'],
-      'the eleven commands after the /pb retirement');
+      ['activity', 'clog', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total'],
+      'the twelve commands after the /pb retirement and the /note return');
     // Retired in the Dec 10, 2026 command cleanup: the ten /setup-*
     // commands (three live on as the Owner Controls Repost panels
     // button, seven as /setup choices), /poll-close (now the Close
@@ -279,8 +280,9 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
       'warn', 'modrecord',
       // Removed in the Dec 14, 2026 restructure: every one of these
       // lives on a button now (Staff Controls, Owner Controls, the
-      // /profile card, the /leaderboard Roster view).
-      'setup', 'panel-text', 'comp-roster', 'note', 'modmail', 'seniority-hold',
+      // /profile card, the /leaderboard Roster view). /note was on
+      // this list until Dec 19, 2026, when the owner ordered it back.
+      'setup', 'panel-text', 'comp-roster', 'modmail', 'seniority-hold',
       'unlink', 'force-unlink', 'roster', 'staff-help', 'character']) {
       assert.ok(!names.includes(gone), `${gone} must not be registered`);
     }

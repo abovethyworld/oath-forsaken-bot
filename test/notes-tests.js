@@ -1,9 +1,11 @@
 // Tests for the staff notes system (src/notes.js, Dec 11, 2026):
 // private per-member notes built to the Dec 3, 2026 design — /note
 // add/view/remove, staff-only both ways, notes keyed to Discord ID,
-// the member found by name search (Discord names + linked RSNs) or a
-// pasted ID, every note saved with author + timestamp in the bot's
-// own data file, and a copy posted to Mod-And-Notes on add.
+// every note saved with author + timestamp in the bot's own data
+// file, and a copy posted to Mod-And-Notes on add. The member
+// search (Discord names + linked RSNs, pasted ID) is the button
+// door's resolver since Dec 19, 2026, when the slash door came
+// back on Discord's person picker with a select-menu remove.
 // Run with: node test/notes-tests.js
 // Stubs only: in-memory JSON store in place of the data files, fake
 // guild/channel/interactions. No Discord, no real data/ writes.
@@ -92,7 +94,11 @@ const fakeClient = {
   },
 };
 
-function makeInteraction({ user, staff, subcommand, memberQuery, number }) {
+// The slash door (Dec 19, 2026 shape): the member comes from
+// Discord's person picker, so the fake's getUser returns the user
+// object for the given id. Name/RSN resolution is the button
+// door's path and is covered directly in the resolution block.
+function makeInteraction({ user, staff, subcommand, memberQuery }) {
   const ix = {
     user,
     member: fakeMember(user, staff),
@@ -100,8 +106,8 @@ function makeInteraction({ user, staff, subcommand, memberQuery, number }) {
     guildId: 'guild1',
     options: {
       getSubcommand: () => subcommand,
-      getString: (name) => (name === 'member' ? memberQuery : null),
-      getInteger: (name) => (name === 'number' ? number : null),
+      getUser: (name) => (name === 'member' ? USERS[memberQuery] || null : null),
+      getAttachment: () => null,
     },
     replies: [],
     modal: null,
@@ -110,6 +116,22 @@ function makeInteraction({ user, staff, subcommand, memberQuery, number }) {
     client: fakeClient,
   };
   return ix;
+}
+
+function makeRemovePick({ user, staff, targetId, noteId }) {
+  const pick = {
+    user,
+    member: fakeMember(user, staff),
+    guild: null, // set by caller
+    guildId: 'guild1',
+    customId: `note:rm:${targetId}`,
+    values: [String(noteId)],
+    updates: [],
+    update: async (p) => { pick.updates.push(p); },
+    reply: async (p) => { pick.updates.push(p); },
+    client: fakeClient,
+  };
+  return pick;
 }
 
 function makeModalSubmit({ user, staff, targetId, text }) {
@@ -190,7 +212,7 @@ async function runTests() {
     resetWorld();
     const guild = makeGuild();
     for (const subcommand of ['add', 'view', 'remove']) {
-      const ix = makeInteraction({ user: NONSTAFF, staff: false, subcommand, memberQuery: MEMBER_USER.id, number: 1 });
+      const ix = makeInteraction({ user: NONSTAFF, staff: false, subcommand, memberQuery: MEMBER_USER.id });
       ix.guild = guild;
       await notes.noteCommand(ix);
       assert.strictEqual(ix.replies.length, 1);
@@ -210,7 +232,7 @@ async function runTests() {
   {
     resetWorld();
     const guild = makeGuild();
-    const ix = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'add', memberQuery: 'IronTester' });
+    const ix = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'add', memberQuery: MEMBER_USER.id });
     ix.guild = guild;
     await notes.noteCommand(ix);
     assert.ok(ix.modal, 'staff add opens the note modal');
@@ -239,7 +261,7 @@ async function runTests() {
   // ── View: staff see the history, answered from data ──────────────
   {
     const guild = makeGuild();
-    const ix = makeInteraction({ user: OTHER_STAFF, staff: true, subcommand: 'view', memberQuery: 'memberone' });
+    const ix = makeInteraction({ user: OTHER_STAFF, staff: true, subcommand: 'view', memberQuery: MEMBER_USER.id });
     ix.guild = guild;
     await notes.noteCommand(ix);
     assert.strictEqual(ix.replies.length, 1);
@@ -255,20 +277,25 @@ async function runTests() {
   // ── Remove: note and its channel post come down, audit line ──────
   {
     const guild = makeGuild();
-    const ix = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id, number: 1 });
+    const ix = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id });
     ix.guild = guild;
     await notes.noteCommand(ix);
-    assert.match(ix.replies[0].content, /Removed note #1/);
+    const menu = ix.replies[0].components[0].components[0].toJSON();
+    assert.strictEqual(menu.custom_id, `note:rm:${MEMBER_USER.id}`, 'remove answers with the note picker');
+    const pick = makeRemovePick({ user: AUTHOR, staff: true, targetId: MEMBER_USER.id, noteId: 1 });
+    pick.guild = guild;
+    await notes.handleNoteRemoveSelect(pick);
+    assert.match(pick.updates[0].content, /Removed note #1/);
     assert.deepStrictEqual(modLogDeletes, ['post1'], 'removing the note deletes its channel post');
     const audit = modLogPosts[modLogPosts.length - 1];
     assert.match(audit.content, /Note #1 for memberone#0003 removed by staffer#0001/);
     assert.deepStrictEqual(audit.allowedMentions, { parse: [] }, 'the audit line pings nobody');
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
 
-    const again = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id, number: 1 });
+    const again = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id });
     again.guild = guild;
     await notes.noteCommand(again);
-    assert.match(again.replies[0].content, /No note #1/);
+    assert.match(again.replies[0].content, /has no notes/);
     ok('remove: takes the note and its channel post down, leaves an audit line');
   }
 
@@ -289,10 +316,13 @@ async function runTests() {
     const embedJson = ix.replies[0].embeds[0].toJSON();
     assert.match(embedJson.description, /channel copy lost/, 'view answers from the data file even with the post gone');
     // And removing it still works with no post to delete.
-    const rm = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id, number: 2 });
+    const rm = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id });
     rm.guild = guild;
     await notes.noteCommand(rm);
-    assert.match(rm.replies[0].content, /Removed note #2/);
+    const pick = makeRemovePick({ user: AUTHOR, staff: true, targetId: MEMBER_USER.id, noteId: 2 });
+    pick.guild = guild;
+    await notes.handleNoteRemoveSelect(pick);
+    assert.match(pick.updates[0].content, /Removed note #2/);
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
     ok('storage wins: a deleted channel post never loses the note');
   }
