@@ -13,7 +13,7 @@ const {
 } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
-const { isStaff, buildPromotionWelcome, safeFetch, ZAMORAK_RED, deleteThreadNotification } = require('./utils');
+const { isStaff, buildPromotionWelcome, safeFetch, ZAMORAK_RED, deleteThreadNotification, bottomRankEntry, rankShortName, heldRankShortOf } = require('./utils');
 const { postOrEdit } = require('./panel-store');
 const { addEntry: addCcEntry } = require('./cc-checklist');
 
@@ -552,11 +552,14 @@ async function executePromotion(interaction, choice) {
   if (otherLabel && otherLabel !== t.roleId && member.roles.cache.has(otherLabel)) {
     await member.roles.remove(otherLabel, 'Guest to member promotion: label follows the pick').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
   }
-  const entry = (config.seniorityRanks || []).find((r) => r.minMonths === 0);
+  const entry = bottomRankEntry();
+  const heldRank = heldRankShortOf(member);
   if (entry) await member.roles.add(entry.roleId, 'New member tenure rank').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
-  // Queue the CC Rank Checklist entry (None -> Initiate), as an
-  // approval does, so staff set the in-game rank.
-  await addCcEntry(guild, member.id, 'None', 'Initiate').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+  // Queue the CC Rank Checklist entry, as an approval does, so staff
+  // set the in-game rank: from the rank actually held to the
+  // ladder's real bottom rung.
+  if (entry) await addCcEntry(guild, member.id, heldRank || 'None', rankShortName(entry.name)).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+  else console.error('[tickets.js] No bottom tenure rank in config; CC checklist entry skipped for', member.id);
 
   try {
     require('./comp-roster').scheduleRefresh(guild);

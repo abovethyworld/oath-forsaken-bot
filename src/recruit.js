@@ -32,7 +32,7 @@ const config = require('./config');
 const store = require('./store');
 const fs = require('fs');
 const path = require('path');
-const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification } = require('./utils');
+const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, bottomRankEntry, rankShortName, heldRankShortOf } = require('./utils');
 const { postOrEdit } = require('./panel-store');
 const { getStats } = require('./wom');
 const { addRsn, setActiveRsn, verifiedOwnerOf, otherLinkHolderOf, setStatedBadge, syncModeRoles, BADGES } = require('./teams');
@@ -1079,10 +1079,14 @@ async function handleDecision(interaction) {
     // Total-level ranks removed 2026-10-13 (age-ranks-only overhaul).
     // New members start at the bottom of the tenure ladder (not guests).
     if (type !== 'guest') {
-      const entry = (config.seniorityRanks || []).find((r) => r.minMonths === 0);
+      const entry = bottomRankEntry();
+      const heldRank = heldRankShortOf(target);
       if (entry) await target.roles.add(entry.roleId, 'New member tenure rank').catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-      // Queue the CC checklist entry so staff set the in-game rank too.
-      await addCcEntry(guild, target.id, 'None', 'Initiate').catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+      // Queue the CC checklist entry so staff set the in-game rank
+      // too: from the rank the member actually holds (a returning
+      // member may hold one) to the ladder's real bottom rung.
+      if (entry) await addCcEntry(guild, target.id, heldRank || 'None', rankShortName(entry.name)).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+      else console.error('[recruit.js] No bottom tenure rank in config; CC checklist entry skipped for', target.id);
     }
     // Record the decision (ruling Nov 6, 2026): approval is what makes
     // someone a member or a guest, and this record is what the

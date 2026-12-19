@@ -365,7 +365,11 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     const rec = store.getMembership('g-tix')[i.member.id];
     assert.strictEqual(rec && rec.standing, 'member');
     const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'tickets.js'), 'utf8');
-    assert.ok(/addCcEntry\(guild, member\.id, 'None', 'Initiate'\)/.test(src));
+    // Session 2 (classes 2/6): the entry resolves both ranks - the
+    // held rank and the ladder's real bottom rung - instead of the
+    // old hardcoded 'None' -> 'Initiate' literals.
+    assert.ok(src.includes('bottomRankEntry()') && src.includes('heldRankShortOf(member)'), 'entry resolves its ranks');
+    assert.ok(!/addCcEntry\(guild, member\.id, 'None', 'Initiate'\)/.test(src), 'no hardcoded rank pair left');
   });
 
   console.log('\nGates');
