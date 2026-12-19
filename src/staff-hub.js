@@ -18,20 +18,19 @@
 // and row builders the owning modules already keep and writes none
 // of them. Its only write is its own panel record (panel-store key
 // 'staff-hub'). It sends no pings: every payload carries
-// allowedMentions { parse: [] }. Under the card sit pickers, not a
-// wall of buttons (the owner, Dec 19, 2026: "The buttons are the issue"):
-// a "Go to" picker for the queues, a "Mark contacted" picker naming
-// the people, a WOM Sync picker for the cases, and Refresh as the
-// one standing button. The pickers hand off to the panels' own
-// handlers, so marking and settling act exactly as on the home
-// panels.
+// allowedMentions { parse: [] }. The hub is a DASHBOARD ONLY
+// (the owner, Dec 19, 2026: "Maybe it's a dashboard and then you go
+// into the different threads to control them"): the card shows,
+// it does not control. Under it sit only the jump links into the
+// queue threads, where the working controls already live, plus
+// Refresh. Marking, clearing and closing happen inside the
+// Reminders and WOM Sync threads, as they did before the hub.
 const {
   ActionRowBuilder,
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
-  StringSelectMenuBuilder,
 } = require('discord.js');
 const path = require('path');
 const config = require('./config');
@@ -55,10 +54,6 @@ const TEXT = {
   title: 'Staff Hub',
   footer: 'Refreshes every 30 minutes, or tap Refresh.',
   refresh: 'Refresh',
-  gotoPlaceholder: 'Go to a queue…',
-  contactPlaceholder: 'Mark contacted…',
-  womPlaceholder: 'WOM Sync cases…',
-  clearAllOption: 'Clear all cases',
   staffOnly: 'That button is for staff only.',
   refreshed: 'Staff Hub is up to date.',
   refreshFailed: 'Could not refresh the card right now. Try again in a bit.',
@@ -332,74 +327,25 @@ function buildModel({ queueRows, reminderRows, contacted, womState, now }) {
 // card keeps its four-row budget; the rest stay on the Reminders
 // panel one tap away. WOM case buttons: one per case for the first
 // four, plus Clear All).
-// ---- Pickers (the owner, Dec 19, 2026: the button wall goes) -------------------
-//
-// One "Go to" picker for the six queues, one "Mark contacted" picker
-// naming the people, one WOM Sync picker for the cases, and Refresh
-// as the only standing button. A picker row holds one menu; the
-// menus carry keys, never raw ids a person would read.
-
-function gotoOptions(rows) {
-  return (rows || []).map((row) => ({
-    label: row.name,
-    value: row.key,
-    description: !row.available
-      ? 'count unavailable'
-      : (row.count ? `${row.count} waiting` : 'nothing waiting'),
-  }));
-}
-
-function contactOptions(people) {
-  return (people || []).slice(0, 25).map((p) => ({
-    label: p.name,
-    value: `${p.kind}:${p.userId}`,
-    description: p.kind === 'na' ? 'Not applied yet' : `Guest day ${p.stage}`,
-  }));
-}
-
-function womOptions(cases) {
-  const opts = (cases || []).slice(0, 24).map((c, i) => {
-    const parts = caseParts(c.line || c.text || '');
-    const desc = parts.action ? `${parts.name}: ${parts.action}` : parts.name;
-    return {
-      label: `Case ${i + 1} done`,
-      value: `done:${womSync.caseId(c.key)}`,
-      description: desc.slice(0, 100),
-    };
-  });
-  if (opts.length) opts.push({ label: TEXT.clearAllOption, value: 'clearall' });
-  return opts;
-}
-
 function componentsFor(model, guildId) {
+  // Dashboard only: the six jump links and Refresh. No controls.
+  const rows = model.queueRows || [];
+  const fallback = `https://discord.com/channels/${guildId}`;
+  const linkButtons = rows.map((row) => new ButtonBuilder()
+    .setStyle(ButtonStyle.Link)
+    .setLabel(row.button)
+    .setURL(row.url || fallback));
   const components = [];
-  const goto = gotoOptions(model.queueRows);
-  if (goto.length) {
-    components.push(new ActionRowBuilder().addComponents(
-      new StringSelectMenuBuilder()
-        .setCustomId('staffhub:goto')
-        .setPlaceholder(TEXT.gotoPlaceholder)
-        .addOptions(goto)));
+  for (let i = 0; i < linkButtons.length; i += 5) {
+    components.push(new ActionRowBuilder().addComponents(...linkButtons.slice(i, i + 5)));
   }
-  const contact = contactOptions(model.contactPeople);
-  if (contact.length) {
-    components.push(new ActionRowBuilder().addComponents(
-      new StringSelectMenuBuilder()
-        .setCustomId('staffhub:contact')
-        .setPlaceholder(TEXT.contactPlaceholder)
-        .addOptions(contact)));
+  const refreshBtn = new ButtonBuilder()
+    .setCustomId('hub:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Primary);
+  if (components.length && components[components.length - 1].components.length < 5) {
+    components[components.length - 1].addComponents(refreshBtn);
+  } else {
+    components.push(new ActionRowBuilder().addComponents(refreshBtn));
   }
-  const wom = womOptions(model.cases);
-  if (wom.length) {
-    components.push(new ActionRowBuilder().addComponents(
-      new StringSelectMenuBuilder()
-        .setCustomId('staffhub:wom')
-        .setPlaceholder(TEXT.womPlaceholder)
-        .addOptions(wom)));
-  }
-  components.push(new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId('hub:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Primary)));
   return components;
 }
 
@@ -503,10 +449,7 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
       womState: womSync.loadState(),
       now,
     });
-    model.contactPeople = reminderRows ? [
-      ...reminderRows.notApplied.map((r) => ({ kind: 'na', userId: r.userId, name: who(r), stage: r.stage })),
-      ...reminderRows.guests.map((r) => ({ kind: 'guest', userId: r.userId, name: who(r), stage: r.stage })),
-    ] : [];
+
     let payload;
     try {
       payload = await renderCard(model, { now, guildId: guild.id, fetchCard: get });
@@ -544,72 +487,6 @@ async function handleStaffHubButton(interaction) {
   await interaction.editReply(ok ? TEXT.refreshed : TEXT.refreshFailed);
 }
 
-// A picker choice hands off to the owning panel's own button handler
-// under that button's id, so the action (and its own gate) is exactly
-// the one on the home panel. The shim carries only the fields those
-// handlers read, answered by the picker interaction itself.
-function asButtonInteraction(interaction, customId) {
-  const pass = (name) => (...args) => interaction[name](...args);
-  return {
-    customId,
-    user: interaction.user,
-    member: interaction.member,
-    client: interaction.client,
-    guild: interaction.guild,
-    channel: interaction.channel,
-    reply: pass('reply'),
-    deferReply: pass('deferReply'),
-    editReply: pass('editReply'),
-    followUp: pass('followUp'),
-    update: pass('update'),
-    deferUpdate: pass('deferUpdate'),
-  };
-}
-
-async function handleStaffHubSelect(interaction, opts = {}) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
-    return;
-  }
-  const value = (interaction.values && interaction.values[0]) || '';
-  if (interaction.customId === 'staffhub:goto') {
-    let rows = opts.queueRows || null;
-    if (!rows) {
-      const guild = interaction.guild
-        || (interaction.client && interaction.client.guilds.cache.get(config.guildId));
-      if (!guild) {
-        await interaction.reply({ content: TEXT.refreshFailed, ephemeral: true });
-        return;
-      }
-      const stores = na.readStores(na.FILES);
-      stores.reminderRows = await loadReminderRows(interaction.client, opts.loadRows || null);
-      rows = na.computeCounts(stores, { guildId: guild.id, now: Date.now(), nameFor: nameLookup(interaction.client, guild) });
-    }
-    const row = rows.find((r) => r.key === value);
-    if (!row || !row.url) {
-      await interaction.reply({ content: TEXT.refreshFailed, ephemeral: true });
-      return;
-    }
-    await interaction.reply({ content: `**${row.name}**\n${row.url}`, ephemeral: true });
-    return;
-  }
-  if (interaction.customId === 'staffhub:contact') {
-    const [kind, userId] = value.split(':');
-    if ((kind !== 'na' && kind !== 'guest') || !/^\d+$/.test(userId || '')) return;
-    await reminderPanel.handleReminderButton(
-      asButtonInteraction(interaction, reminderPanel.contactButtonId(kind, userId)));
-    return;
-  }
-  if (interaction.customId === 'staffhub:wom') {
-    if (value === 'clearall') {
-      await womSync.handleWomSyncButton(asButtonInteraction(interaction, 'womsync:clearall'));
-    } else if (value.startsWith('done:')) {
-      await womSync.handleWomSyncButton(
-        asButtonInteraction(interaction, `womsync:done:${value.slice(5)}`));
-    }
-  }
-}
-
 module.exports = {
   PANEL_KEY,
   REFRESH_MS,
@@ -618,14 +495,10 @@ module.exports = {
   toneForStage,
   caseParts,
   buildModel,
-  gotoOptions,
-  contactOptions,
-  womOptions,
   componentsFor,
   cardPayload,
   renderCard,
   renderEmbed,
   refresh,
   handleStaffHubButton,
-  handleStaffHubSelect,
 };
