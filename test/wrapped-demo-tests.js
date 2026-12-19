@@ -40,6 +40,9 @@ const model = wd.buildModel(high, low);
   assert.strictEqual(low.total, 6);
   const s1 = model.slides[0];
   assert.strictEqual(s1.color, 'crimson');
+  assert.strictEqual(s1.theme, 'osrs');
+  assert.strictEqual(s1.art, 'zulrah-serpentine');
+  assert.strictEqual(s1.art2, 'barrows-lineup');
   assert.strictEqual(s1.hero.value, '76');
   assert.ok(s1.hero.sub.includes('Bax Da Boy'), s1.hero.sub);
   assert.strictEqual(s1.second.value, '6');
@@ -67,6 +70,8 @@ const model = wd.buildModel(high, low);
 
 (function yourCard() {
   const mine = wd.yourCardModel(model, 'Ptstud');
+  assert.strictEqual(mine.theme, 'osrs');
+  assert.strictEqual(mine.art, 'zulrah-serpentine');
   assert.strictEqual(mine.hero.value, '2nd');
   assert.ok(mine.hero.sub.includes('4 Zulrah KC') && mine.hero.sub.includes('2nd of 32'), mine.hero.sub);
   assert.ok(mine.tiles[0].label.includes('no score'), JSON.stringify(mine.tiles));
@@ -91,6 +96,9 @@ const model = wd.buildModel(high, low);
   const withFirst = wd.buildModel(high, low, snaps);
   assert.strictEqual(withFirst.slides.length, 5);
   assert.strictEqual(withFirst.slides[2].hero.value, '1ST');
+  assert.strictEqual(withFirst.slides[2].art, 'zulrah-magma');
+  assert.strictEqual(withFirst.slides[3].art, 'zulrah-tanzanite');
+  assert.strictEqual(withFirst.slides[4].surface, 'parchment');
   assert.ok(withFirst.slides[2].hero.sub.includes('on the board by Sunday, December 13'), withFirst.slides[2].hero.sub);
   assert.ok(withFirst.slides[4].footer.includes('SLIDE 5 OF 5'), withFirst.slides[4].footer);
   assert.strictEqual(model.slides.length, 4, 'no snapshots, no first slide');

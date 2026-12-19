@@ -181,6 +181,15 @@ function loadSnapshots() {
 // Dec 19, 2026: one fact per screen, the number enormous, the
 // headline states the insight, loud colour per slide, supporting
 // numbers only as a bottom tile row.
+// Boss art for the OSRS blend look: Zulrah carries a form per
+// slide, Barrows is the brothers' lineup. Null for other bosses.
+function bossArt(comp, form) {
+  if (!comp) return null;
+  if (comp.boss === 'Zulrah') return `zulrah-${form || 'serpentine'}`;
+  if (comp.boss === 'Barrows') return 'barrows-lineup';
+  return null;
+}
+
 function buildModel(high, low, snapshots = []) {
   const comps = [high, low];
   const everyone = new Set();
@@ -218,6 +227,7 @@ function buildModel(high, low, snapshots = []) {
     }
     closeSlide = {
       kicker, color: 'ember', headline: 'So close at the top.',
+      art: bossArt(chase, 'tanzanite'),
       hero: {
         value: placeWord(runner.place),
         label: `${chase.tier.toUpperCase()} · ${chase.boss.toUpperCase()}`,
@@ -228,6 +238,7 @@ function buildModel(high, low, snapshots = []) {
   } else {
     closeSlide = {
       kicker, color: 'ember', headline: 'Nobody got close.',
+      art: bossArt(high),
       hero: winnerBlock(high),
       note: 'Both tiers were runaways.',
     };
@@ -241,10 +252,13 @@ function buildModel(high, low, snapshots = []) {
         : 'The week had its winners.',
       hero: winnerBlock(high),
       second: winnerBlock(low),
+      art: bossArt(high),
+      art2: bossArt(low),
     },
     {
       kicker, color: 'violet',
       headline: 'The whole clan. One week.',
+      art: bossArt(high),
       hero: {
         value: String(high.total),
         label: `${high.metric.toUpperCase()} · CLAN TOTAL`,
@@ -258,7 +272,7 @@ function buildModel(high, low, snapshots = []) {
     },
     closeSlide,
     {
-      kicker, color: 'teal',
+      kicker, color: 'teal', surface: 'parchment',
       headline: 'Your week is on its own card.',
       hero: {
         value: 'YOU',
@@ -278,6 +292,7 @@ function buildModel(high, low, snapshots = []) {
     slides.splice(2, 0, {
       kicker, color: 'royal',
       headline: 'Someone had to start it.',
+      art: bossArt(firstComp, 'magma'),
       hero: {
         value: '1ST',
         label: 'FIRST ON THE BOARD',
@@ -286,6 +301,7 @@ function buildModel(high, low, snapshots = []) {
     });
   }
   slides.forEach((s, i) => {
+    s.theme = 'osrs';
     s.footer = `OATH FORSAKEN · SLIDE ${i + 1} OF ${slides.length}`;
   });
   return { comps, slides };
@@ -302,7 +318,7 @@ function placeWord(place) {
 // in the same wrapped-slide shape as the shared slides.
 function yourCardModel(model, rsn) {
   const base = {
-    kicker: 'YOUR CARD · BOSS OF THE WEEK', color: 'teal',
+    kicker: 'YOUR CARD · BOSS OF THE WEEK', color: 'teal', theme: 'osrs',
     footer: 'ONLY YOU CAN SEE THIS',
   };
   const key = String(rsn || '').trim().toLowerCase();
@@ -342,6 +358,7 @@ function yourCardModel(model, rsn) {
   const display = best.row.name || rsn;
   return {
     ...base,
+    art: bossArt(best.comp),
     headline: `Your BOTW, ${display}.`,
     hero: {
       value: best.row.gained > 0 ? placeWord(best.row.place) : '—',
