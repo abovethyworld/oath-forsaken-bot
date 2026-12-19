@@ -79,7 +79,12 @@ function cleanWho(name, rsn) {
       if (filedBracket === null) filedBracket = m[1];
       n = n.slice(0, -m[0].length).trim();
     }
-    if (filedBracket !== null) return n ? `${n} [${filedBracket}]` : filedBracket;
+    if (filedBracket !== null) {
+      // When the name itself IS the RSN ("Ben Lad Iron" filed as
+      // "Ben Lad Iron [Ben Lad Iron]"), the bracket adds nothing.
+      if (!n) return filedBracket;
+      return n.toLowerCase() === r.toLowerCase() ? n : `${n} [${filedBracket}]`;
+    }
   }
   if (!n) n = r;
   if (!n) return 'Someone';

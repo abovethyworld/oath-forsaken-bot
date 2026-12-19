@@ -104,11 +104,23 @@ function who(row) {
   // Live rows sometimes arrive with the name ALREADY carrying the
   // bracketed RSN ("Gamma [Bud Curzon]"); strip that off first so the
   // RSN is never shown twice (seen live on the hub card Dec 19, 2026).
+  // Same rules as staff-card's cleanWho: a carried bracket matching
+  // the RSN in any casing is the same name ("Odin [Bax Da Boy]"),
+  // and a name that IS the RSN shows once ("Ben Lad Iron").
   let name = String(row.name || '').trim();
   const rsn = String(row.rsn || '').trim();
   if (rsn) {
-    const suffix = ` [${rsn}]`;
-    while (name.endsWith(suffix)) name = name.slice(0, name.length - suffix.length).trim();
+    let filedBracket = null;
+    for (;;) {
+      const m = / \[([^\]]+)\]$/.exec(name);
+      if (!m || m[1].toLowerCase() !== rsn.toLowerCase()) break;
+      if (filedBracket === null) filedBracket = m[1];
+      name = name.slice(0, -m[0].length).trim();
+    }
+    if (filedBracket !== null) {
+      if (!name) return filedBracket;
+      return name.toLowerCase() === rsn.toLowerCase() ? name : `${name} [${filedBracket}]`;
+    }
   }
   if (!name) name = rsn || 'Someone';
   return rsn && rsn.toLowerCase() !== name.toLowerCase() ? `${name} [${rsn}]` : name;
