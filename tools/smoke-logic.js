@@ -2306,6 +2306,12 @@ function sec(name) {
       [UW.marc, { id: UW.marc, displayName: 'Marc', user: { username: 'marc' } }],
     ]);
     const fakeGuildW = { id: GIDW, members: { fetch: async () => guildMembersW, cache: guildMembersW } };
+    // The WOM panel renders as a card now (Dec 19, 2026); this block
+    // reads the panel's words, so pin the card fetch off and let the
+    // panel use its embed fallback, whose text is asserted here. The
+    // card payload is pinned in test/staff-cards-tests.js.
+    const realFetchCardW = S.fetchCard;
+    S.fetchCard = async () => null;
     const fakeClientW = {
       user: { id: 'bot-user' },
       channels: {
@@ -2644,12 +2650,14 @@ function sec(name) {
     } finally {
       womM.getGroupMembers = realGroupFetch;
       womM.getStats = realGetStats;
+      S.fetchCard = realFetchCardW;
       guildCacheM.invalidateCache();
       restoreW();
     }
   }
 
   sec('AB. role watch + role sync panel');
+
   // Role watch (Nov 25, 2026): staff promote guests to members by
   // editing Discord roles by hand, and the watcher lines the
   // records up behind the move (standing flip, Initiate, CC
