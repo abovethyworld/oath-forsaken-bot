@@ -20,7 +20,7 @@ const staffCard = require('./staff-card');
 const COMP_IDS = [169934, 169731]; // HT BOTW Zulrah, LT BOTW Barrows
 const SLIDES = 4;
 const CACHE_MS = 10 * 60 * 1000;
-const METRIC_BY_BOSS = { Zulrah: 'Zulrah kills', Barrows: 'Barrows chests' };
+const METRIC_BY_BOSS = { Zulrah: 'Zulrah KC', Barrows: 'Barrows chests' };
 
 let cache = null; // { at, model }
 
@@ -61,7 +61,73 @@ function compModel(comp) {
     tookPart: rows.length,
     scorers,
     winner: scorers[0] || null,
+    startsAt: comp.startsAt ? Math.floor(Date.parse(comp.startsAt) / 1000) : null,
+    endsAt: comp.endsAt ? Math.floor(Date.parse(comp.endsAt) / 1000) : null,
   };
+}
+
+// Reverse map from the bot's RSN links: normalized RSN -> user id,
+// so the announcement can tag the winners the way an official
+// post does. Any linked RSN counts, not just the active one.
+function mentionMap(links) {
+  const map = new Map();
+  for (const [userId, entry] of Object.entries(links || {})) {
+    const rsns = Array.isArray(entry && entry.rsns) ? entry.rsns : [];
+    if (entry && typeof entry.rsn === 'string') rsns.push(entry.rsn);
+    for (const r of rsns) {
+      const key = rsnLinks.normRsnName(r);
+      if (key && !map.has(key)) map.set(key, userId);
+    }
+  }
+  return map;
+}
+
+function tagFor(row, mentions) {
+  const id = mentions && mentions.get(rsnLinks.normRsnName(row.username));
+  return id ? `<@${id}> (${row.name})` : row.name;
+}
+
+// The opening slide's post text, in the owner's announcement format:
+// hyped opener, First Place per tier, the clan-total brag, a
+// standout shoutout, the week as Discord timestamps, warm close.
+// Built only from the comp data and the link map; no hand numbers.
+function announcementText(model, mentions) {
+  const WINNER_EMOJI = '<:botwwinner:1559070945400987740>';
+  const BOTW_ROLE = '<@&1558399089815724062>';
+  const lines = [];
+  lines.push(`# ${WINNER_EMOJI} BOSS OF THE WEEK WINNERS ${WINNER_EMOJI}`);
+  lines.push('');
+  const tookPart = model.comps[0] ? model.comps[0].tookPart : 0;
+  lines.push(`The first Boss of the Week in Oath Forsaken history is done, and it went OFF. Both tiers ran all week, with ${tookPart} of the Forsaken in the field. Here are the two who took it home.`);
+  const brag = {
+    Zulrah: (c) => `${c.winner.name} buried ${c.tier}: ${c.winner.gained} of the clan's ${c.total} Zulrah KC came from one account.`,
+    Barrows: () => 'Every chest the clan cracked open this week came from one account. A one-person Low Tier.',
+  };
+  for (const c of model.comps) {
+    lines.push('');
+    lines.push(`## ${c.tier === 'High Tier' ? '⚔️' : '🏆'} ${c.tier.toUpperCase()}: ${c.boss.toUpperCase()}`);
+    lines.push(`**First Place: ${tagFor(c.winner, mentions)}**`);
+    lines.push(`**${c.winner.gained} ${c.metric}.** ${brag[c.boss] ? brag[c.boss](c) : ''}`.trim());
+    lines.push(`**Clan total: ${c.total} ${c.metric}**`);
+  }
+  const runners = model.comps.map((c) => ({ c, row: c.scorers[1] })).filter((x) => x.row);
+  if (runners.length) {
+    lines.push('');
+    lines.push('## 📣 SHOUTOUT');
+    for (const { c, row } of runners) {
+      lines.push(`**${tagFor(row, mentions)}** takes ${placeWord(row.place)} in ${c.tier} with **${row.gained} ${c.metric}**, the only other score on the board. Everyone else is still chasing.`);
+    }
+  }
+  const first = model.comps[0];
+  if (first && first.startsAt && first.endsAt) {
+    lines.push('');
+    lines.push(`**The week ran <t:${first.startsAt}:F> to <t:${first.endsAt}:F>.**`);
+  }
+  lines.push('');
+  lines.push(`${BOTW_ROLE} Winners, your BOTW Winner ranks are already on the board. Everyone else: flip through the slides under this post for the full week in numbers, then get ready. The next one is already calling.`);
+  lines.push('');
+  lines.push('⛧ **Oath Forsaken** ⛧');
+  return lines.join('\n');
 }
 
 // Pure: the four shared slide payloads (staff-panel card shape).
@@ -236,7 +302,13 @@ async function slideMessagePayload(n) {
   if (!model) return null;
   const files = await staffCard.cardFiles('wrapped.png', model.slides[n - 1]);
   if (!files) return null;
-  return { embeds: [], files, attachments: [], components: components(n), allowedMentions: { parse: [] } };
+  let content = '';
+  if (n === 1) {
+    let mentions = new Map();
+    try { mentions = mentionMap(rsnLinks.loadLinksSafe()); } catch { mentions = new Map(); }
+    content = announcementText(model, mentions);
+  }
+  return { content, embeds: [], files, attachments: [], components: components(n), allowedMentions: { parse: [] } };
 }
 
 async function handleWrappedButton(interaction) {
@@ -272,5 +344,6 @@ async function handleWrappedButton(interaction) {
 
 module.exports = {
   COMP_IDS, SLIDES, compModel, buildModel, yourCardModel, placeWord,
-  components, slideMessagePayload, handleWrappedButton, _clearCache: () => { cache = null; },
+  mentionMap, announcementText, components, slideMessagePayload,
+  handleWrappedButton, _clearCache: () => { cache = null; },
 };
