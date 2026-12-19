@@ -1,0 +1,141 @@
+'use strict';
+
+// Staff thread panel cards (the owner, Dec 19, 2026: "Build it").
+// The five staff panels render as cards in the Staff Hub's form:
+// names once, waits in plain words, numbered entries matching the
+// numbered buttons, and an embed fallback when the card service is
+// down. These tests pin the payload shaping and the fallback merge.
+
+const assert = require('node:assert');
+const staffCard = require('../src/staff-card');
+const cc = require('../src/cc-checklist');
+
+let passed = 0;
+function ok(name) { passed += 1; console.log(`ok ${passed} - ${name}`); }
+
+const NOW = Date.UTC(2026, 11, 19, 21, 0, 0); // Dec 19, 2026 21:00 UTC
+const DAY = 24 * 60 * 60 * 1000;
+
+// ---- cleanWho -----------------------------------------------------------------
+{
+  assert.strictEqual(staffCard.cleanWho('Gamma [Bud Curzon]', 'Bud Curzon'), 'Gamma [Bud Curzon]');
+  assert.strictEqual(staffCard.cleanWho('Gamma [Bud Curzon] [Bud Curzon]', 'Bud Curzon'), 'Gamma [Bud Curzon]');
+  assert.strictEqual(staffCard.cleanWho('haaqo', 'haaqo'), 'haaqo');
+  assert.strictEqual(staffCard.cleanWho('Katie', 'Lawdawg'), 'Katie [Lawdawg]');
+  assert.strictEqual(staffCard.cleanWho('', 'Solo'), 'Solo');
+  assert.strictEqual(staffCard.cleanWho(null, null), 'Someone');
+  ok('cleanWho: a name shows once, the RSN in brackets once');
+}
+
+// ---- reminderCard -----------------------------------------------------------------
+{
+  const rows = {
+    notApplied: [{ userId: 'u1', name: 'Grub', rsn: null, stage: 1, since: NOW - DAY }],
+    guests: [
+      { userId: 'u2', name: 'Gamma [Bud Curzon]', rsn: 'Bud Curzon', stage: 14, since: NOW - 15 * DAY },
+      { userId: 'u3', name: 'Katie', rsn: 'Lawdawg', stage: 1, since: NOW - 2 * 60 * 60 * 1000 },
+    ],
+    goneQuiet: [
+      { userId: 'u4', name: 'Huddy', rsn: 'HooliganHud', mark: 30, days: 43, standing: 'Friend of the Clan', lastActive: null },
+      { userId: 'u5', name: 'Ghost', rsn: null, mark: 0, days: 90, standing: 'Member', lastActive: null },
+    ],
+  };
+  const contacted = { 'guest:u2': { stage: 7, at: NOW - 8 * DAY } };
+  const card = staffCard.reminderCard(rows, contacted, NOW);
+  assert.strictEqual(card.title, 'Reminders');
+  assert.strictEqual(card.verdict, '1 not applied, 2 guests to check in with, 1 gone quiet.');
+  const groups = card.sections[0].groups;
+  assert.deepStrictEqual(groups.map((g) => g.label), ['Not applied yet', 'Guests to check in with', 'Gone quiet']);
+  assert.strictEqual(groups[0].entries[0].name, '1. Grub');
+  assert.strictEqual(groups[1].entries[0].name, '2. Gamma [Bud Curzon]');
+  assert.strictEqual(groups[1].entries[1].name, '3. Katie [Lawdawg]');
+  assert.ok(groups[1].entries[0].facts.includes('contacted December 11, 2026'), 'contacted note rides the guest entry');
+  assert.deepStrictEqual(groups[1].entries[0].chip, { text: 'day 14', tone: 'overdue' });
+  assert.deepStrictEqual(groups[1].entries[1].chip, { text: 'day 1', tone: 'today' });
+  assert.strictEqual(groups[2].entries.length, 1, 'mark 0 quiet rows stay off the card');
+  assert.strictEqual(groups[2].entries[0].name, 'Huddy [HooliganHud]');
+  assert.strictEqual(groups[2].entries[0].facts, 'Friend of the Clan, never active');
+  assert.deepStrictEqual(groups[2].entries[0].chip, { text: '43 days quiet', tone: 'overdue' });
+  ok('reminderCard: numbered entries, contacted note, quiet rows filtered and sorted');
+}
+{
+  const card = staffCard.reminderCard({ notApplied: [], guests: [], goneQuiet: [] }, {}, NOW);
+  assert.strictEqual(card.verdict, 'Nothing waiting on reminders.');
+  assert.strictEqual(card.sections[0].calm, 'Nothing waiting on reminders.');
+  ok('reminderCard: empty state is one calm line');
+}
+
+// ---- womCard -----------------------------------------------------------------
+{
+  const headings = [['remove', 'Left, still in the group'], ['missing', 'Missing from the group']];
+  const cases = [
+    { key: 'k1', kind: 'remove', line: 'Wolf (Rolitin). Remove from the group by hand.' },
+    { key: 'k2', kind: 'missing', line: 'Sara (Sara PvM). Add to the group by hand.' },
+  ];
+  const sent = { k1: NOW - 17 * 60 * 60 * 1000, k2: NOW - 2 * DAY };
+  const card = staffCard.womCard(cases, 0, 5, sent, NOW, headings);
+  assert.strictEqual(card.verdict, '2 cases open.');
+  const groups = card.sections[0].groups;
+  assert.deepStrictEqual(groups.map((g) => g.label), ['Left, still in the group', 'Missing from the group']);
+  assert.strictEqual(groups[0].entries[0].name, '1. Wolf [Rolitin]');
+  assert.strictEqual(groups[0].entries[0].facts, 'Remove from the group by hand.');
+  assert.deepStrictEqual(groups[0].entries[0].chip, { text: 'waiting 17 hours', tone: 'today' });
+  assert.deepStrictEqual(groups[1].entries[0].chip, { text: 'waiting 2 days', tone: 'days' });
+  const empty = staffCard.womCard([], 0, 5, {}, NOW, headings);
+  assert.ok(empty.sections[0].calm.includes('Nothing open'));
+  ok('womCard: cases split into name and action, waits from the sent map');
+}
+
+// ---- controlsCard -----------------------------------------------------------------
+{
+  const staff = staffCard.controlsCard({
+    title: 'Staff Controls', verdict: 'v', sectionTitle: 'Staff Controls',
+    lines: ['Reload bounties - Pulls the latest contracts.', 'Notes - Add or read staff notes on a member.'],
+  });
+  const entries = staff.sections[0].groups[0].entries;
+  assert.deepStrictEqual(entries[0], { name: 'Reload bounties', facts: 'Pulls the latest contracts.' });
+  assert.deepStrictEqual(entries[1], { name: 'Notes', facts: 'Add or read staff notes on a member.' });
+  const owner = staffCard.controlsCard({
+    title: 'Owner Controls', verdict: 'v', sectionTitle: 'Owner Controls',
+    lines: ['**Sync seniority** — Assign clan rank roles from join dates.'],
+  });
+  assert.deepStrictEqual(owner.sections[0].groups[0].entries[0],
+    { name: 'Sync seniority', facts: 'Assign clan rank roles from join dates.' });
+  ok('controlsCard: both line styles split into name and words');
+}
+
+// ---- CC checklist card -----------------------------------------------------------------
+{
+  const at = Math.floor((NOW - DAY) / 1000);
+  const card = cc.buildCard([
+    { id: 'e1', userId: '111', name: 'Odin', oldRank: 'Initiate', newRank: 'BOTW Winner', at, held: false },
+    { id: 'e2', userId: '222', name: 'Ben Lad Iron', oldRank: 'None', newRank: 'Initiate', at, held: true },
+  ], 0, NOW);
+  assert.strictEqual(card.verdict, '2 rank changes waiting.');
+  const entries = card.sections[0].groups[0].entries;
+  assert.strictEqual(entries[0].name, '1. Odin');
+  assert.ok(entries[0].facts.startsWith('Initiate to BOTW Winner'), `plain rank names: ${entries[0].facts}`);
+  assert.ok(!entries[0].facts.includes('<:'), 'no emoji codes on the card');
+  assert.deepStrictEqual(entries[0].chip, { text: 'waiting 1 day', tone: 'days' });
+  assert.ok(entries[1].facts.startsWith('New to Initiate'), 'a brand-new member reads New');
+  assert.ok(entries[1].facts.includes('HELD'), 'a held entry says so');
+  const empty = cc.buildCard([], 0, NOW);
+  assert.ok(empty.sections[0].calm.includes('All caught up'));
+  ok('cc buildCard: plain ranks, waiting chips, held marked, calm empty state');
+}
+
+// ---- panelMessage merge -----------------------------------------------------------------
+{
+  const fallback = { embeds: [{ title: 'x' }], components: [{ type: 1 }], allowedMentions: { parse: [] } };
+  const withCard = staffCard.panelMessage([{ name: 'a.png' }], [{ type: 1 }], fallback);
+  assert.deepStrictEqual(withCard.embeds, []);
+  assert.strictEqual(withCard.files.length, 1);
+  assert.deepStrictEqual(withCard.attachments, []);
+  assert.deepStrictEqual(withCard.components, [{ type: 1 }]);
+  const noCard = staffCard.panelMessage(null, [{ type: 1 }], fallback);
+  assert.strictEqual(noCard.embeds.length, 1, 'fallback keeps the embed');
+  assert.deepStrictEqual(noCard.attachments, [], 'fallback clears any old picture');
+  ok('panelMessage: card wins when present, embed fallback clears the picture');
+}
+
+console.log(`\nstaff-cards-tests: ${passed} groups passed`);

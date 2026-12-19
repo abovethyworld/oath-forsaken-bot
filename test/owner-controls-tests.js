@@ -36,6 +36,11 @@ teams.linkRsnQuiet = (id, rsn) => { linkCalls.push([id, rsn]); return true; };
 
 const { isOwner, isStaff } = require('../src/utils');
 const ownerControls = require('../src/owner-controls');
+// The panels render as cards now (Dec 19, 2026); these tests read
+// the panels' words, so pin the card fetch off and let the panels
+// use their embed fallback, whose text is what is asserted here.
+// The card payloads themselves are pinned in staff-cards-tests.js.
+require('../src/showoff').fetchCard = async () => null;
 const staffControls = require('../src/staff-controls');
 const staffLink = require('../src/staff-link');
 const websiteControls = require('../src/website-controls');

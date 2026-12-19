@@ -22,6 +22,7 @@ const config = require('./config');
 const { safeFetch, safeFetchResult, ZAMORAK_RED, isStaff, needChannel } = require('./utils');
 const { atomicWrite } = require('./store');
 const { isActionable, buildGoneIndex } = require('./actionable');
+const staffCard = require('./staff-card');
 
 // ---- Fire-time guard (Dec 9, 2026, stale-state batch) ----------------
 // Every entry filed here is staff work ordered against a person.
@@ -267,6 +268,46 @@ function buildEmbed(entries, page) {
   return embed;
 }
 
+// The card form of the checklist (the owner, Dec 19, 2026): the same
+// page of entries as a picture. Rank names ride plain (the card
+// font carries no rank emojis), entries carry the numbers the
+// check and hold buttons use, and a held entry says so.
+function plainRank(display) {
+  return String(display || '').replace(/<:[^>]+>\s*/g, '').trim();
+}
+
+function buildCard(entries, page, now) {
+  const totalPages = Math.ceil(entries.length / PER_PAGE);
+  const start = page * PER_PAGE;
+  const pageEntries = entries.slice(start, start + PER_PAGE);
+  const links = loadLinks();
+  const items = pageEntries.map((e, i) => {
+    const rsn = e.userId ? (activeRsnOf(e.userId, links) || filedRsnOf(e)) : filedRsnOf(e);
+    const name = staffCard.cleanWho(e.name, rsn);
+    const date = staffCard.longDay((e.at || 0) * 1000);
+    const facts = `${plainRank(oldRankDisplay(e.oldRank))} to ${plainRank(newRankDisplay(e.newRank))}`
+      + `${date ? `, ${date}` : ''}${e.held ? ' · HELD' : ''}`;
+    const waited = staffCard.fmtWaited(now - (e.at || 0) * 1000);
+    return {
+      name: `${start + i + 1}. ${name}`,
+      facts,
+      chip: waited ? { text: `waiting ${waited}`, tone: staffCard.toneForAge(now - (e.at || 0) * 1000) } : null,
+    };
+  });
+  const verdict = entries.length
+    ? `${entries.length} rank change${entries.length === 1 ? '' : 's'} waiting.${totalPages > 1 ? ` Page ${page + 1} of ${totalPages}.` : ''}`
+    : 'All caught up. No pending in-game rank updates.';
+  return {
+    title: 'CC Rank Checklist',
+    verdict,
+    sections: [items.length
+      ? { title: 'Waiting', groups: [{ entries: items }] }
+      : { title: 'Waiting', calm: 'All caught up. No pending in-game rank updates.' }],
+    refreshedText: 'CC Rank Checklist panel',
+    footer: 'Update their in-game clan chat rank, then tap the check button. The pause button holds an entry. Clear All clears the list.',
+  };
+}
+
 function buildButtons(entries, page) {
   if (entries.length === 0) return [];
   const totalPages = Math.ceil(entries.length / PER_PAGE);
@@ -487,6 +528,8 @@ async function refreshChecklist(guild) {
   const page = Math.min(Math.max(0, data.page || 0), Math.max(0, totalPages - 1));
   const embed = buildEmbed(data.entries, page);
   const components = buildButtons(data.entries, page);
+  const files = await staffCard.cardFiles('cc-checklist.png', buildCard(data.entries, page, Date.now()));
+  const payload = staffCard.panelMessage(files, components, { embeds: [embed], components });
 
   try {
     if (data.messageId) {
@@ -497,12 +540,12 @@ async function refreshChecklist(guild) {
         return false;
       }
       if (res.value) {
-        await res.value.edit({ embeds: [embed], components }).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
+        await res.value.edit(payload).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
         return true;
       }
     }
     // No existing message, post a new one
-    const msg = await channel.send({ embeds: [embed], components });
+    const msg = await channel.send(payload);
     // Reload before saving so entry changes made during the send are not clobbered
     const fresh = load();
     fresh.messageId = msg.id;
@@ -1059,4 +1102,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf };
+module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, buildCard };

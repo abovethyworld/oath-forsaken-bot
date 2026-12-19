@@ -47,6 +47,12 @@ require.cache[healthPath] = {
 };
 
 const cc = require('../src/cc-checklist');
+// The panels render as cards now (Dec 19, 2026); these tests read
+// the panels' words, so pin the card fetch off and let the panels
+// use their embed fallback, whose text is what is asserted here.
+// The card payloads themselves are pinned in staff-cards-tests.js.
+require('../src/showoff').fetchCard = async () => null;
+
 
 // Member source: ids in `present` resolve; anything else answers
 // Unknown Member (a leaver never resolves).

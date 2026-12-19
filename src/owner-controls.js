@@ -55,6 +55,7 @@ const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
 const { ZAMORAK_RED, fetchChannelById, isOwner, safeFetch, safeFetchResult, deleteThreadNotification } = require('./utils');
+const staffCard = require('./staff-card');
 
 const TAG = '[owner-controls]';
 const THREAD_NAME = 'Owner Controls';
@@ -278,11 +279,20 @@ async function doRefresh(guild) {
     if (thread.isThread && thread.isThread() && thread.archived) {
       await thread.setArchived(false);
     }
-    const posted = await editOrPost(thread, state, {
+    const components = buildButtons();
+    // The card form (the owner, Dec 19, 2026): the same job list as a
+    // picture, the buttons under it unchanged.
+    const files = await staffCard.cardFiles('owner-controls.png', staffCard.controlsCard({
+      title: 'Owner Controls',
+      verdict: TEXT.intro,
+      sectionTitle: 'Owner Controls',
+      lines: TEXT.lines,
+    }));
+    const posted = await editOrPost(thread, state, staffCard.panelMessage(files, components, {
       embeds: [buildEmbed()],
-      components: buildButtons(),
+      components,
       allowedMentions: { parse: [] },
-    });
+    }));
     return { ok: true, created: threadCreated || posted };
   } catch (err) {
     console.error(`${TAG} refresh failed:`, err.message);

@@ -95,13 +95,14 @@ const { atomicWrite } = require('./store');
 const { needChannel, deleteThreadNotification, safeFetchResult, ZAMORAK_RED } = require('./utils');
 const { markerRoleId } = require('./not-in-clan');
 const { getOriginalJoinDate } = require('./join-dates');
+const staffCard = require('./staff-card');
 
 const TAG = '[reminder-panel]';
 const STATE_FILE = path.join(__dirname, '..', 'data', 'reminder-panel.json');
 const PANEL_THREAD_NAME = 'Reminders';
 const PANEL_TITLE = '⛧ Reminders ⛧';
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
-const STYLE_VERSION = 7; // in the panel signature: a restyle re-renders once
+const STYLE_VERSION = 8; // in the panel signature: a restyle re-renders once (8: the card form)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const DAY_MS = 24 * 3600 * 1000;
 const NOT_APPLIED_STAGES = [1, 3, 7];
@@ -636,13 +637,19 @@ async function findPanelThread(client, state) {
 }
 
 async function updatePanel(thread, state, rows, contacted) {
-  const sig = JSON.stringify({ v: STYLE_VERSION, rows, contacted: contacted || {} });
   const embed = buildEmbed(rows, contacted);
-  const payload = {
+  const components = buildContactRows(trackedPeople(rows));
+  // The card form (the owner, Dec 19, 2026): the same rows as a picture,
+  // the contact buttons under it unchanged. The card flag rides the
+  // signature so a card-service outage and recovery each re-render
+  // the panel once instead of leaving it in the other form.
+  const files = await staffCard.cardFiles('reminders.png', staffCard.reminderCard(rows, contacted, Date.now()));
+  const sig = JSON.stringify({ v: STYLE_VERSION, rows, contacted: contacted || {}, card: !!files });
+  const payload = staffCard.panelMessage(files, components, {
     embeds: [embed],
-    components: buildContactRows(trackedPeople(rows)),
+    components,
     allowedMentions: { parse: [] },
-  };
+  });
   if (state.messageId) {
     const res = await safeFetchResult(thread.messages.fetch(state.messageId), 'reminder panel');
     if (res.error && !res.gone) {
@@ -650,16 +657,17 @@ async function updatePanel(thread, state, rows, contacted) {
       // update - treating it as deleted posted a fresh panel and
       // orphaned the original (Dec 12, 2026).
       console.warn(`${TAG} panel update skipped (fetch failed, not Unknown Message).`);
-      return;
+      return sig;
     }
     if (res.value) {
       if (state.sig !== sig) await res.value.edit(payload);
-      return;
+      return sig;
     }
     state.messageId = null; /* proven gone (10008): post a fresh one */
   }
   const msg = await thread.send(payload);
   state.messageId = msg.id;
+  return sig;
 }
 
 // Recompute the tracked rows from live guild state. Returns
@@ -808,8 +816,8 @@ async function sweepReminders(client) {
   state.pinged = prunePinged(rows, state.pinged);
   state.contacted = pruneContacted(rows, state.contacted);
 
-  await updatePanel(thread, state, rows, state.contacted);
-  state.sig = JSON.stringify({ v: STYLE_VERSION, rows, contacted: state.contacted });
+  const usedSig = await updatePanel(thread, state, rows, state.contacted);
+  state.sig = usedSig || JSON.stringify({ v: STYLE_VERSION, rows, contacted: state.contacted });
   saveState(state);
   return true;
 }

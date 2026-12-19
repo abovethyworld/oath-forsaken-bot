@@ -61,6 +61,7 @@ const { atomicWrite } = require('./store');
 const { safeFetch, safeFetchResult, needChannel, isStaff, deleteThreadNotification } = require('./utils');
 const { normName, entryRsns, loadLinks } = require('./membership');
 const { isOpenApplication } = require('./application-open');
+const staffCard = require('./staff-card');
 const { loadSettled, settleRsns } = require('./sync-settled');
 const { loadDeparted, saveDeparted, recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('./departed');
 const wom = require('./wom');
@@ -899,7 +900,13 @@ async function updatePanel(client, state, cases, { force = false } = {}) {
   // Keep the page in range, then work out the panel message.
   const pages = pageCount(list.length);
   state.page = Math.min(Math.max(0, state.page || 0), pages - 1);
-  const sig = signatureOf(list, state.page);
+  // The card form (the owner, Dec 19, 2026): the same page of cases as a
+  // picture, the case buttons under it unchanged. The form rides the
+  // signature so a card-service outage and recovery each re-render
+  // the panel once.
+  const cardFileList = await staffCard.cardFiles('wom-sync.png',
+    staffCard.womCard(list, state.page, PER_PAGE, state.sent, Date.now(), HEADINGS));
+  const sig = `${signatureOf(list, state.page)}:${cardFileList ? 'card' : 'embed'}`;
   let action = 'silent';
   try {
     let msg = null;
@@ -914,14 +921,15 @@ async function updatePanel(client, state, cases, { force = false } = {}) {
       }
       msg = res.value;
     }
-    const payload = buildPanelPayload(list, state.page);
+    const built = buildPanelPayload(list, state.page);
+    const payload = staffCard.panelMessage(cardFileList, built.components, built);
     if (!msg) {
       const posted = await channel.send(payload);
       state.messageId = posted.id;
       state.sig = sig;
       action = 'posted';
     } else if (force || state.sig !== sig) {
-      await msg.edit({ embeds: payload.embeds, components: payload.components, allowedMentions: payload.allowedMentions });
+      await msg.edit(payload);
       state.sig = sig;
       action = 'edited';
     }

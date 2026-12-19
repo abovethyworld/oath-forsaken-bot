@@ -49,6 +49,7 @@ const path = require('node:path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
 const { ZAMORAK_RED, fetchChannelById, isStaff, safeFetch, safeFetchResult, deleteThreadNotification } = require('./utils');
+const staffCard = require('./staff-card');
 
 const TAG = '[staff-controls]';
 const THREAD_NAME = 'Staff Controls';
@@ -226,11 +227,20 @@ async function doRefresh(guild) {
     // itself as the channel: its message id means nothing in the
     // thread, so the first refresh here posts fresh.
     if (state.channelId && state.channelId !== thread.id) state.messageId = null;
-    const payload = {
+    const components = buildButtons();
+    // The card form (the owner, Dec 19, 2026): the same tool list as a
+    // picture, the buttons under it unchanged.
+    const files = await staffCard.cardFiles('staff-controls.png', staffCard.controlsCard({
+      title: 'Staff Controls',
+      verdict: 'The jobs staff run most, one tap each.',
+      sectionTitle: 'Staff Controls',
+      lines: TEXT.lines,
+    }));
+    const payload = staffCard.panelMessage(files, components, {
       embeds: [buildEmbed()],
-      components: buildButtons(),
+      components,
       allowedMentions: { parse: [] },
-    };
+    });
     if (thread.isThread && thread.isThread() && thread.archived) {
       await thread.setArchived(false);
     }
