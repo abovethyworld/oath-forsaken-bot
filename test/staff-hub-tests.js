@@ -205,26 +205,83 @@ async function runTests() {
     ok('failures: an uncountable queue falls back to its detail count; a failed load reads plainly');
   }
 
-  // ---- 6. buttons ----------------------------------------------------------------
+  // ---- 6. pickers, not a button wall (the owner, Dec 19, 2026) ----------------------
   {
     const model = hub.buildModel({
       queueRows: queueRows(), reminderRows: reminderRows(), contacted: {}, womState: womState(), now: NOW,
     });
-    model.reminderPeople = reminderPanel.trackedPeople(reminderRows());
+    model.contactPeople = [
+      { kind: 'na', userId: U1, name: 'Grub', stage: 1 },
+      { kind: 'guest', userId: U3, name: 'Gamma [Bud Curzon]', stage: 14 },
+      { kind: 'guest', userId: U2, name: 'Katie [Lawdawg]', stage: 3 },
+    ];
     const rows = hub.componentsFor(model, GUILD).map((r) => r.toJSON());
-    assert.ok(rows.length <= 5, `row budget kept (${rows.length} rows)`);
+    assert.ok(rows.length <= 4, `picker rows + Refresh only (${rows.length} rows)`);
     const flat = rows.flatMap((r) => r.components);
-    const links = flat.filter((c) => c.type === 2 && c.style === 5);
-    assert.strictEqual(links.length, 6, 'one jump link per queue');
-    const refresh = flat.find((c) => c.custom_id === 'hub:refresh');
-    assert.ok(refresh, 'the hub Refresh rides along');
-    const contact = flat.filter((c) => String(c.custom_id || '').startsWith('remind:contact:'));
-    assert.strictEqual(contact.length, 3, 'one Mark contacted per tracked person');
-    assert.strictEqual(contact[0].custom_id, reminderPanel.contactButtonId('na', U1));
-    const done = flat.find((c) => c.custom_id === `womsync:done:${womSync.caseId('remove:1090761976898130042:rolitin')}`);
-    assert.ok(done, 'the WOM case button is the panel\u2019s own');
-    assert.ok(flat.some((c) => c.custom_id === 'womsync:clearall'), 'Clear All present');
-    ok('buttons: links + Refresh + the panels\u2019 own action buttons, inside the row budget');
+    assert.strictEqual(flat.filter((c) => c.type === 2).length, 1, 'Refresh is the only button left');
+    assert.ok(flat.find((c) => c.custom_id === 'hub:refresh'), 'Refresh stands');
+    const menus = flat.filter((c) => c.type === 3);
+    assert.deepStrictEqual(menus.map((m) => m.custom_id),
+      ['staffhub:goto', 'staffhub:contact', 'staffhub:wom']);
+    const goto = menus[0];
+    assert.strictEqual(goto.options.length, 6, 'one picker entry per queue');
+    assert.strictEqual(goto.options[1].description, '2 waiting');
+    assert.strictEqual(goto.options[0].description, 'nothing waiting');
+    const contact = menus[1];
+    assert.deepStrictEqual(contact.options.map((o) => o.label),
+      ['Grub', 'Gamma [Bud Curzon]', 'Katie [Lawdawg]'], 'the picker names the people');
+    assert.strictEqual(contact.options[0].value, `na:${U1}`);
+    assert.strictEqual(contact.options[1].value, `guest:${U3}`);
+    assert.strictEqual(contact.options[1].description, 'Guest day 14');
+    const wom = menus[2];
+    assert.strictEqual(wom.options.length, 2, 'the case plus Clear all');
+    assert.strictEqual(wom.options[0].value, `done:${womSync.caseId('remove:1090761976898130042:rolitin')}`);
+    assert.match(wom.options[0].description, /Wolf \[Rolitin\]/);
+    assert.strictEqual(wom.options[1].value, 'clearall');
+    ok('pickers: Go to, Mark contacted by name, WOM cases, and Refresh alone');
+  }
+
+  // ---- 6b. picker choices hand off to the panels' own handlers ------------------
+  {
+    const STAFF_ROLE = config.roles.staff[0];
+    function select(customId, value, { staff = true, owner = false } = {}) {
+      const it = {
+        customId,
+        values: [value],
+        user: { id: owner ? config.ownerId : 'staff-person' },
+        member: {
+          roles: { cache: new Collection(staff ? [[STAFF_ROLE, { id: STAFF_ROLE }]] : []) },
+          permissions: { has: () => false },
+        },
+        client: {},
+        replies: [],
+        async reply(p) { it.replies.push(p); },
+        async deferReply() {},
+        async editReply() {},
+        async followUp() {},
+        async update() {},
+        async deferUpdate() {},
+      };
+      return it;
+    }
+    // Go to: the pick answers with that queue's own link.
+    const go = select('staffhub:goto', 'checklist');
+    await hub.handleStaffHubSelect(go, { queueRows: queueRows() });
+    assert.match(go.replies[0].content, /https:\/\/x\/2/, 'the queue link comes back');
+    // Mark contacted: the reminders handler answers (its own words,
+    // its own owner gate) — a staff non-owner hears owner-only.
+    const mc = select('staffhub:contact', `guest:${U3}`);
+    await hub.handleStaffHubSelect(mc);
+    assert.strictEqual(mc.replies[0].content, reminderPanel.TEXT.ownerOnly);
+    // WOM Clear all with no cases on file: the WOM handler answers.
+    const wa = select('staffhub:wom', 'clearall', { owner: true });
+    await hub.handleStaffHubSelect(wa);
+    assert.ok(wa.replies.length >= 1, 'the WOM handler answered the clear-all pick');
+    // Not staff: nothing runs.
+    const no = select('staffhub:goto', 'checklist', { staff: false });
+    await hub.handleStaffHubSelect(no, { queueRows: queueRows() });
+    assert.strictEqual(no.replies[0].content, hub.TEXT.staffOnly);
+    ok('picker hands: Go to links, Mark contacted and WOM act through the home handlers');
   }
 
   // ---- 7. card payload + embed fallback -------------------------------------------
@@ -232,7 +289,7 @@ async function runTests() {
     const model = hub.buildModel({
       queueRows: queueRows(), reminderRows: reminderRows(), contacted: {}, womState: womState(), now: NOW,
     });
-    model.reminderPeople = [];
+    model.contactPeople = [];
     const payload = hub.cardPayload(model, NOW);
     assert.strictEqual(payload.title, 'Staff Hub');
     assert.strictEqual(payload.sections.length, 3);

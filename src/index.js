@@ -595,6 +595,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     } else if (interaction.isStringSelectMenu()) {
       if (interaction.customId.startsWith('lbpick:')) {
         await handleLeaderboardSelect(interaction);
+      } else if (interaction.customId.startsWith('staffhub:')) {
+        await require('./staff-hub').handleStaffHubSelect(interaction);
       } else if (interaction.customId.startsWith('hub:')) {
         await handleHubSelect(interaction);
       } else if (interaction.customId.startsWith('lbprofpick:')) {
