@@ -418,7 +418,7 @@ async function runTests() {
       channels: { fetch: async (id) => { fetched.push(id); return id === homeId ? channel : null; } },
     };
 
-    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW, loadRows }), true);
+    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW, loadRows, card: false }), true);
     assert.strictEqual(loadCalls, 1, 'one loadRows call per refresh, shared by both queues');
     assert.strictEqual(sent.length, 1, 'first run posts');
     assert.deepStrictEqual(pins, ['m1'], 'and pins');
@@ -433,7 +433,7 @@ async function runTests() {
 
     // A throwing loadRows: Reminders and Gone Quiet unavailable, the rest render.
     const throwing = async () => { loadCalls += 1; throw new Error('members fetch failed'); };
-    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows: throwing }), true);
+    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows: throwing, card: false }), true);
     assert.strictEqual(loadCalls, 2, 'again exactly one call');
     assert.strictEqual(sent.length, 1, 'second run posts nothing new');
     const desc2 = edits[0].p.embeds[0].data.description;
@@ -445,10 +445,10 @@ async function runTests() {
     assert.deepStrictEqual(pins, ['m1'], 'an edit does not re-pin');
 
     msgs.delete('m1'); // deleted by hand
-    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + 2 * HOUR , loadRows }), true);
+    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + 2 * HOUR , loadRows, card: false }), true);
     assert.strictEqual(sent.length, 2, 'a deleted panel is re-posted');
     assert.deepStrictEqual(pins, ['m1', 'm2'], 'and re-pinned once');
-    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + 3 * HOUR , loadRows }), true);
+    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + 3 * HOUR , loadRows, card: false }), true);
     assert.deepStrictEqual(pins, ['m1', 'm2'], 'no further pins');
 
     // The queue stores were only read.
@@ -526,6 +526,72 @@ async function runTests() {
       [],
     )), 1, 'an undecided application stays open');
     ok('open rule: approved counts as closed (friend, guest mark, stats row); re-applications and undecided stay open');
+  }
+
+  // ---- 10. the card trial (the owner, Dec 19, 2026) ----------------------
+  {
+    const f = fixtures();
+    // Plain lines carry the same words as the embed, without markdown.
+    assert.deepStrictEqual(
+      na.plainLineFor({ name: 'Applications', available: true, count: 3, oldestLabel: 'Kit', waited: '2 days' }),
+      { name: 'Applications', status: '3 waiting. Oldest: Kit, waiting 2 days' },
+    );
+    assert.deepStrictEqual(
+      na.plainLineFor({ name: 'Modmail', available: true, count: 0, oldestLabel: null, waited: null }),
+      { name: 'Modmail', status: 'nothing waiting' },
+    );
+    assert.deepStrictEqual(
+      na.plainLineFor({ name: 'WOM Sync', available: false, count: null, oldestLabel: null, waited: null }),
+      { name: 'WOM Sync', status: 'unavailable' },
+    );
+
+    // The card payload: picture attached, no embed, same buttons.
+    const rows = na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor: () => null });
+    let seenPath = null; let seenBody = null;
+    const fakeCard = async (p, body) => { seenPath = p; seenBody = body; return Buffer.from('PNGDATA'); };
+    const payload = await na.renderCard(rows, { now: NOW, guildId: GUILD, fetchCard: fakeCard });
+    assert.strictEqual(seenPath, '/needs-attention');
+    assert.strictEqual(seenBody.rows.length, 6, 'all six queues ride the card');
+    assert.strictEqual(seenBody.title, 'Needs Attention');
+    assert.match(seenBody.refreshedText, /^Last refreshed .+ ET$/);
+    assert.deepStrictEqual(payload.embeds, []);
+    assert.strictEqual(payload.files.length, 1);
+    assert.strictEqual(payload.files[0].name, 'needs-attention.png');
+    const embedPayload = na.render(rows, { now: NOW, guildId: GUILD });
+    assert.strictEqual(payload.components.length, embedPayload.components.length, 'same button rows as the embed');
+    assert.deepStrictEqual(embedPayload.attachments, [], 'the embed payload clears the picture, so the restore is one step');
+
+    // A refresh on the card path posts the picture; a dead card
+    // service falls back to the embed and the panel still refreshes.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'na-card-'));
+    const qfiles = {};
+    for (const k of Object.keys(na.FILES)) {
+      qfiles[k] = path.join(dir, `${k}.json`);
+      fs.writeFileSync(qfiles[k], JSON.stringify(f[k]));
+    }
+    const homeId = config.staffControls.parentChannelId;
+    const sent = [];
+    const channel = {
+      id: homeId,
+      send: async (p) => { const m = { id: 'c1', payload: p, pin: async () => {}, edit: async (p2) => { m.payload = p2; return m; } }; sent.push(m); return m; },
+      messages: { fetch: async () => { const e = new Error('Unknown Message'); e.code = 10008; throw e; } },
+    };
+    const guild = { id: GUILD, members: { cache: new Map() } };
+    const client = {
+      guilds: { cache: new Map([[GUILD, guild]]) },
+      users: { cache: new Map() },
+      channels: { fetch: async (id) => (id === homeId ? channel : null) },
+    };
+    const loadRows = async () => ({ guild, members: new Map(), rows: reminderRows() });
+    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW, loadRows, card: true, fetchCard: fakeCard }), true);
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0].payload.files[0].name, 'needs-attention.png', 'the posted panel carries the picture');
+    const deadCard = async () => { throw new Error('card service down'); };
+    assert.strictEqual(await na.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows, card: true, fetchCard: deadCard }), true);
+    const lastPayload = sent[sent.length - 1].payload;
+    assert.ok(lastPayload.embeds && lastPayload.embeds.length === 1 && !lastPayload.files, 'a dead card service falls back to the embed');
+    fs.rmSync(dir, { recursive: true, force: true });
+    ok('card trial: plain lines match the embed words; the card payload carries the picture and the same buttons; a dead card service falls back to the embed');
   }
 
   console.log(`\nneeds-attention-tests: ${passed} groups passed`);

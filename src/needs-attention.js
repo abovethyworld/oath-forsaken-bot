@@ -53,6 +53,7 @@
 //    panel thread (data/reminder-panel.json threadId).
 const {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
@@ -67,6 +68,12 @@ const { isOpenApplication } = require('./application-open');
 
 const TAG = '[needs-attention]';
 const PANEL_KEY = 'needs-attention';
+// Trial (the owner, Dec 19, 2026: "Try it."): the panel renders as a
+// picture card in the house style instead of the embed. One-step
+// restore: set this to false and the next refresh puts the embed
+// back (the embed payload clears the picture). If the card service
+// is down, a refresh falls back to the embed on its own.
+const CARD_TRIAL = true;
 const REFRESH_MS = 30 * 60 * 1000;
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const PANEL_FILE = path.join(DATA_DIR, 'panel-messages.json');
@@ -408,15 +415,11 @@ function lineFor(row) {
   return TEXT.line(row.name, row.count, row.oldestLabel ? TEXT.oldest(row.oldestLabel, row.waited) : null);
 }
 
-// Embed + components for a set of rows. One Link button per queue
-// (Link buttons carry a URL only: no handler, nothing posted, no
-// ping) and the staff-gated Refresh button on its own row.
-function render(rows, { now = Date.now(), guildId = config.guildId } = {}) {
-  const embed = new EmbedBuilder()
-    .setTitle(TEXT.title)
-    .setColor(ZAMORAK_RED)
-    .setDescription([TEXT.intro, '', ...rows.map(lineFor), '', `Last refreshed <t:${Math.floor(now / 1000)}:R>`].join('\n'))
-    .setFooter({ text: TEXT.footer });
+// The buttons under the panel, shared by the embed and the card:
+// one Link button per queue (Link buttons carry a URL only: no
+// handler, nothing posted, no ping) and the staff-gated Refresh
+// button on its own row.
+function componentsFor(rows, guildId) {
   const fallback = link(guildId, config.staffControls && config.staffControls.parentChannelId)
     || `https://discord.com/channels/${guildId}`;
   const linkButtons = rows.map((row) => new ButtonBuilder()
@@ -430,7 +433,52 @@ function render(rows, { now = Date.now(), guildId = config.guildId } = {}) {
   components.push(new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('needs:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Primary),
   ));
-  return { embeds: [embed], components, allowedMentions: { parse: [] } };
+  return components;
+}
+
+// Embed payload for a set of rows. `attachments: []` is explicit so
+// an edit back from the card version removes the picture.
+function render(rows, { now = Date.now(), guildId = config.guildId } = {}) {
+  const embed = new EmbedBuilder()
+    .setTitle(TEXT.title)
+    .setColor(ZAMORAK_RED)
+    .setDescription([TEXT.intro, '', ...rows.map(lineFor), '', `Last refreshed <t:${Math.floor(now / 1000)}:R>`].join('\n'))
+    .setFooter({ text: TEXT.footer });
+  return { embeds: [embed], attachments: [], components: componentsFor(rows, guildId), allowedMentions: { parse: [] } };
+}
+
+// The same line as the embed shows, in plain words for the card
+// (no markdown: the card draws the text itself).
+function plainLineFor(row) {
+  if (!row.available) return { name: row.name, status: 'unavailable' };
+  if (!row.count) return { name: row.name, status: 'nothing waiting' };
+  const oldest = row.oldestLabel ? TEXT.oldest(row.oldestLabel, row.waited) : null;
+  return { name: row.name, status: `${row.count} waiting${oldest ? `. Oldest: ${oldest}` : ''}` };
+}
+
+// Card payload for a set of rows: the rendered picture plus the
+// same buttons. The refreshed stamp is plain text (a picture
+// cannot show a live relative timestamp). Throws when the card
+// service does not answer; the caller falls back to the embed.
+async function renderCard(rows, { now = Date.now(), guildId = config.guildId, fetchCard = null } = {}) {
+  const get = typeof fetchCard === 'function' ? fetchCard : require('./showoff').fetchCard;
+  const stamp = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: true,
+  }).format(new Date(now));
+  const png = await get('/needs-attention', {
+    title: TEXT.title,
+    intro: TEXT.intro,
+    rows: rows.map(plainLineFor),
+    footer: TEXT.footer,
+    refreshedText: `Last refreshed ${stamp} ET`,
+  });
+  if (!png || !png.length) throw new Error('card service returned no image');
+  return {
+    embeds: [],
+    files: [new AttachmentBuilder(png, { name: 'needs-attention.png' })],
+    components: componentsFor(rows, guildId),
+    allowedMentions: { parse: [] },
+  };
 }
 
 // ---- Ensure / refresh ----------------------------------------------------
@@ -476,7 +524,7 @@ async function loadReminderRows(client, loader) {
   }
 }
 
-async function doRefresh(client, { files = FILES, now = Date.now(), loadRows = null } = {}) {
+async function doRefresh(client, { files = FILES, now = Date.now(), loadRows = null, card = null, fetchCard = null } = {}) {
   try {
     const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
     if (!guild) return false;
@@ -490,7 +538,15 @@ async function doRefresh(client, { files = FILES, now = Date.now(), loadRows = n
     const stores = readStores(files);
     stores.reminderRows = await loadReminderRows(client, loadRows);
     const rows = computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
-    const payload = render(rows, { now, guildId: guild.id });
+    let payload = render(rows, { now, guildId: guild.id });
+    const useCard = card === null ? CARD_TRIAL : card;
+    if (useCard) {
+      try {
+        payload = await renderCard(rows, { now, guildId: guild.id, fetchCard });
+      } catch (err) {
+        console.error(`${TAG} card render failed, embed shown instead:`, err.message);
+      }
+    }
     const before = recordedMessageId(channel.id);
     const msg = await postOrEdit(channel, PANEL_KEY, payload);
     if (!msg) return false; // transient fetch failure: the recorded panel stays, nothing posted
@@ -538,6 +594,9 @@ module.exports = {
   readStores,
   computeCounts,
   render,
+  renderCard,
+  plainLineFor,
+  CARD_TRIAL,
   homeChannelId,
   refresh,
   handleNeedsAttentionButton,
