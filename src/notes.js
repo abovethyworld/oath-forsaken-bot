@@ -149,14 +149,10 @@ function setNoteAttachmentName(data, userId, noteId, attachmentName) {
 // linked members; members with no link record are matched on their
 // Discord names directly, so a note can be filed about anyone in the
 // server. A pasted Discord ID always works, member or not.
-function loadLinks() {
-  const d = store.loadJsonSafe(LINKS_FILE, () => ({}));
-  return d && typeof d === 'object' ? d : {};
-}
+const rsnLinks = require('./rsn-links');
+function loadLinks() { return rsnLinks.loadLinksSafe(); }
 
-function foldName(s) {
-  return String(s || '').toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
-}
+function foldName(s) { return rsnLinks.normRsnName(s); }
 
 function membersByIdOf(guild) {
   const out = {};
