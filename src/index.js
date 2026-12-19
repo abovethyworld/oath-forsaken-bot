@@ -265,10 +265,18 @@ client.once(Events.ClientReady, async (c) => {
     // Needs Attention panel (Dec 19, 2026): re-counts the staff queues
     // and edits the pinned panel in place every 30 minutes.
     { name: 'needs-attention', fn: () => refreshNeedsAttention(), periodMs: 30 * 60 * 1000 },
+    // Staff Hub card (Dec 19, 2026): the one-card merge, refreshed on
+    // the same 30-minute cadence as Needs Attention.
+    { name: 'staff-hub', fn: () => refreshStaffHub(), periodMs: 30 * 60 * 1000 },
   ].map((j) => ({ periodMs: jobs.DAY_MS, ...j }));
   const refreshNeedsAttention = async () => {
     const ok = await require('./needs-attention').refresh(client);
     if (!ok) throw new Error('Needs Attention refresh skipped: panel channel or guild unavailable');
+    return ok;
+  };
+  const refreshStaffHub = async () => {
+    const ok = await require('./staff-hub').refresh(client);
+    if (!ok) throw new Error('Staff Hub refresh skipped: panel channel or guild unavailable');
     return ok;
   };
   const scheduler = jobs.createDueScheduler({ table: DAILY, run, runSync, readStatus: jobStatus.readStatus });
@@ -391,6 +399,7 @@ client.once(Events.ClientReady, async (c) => {
       });
       await step('panel:modmail', () => ensureModmailPanel(client));
       await step('needs-attention', () => refreshNeedsAttention());
+      await step('staff-hub', () => refreshStaffHub());
       // Thread-notification sweep (standing rule, Dec 10, 2026): clear
       // any "started a thread" system messages (type 18 only) left in
       // the panel parent channels; new creations delete theirs at the
