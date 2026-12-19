@@ -510,23 +510,43 @@ function mutateModmail(fn) {
   return run;
 }
 
+// Marker key written into a transcript log that was started fresh
+// after the old one was quarantined (modmail repair pass, Dec 19,
+// 2026, class 14 follow-up). The quarantine RENAMES the corrupt
+// file aside, so "a corrupt file is in place" stops being true the
+// moment the first logLine writes a fresh log - and the header fell
+// back to a false "None". The marker rides inside the fresh log, so
+// the "history incomplete" signal survives the rename and every
+// later write. Never a user ID (those are numeric snowflakes).
+const LOG_QUARANTINED_KEY = '_quarantinedAt';
+
 function loadLog() {
   // Same B20 policy as loadState: a corrupt transcript file is
   // quarantined, not read as empty and overwritten by logLine.
+  const existed = fs.existsSync(LOG_FILE);
   const raw = loadJsonSafe(LOG_FILE, () => null, (v) => v && typeof v === 'object' && !Array.isArray(v));
-  return raw || {};
+  if (raw) return raw;
+  // The file existed but could not be read: loadJsonSafe has just
+  // quarantined it. The fresh log starts with the marker, so the
+  // next save carries it forward.
+  if (existed) return { [LOG_QUARANTINED_KEY]: Date.now() };
+  return {};
 }
 
 // Whether the transcript log can actually be read right now: no
 // file yet is fine (no history), but a file that exists and does
 // not parse means the log was quarantined as corrupt - callers
 // must say "unavailable", never a false "no history" (Dec 19,
-// 2026, modmail pass session 2, class 14).
+// 2026, modmail pass session 2, class 14). A fresh log started
+// after a quarantine carries LOG_QUARANTINED_KEY and stays
+// "unavailable" too: its history is incomplete (repair pass,
+// Dec 19, 2026). A healthy log never has the marker.
 function logAvailable() {
   try {
     if (!fs.existsSync(LOG_FILE)) return true;
     const raw = JSON.parse(fs.readFileSync(LOG_FILE, 'utf8'));
-    return !!(raw && typeof raw === 'object' && !Array.isArray(raw));
+    if (!(raw && typeof raw === 'object' && !Array.isArray(raw))) return false;
+    return !raw[LOG_QUARANTINED_KEY];
   } catch {
     return false;
   }
@@ -1036,20 +1056,35 @@ function pickerPayload() {
 // the plain failed text used to hide it and staff retried,
 // sending the member the same message twice (Dec 19, 2026,
 // modmail pass session 2, class 10).
-function buildStartedCard({ username, threadId, failed, sentFirst } = {}) {
+//
+// mirror = what happened to the first message's copy in the
+// thread when its embed mirror failed (modmail repair pass, Dec
+// 19, 2026, class 9: the inventory's "note it on the card" was
+// never built): 'fallback' = it is there as a plain line,
+// 'missing' = the plain line failed too. Unset = the mirror
+// worked (or there was no first message), and the card is
+// unchanged.
+function buildStartedCard({ username, threadId, failed, sentFirst, mirror } = {}) {
   const embed = new EmbedBuilder()
     .setColor(STAFF_COLOR)
     .setTitle(TEXT.panelTitle)
     .setTimestamp(new Date());
+  let text;
   if (failed && sentFirst) {
-    embed.setDescription(`Your message was sent to **${username}**, but the modmail thread could not be opened. Pick them again with Start modmail to open the thread.`);
+    text = `Your message was sent to **${username}**, but the modmail thread could not be opened. Pick them again with Start modmail to open the thread.`;
   } else if (failed) {
-    embed.setDescription(`Could not open the modmail thread for ${username}.`);
+    text = `Could not open the modmail thread for ${username}.`;
   } else if (threadId) {
-    embed.setDescription(`Modmail started with **${username}**: <#${threadId}>`);
+    text = `Modmail started with **${username}**: <#${threadId}>`;
   } else {
-    embed.setDescription(`Modmail started with **${username}**. Reply in the thread under Modmail.`);
+    text = `Modmail started with **${username}**. Reply in the thread under Modmail.`;
   }
+  if (!failed && mirror === 'fallback') {
+    text += '\nYour first message was sent, but its card could not be posted in the thread. It is there as a plain line instead.';
+  } else if (!failed && mirror === 'missing') {
+    text += '\nYour first message was sent, but it could not be posted in the thread. It is not in the thread.';
+  }
+  embed.setDescription(text);
   return embed;
 }
 
@@ -1176,6 +1211,7 @@ async function handleModmailModal(interaction) {
     // blind and sends it twice.
     await alertHealth(interaction.client, 'modmail-open-failed', `Modmail: a staff-started thread could not be opened for user ${userId}. ${hasFirstMessage ? 'The first message WAS delivered to the member.' : 'Nothing was sent to the member.'}`).catch(() => {});
   }
+  let mirror = null;
   if (hasFirstMessage) {
     logLine(userId, 'staff', firstMessage);
     if (thread) {
@@ -1191,11 +1227,16 @@ async function handleModmailModal(interaction) {
         // (class 9): the member was DMed and the card claimed
         // success, but the thread opened without the message.
         // Post the words as a plain line so the thread holds them.
+        // The card below carries a note saying so (repair pass).
         console.error(`${TAG} first-message mirror failed for ${userId}:`, err.message);
+        mirror = 'fallback';
         await thread.send({
           content: `**${interaction.user.username}:** ${firstMessage}`,
           allowedMentions: { parse: [] },
-        }).catch((e) => console.error(`${TAG} first-message mirror fallback failed for ${userId}:`, e.message));
+        }).catch((e) => {
+          mirror = 'missing';
+          console.error(`${TAG} first-message mirror fallback failed for ${userId}:`, e.message);
+        });
       });
     }
   }
@@ -1205,6 +1246,7 @@ async function handleModmailModal(interaction) {
       threadId: thread ? thread.id : null,
       failed: !thread,
       sentFirst: hasFirstMessage,
+      mirror,
     })],
   });
 }

@@ -164,7 +164,7 @@ test('class 1: a failed DM relay posts the not-delivered notice in the thread an
       assert.strictEqual(notices.length, 1, 'the thread got the not-delivered notice');
       assert.strictEqual(mirrored, false, 'an undelivered message is not mirrored');
       assert.ok(logLinesFor(member.id).some((l) => l.from === 'system' && l.text.includes('was not delivered')), 'the transcript notes the failed delivery');
-    });
+    })();
   })();
 });
 
@@ -178,7 +178,7 @@ test('class 2: open succeeds but the relay post fails - member gets the failure 
       await modmail.handleModmailMessage(dmMessage(member, client, { content: 'help me please' }));
       assert.ok(member.sent.some((p) => p.content === TEXT.openFailedDmBody), 'the member got the failure notice');
       assert.ok(logLinesFor(member.id).some((l) => l.from === 'system' && l.text.includes('could not be posted into it')), 'the transcript notes the failed post');
-    });
+    })();
   })();
 });
 
@@ -196,7 +196,7 @@ test('class 3a: an archived thread that cannot unarchive fails the open with not
       assert.ok(member.sent.some((p) => p.content === TEXT.openFailedDmBody), 'the member got the failure notice');
       const after = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
       assert.ok(after.conversations[member.id], 'the conversation record is kept');
-    });
+    })();
   })();
 });
 
@@ -217,7 +217,7 @@ test('class 3b: a 50001 fetch error drops the dead record and opens a fresh thre
       const after = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
       assert.strictEqual(after.conversations[member.id].threadId, 'thread1', 'the record points at the fresh thread');
       assert.ok(thread.sent.some((p) => p.embeds && String(p.embeds[0].data.description || '').includes('hello again')), 'the message relayed into the fresh thread');
-    });
+    })();
   })();
 });
 
@@ -231,7 +231,7 @@ test('class 4: a failed header post still opens, pings, and relays', async () =>
       assert.ok(thread.sent.some(isPingPayload), 'the opening ping still posted');
       assert.ok(member.sent.some((p) => p.embeds), 'the opening DM still went to the member');
       assert.ok(thread.sent.some((p) => p.embeds && String(p.embeds[0].data.description || '').includes('first words')), 'the member message still relayed');
-    });
+    })();
   })();
 });
 
@@ -244,7 +244,7 @@ test('class 5a: a sticker-only DM relays as a sticker line', async () => {
       const stickers = new Collection([['s1', { id: 's1', name: 'wave' }]]);
       await modmail.handleModmailMessage(dmMessage(member, client, { stickers }));
       assert.ok(thread.sent.some((p) => p.embeds && p.embeds[0].data.description === '[Sticker: wave]'), 'the sticker reached the thread as a line');
-    });
+    })();
   })();
 });
 
@@ -256,7 +256,7 @@ test('class 5b: a forwarded DM relays the snapshot words', async () => {
       const snaps = new Collection([['snap1', { content: 'look at this drop', attachments: [] }]]);
       await modmail.handleModmailMessage(dmMessage(member, client, { messageSnapshots: snaps }));
       assert.ok(thread.sent.some((p) => p.embeds && p.embeds[0].data.description === 'look at this drop'), 'the forwarded words reached the thread');
-    });
+    })();
   })();
 });
 
@@ -284,7 +284,7 @@ test('class 6: an unknown ! DM handed over by the router opens a conversation; w
       assert.strictEqual(w2.parent.created.length, 1, 'the router hand-over opens the conversation');
       const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
       assert.ok(src.includes('viaRouter: true'), 'the index.js router carries the fall-through');
-    });
+    })();
   })();
 });
 
@@ -319,7 +319,7 @@ test('class 8: a failed opening ping still opens and relays', async () => {
       const after = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
       assert.ok(after.conversations[member.id], 'the conversation is recorded');
       assert.ok(thread.sent.some((p) => p.embeds && String(p.embeds[0].data.description || '').includes('ping test')), 'the message relayed');
-    });
+    })();
   })();
 });
 
@@ -357,7 +357,7 @@ test('class 10: staff start with a delivered first message and a failed open - t
       const card = rec.calls.editReply[0].embeds[0];
       assert.ok(card.data.description.includes('Your message was sent'), 'the card says the message was sent');
       assert.ok(card.data.description.includes('could not be opened'), 'the card says the thread failed');
-    });
+    })();
   })();
 });
 
@@ -371,7 +371,7 @@ test('class 10b: staff start with no first message and a failed open - the plain
       const card = rec.calls.editReply[0].embeds[0];
       assert.ok(card.data.description.includes('Could not open the modmail thread'), 'the plain failed text');
       assert.ok(!card.data.description.includes('Your message was sent'), 'nothing claims a send that never happened');
-    });
+    })();
   })();
 });
 
@@ -387,7 +387,7 @@ test('class 9: staff start mirror failure posts the first message as a plain lin
       assert.ok(world.thread.sent.some((p) => typeof p.content === 'string' && p.content.includes('opening words here')), 'the first message is in the thread as a plain line');
       const card = rec.calls.editReply[0].embeds[0];
       assert.ok(card.data.description.includes('Modmail started'), 'the card still confirms the start');
-    });
+    })();
   })();
 });
 
@@ -439,7 +439,7 @@ test('class 11a: a failed archive is told to the closer', async () => {
       assert.ok(reply.includes('Closed the modmail with member15.'), 'the close itself is confirmed');
       assert.ok(reply.includes('could not be archived'), 'the archive failure is in the reply');
       assert.ok(!reply.includes('transcript could not be posted'), 'the transcript posted fine and is not flagged');
-    });
+    })();
   })();
 });
 
@@ -454,7 +454,7 @@ test('class 11b: a failed transcript post is told to the closer', async () => {
       const reply = interaction.calls.reply[0].content;
       assert.ok(reply.includes('Closed the modmail with member16.'), 'the close itself is confirmed');
       assert.ok(reply.includes('The transcript could not be posted to Mod-Log.'), 'the transcript failure is in the reply');
-    });
+    })();
   })();
 });
 
@@ -491,7 +491,7 @@ test('class 13b: a corrupt membership file produces the Lookup failed header on 
         assert.ok(header, 'the header posted');
         assert.strictEqual(header.embeds[0].data.fields.find((f) => f.name === 'Standing').value, 'Lookup failed');
       })();
-    });
+    })();
   })();
 });
 
@@ -542,7 +542,7 @@ test('class 15: a close with no openedAt derives it from the log and scopes the 
       assert.ok(!fileText.includes('OLD conversation words'), 'the transcript does NOT sweep in the older conversation');
       const openedField = logSends[0].embeds[0].data.fields.find((f) => f.name === 'Opened');
       assert.notStrictEqual(openedField.value, 'Unknown', 'the close record names the open time');
-    });
+    })();
   })();
 });
 
