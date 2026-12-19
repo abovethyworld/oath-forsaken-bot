@@ -138,9 +138,11 @@ async function buildBotStatusEmbed() {
 // here; their work lives on the Owner Controls Repost panels flow,
 // the Owner Controls Panel text flow, and the Staff Controls Comp
 // roster button. The other removed commands' modules export empty
-// command lists (note, modmail, seniority-hold, unlink,
+// command lists (modmail, seniority-hold, unlink,
 // force-unlink, roster, staff-help) with their doors noted in each
-// module.
+// module. /note returned Dec 19, 2026 (owner order: "needs a
+// command and be easier to use"), rebuilt on the person picker
+// over the same notes store as the Staff Controls Notes button.
 const commands = [
   ...tickets.commands,
   ...eventCalendar.commands,

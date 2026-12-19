@@ -51,7 +51,7 @@ const { syncTotalRoles } = require('./total-roles');
 const { refreshCompRoster } = require('./comp-roster');
 const { mergeSiteLinkRequests } = require('./link-requests');
 const { handleStaffLinkSelect, handleStaffLinkModal } = require('./staff-link');
-const { handleNoteModal } = require('./notes');
+const { handleNoteModal, handleNoteRemoveSelect } = require('./notes');
 const { handleWebsiteControlsSelect } = require('./website-controls');
 const { refreshChecklist } = require('./cc-checklist');
 const { refresh: refreshStaffControlsPanel } = require('./staff-controls');
@@ -591,6 +591,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleCompareClogSelect(interaction);
       } else if (interaction.customId === 'member:select') {
         await handleMemberSelect(interaction);
+      } else if (interaction.customId.startsWith('note:rm:')) {
+        await handleNoteRemoveSelect(interaction);
       } else if (interaction.customId.startsWith('forceunlink:rsn:')) {
         await handleForceUnlinkRsnSelect(interaction);
       } else if (interaction.customId === 'octl:paneltext:group' || interaction.customId === 'octl:paneltext:key') {

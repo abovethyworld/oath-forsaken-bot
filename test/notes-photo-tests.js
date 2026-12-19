@@ -115,8 +115,7 @@ function makeSlashAdd({ user, staff, attachment }) {
     guildId: 'guild1',
     options: {
       getSubcommand: () => 'add',
-      getString: (name) => (name === 'member' ? MEMBER_USER.id : null),
-      getInteger: () => null,
+      getUser: (name) => (name === 'member' ? MEMBER_USER : null),
       getAttachment: (name) => (name === 'photo' ? attachment : null),
     },
     replies: [],
@@ -281,8 +280,7 @@ async function runTests() {
       guildId: 'guild1',
       options: {
         getSubcommand: () => 'view',
-        getString: () => MEMBER_USER.id,
-        getInteger: () => null,
+        getUser: () => MEMBER_USER,
       },
       replies: [],
       reply: async (p) => { view.replies.push(p); },
@@ -293,6 +291,8 @@ async function runTests() {
     assert.match(embedJson.description, /Photo attached: evidence\.png/, 'view says a photo is attached and names it');
     assert.match(embedJson.description, /Mod-And-Notes/, 'view points at the post');
 
+    // Remove (Dec 19, 2026 shape): the command answers with the
+    // picker; the pick itself runs the removal.
     const rm = {
       user: AUTHOR,
       member: fakeMember(AUTHOR, true),
@@ -300,15 +300,30 @@ async function runTests() {
       guildId: 'guild1',
       options: {
         getSubcommand: () => 'remove',
-        getString: () => MEMBER_USER.id,
-        getInteger: () => 1,
+        getUser: () => MEMBER_USER,
       },
       replies: [],
       reply: async (p) => { rm.replies.push(p); },
       client: fakeClient,
     };
     await notes.noteCommand(rm);
-    assert.match(rm.replies[0].content, /Removed note #1/);
+    const menu = rm.replies[0].components[0].components[0].toJSON();
+    assert.strictEqual(menu.custom_id, `note:rm:${MEMBER_USER.id}`);
+    assert.strictEqual(menu.options[0].value, '1');
+    const pick = {
+      user: AUTHOR,
+      member: fakeMember(AUTHOR, true),
+      guild,
+      guildId: 'guild1',
+      customId: `note:rm:${MEMBER_USER.id}`,
+      values: ['1'],
+      updates: [],
+      update: async (p) => { pick.updates.push(p); },
+      reply: async (p) => { pick.updates.push(p); },
+      client: fakeClient,
+    };
+    await notes.handleNoteRemoveSelect(pick);
+    assert.match(pick.updates[0].content, /Removed note #1/);
     assert.deepStrictEqual(modLogDeletes, ['post1'], 'removing the note deletes the post — the photo dies with it');
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
     ok('view + remove: the photo is named in view and dies with the post');
