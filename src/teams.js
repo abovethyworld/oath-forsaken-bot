@@ -339,12 +339,10 @@ function mutateTeams(fn) {
 const RSN_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
 
 function loadRsnLinks() {
-  try {
-    return JSON.parse(fs.readFileSync(RSN_FILE, 'utf8'));
-  } catch (err) {
-    if (err && err.code === 'ENOENT') return {};
-    throw err;
-  }
+  // Shared reader (src/rsn-links.js): a corrupt links file used to
+  // throw out of every teams read; now it quarantines and alerts
+  // like every other reader, and only a missing file reads as {}.
+  return require('./rsn-links').loadLinksSafe();
 }
 
 function saveRsnLinks(links) {

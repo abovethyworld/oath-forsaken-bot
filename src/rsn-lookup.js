@@ -28,10 +28,9 @@ function loadLinks() {
   return d && typeof d === 'object' ? d : {};
 }
 
-// Same folding as membership.normName / cc-checklist rsnKey.
-function fold(s) {
-  return String(s || '').toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
-}
+// The shared name fold (src/rsn-links.js).
+const rsnLinks = require('./rsn-links');
+function fold(s) { return rsnLinks.normRsnName(s); }
 
 function rsnsOf(entry) {
   const out = [];
@@ -43,17 +42,8 @@ function rsnsOf(entry) {
   return out;
 }
 
-// Active RSN: entry.active when it is one of entry.rsns, else rsns[0], else legacy entry.rsn.
-function activeRsnOf(entry) {
-  if (!entry || typeof entry !== 'object') return null;
-  const rsns = Array.isArray(entry.rsns) ? entry.rsns.filter((r) => typeof r === 'string' && r.trim()) : [];
-  let rsn = null;
-  if (entry.active && rsns.includes(entry.active)) rsn = entry.active;
-  else if (rsns.length) rsn = rsns[0];
-  else if (typeof entry.rsn === 'string') rsn = entry.rsn;
-  rsn = rsn ? rsn.trim() : '';
-  return rsn || null;
-}
+// Active RSN of one entry: the shared rule (src/rsn-links.js).
+function activeRsnOf(entry) { return rsnLinks.activeRsnOfEntry(entry); }
 
 // kind ranks: 0 exact name, 1 exact RSN, 2 partial name, 3 partial RSN
 function findMatches(query, links, membersById) {

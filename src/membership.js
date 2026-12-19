@@ -14,11 +14,9 @@ const DATA_DIR = path.join(__dirname, '..', 'data');
 const GROUP_FILE = path.join(DATA_DIR, 'wom-group.json');
 const LINKS_FILE = path.join(DATA_DIR, 'rsn-links.json');
 
-// OSRS names compare loosely: case, underscores, and spacing vary
-// between the WOM group list and the link records.
-function normName(name) {
-  return String(name || '').toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
-}
+// OSRS names compare loosely: the shared fold (src/rsn-links.js).
+const rsnLinks = require('./rsn-links');
+function normName(name) { return rsnLinks.normRsnName(name); }
 
 // The game's real name alphabet, shared by every path that accepts
 // a typed RSN (Dec 15, 2026, deep review B2): letters, numbers,
@@ -85,13 +83,12 @@ function loadGroupNames() {
 }
 
 function loadLinks() {
-  // Same B20 policy: a corrupt links file used to read as {} here,
-  // and downstream sweeps (tenure reconcile, champion role checks)
-  // then treated every member as unlinked. The store loader
-  // quarantines the bad file and alerts instead of letting the
-  // next save bury the real links.
-  const raw = store.loadJsonSafe(LINKS_FILE, () => null, (v) => v && typeof v === 'object');
-  return raw && typeof raw === 'object' ? raw : {};
+  // The B20 policy lives in src/rsn-links.js now: a corrupt links
+  // file used to read as {} here, and downstream sweeps (tenure
+  // reconcile, champion role checks) then treated every member as
+  // unlinked. The shared reader quarantines the bad file and alerts
+  // instead of letting the next save bury the real links.
+  return rsnLinks.loadLinksSafe();
 }
 
 // Live member set from the published files. Null when the group list

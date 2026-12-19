@@ -187,25 +187,9 @@ function displayNameOf(member) {
 
 const LINKS_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
 
-function loadLinks() {
-  try {
-    const d = store.loadJsonSafe(LINKS_FILE, () => ({}));
-    return d && typeof d === 'object' ? d : {};
-  } catch { return {}; }
-}
-
-// Active RSN: entry.active when it is one of entry.rsns, else rsns[0], else legacy entry.rsn.
-function activeRsnOf(userId, links) {
-  const entry = links && links[userId];
-  if (!entry || typeof entry !== 'object') return null;
-  const rsns = Array.isArray(entry.rsns) ? entry.rsns.filter((r) => typeof r === 'string' && r.trim()) : [];
-  let rsn = null;
-  if (entry.active && rsns.includes(entry.active)) rsn = entry.active;
-  else if (rsns.length) rsn = rsns[0];
-  else if (typeof entry.rsn === 'string') rsn = entry.rsn;
-  rsn = rsn ? rsn.trim() : '';
-  return rsn || null;
-}
+const rsnLinks = require('./rsn-links');
+function loadLinks() { return rsnLinks.loadLinksSafe(); }
+function activeRsnOf(userId, links) { return rsnLinks.activeRsnOf(userId, links); }
 
 // Who a row is about, name-first like the checklist's whoOf: the
 // recorded display name in bold alongside the mention, the active

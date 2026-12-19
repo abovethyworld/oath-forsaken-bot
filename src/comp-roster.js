@@ -64,11 +64,9 @@ const TYPE_INFO = {
 
 const LIST_ORDER = ['Comp list', 'Check first', 'Not in the WOM group'];
 
-// OSRS names compare loosely: case, underscores, and spacing vary
-// between sources. Same rule as src/membership.js.
-function normName(name) {
-  return String(name || '').toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
-}
+// OSRS names compare loosely: the shared fold (src/rsn-links.js).
+const rsnLinks = require('./rsn-links');
+function normName(name) { return rsnLinks.normRsnName(name); }
 
 // RSNs from one rsn-links entry, current { rsns: [...] } shape or the
 // legacy single-name { rsn } shape.
@@ -207,7 +205,7 @@ async function refreshCompRoster(guild) {
       for (const [userId, rec] of Object.entries(guildRecords)) {
         if (rec && (rec.standing === 'member' || rec.standing === 'guest')) standings[userId] = rec.standing;
       }
-      const links = readJson(LINKS_FILE, {});
+      const links = rsnLinks.loadLinksSafe();
       const groupNames = readJson(GROUP_FILE, []).map((e) => e && e.rsn).filter(Boolean);
       const friendRsns = readJson(FRIENDS_FILE, []).map((e) => e && e.rsn).filter(Boolean);
 

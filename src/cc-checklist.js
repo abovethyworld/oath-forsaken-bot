@@ -156,30 +156,15 @@ async function resolveMember(guild, userId) {
 
 const LINKS_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
 
-function loadLinks() {
-  try {
-    const d = require('./store').loadJsonSafe(LINKS_FILE, () => ({}));
-    return d && typeof d === 'object' ? d : {};
-  } catch { return {}; }
-}
-
-// Active RSN: entry.active when it is one of entry.rsns, else rsns[0], else legacy entry.rsn.
-function activeRsnOf(userId, links) {
-  const entry = links && links[userId];
-  if (!entry || typeof entry !== 'object') return null;
-  const rsns = Array.isArray(entry.rsns) ? entry.rsns.filter((r) => typeof r === 'string' && r.trim()) : [];
-  let rsn = null;
-  if (entry.active && rsns.includes(entry.active)) rsn = entry.active;
-  else if (rsns.length) rsn = rsns[0];
-  else if (typeof entry.rsn === 'string') rsn = entry.rsn;
-  rsn = rsn ? rsn.trim() : '';
-  return rsn || null;
-}
-
-// RSN key for RSN-entry dedupe; same folding as membership.normName.
-function rsnKey(rsn) {
-  return String(rsn || '').toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
-}
+// The links reader, the active-RSN rule and the name fold are
+// shared now (src/rsn-links.js); these names stay for this module's
+// callers. A corrupt links file quarantines and alerts there
+// instead of reading as "nobody is linked".
+const rsnLinks = require('./rsn-links');
+function loadLinks() { return rsnLinks.loadLinksSafe(); }
+function activeRsnOf(userId, links) { return rsnLinks.activeRsnOf(userId, links); }
+// RSN key for RSN-entry dedupe; the shared name fold.
+function rsnKey(rsn) { return rsnLinks.normRsnName(rsn); }
 
 const CASES_FILE = path.join(__dirname, '..', 'data', 'cleanup-cases.json');
 
@@ -589,7 +574,7 @@ async function addEntry(guild, userId, oldRank, newRank, filed) {
         }
       }
     }
-  } catch {}
+  } catch (e) { console.error('[cc-checklist] Ping flow failed (entry saved, CC Updaters may not be pinged):', e.message); }
 }
 
 // RSN entry: the same job for a winner with no linked Discord account
@@ -623,7 +608,7 @@ async function addRsEntry(guild, rsn, oldRank, newRank) {
         if (e2) { e2.pingMsgId = pingMsg.id; save(d2); }
       }
     }
-  } catch {}
+  } catch (e) { console.error('[cc-checklist] RSN ping flow failed (entry saved, CC Updaters may not be pinged):', e.message); }
 }
 
 // Batched filing for pushes (champions title-set / title-off). Each item
@@ -731,7 +716,7 @@ async function addEntriesBatch(guild, items) {
         if (stamped) save(d2);
       }
     }
-  } catch {}
+  } catch (e) { console.error('[cc-checklist] Batch ping flow failed (entries saved, CC Updaters may not be pinged):', e.message); }
   return handled;
 }
 
@@ -767,7 +752,7 @@ async function deleteEntryPings(guild, removed) {
       const pingMsg = await safeFetch(thread.messages.fetch(pid), 'cc-checklist ping cleanup');
       if (pingMsg) await pingMsg.delete().catch((e) => console.error('[cc-checklist.js] Non-fatal error:', e.message));
     }
-  } catch {}
+  } catch (e) { console.error('[cc-checklist] Ping cleanup failed (stale pings may remain):', e.message); }
 }
 
 // The shared close-out: drop every open entry matching `isTheirs`
@@ -940,7 +925,7 @@ async function handleCcButton(interaction) {
           if (pingMsg) await pingMsg.delete().catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
         }
       }
-    } catch {}
+    } catch (e) { console.error('[cc-checklist] Clear-all ping cleanup failed (stale pings may remain):', e.message); }
     await cleanupBatchPosts(interaction.guild, clearedEntries, data.entries);
     await auditClear(interaction, null, count);
     await interaction.editReply({ content: `Cleared ${count} entries.`, components: [] });
@@ -995,7 +980,7 @@ async function handleCcButton(interaction) {
           const pingMsg = await channel.send({
             content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: ${whoOf(stash.entry)} - ${oldRankDisplay(stash.entry.oldRank)} → **${newRankDisplay(stash.entry.newRank)}**`,
             allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
-          }).catch(() => null);
+          }).catch((e) => { console.error('[cc-checklist] Restore ping send failed:', e.message); return null; });
           if (pingMsg) {
             const d2 = load();
             const e2 = d2.entries.find((e) => e.id === stash.entry.id);
@@ -1005,7 +990,7 @@ async function handleCcButton(interaction) {
             }
           }
         }
-      } catch {}
+      } catch (e) { console.error('[cc-checklist] Restore ping flow failed (entry restored, CC Updaters may not be pinged):', e.message); }
     }
     await interaction.editReply({ content: `Restored ${whoOf(stash.entry)} to the list.`, components: [] });
     return true;
@@ -1048,7 +1033,7 @@ async function handleCcButton(interaction) {
           const pingMsg = await safeFetch(thread.messages.fetch(removed.pingMsgId), 'cc-checklist ping cleanup');
           if (pingMsg) await pingMsg.delete().catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
         }
-      } catch {}
+      } catch (e) { console.error('[cc-checklist] Done ping cleanup failed (stale ping may remain):', e.message); }
     }
     await cleanupBatchPosts(interaction.guild, [removed], data.entries);
     await auditClear(interaction, removed, 1);
