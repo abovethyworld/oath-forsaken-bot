@@ -64,6 +64,7 @@ function fixtures() {
       },
     },
     membership: { [GUILD]: { [U3]: { standing: 'member', at: NOW - 8 * DAY, via: 'approval' } } },
+    appStats: { [GUILD]: [] },
     checklist: {
       messageId: idAt(NOW - 30 * DAY),
       page: 0,
