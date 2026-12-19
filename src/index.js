@@ -24,7 +24,7 @@ process.on('uncaughtException', (err) => {
   process.exit(1);
 });
 
-const { Client, Events, GatewayIntentBits, Partials, REST, Routes } = require('discord.js');
+const { Client, Events, GatewayIntentBits, Partials, REST, Routes, ChannelType } = require('discord.js');
 const config = require('./config'); // validates config.json on load
 const { commands, handleCommand } = require('./commands');
 const { routeButton } = require('./buttons');
@@ -673,7 +673,7 @@ client.on(Events.MessageCreate, async (message) => {
   await handleLookupMessage(message);
 });
 
-// Modmail relay: user DMs to the bot and owner replies inside
+// Modmail relay: user DMs to the bot and staff replies inside
 // Modmail channel threads (src/modmail.js). The handler ignores
 // everything that is not part of an open modmail conversation.
 client.on(Events.MessageCreate, async (message) => {
@@ -733,6 +733,13 @@ client.on(Events.MessageCreate, async (message) => {
     // card. Real commands above always win; this only fires for an exact
     // boss key.
     else if (kcEntry(cmd)) await handleKcCommand(message, [cmd, ...parts.slice(1)]);
+    // Not a command at all: in a DM, hand the message to modmail
+    // (Dec 19, 2026, modmail pass session 2, class 6). "!help I
+    // need a staff member" used to vanish between the modmail "!"
+    // filter and this router's silence - the router owns the one
+    // command list, so the fall-through lives here and cannot
+    // drift from it. Guild "!" unknowns stay ignored.
+    else if (message.channel && message.channel.type === ChannelType.DM) await handleModmailMessage(message, { viaRouter: true });
   } catch (err) {
     console.error(`Show-off command ${cmd} failed:`, err.message);
   }
