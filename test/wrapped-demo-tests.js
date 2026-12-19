@@ -38,43 +38,41 @@ const model = wd.buildModel(high, low);
   assert.strictEqual(low.winner.name, 'Ben Lad Iron');
   assert.strictEqual(low.total, 6);
   const s1 = model.slides[0];
-  assert.strictEqual(s1.title, 'BOTW Winners');
-  assert.strictEqual(s1.sections[0].groups[0].entries[0].name, 'Bax Da Boy');
-  assert.strictEqual(s1.sections[1].groups[0].entries[0].facts, '6 Barrows chests');
+  assert.strictEqual(s1.color, 'crimson');
+  assert.strictEqual(s1.hero.value, '76');
+  assert.ok(s1.hero.sub.includes('Bax Da Boy'), s1.hero.sub);
+  assert.strictEqual(s1.second.value, '6');
+  assert.ok(s1.second.sub.includes('Ben Lad Iron'), s1.second.sub);
   console.log('ok - winners slide: real winners, real totals');
 })();
 
 (function clanWeek() {
-  const entries = model.slides[1].sections[0].groups[0].entries;
-  const names = entries.map((e) => e.name);
-  assert.ok(names.includes('80 Zulrah KC'), names.join(' | '));
-  assert.ok(names.includes('6 Barrows chests'), names.join(' | '));
-  assert.ok(names.includes('32 people'), names.join(' | '));
-  const scored = entries.find((e) => e.name === '3 people');
-  assert.ok(scored && scored.facts.includes('scored at all'), JSON.stringify(entries));
+  const s2 = model.slides[1];
+  assert.strictEqual(s2.hero.value, '80');
+  const tiles = s2.tiles.map((t) => `${t.value} ${t.label}`);
+  assert.ok(tiles.some((t) => t.startsWith('6 ') && t.includes('Barrows chests')), tiles.join(' | '));
+  assert.ok(tiles.some((t) => t.startsWith('32 ')), tiles.join(' | '));
+  assert.ok(tiles.some((t) => t.startsWith('3 ') && t.includes('scored at all')), tiles.join(' | '));
   console.log('ok - clan week: totals, 32 took part, 3 scored');
 })();
 
 (function closeCalls() {
   const s3 = model.slides[2];
-  const highEntry = s3.sections[0].groups[0].entries[0];
-  assert.strictEqual(highEntry.name, 'Ptstud');
-  assert.ok(highEntry.facts.includes('2nd') && highEntry.facts.includes('72 behind Bax Da Boy'), highEntry.facts);
-  const lowEntry = s3.sections[1].groups[0].entries[0];
-  assert.strictEqual(lowEntry.name, 'Nobody else scored');
-  assert.ok(lowEntry.facts.includes('took all 6 Barrows chests'), lowEntry.facts);
+  assert.strictEqual(s3.hero.value, '2nd');
+  assert.ok(s3.hero.sub.includes('Ptstud') && s3.hero.sub.includes('72 behind Bax Da Boy'), s3.hero.sub);
+  assert.ok(s3.note.includes('took all 6 Barrows chests'), s3.note);
   console.log('ok - close calls: the owner 2nd in High Tier, Low Tier plain about no other scorers');
 })();
 
 (function yourCard() {
   const mine = wd.yourCardModel(model, 'Ptstud');
-  const entries = mine.sections[0].groups[0].entries;
-  assert.ok(entries[0].facts.includes('2nd of 32') && entries[0].facts.includes('4 Zulrah KC'), entries[0].facts);
-  assert.ok(entries[1].facts.includes('no score'), entries[1].facts);
+  assert.strictEqual(mine.hero.value, '2nd');
+  assert.ok(mine.hero.sub.includes('4 Zulrah KC') && mine.hero.sub.includes('2nd of 32'), mine.hero.sub);
+  assert.ok(mine.tiles[0].label.includes('no score'), JSON.stringify(mine.tiles));
   const unlinked = wd.yourCardModel(model, null);
-  assert.ok(unlinked.verdict.includes('No RuneScape name is linked'));
+  assert.ok(unlinked.headline.includes('No name linked'));
   const absent = wd.yourCardModel(model, 'Not In Comp');
-  assert.strictEqual(absent.verdict, 'You were not in this BOTW.');
+  assert.strictEqual(absent.headline, 'You sat this one out.');
   console.log('ok - your card: place and gains per tier, plain when absent or unlinked');
 })();
 

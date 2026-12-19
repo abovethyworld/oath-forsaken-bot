@@ -247,8 +247,8 @@ function controlsCard({ title, verdict, sectionTitle, lines }) {
 
 // The picture for a payload, or null when the card service is
 // unreachable (callers then use their embed payload).
-async function cardFiles(fileName, payload) {
-  const png = await showoff.fetchCard('/staff-panel', payload).catch(() => null);
+async function cardFiles(fileName, payload, route = '/staff-panel') {
+  const png = await showoff.fetchCard(route, payload).catch(() => null);
   if (!png) return null;
   return [new AttachmentBuilder(png, { name: fileName })];
 }

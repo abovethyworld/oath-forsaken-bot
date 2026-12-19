@@ -132,7 +132,14 @@ function announcementText(model, mentions) {
   return lines.join('\n');
 }
 
-// Pure: the four shared slide payloads (staff-panel card shape).
+const MONTHS = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE',
+  'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
+
+// Pure: the four shared slide payloads (wrapped-slide card shape).
+// The look follows the recap language the owner ordered researched on
+// Dec 19, 2026: one fact per screen, the number enormous, the
+// headline states the insight, loud colour per slide, supporting
+// numbers only as a bottom tile row.
 function buildModel(high, low) {
   const comps = [high, low];
   const everyone = new Set();
@@ -141,95 +148,88 @@ function buildModel(high, low) {
     for (const r of c.rows) everyone.add(r.username);
     for (const r of c.scorers) scoredNames.add(r.username);
   }
+  const endDate = high.endsAt
+    ? new Date(high.endsAt * 1000)
+    : null;
+  const kicker = endDate
+    ? `BOSS OF THE WEEK · ${MONTHS[endDate.getUTCMonth()]} ${endDate.getUTCDate()}, ${endDate.getUTCFullYear()}`
+    : 'BOSS OF THE WEEK';
 
-  const winnerSection = (c) => ({
-    title: `${c.tier} · ${c.boss}`,
-    groups: [{
-      label: 'Winner',
-      entries: c.winner
-        ? [{ name: c.winner.name, facts: `${c.winner.gained} ${c.metric}`, chip: { text: 'winner', tone: 'days' } }]
-        : [{ name: 'No winner', facts: `Nobody scored in ${c.tier}.` }],
-    }],
-  });
-
-  const weekEntries = [];
-  for (const c of comps) {
-    weekEntries.push({
-      name: `${c.total} ${c.metric}`,
-      facts: `${c.tier} total. ${c.scorers.length === 1 ? '1 person' : `${c.scorers.length} people`} scored.`,
-    });
-  }
-  weekEntries.push({ name: `${everyone.size} people`, facts: 'took part in each tier.' });
-  weekEntries.push({
-    name: `${scoredNames.size} people`,
-    facts: `scored at all, out of ${everyone.size}.`,
-  });
-
-  const closeSection = (c) => {
-    const rest = c.scorers.slice(1);
-    if (!rest.length) {
-      return {
-        title: `${c.tier} · ${c.boss}`,
-        groups: [{
-          label: 'Behind the winner',
-          entries: [{
-            name: 'Nobody else scored',
-            facts: `${c.winner.name} took all ${c.total} ${c.metric} in ${c.tier}.`,
-          }],
-        }],
-      };
+  const winnerBlock = (c) => (c.winner
+    ? {
+      value: String(c.winner.gained),
+      label: c.metric.toUpperCase(),
+      sub: `${c.winner.name} · ${c.tier} winner`,
     }
-    return {
-      title: `${c.tier} · ${c.boss}`,
-      groups: [{
-        label: 'Behind the winner',
-        entries: rest.map((r) => ({
-          name: r.name,
-          facts: `${placeWord(r.place)}, ${r.gained} ${c.metric}, ${c.winner.gained - r.gained} behind ${c.winner.name}.`,
-          chip: { text: placeWord(r.place), tone: 'today' },
-        })),
-      }],
-    };
-  };
+    : { value: '0', label: c.metric.toUpperCase(), sub: `Nobody scored in ${c.tier}` });
 
-  const base = { refreshedText: 'BOTW Wrapped demo', legend: false };
+  const chase = comps.find((c) => c.scorers.length > 1) || null;
+  const other = chase ? comps.find((c) => c !== chase) : null;
+  let closeSlide;
+  if (chase) {
+    const runner = chase.scorers[1];
+    let note = '';
+    if (other && other.winner && other.scorers.length <= 1) {
+      note = `${other.tier} had no chase. ${other.winner.name} took all ${other.total} ${other.metric}.`;
+    } else if (other && other.scorers.length > 1) {
+      const o = other.scorers[1];
+      note = `${other.tier}: ${o.name} took ${placeWord(o.place)} with ${o.gained} ${other.metric}.`;
+    }
+    closeSlide = {
+      kicker, color: 'ember', headline: 'So close at the top.',
+      hero: {
+        value: placeWord(runner.place),
+        label: `${chase.tier.toUpperCase()} · ${chase.boss.toUpperCase()}`,
+        sub: `${runner.name} · ${runner.gained} ${chase.metric}, ${chase.winner.gained - runner.gained} behind ${chase.winner.name}`,
+      },
+      note,
+      footer: 'OATH FORSAKEN · SLIDE 3 OF 4',
+    };
+  } else {
+    closeSlide = {
+      kicker, color: 'ember', headline: 'Nobody got close.',
+      hero: winnerBlock(high),
+      note: 'Both tiers were runaways.',
+      footer: 'OATH FORSAKEN · SLIDE 3 OF 4',
+    };
+  }
+
   const slides = [
     {
-      ...base,
-      title: 'BOTW Winners',
-      verdict: 'Boss of the Week, the week that ended December 18, 2026.',
-      sections: comps.map(winnerSection),
-      footer: 'Slide 1 of 4',
+      kicker, color: 'crimson',
+      headline: high.winner && low.winner
+        ? 'Two winners took the whole week.'
+        : 'The week had its winners.',
+      hero: winnerBlock(high),
+      second: winnerBlock(low),
+      footer: 'OATH FORSAKEN · SLIDE 1 OF 4',
     },
     {
-      ...base,
-      title: "The Clan's Week",
-      verdict: 'The whole week in numbers.',
-      sections: [{ title: 'The week in numbers', groups: [{ label: 'Totals', entries: weekEntries }] }],
-      footer: 'Slide 2 of 4',
+      kicker, color: 'violet',
+      headline: 'The whole clan. One week.',
+      hero: {
+        value: String(high.total),
+        label: `${high.metric.toUpperCase()} · CLAN TOTAL`,
+        sub: `${high.boss} · ${high.tier}`,
+      },
+      tiles: [
+        { value: String(low.total), label: `${low.metric} in ${low.tier}` },
+        { value: String(everyone.size), label: 'took part in each tier' },
+        { value: String(scoredNames.size), label: 'scored at all' },
+      ],
+      footer: 'OATH FORSAKEN · SLIDE 2 OF 4',
     },
+    closeSlide,
     {
-      ...base,
-      title: 'Close Calls',
-      verdict: 'The places behind the winners.',
-      sections: comps.map(closeSection),
-      footer: 'Slide 3 of 4',
-    },
-    {
-      ...base,
-      title: 'Your Card',
-      verdict: 'Your place in this BOTW.',
-      sections: [{
-        title: 'Just for you',
-        groups: [{
-          label: 'Private',
-          entries: [{
-            name: 'Tap Your card below',
-            facts: 'Only you see it. It shows your place and your gains in both tiers.',
-          }],
-        }],
-      }],
-      footer: 'Slide 4 of 4',
+      kicker, color: 'teal',
+      headline: 'Your week is on its own card.',
+      hero: {
+        value: 'YOU',
+        label: 'YOUR PLACE · YOUR GAINS',
+        sub: 'Only the person who taps sees it.',
+      },
+      note: 'Tap Your card under this post.',
+      footer: 'OATH FORSAKEN · SLIDE 4 OF 4',
     },
   ];
   return { comps, slides };
@@ -242,38 +242,64 @@ function placeWord(place) {
   return `${place}th`;
 }
 
-// Pure: the personal card for one RSN (or the no-result card).
+// Pure: the personal card for one RSN (or the no-result card),
+// in the same wrapped-slide shape as the shared slides.
 function yourCardModel(model, rsn) {
-  const base = { refreshedText: 'BOTW Wrapped demo', legend: false, title: 'Your Card', footer: 'Only you can see this.' };
+  const base = {
+    kicker: 'YOUR CARD · BOSS OF THE WEEK', color: 'teal',
+    footer: 'ONLY YOU CAN SEE THIS',
+  };
   const key = String(rsn || '').trim().toLowerCase();
   if (!key) {
     return {
       ...base,
-      verdict: 'No RuneScape name is linked to you yet.',
-      sections: [{ title: 'Your BOTW', calm: 'Ask staff to link your RSN, then tap Your card again.' }],
+      headline: 'No name linked yet.',
+      hero: {
+        value: '?',
+        label: 'NO RUNESCAPE NAME LINKED',
+        sub: 'Ask staff to link your RSN, then tap Your card again.',
+      },
     };
   }
-  const entries = [];
-  let found = false;
+  const results = [];
   for (const c of model.comps) {
     const row = c.rows.find((r) => r.username === key);
-    if (!row) {
-      entries.push({ name: `${c.tier} · ${c.boss}`, facts: 'You were not in this one.' });
-      continue;
-    }
-    found = true;
-    entries.push({
-      name: `${c.tier} · ${c.boss}`,
-      facts: row.gained > 0
-        ? `${placeWord(row.place)} of ${c.tookPart}, ${row.gained} ${c.metric}.`
-        : `Took part, no score. The clan total was ${c.total} ${c.metric}.`,
-      chip: row.gained > 0 ? { text: placeWord(row.place), tone: 'today' } : undefined,
-    });
+    if (row) results.push({ comp: c, row });
   }
+  if (!results.length) {
+    return {
+      ...base,
+      headline: 'You sat this one out.',
+      hero: { value: '0', label: 'NOT IN THIS BOTW', sub: 'The next one is coming.' },
+    };
+  }
+  // The hero is the better result: a score beats no score, then the
+  // better place wins.
+  results.sort((a, b) => {
+    const ga = a.row.gained > 0 ? 0 : 1;
+    const gb = b.row.gained > 0 ? 0 : 1;
+    if (ga !== gb) return ga - gb;
+    return a.row.place - b.row.place;
+  });
+  const best = results[0];
+  const rest = results.slice(1);
+  const display = best.row.name || rsn;
   return {
     ...base,
-    verdict: found ? `Your BOTW, ${rsn}.` : 'You were not in this BOTW.',
-    sections: [{ title: 'Your BOTW', groups: [{ label: 'Your results', entries }] }],
+    headline: `Your BOTW, ${display}.`,
+    hero: {
+      value: best.row.gained > 0 ? placeWord(best.row.place) : '—',
+      label: `${best.comp.tier.toUpperCase()} · ${best.comp.boss.toUpperCase()}`,
+      sub: best.row.gained > 0
+        ? `${best.row.gained} ${best.comp.metric}, ${placeWord(best.row.place)} of ${best.comp.tookPart}`
+        : `Took part, no score. The clan total was ${best.comp.total} ${best.comp.metric}.`,
+    },
+    tiles: rest.map(({ comp: c, row }) => ({
+      value: row.gained > 0 ? placeWord(row.place) : '—',
+      label: row.gained > 0
+        ? `${c.tier} · ${row.gained} ${c.metric}`
+        : `${c.tier} · took part, no score`,
+    })),
   };
 }
 
@@ -302,7 +328,7 @@ function components(current) {
 async function slideMessagePayload(n) {
   const model = await loadModel();
   if (!model) return null;
-  const files = await staffCard.cardFiles('wrapped.png', model.slides[n - 1]);
+  const files = await staffCard.cardFiles('wrapped.png', model.slides[n - 1], '/wrapped-slide');
   if (!files) return null;
   let content = '';
   if (n === 1) {
@@ -325,11 +351,11 @@ async function handleWrappedButton(interaction) {
     let rsn = null;
     try { rsn = rsnLinks.activeRsnOf(interaction.user.id, rsnLinks.loadLinksSafe()); } catch { rsn = null; }
     const payload = yourCardModel(model, rsn);
-    const files = await staffCard.cardFiles('wrapped-mine.png', payload);
+    const files = await staffCard.cardFiles('wrapped-mine.png', payload, '/wrapped-slide');
     if (files) {
       await interaction.reply({ embeds: [], files, ephemeral: true, allowedMentions: { parse: [] } });
     } else {
-      await interaction.reply({ content: payload.verdict, ephemeral: true });
+      await interaction.reply({ content: payload.headline || 'Your card is not loading right now.', ephemeral: true });
     }
     return;
   }
