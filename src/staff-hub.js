@@ -98,8 +98,17 @@ function longDay(ms) {
 // builds its embed form with a raw mention; the card standard is
 // names once and no raw ids, so the card formats its own.)
 function who(row) {
-  const name = row.name || row.rsn || 'Someone';
-  return row.rsn && row.rsn !== name ? `${name} [${row.rsn}]` : name;
+  // Live rows sometimes arrive with the name ALREADY carrying the
+  // bracketed RSN ("Gamma [Bud Curzon]"); strip that off first so the
+  // RSN is never shown twice (seen live on the hub card Dec 19, 2026).
+  let name = String(row.name || '').trim();
+  const rsn = String(row.rsn || '').trim();
+  if (rsn) {
+    const suffix = ` [${rsn}]`;
+    while (name.endsWith(suffix)) name = name.slice(0, name.length - suffix.length).trim();
+  }
+  if (!name) name = rsn || 'Someone';
+  return rsn && rsn.toLowerCase() !== name.toLowerCase() ? `${name} [${rsn}]` : name;
 }
 
 function readContacted(files = {}) {

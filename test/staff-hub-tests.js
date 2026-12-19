@@ -150,6 +150,26 @@ async function runTests() {
     ok('model: verdict sums the queues, oldest wait leads, sections carry the detail, names once, no ids');
   }
 
+  // ---- 3b. names that arrive pre-bracketed (live shape, Dec 19, 2026) --------
+  {
+    const m2 = hub.buildModel({
+      queueRows: queueRows(),
+      reminderRows: {
+        notApplied: [],
+        guests: [{ userId: U3, name: 'Gamma [Bud Curzon]', rsn: 'Bud Curzon', since: NOW - 14 * DAY, stage: 14 }],
+        goneQuiet: [{ userId: U4, name: 'haaqo [haaqo]', rsn: 'haaqo', days: 41, lastActive: null, standing: 'Friend of the Clan', mark: 30, spell: null }],
+      },
+      contacted: {},
+      womState: { cases: [], sent: {}, names: {} },
+      now: NOW,
+    });
+    const g2 = m2.sections[1].groups.find((g) => g.label === 'Guests to check in with').entries[0];
+    assert.strictEqual(g2.name, 'Gamma [Bud Curzon]', 'a pre-bracketed guest name shows the RSN once');
+    const q2 = m2.sections[1].groups.find((g) => g.label === 'Gone quiet').entries[0];
+    assert.strictEqual(q2.name, 'haaqo', 'name equal to the RSN shows once, no brackets');
+    ok('names: rows that arrive pre-bracketed never show the RSN twice');
+  }
+
   // ---- 4. all clear ------------------------------------------------------------
   {
     const empty = queueRows().map((r) => ({ ...r, count: 0, oldestLabel: null, oldestAt: null, waited: null }));
