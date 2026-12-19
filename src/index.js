@@ -630,6 +630,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleHoldSelect(interaction);
       } else if (interaction.customId === 'modmail:pick') {
         await handleModmailSelect(interaction);
+      } else if (interaction.customId === 'm360:pick') {
+        await require('./member-360').handleMember360Select(interaction);
       } else if (interaction.customId === 'webctl:member') {
         await handleWebsiteControlsSelect(interaction);
       } else {
