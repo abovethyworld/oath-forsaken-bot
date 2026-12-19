@@ -234,7 +234,10 @@ client.once(Events.ClientReady, async (c) => {
   const guildNow = () => client.guilds.cache.get(config.guildId);
   const DAILY = [
     { name: 'seniority', fn: () => syncSeniority(client) },
-    { name: 'leaver-close', fn: () => require('./leaver-cleanup').closeExpiredCases(client, guildNow()) },
+    // Leaver-close runs every 6 hours (the owner's ruling, Dec 18,
+    // 2026): daily left a case open up to a day past its day-7
+    // boundary.
+    { name: 'leaver-close', fn: () => require('./leaver-cleanup').closeExpiredCases(client, guildNow()), periodMs: 6 * jobs.HOUR_MS },
     { name: 'leaver-reconcile', fn: () => require('./leaver-cleanup').reconcileMembership(client, guildNow()) },
     { name: 'friends', fn: () => syncFriends(client) },
     { name: 'total-roles', fn: () => syncTotalRoles(client) },
@@ -252,7 +255,10 @@ client.once(Events.ClientReady, async (c) => {
     { name: 'wom-warm', fn: () => warmMemberStats(), label: 'WOM member warm failed' },
     { name: 'profiles', fn: () => warmProfiles() },
     { name: 'drift', fn: () => syncDrift(client) },
-    { name: 'calendar', fn: () => syncCalendar(client) },
+    // Calendar runs every 3 hours (the owner's ruling, Dec 18, 2026):
+    // a daily refresh left a moved or new event invisible on the
+    // panel for up to a day.
+    { name: 'calendar', fn: () => syncCalendar(client), periodMs: 3 * jobs.HOUR_MS },
     { name: 'thread-keepawake', fn: () => keepThreadAwake(client) },
     { name: 'rename-watch', fn: () => watchRenames(client), label: 'Rename watch failed' },
     { name: 'pet-sync', fn: () => syncAllPets(), label: 'Pet ownership sync failed' },
