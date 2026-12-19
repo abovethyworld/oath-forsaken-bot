@@ -3,7 +3,8 @@
 // Wrapped demo (Dec 19, 2026, the owner: "Try building it and show me
 // what you think that could be like."): a flip-through recap of the
 // BOTW that ended Dec 18, 2026, posted in Bot-Commands-Staff only.
-// Four slides: the winners, the clan's week, the close calls, and a
+// Slides: the winners, the clan's week, first on the board (when
+// the bot's standings snapshots hold one), the close calls, and a
 // personal card each tapper sees alone. Every number is computed
 // from the two Wise Old Man competitions at read time; nothing is
 // typed in by hand beyond the two competition ids, which ARE the
@@ -12,6 +13,8 @@
 // This is a demo, not a winner announcement: it never posts on its
 // own and never pings. the owner posts the real winners himself.
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const config = require('./config');
 const wom = require('./wom');
@@ -19,8 +22,8 @@ const rsnLinks = require('./rsn-links');
 const staffCard = require('./staff-card');
 
 const COMP_IDS = [169934, 169731]; // HT BOTW Zulrah, LT BOTW Barrows
-const SLIDES = 4;
 const CACHE_MS = 10 * 60 * 1000;
+const HISTORY_FILE = path.join(__dirname, '..', 'data', 'comp-history.json');
 const METRIC_BY_BOSS = { Zulrah: 'Zulrah KC', Barrows: 'Barrows chests' };
 
 let cache = null; // { at, model }
@@ -54,6 +57,7 @@ function compModel(comp) {
   const rows = standingsOf(comp);
   const scorers = rows.filter((r) => r.gained > 0);
   return {
+    id: comp.id || null,
     tier: tierOf(comp.title),
     boss,
     metric: METRIC_BY_BOSS[boss] || `${boss} KC`,
@@ -134,13 +138,50 @@ function announcementText(model, mentions) {
 
 const MONTHS = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE',
   'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
+const MONTHS_TITLE = ['January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// The bot's own standings snapshots (src/competitions.js writes
+// data/comp-history.json, a few a day). The first snapshot holding
+// any gain names who was first on the board, and the day by which
+// they were there. The snapshots run hours apart, so this is a
+// day, never a moment; the slide words it that way.
+function firstOnBoard(snapshots, compId) {
+  const mine = (snapshots || [])
+    .filter((s) => s && s.compId === compId)
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  for (const s of mine) {
+    const scorers = Object.entries(s.ranks || {})
+      .filter(([, v]) => v && v.gained > 0)
+      .sort((a, b) => (b[1].gained - a[1].gained) || a[0].localeCompare(b[0]));
+    if (scorers.length) {
+      const at = new Date(s.at);
+      return {
+        name: scorers[0][0],
+        gained: scorers[0][1].gained,
+        dayText: `${WEEKDAYS[at.getUTCDay()]}, ${MONTHS_TITLE[at.getUTCMonth()]} ${at.getUTCDate()}`,
+      };
+    }
+  }
+  return null;
+}
+
+function loadSnapshots() {
+  try {
+    const data = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
+    return Array.isArray(data && data.snapshots) ? data.snapshots : [];
+  } catch {
+    return [];
+  }
+}
 
 // Pure: the four shared slide payloads (wrapped-slide card shape).
 // The look follows the recap language the owner ordered researched on
 // Dec 19, 2026: one fact per screen, the number enormous, the
 // headline states the insight, loud colour per slide, supporting
 // numbers only as a bottom tile row.
-function buildModel(high, low) {
+function buildModel(high, low, snapshots = []) {
   const comps = [high, low];
   const everyone = new Set();
   const scoredNames = new Set();
@@ -183,14 +224,12 @@ function buildModel(high, low) {
         sub: `${runner.name} · ${runner.gained} ${chase.metric}, ${chase.winner.gained - runner.gained} behind ${chase.winner.name}`,
       },
       note,
-      footer: 'OATH FORSAKEN · SLIDE 3 OF 4',
     };
   } else {
     closeSlide = {
       kicker, color: 'ember', headline: 'Nobody got close.',
       hero: winnerBlock(high),
       note: 'Both tiers were runaways.',
-      footer: 'OATH FORSAKEN · SLIDE 3 OF 4',
     };
   }
 
@@ -202,7 +241,6 @@ function buildModel(high, low) {
         : 'The week had its winners.',
       hero: winnerBlock(high),
       second: winnerBlock(low),
-      footer: 'OATH FORSAKEN · SLIDE 1 OF 4',
     },
     {
       kicker, color: 'violet',
@@ -217,7 +255,6 @@ function buildModel(high, low) {
         { value: String(everyone.size), label: 'took part in each tier' },
         { value: String(scoredNames.size), label: 'scored at all' },
       ],
-      footer: 'OATH FORSAKEN · SLIDE 2 OF 4',
     },
     closeSlide,
     {
@@ -229,9 +266,28 @@ function buildModel(high, low) {
         sub: 'Only the person who taps sees it.',
       },
       note: 'Tap Your card under this post.',
-      footer: 'OATH FORSAKEN · SLIDE 4 OF 4',
     },
   ];
+
+  // First on the board, from the bot's standings snapshots. High
+  // Tier's first scorer leads; the slide exists only when the
+  // snapshots hold one.
+  const firstComp = comps.find((c) => firstOnBoard(snapshots, c.id)) || null;
+  if (firstComp) {
+    const first = firstOnBoard(snapshots, firstComp.id);
+    slides.splice(2, 0, {
+      kicker, color: 'royal',
+      headline: 'Someone had to start it.',
+      hero: {
+        value: '1ST',
+        label: 'FIRST ON THE BOARD',
+        sub: `${first.name} · ${first.gained} ${firstComp.metric}, on the board by ${first.dayText}`,
+      },
+    });
+  }
+  slides.forEach((s, i) => {
+    s.footer = `OATH FORSAKEN · SLIDE ${i + 1} OF ${slides.length}`;
+  });
   return { comps, slides };
 }
 
@@ -312,7 +368,7 @@ async function loadModel() {
     comps.push(compModel(comp));
   }
   comps.sort((a, b) => (a.tier === 'High Tier' ? -1 : 1));
-  const model = buildModel(comps[0], comps[1]);
+  const model = buildModel(comps[0], comps[1], loadSnapshots());
   cache = { at: Date.now(), model };
   return model;
 }
@@ -359,8 +415,14 @@ async function handleWrappedButton(interaction) {
     }
     return;
   }
-  const current = Math.min(SLIDES, Math.max(1, Number(parts[2]) || 1));
-  const next = action === 'next' ? (current % SLIDES) + 1 : ((current + SLIDES - 2) % SLIDES) + 1;
+  const model = await loadModel();
+  if (!model) {
+    await interaction.reply({ content: 'The recap is not loading right now. Try again in a bit.', ephemeral: true });
+    return;
+  }
+  const total = model.slides.length;
+  const current = Math.min(total, Math.max(1, Number(parts[2]) || 1));
+  const next = action === 'next' ? (current % total) + 1 : ((current + total - 2) % total) + 1;
   const payload = await slideMessagePayload(next);
   if (!payload) {
     await interaction.reply({ content: 'The recap is not loading right now. Try again in a bit.', ephemeral: true });
@@ -371,7 +433,7 @@ async function handleWrappedButton(interaction) {
 }
 
 module.exports = {
-  COMP_IDS, SLIDES, compModel, buildModel, yourCardModel, placeWord,
+  COMP_IDS, compModel, buildModel, yourCardModel, placeWord, firstOnBoard,
   mentionMap, announcementText, components, slideMessagePayload,
   handleWrappedButton, _clearCache: () => { cache = null; },
 };

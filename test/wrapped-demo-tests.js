@@ -13,8 +13,9 @@ const wd = require('../src/wrapped-demo');
 // One roster of 32: the same people were in both tiers, most with 0.
 const ROSTER = ['Bax Da Boy', 'Ptstud', 'Ben Lad Iron'];
 while (ROSTER.length < 32) ROSTER.push(`Zero${ROSTER.length}`);
-function comp(title, gainsByName) {
+function comp(title, gainsByName, id) {
   return {
+    id,
     title,
     startsAt: '2026-12-11T15:00:00.000Z',
     endsAt: '2026-12-18T15:00:00.000Z',
@@ -25,8 +26,8 @@ function comp(title, gainsByName) {
   };
 }
 
-const high = wd.compModel(comp('Oath Forsaken HT BOTW Zulrah', { 'Bax Da Boy': 76, Ptstud: 4 }));
-const low = wd.compModel(comp('Oath Forsaken LT BOTW Barrows', { 'Ben Lad Iron': 6 }));
+const high = wd.compModel(comp('Oath Forsaken HT BOTW Zulrah', { 'Bax Da Boy': 76, Ptstud: 4 }, 169934));
+const low = wd.compModel(comp('Oath Forsaken LT BOTW Barrows', { 'Ben Lad Iron': 6 }, 169731));
 const model = wd.buildModel(high, low);
 
 (function winners() {
@@ -76,6 +77,26 @@ const model = wd.buildModel(high, low);
   console.log('ok - your card: place and gains per tier, plain when absent or unlinked');
 })();
 
+(function firstOnBoard() {
+  const snaps = [
+    { compId: 169934, at: '2026-12-11T15:23:17.115Z', ranks: { PTstud: { gained: 0 }, 'Bax Da Boy': { gained: 0 } } },
+    { compId: 169934, at: '2026-12-13T19:36:56.919Z', ranks: { PTstud: { gained: 4 }, 'Bax Da Boy': { gained: 0 } } },
+    { compId: 169934, at: '2026-12-14T06:49:09.979Z', ranks: { PTstud: { gained: 4 }, 'Bax Da Boy': { gained: 1 } } },
+  ];
+  const first = wd.firstOnBoard(snaps, 169934);
+  assert.strictEqual(first.name, 'PTstud');
+  assert.strictEqual(first.gained, 4);
+  assert.ok(first.dayText.includes('Sunday, December 13'), first.dayText);
+  assert.strictEqual(wd.firstOnBoard(snaps, 169731), null);
+  const withFirst = wd.buildModel(high, low, snaps);
+  assert.strictEqual(withFirst.slides.length, 5);
+  assert.strictEqual(withFirst.slides[2].hero.value, '1ST');
+  assert.ok(withFirst.slides[2].hero.sub.includes('on the board by Sunday, December 13'), withFirst.slides[2].hero.sub);
+  assert.ok(withFirst.slides[4].footer.includes('SLIDE 5 OF 5'), withFirst.slides[4].footer);
+  assert.strictEqual(model.slides.length, 4, 'no snapshots, no first slide');
+  console.log('ok - first on the board: PTstud by Sunday Dec 13, slide joins the deck');
+})();
+
 (function announcement() {
   const mentions = wd.mentionMap({
     111: { rsns: ['Bax Da Boy'], active: 'Bax Da Boy' },
@@ -105,4 +126,4 @@ const model = wd.buildModel(high, low);
   console.log('ok - buttons: prev, next, your card');
 })();
 
-console.log('wrapped-demo-tests: 6 groups passed');
+console.log('wrapped-demo-tests: 7 groups passed');
