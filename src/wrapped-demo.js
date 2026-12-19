@@ -192,28 +192,28 @@ function buildModel(high, low) {
     };
   };
 
-  const base = { refreshedText: 'BOTW Wrapped demo' };
+  const base = { refreshedText: 'BOTW Wrapped demo', legend: false };
   const slides = [
     {
       ...base,
       title: 'BOTW Winners',
       verdict: 'Boss of the Week, the week that ended December 18, 2026.',
       sections: comps.map(winnerSection),
-      footer: 'Wrapped demo · Slide 1 of 4',
+      footer: 'Slide 1 of 4',
     },
     {
       ...base,
       title: "The Clan's Week",
       verdict: 'The whole week in numbers.',
       sections: [{ title: 'The week in numbers', groups: [{ label: 'Totals', entries: weekEntries }] }],
-      footer: 'Wrapped demo · Slide 2 of 4',
+      footer: 'Slide 2 of 4',
     },
     {
       ...base,
       title: 'Close Calls',
       verdict: 'The places behind the winners.',
       sections: comps.map(closeSection),
-      footer: 'Wrapped demo · Slide 3 of 4',
+      footer: 'Slide 3 of 4',
     },
     {
       ...base,
@@ -229,7 +229,7 @@ function buildModel(high, low) {
           }],
         }],
       }],
-      footer: 'Wrapped demo · Slide 4 of 4',
+      footer: 'Slide 4 of 4',
     },
   ];
   return { comps, slides };
@@ -244,7 +244,7 @@ function placeWord(place) {
 
 // Pure: the personal card for one RSN (or the no-result card).
 function yourCardModel(model, rsn) {
-  const base = { refreshedText: 'BOTW Wrapped demo', title: 'Your Card', footer: 'Only you can see this.' };
+  const base = { refreshedText: 'BOTW Wrapped demo', legend: false, title: 'Your Card', footer: 'Only you can see this.' };
   const key = String(rsn || '').trim().toLowerCase();
   if (!key) {
     return {
