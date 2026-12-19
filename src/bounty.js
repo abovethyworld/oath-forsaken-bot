@@ -475,10 +475,21 @@ async function postBountyContract(interaction, { query, daysOverride = null, pro
   });
 }
 
+// The instant a bounty stops accepting claims: its stamped expiry,
+// or the createdAt + days fallback the sweep uses. The sweep only
+// runs every 6 hours, so the claim path checks this itself (a bounty
+// could otherwise be claimed hours past its posted close).
+function bountyExpiresAt(b) {
+  return b.expiresAt || (b.createdAt || 0) + (b.days || 14) * DAY_MS;
+}
+function bountyExpired(b, now = Date.now()) {
+  return !!b && bountyExpiresAt(b) <= now;
+}
+
 async function handleClaim(interaction, bountyId) {
   const state = loadState();
   const bounty = state.bounties[bountyId];
-  if (!bounty || !bounty.active) {
+  if (!bounty || !bounty.active || bountyExpired(bounty)) {
     await interaction.reply({ content: 'This bounty is no longer active.', ephemeral: true }).catch(() => {});
     return;
   }
@@ -511,7 +522,7 @@ async function handleClaim(interaction, bountyId) {
   return mutateBounty(async () => {
     const state = loadState();
     const bounty = state.bounties[bountyId];
-    if (!bounty || !bounty.active) {
+    if (!bounty || !bounty.active || bountyExpired(bounty)) {
       await interaction.reply({ content: 'This bounty is no longer active.', ephemeral: true }).catch(() => {});
       return;
     }
@@ -991,7 +1002,7 @@ async function sweepExpiredBounties(client) {
       } catch (err) {
         console.warn('Bounty button repair failed:', err.message);
       }
-      const expiresAt = b.expiresAt || (b.createdAt || 0) + (b.days || 14) * DAY_MS;
+      const expiresAt = bountyExpiresAt(b);
 
       if (expiresAt > now) {
         // Last call window. The stamp lands only AFTER a confirmed
@@ -1096,4 +1107,4 @@ async function handleBountyButton(interaction) {
   if (action === 'lock') return handleLock(interaction, id);
 }
 
-module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract, _internals: { fetchFeedLines, claimPingRoleId, claimPingUserId } };
+module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract, _internals: { fetchFeedLines, claimPingRoleId, claimPingUserId, bountyExpiresAt, bountyExpired } };
