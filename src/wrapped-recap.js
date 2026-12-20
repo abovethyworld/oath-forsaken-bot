@@ -4,11 +4,15 @@
 // "build it with claude". Design: wrapped-osrs-design.md (Dec 19).
 //
 // One post per finished comp pair: the winners announcement on top,
-// Prev and Next flip the slides, and a Your card button shows the
-// tapper their own week. The standard deck, in the design's order:
+// Prev and Next flip the slides. The standard deck, in the design's
+// order:
 //
-//   cover, guess first, winners, the clan's week, first on the
-//   board, the drops, the toll, close calls, your card
+//   cover, guess first, winners, the clan's week, personal best,
+//   the drops, the toll, close calls
+//
+// The personal your-card slide and its button were removed
+// (the owner, Dec 20, 2026: "remove the part about you or whatever
+// and remove the button for checking your self").
 //
 // One rule runs through everything: no invented numbers. A slide
 // whose data is not real for the comp is left out of that deck.
@@ -604,14 +608,6 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
     });
   }
 
-  // 8. Your card: the explainer; the card itself is personal.
-  slides.push({
-    id: 'yours', color: 'teal', surface: 'parchment', kicker,
-    headline: 'Your week is on its own card.',
-    hero: { value: 'YOU', label: 'YOUR PLACE · YOUR GAINS', sub: 'Only the person who taps sees it.' },
-    note: 'Tap Your card under this post.',
-  });
-
   slides.forEach((s, i) => {
     s.theme = 'osrs';
     s.footer = `OATH FORSAKEN · SLIDE ${i + 1} OF ${slides.length}`;
@@ -756,73 +752,6 @@ function guessReply(model, index) {
   };
 }
 
-// One label from the tapper's own numbers (design section 2, slide 8).
-function statusLabel(model, results) {
-  const scored = results.filter((r) => r.row.gained > 0);
-  if (!scored.length) return 'took part';
-  const names = new Set(results.map((r) => norm(r.row.name)).concat(results.map((r) => norm(r.row.username))));
-  if (model.first && names.has(norm(model.first.name))) return 'first to score';
-  for (const { comp: c, row } of scored) {
-    const trail = snapshotTrail(model.snapshots, c.id, row.name);
-    const firstHit = trail.find((p) => p.gained > 0);
-    if (firstHit && c.startsAt && firstHit.at - c.startsAt * 1000 <= DAY_MS) return 'scored on day one';
-  }
-  for (const { comp: c, row } of scored) {
-    if (!c.endsAt) continue;
-    const cut = c.endsAt * 1000 - 2 * DAY_MS;
-    const trail = snapshotTrail(model.snapshots, c.id, row.name).filter((p) => p.at <= cut);
-    if (trail.length && row.gained - trail[trail.length - 1].gained >= row.gained / 2) return 'late surge';
-  }
-  if (model.comps.length > 1 && scored.length === 1) return 'one boss all week';
-  return 'on the board';
-}
-
-function yourCardModel(model, rsn) {
-  const base = { kicker: 'YOUR CARD · BOSS OF THE WEEK', color: 'teal', theme: 'osrs', footer: 'ONLY YOU CAN SEE THIS' };
-  const key = String(rsn || '').trim().toLowerCase();
-  if (!key) {
-    return {
-      ...base,
-      headline: 'No name linked yet.',
-      hero: { value: '?', label: 'NO RUNESCAPE NAME LINKED', sub: 'Ask staff to link your RSN, then tap Your card again.' },
-    };
-  }
-  const results = [];
-  for (const c of model.comps) {
-    const row = c.rows.find((r) => r.username === key);
-    if (row) results.push({ comp: c, row });
-  }
-  if (!results.length) {
-    return { ...base, headline: 'You sat this one out.', hero: { value: '0', label: 'NOT IN THIS BOTW', sub: 'The next one is coming.' } };
-  }
-  // Biggest gain first; with no score anywhere, the comps keep their
-  // order (High Tier, the headline comp, leads).
-  results.sort((a, b) => b.row.gained - a.row.gained || (a.row.gained > 0 ? a.row.place - b.row.place : 0));
-  const best = results[0];
-  const label = statusLabel(model, results);
-  const display = best.row.name || rsn;
-  return {
-    ...base,
-    art: bossArt(best.comp),
-    headline: `Your BOTW, ${display}.`,
-    hero: {
-      value: best.row.gained > 0 ? placeWord(best.row.place) : '-',
-      label: `${best.comp.tier.toUpperCase()} · ${best.comp.boss.toUpperCase()}`,
-      sub: best.row.gained > 0
-        ? `${best.row.gained} ${best.comp.metric}, ${placeWord(best.row.place)} of ${best.comp.tookPart}`
-        : `You took part. The clan total was ${best.comp.total} ${best.comp.metric}.`,
-    },
-    tiles: [
-      { value: label.toUpperCase(), label: 'your week in one line' },
-      ...results.slice(1).map(({ comp: c, row }) => ({
-        value: row.gained > 0 ? placeWord(row.place) : '-',
-        label: row.gained > 0 ? `${c.tier} · ${row.gained} ${c.metric}` : `${c.tier} · took part`,
-      })),
-    ].slice(0, 3),
-    status: label,
-  };
-}
-
 // --------------------------------------------------------------- receipts
 
 function receiptsText(model, n) {
@@ -843,7 +772,6 @@ function components(model, n) {
   const rows = [new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`recap:prev:${n}`).setLabel('◀ Prev').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`recap:next:${n}`).setLabel('Next ▶').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId('recap:mine').setLabel('Your card').setStyle(ButtonStyle.Primary),
   )];
   if (!slide) return rows;
   const extra = [];
@@ -967,15 +895,6 @@ async function handleRecapButton(interaction) {
     await replyPrivate(interaction, { content: NOT_LOADING });
     return;
   }
-  if (action === 'mine') {
-    let rsn = null;
-    try { rsn = rsnLinks.activeRsnOf(interaction.user.id, rsnLinks.loadLinksSafe()); } catch { rsn = null; }
-    const payload = yourCardModel(model, rsn);
-    const files = await staffCard.cardFiles('recap-mine.png', payload, '/wrapped-slide');
-    if (files) await replyPrivate(interaction, { embeds: [], files });
-    else await replyPrivate(interaction, { content: payload.headline || CARD_DOWN_TEXT });
-    return;
-  }
   if (action === 'guess') {
     const r = guessReply(model, parts[2]);
     if (!r) {
@@ -1026,7 +945,7 @@ module.exports = {
   COMP_IDS, COMP_KILLERS, COMP_UNIQUES, VALUABLE_GP,
   buildRecap, tollOf, dropsOf, dropBoss, killerBoss, uniqueRate, firstScorer, closestFight,
   deathFromMessage, dropFromMessage, parseGp, readGallery,
-  guessReply, recordVote, voteTally, loadVotes, receiptsText, winnerCardPayload, yourCardModel, statusLabel,
+  guessReply, recordVote, voteTally, loadVotes, receiptsText, winnerCardPayload,
   components, cardPayload, slideMessagePayload, handleRecapButton,
   _clearCache: () => { cache = null; },
 };

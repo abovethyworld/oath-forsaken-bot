@@ -122,10 +122,10 @@ function group(name, fn) { fn(); groups += 1; console.log(`ok - ${name}`); }
 
 group('deck order follows the design', () => {
   assert.deepStrictEqual(model.slides.map((s) => s.id),
-    ['cover', 'guess', 'winners', 'week', 'first', 'drops', 'toll', 'close', 'yours']);
+    ['cover', 'guess', 'winners', 'week', 'first', 'drops', 'toll', 'close']);
   model.slides.forEach((s, i) => {
     assert.strictEqual(s.theme, 'osrs');
-    assert.ok(s.footer.endsWith(`SLIDE ${i + 1} OF 9`), s.footer);
+    assert.ok(s.footer.endsWith(`SLIDE ${i + 1} OF ${model.slides.length}`), s.footer);
   });
   assert.strictEqual(byId(model, 'cover').kind, 'cover');
   assert.strictEqual(byId(model, 'guess').kind, 'guess');
@@ -207,8 +207,8 @@ group('toll filter: the four cases', () => {
 group('the deck shrinks when a slide\'s data is absent', () => {
   const ids = (m) => m.slides.map((s) => s.id);
   const noGallery = wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: null, deaths: null });
-  assert.deepStrictEqual(ids(noGallery), ['cover', 'guess', 'winners', 'week', 'first', 'close', 'yours']);
-  assert.ok(noGallery.slides[6].footer.endsWith('SLIDE 7 OF 7'));
+  assert.deepStrictEqual(ids(noGallery), ['cover', 'guess', 'winners', 'week', 'first', 'close']);
+  assert.ok(noGallery.slides[5].footer.endsWith('SLIDE 6 OF 6'));
   const outsideOnly = { records: DROPS.records.filter((d) => d.at < WIN.start), reachedStart: true };
   assert.ok(!ids(wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: outsideOnly, deaths: DEATHS })).includes('drops'),
     'no drop posts in the window: no drops slide');
@@ -327,9 +327,9 @@ group('buttons use the recap: family', () => {
     const rows = wr.components(model, i + 1).map((r) => r.toJSON());
     const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
     all.push(...ids);
-    assert.deepStrictEqual(ids.slice(0, 3), [`recap:prev:${i + 1}`, `recap:next:${i + 1}`, 'recap:mine']);
+    assert.deepStrictEqual(ids.slice(0, 2), [`recap:prev:${i + 1}`, `recap:next:${i + 1}`]);
     if (s.receipts) assert.ok(ids.includes(`recap:receipts:${i + 1}`), s.id);
-    if (s.id === 'guess') assert.deepStrictEqual(ids.slice(3), ['recap:guess:0', 'recap:guess:1', 'recap:guess:2']);
+    if (s.id === 'guess') assert.deepStrictEqual(ids.slice(2), ['recap:guess:0', 'recap:guess:1', 'recap:guess:2']);
     if (s.id === 'winners') assert.ok(ids.includes('recap:winnercard:high') && ids.includes('recap:winnercard:low'));
     rows.forEach((r) => assert.ok(r.components.length <= 5));
   });
@@ -338,26 +338,20 @@ group('buttons use the recap: family', () => {
   assert.ok(!('receipts' in card) && !('winnerCards' in card), 'card payloads carry no receipts');
 });
 
-group('winner cards and your card', () => {
+group('winner cards', () => {
   const hc = wr.winnerCardPayload(model, 'high');
   assert.strictEqual(hc.headline, 'Bax Da Boy');
   assert.strictEqual(hc.hero.value, '76');
   assert.ok(hc.hero.sub.includes('High Tier') && hc.hero.sub.includes('1st of 32'));
   assert.strictEqual(hc.art, 'zulrah-serpentine');
   assert.strictEqual(wr.winnerCardPayload(model, 'low').art, 'barrows-lineup');
-  assert.strictEqual(wr.yourCardModel(model, 'Ptstud').status, 'first to score');
-  assert.strictEqual(wr.yourCardModel(model, 'Bax Da Boy').status, 'late surge');
-  assert.strictEqual(wr.yourCardModel(model, 'Ben Lad Iron').status, 'one boss all week');
-  assert.strictEqual(wr.yourCardModel(model, 'Ben Lad Iron').art, 'barrows-lineup');
-  const zero = wr.yourCardModel(model, 'Zero5');
-  assert.strictEqual(zero.status, 'took part');
-  assert.ok(zero.hero.sub.includes('80 Zulrah KC'), zero.hero.sub);
-  assert.ok(wr.yourCardModel(model, null).headline.includes('No name linked'));
-  assert.strictEqual(wr.yourCardModel(model, 'Not In Comp').headline, 'You sat this one out.');
+  // The personal card is gone (the owner, Dec 20, 2026): no yours
+  // slide in the deck and no recap:mine button anywhere.
+  assert.ok(!model.slides.some((x) => x.id === 'yours'), 'no yours slide');
 });
 
 group('member-facing text carries no em dashes', () => {
-  const text = JSON.stringify(model.slides) + JSON.stringify(wr.yourCardModel(model, 'Ptstud'));
+  const text = JSON.stringify(model.slides);
   assert.ok(!text.includes('\u2014'), 'no em dashes');
 });
 
@@ -420,11 +414,10 @@ async function liveGroup() {
     }
     assert.ok(tollReceipt, 'a toll slide with receipts is in the live deck');
     await tap('recap:winnercard:high');
-    await tap('recap:mine');
     assert.strictEqual(edits.length, 1);
     assert.deepStrictEqual(edits[0].allowedMentions, { parse: [] });
     assert.ok(edits[0].components[1].toJSON().components.some((c) => c.custom_id === 'recap:guess:0'));
-    assert.strictEqual(replies.length, 4);
+    assert.strictEqual(replies.length, 3);
     for (const r of replies) {
       assert.strictEqual(r.ephemeral, true);
       assert.deepStrictEqual(r.allowedMentions, { parse: [] });
