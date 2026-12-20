@@ -136,13 +136,13 @@ function group(name, fn) { fn(); groups += 1; console.log(`ok - ${name}`); }
 
 group('deck order follows the design', () => {
   assert.deepStrictEqual(model.slides.map((s) => s.id),
-    ['cover', 'guess', 'winners', 'week', 'drops', 'toll', 'close']);
+    ['cover', 'winners', 'week', 'drops', 'toll', 'close']);
   model.slides.forEach((s, i) => {
     assert.strictEqual(s.theme, 'osrs');
     assert.ok(s.footer.endsWith(`SLIDE ${i + 1} OF ${model.slides.length}`), s.footer);
   });
   assert.strictEqual(byId(model, 'cover').kind, 'cover');
-  assert.strictEqual(byId(model, 'guess').kind, 'guess');
+  assert.ok(!model.slides.some((x) => x.id === 'guess'), 'no guess slide (the owner, Dec 20, 2026)');
   assert.strictEqual(byId(model, 'drops').kind, 'drops');
   assert.strictEqual(byId(model, 'toll').kind, 'toll');
   assert.strictEqual(byId(model, 'toll').color, 'gold', 'the toll wears gold (per-slide colours, the owner, Dec 20, 2026)');
@@ -221,8 +221,8 @@ group('toll filter: the four cases', () => {
 group('the deck shrinks when a slide\'s data is absent', () => {
   const ids = (m) => m.slides.map((s) => s.id);
   const noGallery = wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: null, deaths: null });
-  assert.deepStrictEqual(ids(noGallery), ['cover', 'guess', 'winners', 'week', 'close']);
-  assert.ok(noGallery.slides[4].footer.endsWith('SLIDE 5 OF 5'));
+  assert.deepStrictEqual(ids(noGallery), ['cover', 'winners', 'week', 'close']);
+  assert.ok(noGallery.slides[3].footer.endsWith('SLIDE 4 OF 4'));
   const outsideOnly = { records: DROPS.records.filter((d) => d.at < WIN.start), reachedStart: true };
   assert.ok(!ids(wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: outsideOnly, deaths: DEATHS })).includes('drops'),
     'no drop posts in the window: no drops slide');
@@ -275,22 +275,6 @@ group('drops: only comp-boss drops count as valuable', () => {
   assert.strictEqual(wr.dropBoss({ ...atBoss, source: 'Barrows' }, [high, low]), 'Barrows');
 });
 
-group('guess first answers right and wrong', () => {
-  const g = byId(model, 'guess');
-  assert.strictEqual(g.headline, undefined);
-  assert.strictEqual(g.options.length, 3);
-  assert.ok(g.options.includes('Bax Da Boy'));
-  const right = wr.guessReply(model, g.options.indexOf('Bax Da Boy'));
-  assert.strictEqual(right.correct, true);
-  assert.ok(right.content.startsWith('Right.'), right.content);
-  const wrongIdx = g.options.findIndex((n) => n !== 'Bax Da Boy');
-  const wrong = wr.guessReply(model, wrongIdx);
-  assert.strictEqual(wrong.correct, false);
-  assert.ok(wrong.content.startsWith(`Not ${g.options[wrongIdx]}.`), wrong.content);
-  assert.ok(!wrong.content.includes('Bax Da Boy'), 'a wrong tap does not spoil the answer');
-  assert.strictEqual(wr.guessReply(model, 7), null);
-});
-
 group('guess votes: first tap counts', () => {
   const votes = {};
   const first = wr.recordVote(votes, 169934, 'user-a', 'Bax Da Boy', true, 1000);
@@ -323,7 +307,7 @@ group('personal best: the fastest arc at a comp boss', () => {
   assert.strictEqual(slide.hero.label, 'NEW ZULRAH BEST');
   assert.strictEqual(slide.hero.sub, 'The old best was 2:08.');
   assert.deepStrictEqual(withPb.slides.map((x) => x.id),
-    ['cover', 'guess', 'winners', 'week', 'pb', 'drops', 'toll', 'close']);
+    ['cover', 'winners', 'week', 'pb', 'drops', 'toll', 'close']);
 });
 
 group('personal best posts parse from the feed shape', () => {
@@ -339,7 +323,6 @@ group('personal best posts parse from the feed shape', () => {
 });
 
 group('deck wording: the lines the owner settled', () => {
-  assert.strictEqual(byId(model, 'guess').note, 'Who\'s your pick? Answer\'s on the next slide.');
   assert.strictEqual(byId(model, 'week').headline, '80 Zulrah kills. 6 Barrows chests.');
   assert.strictEqual(byId(model, 'close').headline, '1st place was a runaway.');
   assert.ok(!byId(model, 'cover').note.includes('UTC'), byId(model, 'cover').note);
@@ -377,7 +360,6 @@ group('buttons use the recap: family', () => {
     all.push(...ids);
     assert.deepStrictEqual(ids.slice(0, 2), [`recap:prev:${i + 1}`, `recap:next:${i + 1}`]);
     if (s.receipts) assert.ok(ids.includes(`recap:receipts:${i + 1}`), s.id);
-    if (s.id === 'guess') assert.deepStrictEqual(ids.slice(2), ['recap:guess:0', 'recap:guess:1', 'recap:guess:2']);
     if (s.id === 'winners') assert.ok(ids.includes('recap:winnercard:high') && ids.includes('recap:winnercard:low'));
     rows.forEach((r) => assert.ok(r.components.length <= 5));
   });
@@ -448,7 +430,6 @@ async function liveGroup() {
     assert.ok(first.content.includes('BOSS OF THE WEEK WINNERS'));
     assert.strictEqual(payloads[0].kind, 'cover');
     await tap('recap:next:1');
-    await tap('recap:guess:0');
     // Find the toll by its receipts: the live deck's length depends
     // on what the snapshots file holds where the suite runs.
     let tollReceipt = null;
@@ -464,8 +445,8 @@ async function liveGroup() {
     await tap('recap:winnercard:high');
     assert.strictEqual(edits.length, 1);
     assert.deepStrictEqual(edits[0].allowedMentions, { parse: [] });
-    assert.ok(edits[0].components[1].toJSON().components.some((c) => c.custom_id === 'recap:guess:0'));
-    assert.strictEqual(replies.length, 3);
+    assert.ok(edits[0].components.some((r) => r.toJSON().components.some((c) => c.custom_id === 'recap:winnercard:high')), 'slide 2 is the winners slide now');
+    assert.strictEqual(replies.length, 2);
     for (const r of replies) {
       assert.strictEqual(r.ephemeral, true);
       assert.deepStrictEqual(r.allowedMentions, { parse: [] });

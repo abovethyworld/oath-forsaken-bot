@@ -7,7 +7,7 @@
 // Prev and Next flip the slides. The standard deck, in the design's
 // order:
 //
-//   cover, guess first, winners, the clan's week, personal best,
+//   cover, winners, the clan's week, personal best,
 //   the drops, the toll, close calls
 //
 // The personal your-card slide and its button were removed
@@ -529,20 +529,11 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null, pbs = 
     });
   }
 
-  // 1. Guess first: who took the first tier.
-  const options = guessOptions(high);
-  if (options) {
-    slides.push({
-      id: 'guess', kind: 'guess', color: 'ember', kicker,
-      // No headline (the owner, Dec 20, 2026: "Who took high tier
-      // sounds dumb. Just remove it."). The names and the pick
-      // line carry the slide.
-      options,
-      answer: high.winner.name,
-      compId: high.id,
-      note: 'Who\'s your pick? Answer\'s on the next slide.',
-    });
-  }
+  // The guess slide is out of the deck (the owner, Dec 20, 2026:
+  // "Remove slide 2 its dumb"). The guess buttons, the vote
+  // store and the answer code stay in place below: an old deck
+  // post's buttons still answer "That question has closed.",
+  // and nothing in the live deck points at them.
 
   // 2. Winners, one per tier, biggest number first.
   const winners = list.filter((c) => c.winner);
