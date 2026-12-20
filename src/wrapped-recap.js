@@ -661,6 +661,21 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null, pbs = 
     s.theme = 'osrs';
     s.footer = `OATH FORSAKEN · SLIDE ${i + 1} OF ${slides.length}`;
     if (Array.isArray(s.receipts)) s.receipts = s.receipts.filter(Boolean);
+    // Drop notes (the owner, Dec 20, 2026: the drop slide shows the
+    // clog luck): a drop whose post carries a note in config
+    // (wrappedRecap.dropNotes, keyed by the Loot-Tracker post id)
+    // wears its luck score, its KC line and its item icon on the
+    // slide. The feed itself carries none of the three; the note
+    // is the record, read off the player's own drop screenshot.
+    if (s.id === 'drops' && s.dropId) {
+      const notes = (config && config.wrappedRecap && config.wrappedRecap.dropNotes) || {};
+      const note = notes[s.dropId];
+      if (note) {
+        if (Number.isFinite(note.score)) s.score = note.score;
+        if (typeof note.kcLine === 'string' && note.kcLine) s.kcLine = note.kcLine;
+        if (typeof note.icon === 'string' && note.icon) s.icon = note.icon;
+      }
+    }
   });
   return { comps: list, window: win, kicker, slides, toll: tollData, drops: dropData, snapshots };
 }
@@ -701,6 +716,7 @@ function dropsSlide(data, comps, kicker, win) {
       headline: `${u.player} hit the 1 in ${u.rate}.`,
       item: u.item,
       who: u.player,
+      dropId: u.id,
       hero: { value: `1 IN ${u.rate}`, label: u.item.toUpperCase(), sub: longDay(u.at) },
       tiles: tilesFrom([...data.uniques.slice(1), ...big]),
       receipts,
@@ -820,8 +836,9 @@ function receiptsText(model, n) {
 
 function cardPayload(slide) {
   // The slide id rides along: the card service's deck renderer
-  // dispatches on it (Claude pass, Dec 20, 2026).
-  const { receipts, winnerCards, answer, compId, ...card } = slide;
+  // dispatches on it (Claude pass, Dec 20, 2026). The drop id
+  // stays home: it only keys the config's drop notes.
+  const { receipts, winnerCards, answer, compId, dropId, ...card } = slide;
   return card;
 }
 

@@ -241,6 +241,28 @@ group('the deck shrinks when a slide\'s data is absent', () => {
   assert.strictEqual(byId(zeroDeaths, 'toll').hero.value, '0', 'a covered window with no boss deaths says 0');
 });
 
+group('drops: a noted drop wears its clog luck (the owner, Dec 20, 2026)', () => {
+  // The onyx post carries a drop note in config (read off the
+  // player's own drop screenshot): score, KC line and icon ride
+  // the slide and its card payload; the drop id itself stays home.
+  const noted = wr.dropFromMessage(lootPost('2026-12-16T12:30:00Z', 'Bax Da Boy', 'Uncut onyx', '2,100,000 gp', 'Zulrah'));
+  noted.id = '1582894495731556593';
+  const m = wr.buildRecap({ comps: [high, low], drops: { records: [noted], reachedStart: true } });
+  const d = byId(m, 'drops');
+  assert.strictEqual(d.score, 95);
+  assert.strictEqual(d.kcLine, 'AT 25 KC');
+  assert.ok(typeof d.icon === 'string' && d.icon.length > 100, 'the item icon rides the slide');
+  const p = wr.cardPayload(d);
+  assert.strictEqual(p.score, 95, 'the luck reaches the card');
+  assert.strictEqual(p.dropId, undefined, 'the drop id never reaches the card');
+  // An unnoted drop carries none of it.
+  const plain = wr.dropFromMessage(lootPost('2026-12-15T12:00:00Z', 'Bax Da Boy', 'Tanzanite fang', '1,800,000 gp', 'Zulrah'));
+  const m2 = wr.buildRecap({ comps: [high, low], drops: { records: [plain], reachedStart: true } });
+  const d2 = byId(m2, 'drops');
+  assert.strictEqual(d2.score, undefined);
+  assert.strictEqual(d2.icon, undefined);
+});
+
 group('drops: a real comp unique is crowned with its rate', () => {
   const fang = wr.dropFromMessage(lootPost('2026-12-15T12:00:00Z', 'Bax Da Boy', 'Tanzanite fang', '1,800,000 gp', 'Zulrah'));
   const onyx = wr.dropFromMessage(lootPost('2026-12-16T12:30:00Z', 'Bax Da Boy', 'Uncut onyx', '1,500,000 gp', 'Zulrah'));
