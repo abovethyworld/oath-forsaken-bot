@@ -1,11 +1,11 @@
-// Tests for the Staff Hub card (src/staff-hub.js, Dec 19, 2026): the
-// pure model over fixture rows (verdict math, START HERE pick across
-// every source, urgency tones, calm lines for empty queues, the
-// contacted note, quiet rows past a mark only, WOM cases grouped by
-// heading), the button set (jump links, Refresh, the panels' own
-// Mark contacted and WOM case buttons, four-row budget), the staff
-// gate on Refresh, and the post / pin-once / edit-in-place refresh
-// against a fake channel, card first with an embed fallback.
+// Tests for the Staff Hub card (src/staff-hub.js, Dec 19, 2026;
+// summary-only shape Dec 20, 2026): the pure model over fixture
+// queue rows (verdict math, START HERE pick across the six queues,
+// urgency tones, calm lines for empty queues, one summary section
+// and no detail sections), the button set (jump links and Refresh
+// only), the staff gate on Refresh, and the post / pin-once /
+// edit-in-place refresh against a fake channel, card first with an
+// embed fallback.
 // Run with: node test/staff-hub-tests.js
 // Stubs only: the panel record lives in memory, queue fixtures in a
 // temp dir. No Discord, no real data/ reads or writes.
@@ -33,8 +33,6 @@ require.cache[storePath].exports = {
 const { Collection } = require('discord.js');
 const hub = require('../src/staff-hub');
 const na = require('../src/needs-attention');
-const reminderPanel = require('../src/reminder-panel');
-const womSync = require('../src/wom-sync-alerts');
 const config = require('../src/config');
 
 const GUILD = config.guildId;
@@ -43,10 +41,6 @@ const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 const EPOCH = 1420070400000n;
 const idAt = (ms) => String((BigInt(ms) - EPOCH) << 22n);
-const U1 = idAt(NOW - 400 * DAY);
-const U2 = idAt(NOW - 401 * DAY);
-const U3 = idAt(NOW - 402 * DAY);
-const U4 = idAt(NOW - 403 * DAY);
 const ID_LIKE = /\b\d{17,19}\b/;
 
 let passed = 0;
@@ -63,31 +57,6 @@ function queueRows() {
   ];
 }
 
-function reminderRows() {
-  return {
-    notApplied: [
-      { userId: U1, name: 'Grub', rsn: null, since: NOW - DAY, stage: 1 },
-    ],
-    guests: [
-      { userId: U3, name: 'Gamma', rsn: 'Bud Curzon', since: NOW - 14 * DAY, stage: 14 },
-      { userId: U2, name: 'haaqo', rsn: null, since: NOW - 3 * DAY, stage: 3 },
-    ],
-    goneQuiet: [
-      { userId: U4, name: 'Huddy', rsn: 'HooliganHud', standing: 'Member', days: 43, mark: 30, lastActive: '2026-11-06', spell: 'l:1' },
-      { userId: U1, name: 'Sam', rsn: null, standing: 'Guest', days: 120, mark: 0, lastActive: null, spell: 'a:2' },
-    ],
-  };
-}
-
-function womState() {
-  return {
-    cases: [
-      { key: 'remove:1090761976898130042:rolitin', kind: 'remove', rsns: ['Rolitin'], line: 'Wolf (Rolitin). Remove from the group by hand.' },
-    ],
-    sent: { 'remove:1090761976898130042:rolitin': NOW - 15 * HOUR },
-  };
-}
-
 async function runTests() {
   // ---- 1. tones -------------------------------------------------------------
   {
@@ -96,120 +65,55 @@ async function runTests() {
     assert.strictEqual(hub.toneForAge(13 * DAY), 'days');
     assert.strictEqual(hub.toneForAge(14 * DAY), 'overdue');
     assert.strictEqual(hub.toneForAge(null), 'none');
-    assert.strictEqual(hub.toneForStage(1), 'today');
-    assert.strictEqual(hub.toneForStage(7), 'days');
-    assert.strictEqual(hub.toneForStage(14), 'overdue');
-    ok('tones: blue under a day, amber under two weeks, red at two weeks; day stages match');
-  }
-
-  // ---- 2. case line split -----------------------------------------------------
-  {
-    assert.deepStrictEqual(hub.caseParts('Wolf (Rolitin). Remove from the group by hand.'),
-      { name: 'Wolf [Rolitin]', action: 'Remove from the group by hand.' });
-    assert.deepStrictEqual(hub.caseParts('No dots here'), { name: 'No dots here', action: null });
-    ok('case lines: name in brackets, action kept whole');
+    ok('tones: blue under a day, amber under two weeks, red at two weeks');
   }
 
   // ---- 3. the model -----------------------------------------------------------
   {
-    const model = hub.buildModel({
-      queueRows: queueRows(),
-      reminderRows: reminderRows(),
-      contacted: { [`guest:${U3}`]: { stage: 7, at: NOW - 8 * DAY } },
-      womState: womState(),
-      now: NOW,
-    });
+    const model = hub.buildModel({ queueRows: queueRows(), now: NOW });
     assert.strictEqual(model.verdict, '13 things need a person today.');
     assert.deepStrictEqual(model.startHere,
       { text: 'Huddy [HooliganHud] has gone quiet. Longest wait on the card.', chip: '43 days' },
       'the longest wait leads, as a sentence with its wait');
+    assert.strictEqual(model.sections.length, 1, 'the Needs Attention summary is the only section');
     const naSec = model.sections[0];
+    assert.strictEqual(naSec.title, 'Needs Attention');
     const apps = naSec.groups[0].entries[0];
     assert.deepStrictEqual(apps, { name: 'Applications', countText: 'nothing waiting', calm: true }, 'an empty queue shrinks to one calm line');
     const checklist = naSec.groups[0].entries[1];
     assert.strictEqual(checklist.countText, '2 waiting');
     assert.deepStrictEqual(checklist.chip, { text: 'waiting 1 day', tone: 'days' });
-    const remSec = model.sections[1];
-    assert.deepStrictEqual(remSec.groups.map((g) => g.label),
-      ['Not applied yet', 'Guests to check in with', 'Gone quiet']);
-    const gamma = remSec.groups[1].entries[0];
-    assert.strictEqual(gamma.name, 'Gamma [Bud Curzon]');
-    assert.match(gamma.facts, /Guest since December 5, 2026/);
-    assert.match(gamma.facts, /contacted December 11, 2026/, 'the contacted note rides along');
-    assert.deepStrictEqual(gamma.chip, { text: 'day 14', tone: 'overdue' });
-    const quiet = remSec.groups[2].entries;
-    assert.strictEqual(quiet.length, 1, 'rows not past a quiet mark stay off the card');
-    assert.deepStrictEqual(quiet[0].chip, { text: '43 days quiet', tone: 'overdue' });
-    const womSec = model.sections[2];
-    assert.strictEqual(womSec.groups[0].label, 'Left, still in the group');
-    assert.strictEqual(womSec.groups[0].entries[0].name, 'Wolf [Rolitin]');
-    assert.strictEqual(womSec.groups[0].entries[0].facts, 'Remove from the group by hand.');
-    assert.deepStrictEqual(womSec.groups[0].entries[0].chip, { text: 'waiting 15 hours', tone: 'today' });
     const whole = JSON.stringify(model.sections);
     assert.ok(!ID_LIKE.test(whole), 'no raw Discord ids anywhere on the card');
-    ok('model: verdict sums the queues, oldest wait leads, sections carry the detail, names once, no ids');
-  }
-
-  // ---- 3b. names that arrive pre-bracketed (live shape, Dec 19, 2026) --------
-  {
-    const m2 = hub.buildModel({
-      queueRows: queueRows(),
-      reminderRows: {
-        notApplied: [],
-        guests: [{ userId: U3, name: 'Gamma [Bud Curzon]', rsn: 'Bud Curzon', since: NOW - 14 * DAY, stage: 14 }],
-        goneQuiet: [{ userId: U4, name: 'haaqo [haaqo]', rsn: 'haaqo', days: 41, lastActive: null, standing: 'Friend of the Clan', mark: 30, spell: null }],
-      },
-      contacted: {},
-      womState: { cases: [], sent: {}, names: {} },
-      now: NOW,
-    });
-    const g2 = m2.sections[1].groups.find((g) => g.label === 'Guests to check in with').entries[0];
-    assert.strictEqual(g2.name, 'Gamma [Bud Curzon]', 'a pre-bracketed guest name shows the RSN once');
-    const q2 = m2.sections[1].groups.find((g) => g.label === 'Gone quiet').entries[0];
-    assert.strictEqual(q2.name, 'haaqo', 'name equal to the RSN shows once, no brackets');
-    ok('names: rows that arrive pre-bracketed never show the RSN twice');
+    ok('model: verdict sums the queues, oldest wait leads, summary rows only, names once, no ids');
   }
 
   // ---- 4. all clear ------------------------------------------------------------
   {
     const empty = queueRows().map((r) => ({ ...r, count: 0, oldestLabel: null, oldestAt: null, waited: null }));
-    const model = hub.buildModel({
-      queueRows: empty,
-      reminderRows: { notApplied: [], guests: [], goneQuiet: [] },
-      contacted: {},
-      womState: { cases: [], sent: {} },
-      now: NOW,
-    });
+    const model = hub.buildModel({ queueRows: empty, now: NOW });
     assert.strictEqual(model.verdict, hub.TEXT.allClear);
     assert.strictEqual(model.startHere, null);
-    assert.strictEqual(model.sections[1].calm, hub.TEXT.remindersCalm);
-    assert.strictEqual(model.sections[2].calm, hub.TEXT.womAllClear);
-    ok('all clear: one calm verdict, no banner, calm sections');
+    assert.strictEqual(model.sections.length, 1);
+    assert.ok(model.sections[0].groups[0].entries.every((e) => e.calm), 'every queue is one calm line');
+    ok('all clear: one calm verdict, no banner, calm summary rows');
   }
 
-  // ---- 5. unavailable queue + failed reminder load ------------------------------
+  // ---- 5. unavailable queue ------------------------------------------------------
   {
     const rows = queueRows();
     rows[4] = { ...rows[4], available: false, count: null };
-    const model = hub.buildModel({
-      queueRows: rows, reminderRows: reminderRows(), contacted: {}, womState: womState(), now: NOW,
-    });
-    // The reminders queue could not count, but the detail loaded:
-    // 2 + 1 + 1 + 4 counted queues + 3 detail people = 11.
-    assert.strictEqual(model.verdict, '11 things need a person today.');
+    const model = hub.buildModel({ queueRows: rows, now: NOW });
+    // The reminders queue could not count: the verdict sums the five
+    // queues that could (0 + 2 + 1 + 1 + 4 = 8) and the row says so.
+    assert.strictEqual(model.verdict, '8 things need a person today.');
     assert.strictEqual(model.sections[0].groups[0].entries[4].countText, 'count unavailable');
-    const down = hub.buildModel({
-      queueRows: queueRows(), reminderRows: null, contacted: {}, womState: womState(), now: NOW,
-    });
-    assert.strictEqual(down.sections[1].calm, hub.TEXT.remindersDown);
-    ok('failures: an uncountable queue falls back to its detail count; a failed load reads plainly');
+    ok('failures: an uncountable queue reads plainly and stays out of the verdict');
   }
 
   // ---- 6. dashboard only: jump links + Refresh, no controls --------------------
   {
-    const model = hub.buildModel({
-      queueRows: queueRows(), reminderRows: reminderRows(), contacted: {}, womState: womState(), now: NOW,
-    });
+    const model = hub.buildModel({ queueRows: queueRows(), now: NOW });
     const rows = hub.componentsFor(model, GUILD).map((r) => r.toJSON());
     assert.ok(rows.length <= 2, `links + Refresh only (${rows.length} rows)`);
     const flat = rows.flatMap((r) => r.components);
@@ -228,12 +132,10 @@ async function runTests() {
 
   // ---- 7. card payload + embed fallback -------------------------------------------
   {
-    const model = hub.buildModel({
-      queueRows: queueRows(), reminderRows: reminderRows(), contacted: {}, womState: womState(), now: NOW,
-    });
+    const model = hub.buildModel({ queueRows: queueRows(), now: NOW });
     const payload = hub.cardPayload(model, NOW);
     assert.strictEqual(payload.title, 'Staff Hub');
-    assert.strictEqual(payload.sections.length, 3);
+    assert.strictEqual(payload.sections.length, 1);
     const png = Buffer.from([137, 80, 78, 71]);
     const card = await hub.renderCard(model, { now: NOW, guildId: GUILD, fetchCard: async () => png });
     assert.strictEqual(card.files[0].attachment, png);
@@ -309,12 +211,11 @@ async function runTests() {
       users: { cache: new Map() },
       channels: { fetch: async (id) => { fetched.push(id); return id === homeId ? channel : null; } },
     };
-    const loadRows = async () => ({ guild, members: new Map(), rows: reminderRows() });
     const png = Buffer.from([137, 80, 78, 71]);
     let cardCalls = 0;
     const goodCard = async () => { cardCalls += 1; return png; };
 
-    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard, contacted: {} }), true);
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, fetchCard: goodCard }), true);
     assert.strictEqual(sent.length, 1, 'first run posts');
     assert.deepStrictEqual(pins, ['m1'], 'and pins');
     assert.deepStrictEqual(fetched, [homeId], 'only Bot-Commands-Staff is touched');
@@ -322,7 +223,7 @@ async function runTests() {
     assert.strictEqual(cardCalls, 1);
 
     const deadCard = async () => { throw new Error('card service down'); };
-    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows, fetchCard: deadCard, contacted: {} }), true);
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + HOUR, fetchCard: deadCard }), true);
     assert.strictEqual(sent.length, 1, 'second run posts nothing new');
     assert.strictEqual(edits.length, 1, 'it edits in place');
     assert.strictEqual(edits[0].p.embeds.length, 1, 'a dead card service falls back to the embed');

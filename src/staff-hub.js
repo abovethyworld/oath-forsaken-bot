@@ -1,10 +1,9 @@
 // Staff Hub card (the owner, Dec 19, 2026: "Build it", on the one-card
 // merge idea). ONE staff card in Bot-Commands-Staff carrying the six
-// Needs Attention queues, the Reminders detail (not applied, guests
-// to check in with, gone quiet) and the WOM Sync cases, so staff stop
-// hunting three panels. The three existing panels stay exactly as
-// they are; this card posts alongside them and the owner rules the
-// switch after seeing it live.
+// Needs Attention queues as a summary only: how many are waiting in
+// each queue and which one has waited longest. The detail lives in
+// the queue threads, never on this card (the owner, Dec 20, 2026: "This
+// should be just needs attention.").
 //
 // The v4 treatment (from the Dec 19, 2026 mock the owner approved):
 // a verdict line at the top ("3 things need a person today"), a
@@ -39,13 +38,10 @@ const { postOrEdit } = require('./panel-store');
 const { isStaff } = require('./utils');
 const { fetchCard } = require('./showoff');
 const na = require('./needs-attention');
-const reminderPanel = require('./reminder-panel');
-const womSync = require('./wom-sync-alerts');
 
 const TAG = '[staff-hub]';
 const PANEL_KEY = 'staff-hub';
 const PANEL_FILE = path.join(__dirname, '..', 'data', 'panel-messages.json');
-const REMINDER_STATE_FILE = path.join(__dirname, '..', 'data', 'reminder-panel.json');
 const REFRESH_MS = 30 * 60 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
 const ZAMORAK_RED = 0xA31621;
@@ -59,9 +55,6 @@ const TEXT = {
   refreshFailed: 'Could not refresh the card right now. Try again in a bit.',
   allClear: 'All clear. Nothing needs a person today.',
   verdict: (n) => (n === 1 ? '1 thing needs a person today.' : `${n} things need a person today.`),
-  womAllClear: 'Nothing open. Discord and the Wise Old Man group match.',
-  remindersCalm: 'Nothing waiting on reminders.',
-  remindersDown: 'Reminders could not be counted just now.',
 };
 
 function isObj(v) {
@@ -77,92 +70,16 @@ function toneForAge(ageMs) {
   return 'overdue';
 }
 
-// The Reminders panel counts a guest or applicant's wait in whole
-// days ("day 14"): day 1 is today, days 2-13 are getting old, day 14
-// is two weeks.
-function toneForStage(stage) {
-  const s = Math.max(1, Math.floor(Number(stage) || 1));
-  if (s <= 1) return 'today';
-  if (s < 14) return 'days';
-  return 'overdue';
-}
-
-function isoDay(ms) {
-  if (!Number.isFinite(ms)) return null;
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
-function longDay(ms) {
-  const day = isoDay(ms);
-  return day ? reminderPanel.fmtDayLong(day) : null;
-}
-
-// "Name [RSN]" from a reminder row, shown once. (The panel's whoOf
-// builds its embed form with a raw mention; the card standard is
-// names once and no raw ids, so the card formats its own.)
-function who(row) {
-  // Live rows sometimes arrive with the name ALREADY carrying the
-  // bracketed RSN ("Gamma [Bud Curzon]"); strip that off first so the
-  // RSN is never shown twice (seen live on the hub card Dec 19, 2026).
-  // Same rules as staff-card's cleanWho: a carried bracket matching
-  // the RSN in any casing is the same name ("Odin [Bax Da Boy]"),
-  // and a name that IS the RSN shows once ("Ben Lad Iron").
-  let name = String(row.name || '').trim();
-  const rsn = String(row.rsn || '').trim();
-  if (rsn) {
-    let filedBracket = null;
-    for (;;) {
-      const m = / \[([^\]]+)\]$/.exec(name);
-      if (!m || m[1].toLowerCase() !== rsn.toLowerCase()) break;
-      if (filedBracket === null) filedBracket = m[1];
-      name = name.slice(0, -m[0].length).trim();
-    }
-    if (filedBracket !== null) {
-      if (!name) return filedBracket;
-      return name.toLowerCase() === rsn.toLowerCase() ? name : `${name} [${filedBracket}]`;
-    }
-  }
-  if (!name) name = rsn || 'Someone';
-  return rsn && rsn.toLowerCase() !== name.toLowerCase() ? `${name} [${rsn}]` : name;
-}
-
-function readContacted(files = {}) {
-  const file = files.reminderState || REMINDER_STATE_FILE;
-  const state = store.loadJsonSafe(file, () => ({}), (v) => isObj(v));
-  return isObj(state && state.contacted) ? state.contacted : {};
-}
-
-function contactedNote(contacted, kind, userId) {
-  const rec = contacted[`${kind}:${userId}`];
-  if (!rec || !Number.isFinite(rec.at)) return null;
-  const day = longDay(rec.at);
-  return day ? `contacted ${day}` : null;
-}
-
-// The WOM panel's case line ("Wolf (Rolitin). Remove from the group
-// by hand.") split into the person's name (brackets, per the staff
-// readability standard) and the action that settles it.
-function caseParts(line) {
-  const text = String(line || '');
-  const cut = text.indexOf('. ');
-  const head = cut > 0 ? text.slice(0, cut) : text;
-  const rest = cut > 0 ? text.slice(cut + 2) : null;
-  return { name: head.replace(/\(/g, '[').replace(/\)/g, ']'), action: rest };
-}
-
 // ---- Model ---------------------------------------------------------------
 // Everything the card shows, computed once per refresh from the
-// owning modules' own data. Pure apart from the store reads the
-// caller injects, so tests can drive it with fixtures.
-function buildModel({ queueRows, reminderRows, contacted, womState, now }) {
-  const candidates = []; // { age, label } for the START HERE banner
+// Needs Attention queue rows. Pure, so tests can drive it with
+// fixtures. Summary only: one entry per queue with its count and
+// oldest wait; the per-person detail stays in the queue threads.
+function buildModel({ queueRows, now }) {
+  const candidates = []; // { age, text, chip } for the START HERE banner
   let total = 0;
   let anyWaiting = false;
-  let remDetail = 0; // detail counts, used only if a queue read failed
-  let quietDetail = 0;
-  let womDetail = 0;
 
-  // Section 1: the six queues, Needs Attention's own rows.
   const queueEntries = [];
   for (const row of queueRows || []) {
     if (!row.available) {
@@ -181,140 +98,20 @@ function buildModel({ queueRows, reminderRows, contacted, womState, now }) {
       facts: row.oldestLabel ? `Oldest: ${row.oldestLabel}` : null,
       chip: row.waited ? { text: `waiting ${row.waited}`, tone: toneForAge(now - row.oldestAt) } : null,
     });
-    // Banner candidates from the queues that have no detail section
-    // of their own on this card (the Reminders, Gone Quiet and WOM
-    // queues are covered by their detail candidates below).
-    if (Number.isFinite(row.oldestAt) && row.waited
-      && row.key !== 'reminders' && row.key !== 'gonequiet' && row.key !== 'wom') {
+    if (Number.isFinite(row.oldestAt) && row.waited) {
       const label = row.oldestLabel;
       let text;
-      if (row.key === 'applications') text = `${label} has an application waiting. Longest wait on the card.`;
-      else if (row.key === 'checklist') text = `${label} is waiting on the CC Rank Checklist. Longest wait on the card.`;
+      if (label && row.key === 'applications') text = `${label} has an application waiting. Longest wait on the card.`;
+      else if (label && row.key === 'checklist') text = `${label} is waiting on the CC Rank Checklist. Longest wait on the card.`;
+      else if (label && row.key === 'gonequiet') text = `${label} has gone quiet. Longest wait on the card.`;
       else if (row.key === 'modmail') text = label
         ? `${label} has waited in Modmail. Longest wait on the card.`
         : `A Modmail conversation has waited ${row.waited}. Longest wait on the card.`;
-      else text = `${label || row.name} has waited ${row.waited}. Longest wait on the card.`;
+      else if (label) text = `${label}. Longest wait on the card.`;
+      else text = `${row.name} has waited ${row.waited}. Longest wait on the card.`;
       candidates.push({ age: now - row.oldestAt, text, chip: row.waited });
     }
   }
-
-  // Section 2: the Reminders detail, the panel's own rows.
-  let remindersSection;
-  if (!reminderRows) {
-    remindersSection = { title: 'Reminders', calm: TEXT.remindersDown };
-  } else {
-    const naEntries = (reminderRows.notApplied || []).map((r) => {
-      const bits = [];
-      const joined = longDay(r.since);
-      if (joined) bits.push(`Joined ${joined}`);
-      const note = contactedNote(contacted, 'na', r.userId);
-      if (note) bits.push(note);
-      candidates.push({
-        age: Number.isFinite(r.since) ? now - r.since : (Math.max(1, r.stage || 1) - 1) * DAY_MS,
-        text: `${who(r)} still has not applied. Longest wait on the card.`,
-        chip: Number.isFinite(r.since) ? na.fmtWaited(now - r.since) : `day ${Math.max(1, r.stage || 1)}`,
-      });
-      return {
-        name: who(r),
-        facts: bits.length ? bits.join(', ') : null,
-        chip: { text: `day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
-      };
-    });
-    const guestEntries = (reminderRows.guests || []).map((r) => {
-      const bits = [];
-      const since = longDay(r.since);
-      if (since) bits.push(`Guest since ${since}`);
-      const note = contactedNote(contacted, 'guest', r.userId);
-      if (note) bits.push(note);
-      candidates.push({
-        age: Number.isFinite(r.since) ? now - r.since : (Math.max(1, r.stage || 1) - 1) * DAY_MS,
-        text: `${who(r)} is on guest day ${Math.max(1, r.stage || 1)}. Longest wait on the card.`,
-        chip: Number.isFinite(r.since) ? na.fmtWaited(now - r.since) : `day ${Math.max(1, r.stage || 1)}`,
-      });
-      return {
-        name: who(r),
-        facts: bits.length ? bits.join(', ') : null,
-        chip: { text: `day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
-      };
-    });
-    const quietEntries = (reminderRows.goneQuiet || [])
-      .filter((r) => r && r.mark > 0)
-      .slice()
-      .sort((a, b) => (b.days || 0) - (a.days || 0))
-      .map((r) => {
-        const bits = [];
-        if (r.standing) bits.push(r.standing);
-        bits.push(r.lastActive ? `last active ${reminderPanel.fmtDayLong(r.lastActive)}` : 'never active');
-        candidates.push({
-          age: (r.days || 0) * DAY_MS,
-          text: `${who(r)} has gone quiet. Longest wait on the card.`,
-          chip: r.days === 1 ? '1 day' : `${r.days} days`,
-        });
-        return {
-          name: who(r),
-          facts: bits.join(', '),
-          chip: { text: `${r.days} days quiet`, tone: toneForAge((r.days || 0) * DAY_MS) },
-        };
-      });
-    remDetail = naEntries.length + guestEntries.length;
-    quietDetail = quietEntries.length;
-    if (remDetail || quietDetail) anyWaiting = true;
-    const groups = [];
-    if (naEntries.length) groups.push({ label: 'Not applied yet', entries: naEntries });
-    if (guestEntries.length) groups.push({ label: 'Guests to check in with', entries: guestEntries });
-    if (quietEntries.length) groups.push({ label: 'Gone quiet', entries: quietEntries });
-    remindersSection = groups.length
-      ? { title: 'Reminders', groups }
-      : { title: 'Reminders', calm: TEXT.remindersCalm };
-  }
-
-  // Section 3: the WOM Sync cases, the panel's own state and order.
-  const cases = womSync.orderCases((womState && womState.cases) || []);
-  womDetail = cases.length;
-  if (womDetail) anyWaiting = true;
-  const sent = isObj(womState && womState.sent) ? womState.sent : {};
-  let womSection;
-  if (!cases.length) {
-    womSection = { title: 'WOM Sync', calm: TEXT.womAllClear };
-  } else {
-    const headingOf = new Map(womSync.HEADINGS || []);
-    const byKind = new Map();
-    for (const c of cases) {
-      const parts = caseParts(c.line);
-      const at = Number(sent[c.key]);
-      const age = Number.isFinite(at) ? now - at : null;
-      const entry = {
-        name: parts.name,
-        facts: parts.action,
-        chip: age !== null && age >= 0
-          ? { text: `waiting ${na.fmtWaited(age)}`, tone: toneForAge(age) }
-          : null,
-      };
-      if (age !== null && age >= 0) {
-        candidates.push({
-          age,
-          text: `${parts.name} is waiting in WOM Sync. Longest wait on the card.`,
-          chip: na.fmtWaited(age),
-        });
-      }
-      const label = headingOf.get(c.kind) || 'Cases';
-      if (!byKind.has(label)) byKind.set(label, []);
-      byKind.get(label).push(entry);
-    }
-    womSection = {
-      title: 'WOM Sync',
-      groups: [...byKind.entries()].map(([label, entries]) => ({ label, entries })),
-    };
-  }
-
-  // If a queue's own count failed, its detail section (loaded from
-  // the same source by a different path) still knows the number:
-  // count from the detail so the verdict never under-reports.
-  const byKey = {};
-  for (const row of queueRows || []) byKey[row.key] = row;
-  if (byKey.reminders && !byKey.reminders.available) total += remDetail;
-  if (byKey.gonequiet && !byKey.gonequiet.available) total += quietDetail;
-  if (byKey.wom && !byKey.wom.available) total += womDetail;
 
   candidates.sort((a, b) => b.age - a.age);
   const startHere = anyWaiting && candidates.length
@@ -325,20 +122,14 @@ function buildModel({ queueRows, reminderRows, contacted, womState, now }) {
     startHere,
     sections: [
       { title: 'Needs Attention', groups: [{ label: null, entries: queueEntries }] },
-      remindersSection,
-      womSection,
     ],
-    cases,
     queueRows: queueRows || [],
   };
 }
 
 // ---- Buttons ---------------------------------------------------------------
-// The jump links and Refresh ride on top; the panels' own action
-// buttons follow (Mark contacted, capped at one row of five so the
-// card keeps its four-row budget; the rest stay on the Reminders
-// panel one tap away. WOM case buttons: one per case for the first
-// four, plus Clear All).
+// Under the card: the six jump links into the queue threads and
+// Refresh. Nothing else (dashboard only, see the header).
 function componentsFor(model, guildId) {
   // Dashboard only: the six jump links and Refresh. No controls.
   const rows = model.queueRows || [];
@@ -391,7 +182,7 @@ async function renderCard(model, { now, guildId, fetchCard: get }) {
 
 // Fallback when the card service is down: a plain embed carrying the
 // verdict, the banner and the queue lines, so the surface never
-// breaks. The detail sections live on their own panels meanwhile.
+// breaks.
 function renderEmbed(model, { now, guildId }) {
   const lines = [model.verdict];
   if (model.startHere) lines.push('', `**Start here:** ${model.startHere.text} (${model.startHere.chip})`);
@@ -428,18 +219,7 @@ function recordedMessageId(channelId) {
   return rec && rec.channelId === channelId ? rec.messageId || null : null;
 }
 
-async function loadReminderRows(client, loader) {
-  try {
-    const fn = typeof loader === 'function' ? loader : reminderPanel.loadRows;
-    const loaded = await fn(client);
-    return loaded && isObj(loaded.rows) ? loaded.rows : null;
-  } catch (err) {
-    console.error(`${TAG} reminder rows failed:`, err.message);
-    return null;
-  }
-}
-
-async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows = null, fetchCard: get = null, contacted = null } = {}) {
+async function doRefresh(client, { files = na.FILES, now = Date.now(), fetchCard: get = null } = {}) {
   try {
     const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
     if (!guild) return false;
@@ -451,16 +231,8 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     const channel = await client.channels.fetch(channelId).catch(() => null);
     if (!channel || typeof channel.send !== 'function' || channel.id !== channelId) return false;
     const stores = na.readStores(files);
-    const reminderRows = await loadReminderRows(client, loadRows);
-    stores.reminderRows = reminderRows;
     const queueRows = na.computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
-    const model = buildModel({
-      queueRows,
-      reminderRows,
-      contacted: contacted || readContacted(),
-      womState: womSync.loadState(),
-      now,
-    });
+    const model = buildModel({ queueRows, now });
 
     let payload;
     try {
@@ -504,8 +276,6 @@ module.exports = {
   REFRESH_MS,
   TEXT,
   toneForAge,
-  toneForStage,
-  caseParts,
   buildModel,
   componentsFor,
   cardPayload,
