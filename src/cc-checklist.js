@@ -314,6 +314,11 @@ function buildCard(entries, page, now) {
   return {
     title: 'CC Rank Checklist',
     verdict,
+    // The rank sheet stacks on top of this card inside the one
+    // picture (the owner, Dec 20, 2026: "Put one card on top of each
+    // other"); the renderer pastes assets/cc-rank-sheet.png above
+    // the checklist when this names it.
+    topSheet: 'cc-rank-sheet',
     sections: [items.length
       ? { title: 'Waiting', groups: [{ entries: items }] }
       : { title: 'Waiting', calm: 'All caught up. No pending in-game rank updates.' }],
@@ -543,13 +548,6 @@ async function refreshChecklist(guild) {
   const embed = buildEmbed(data.entries, page);
   const components = buildButtons(data.entries, page);
   const files = await staffCard.cardFiles('cc-checklist.png', buildCard(data.entries, page, Date.now()));
-  if (files) {
-    // The rank reference sheet rides on the panel post itself, image
-    // only, so it sits at the top of the thread as part of the first
-    // card (the owner, Dec 20, 2026: "it must be at the top the first card").
-    const sheet = path.join(__dirname, '..', 'assets', 'cc-rank-sheet.png');
-    if (fs.existsSync(sheet)) files.push(new AttachmentBuilder(sheet, { name: 'clan-ranks.png' }));
-  }
   const payload = staffCard.panelMessage(files, components, { embeds: [embed], components });
 
   try {
