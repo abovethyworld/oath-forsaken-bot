@@ -819,7 +819,9 @@ function receiptsText(model, n) {
 // --------------------------------------------------------------- discord
 
 function cardPayload(slide) {
-  const { receipts, winnerCards, answer, compId, id, ...card } = slide;
+  // The slide id rides along: the card service's deck renderer
+  // dispatches on it (Claude pass, Dec 20, 2026).
+  const { receipts, winnerCards, answer, compId, ...card } = slide;
   return card;
 }
 
