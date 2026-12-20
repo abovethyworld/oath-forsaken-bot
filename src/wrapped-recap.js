@@ -93,6 +93,18 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 
 const placeWord = demo.placeWord;
 
+// The week's totals headline names every comp (the owner, Dec 20, 2026:
+// Low Tier gets its share of the line). "80 Zulrah kills. 6 Barrows
+// chests." A KC metric reads as kills; anything else reads as itself.
+function metricWord(c) {
+  if (/kill|kc/i.test(c.metric)) return 'kills';
+  const m = String(c.metric);
+  const bare = m.toLowerCase().startsWith(String(c.boss).toLowerCase())
+    ? m.slice(String(c.boss).length).trim()
+    : m;
+  return bare.toLowerCase();
+}
+
 function shortDay(ms) {
   const d = new Date(ms);
   return `${MONTHS_SHORT[d.getUTCMonth()]} ${d.getUTCDate()}`;
@@ -105,7 +117,7 @@ function longDay(ms) {
 
 function windowText(win) {
   const end = new Date(win.end);
-  return `${shortDay(win.start)} to ${shortDay(win.end)}, ${end.getUTCFullYear()} (UTC)`;
+  return `${shortDay(win.start)} to ${shortDay(win.end)}, ${end.getUTCFullYear()}`;
 }
 
 function fmtGp(n) {
@@ -472,7 +484,7 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
       options,
       answer: high.winner.name,
       compId: high.id,
-      note: 'Pick a name, then tap Next for the answer.',
+      note: 'Who\'s your pick? Answer\'s on the next slide.',
     });
   }
 
@@ -518,7 +530,9 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
     tiles.push({ value: String(scored.size), label: 'scored' });
     slides.push({
       id: 'week', color: 'violet', kicker,
-      headline: /kill|kc/i.test(high.metric) ? `The clan killed ${high.boss} ${high.total} times.` : `${high.total} ${high.metric} in one week.`,
+      headline: list.length > 1
+        ? `${list.map((c) => `${c.total} ${c.boss} ${metricWord(c)}`).join('. ')}.`
+        : (/kill|kc/i.test(high.metric) ? `The clan killed ${high.boss} ${high.total} times.` : `${high.total} ${high.metric} in one week.`),
       art: bossArt(high),
       hero: { value: String(high.total), label: `${high.metric.toUpperCase()} · CLAN TOTAL`, sub: `${high.boss} · ${high.tier}` },
       tiles: tiles.slice(0, 3),
@@ -547,7 +561,7 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
       receipts: [
         `Source: the bot's standings snapshots of competition ${compLabel(firstComp)}, ${plural(first.snapshots, 'snapshot', 'snapshots')} in all.`,
         win ? `Window: ${windowText(win)}.` : null,
-        `The first snapshot with any score was taken ${new Date(first.at).toISOString().slice(0, 16).replace('T', ' ')} UTC. It held one scorer: ${first.name} on ${first.gained}.`,
+        `The first snapshot with any score was taken ${new Date(first.at).toISOString().slice(0, 16).replace('T', ' ')}. It held one scorer: ${first.name} on ${first.gained}.`,
         'Snapshots run hours apart, so this is the day, not the minute.',
       ],
     });
@@ -573,7 +587,9 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
     const c = fight.comp;
     slides.push({
       id: 'close', color: 'ember', kicker,
-      headline: `The closest fight was for ${placeWord(fight.ahead.place)}.`,
+      headline: fight.gap > fight.behind.gained
+        ? `${placeWord(fight.ahead.place)} place was a runaway.`
+        : `The closest fight was for ${placeWord(fight.ahead.place)}.`,
       art: bossArt(c, 'tanzanite'),
       hero: {
         value: placeWord(fight.behind.place),
@@ -847,6 +863,42 @@ function components(model, n) {
   return rows;
 }
 
+const VOTES_FILE = path.join(__dirname, '..', 'data', 'recap-votes.json');
+
+function loadVotes() {
+  try {
+    const data = JSON.parse(fs.readFileSync(VOTES_FILE, 'utf8'));
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveVotes(votes) {
+  const tmp = `${VOTES_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(votes, null, 2));
+  fs.renameSync(tmp, VOTES_FILE);
+}
+
+// First tap counts (the owner, Dec 20, 2026): a member's first guess on a
+// deck is the vote of record. Later taps change nothing. Pure over
+// the votes map so tests can drive it.
+function recordVote(votes, compId, userId, pick, correct, at) {
+  const key = String(compId);
+  if (!votes[key] || typeof votes[key] !== 'object') votes[key] = {};
+  const book = votes[key];
+  if (book[userId]) return { recorded: false, vote: book[userId] };
+  const vote = { pick, correct: !!correct, at: Number(at) || 0 };
+  book[userId] = vote;
+  return { recorded: true, vote };
+}
+
+function voteTally(votes, compId) {
+  const book = (votes && votes[String(compId)]) || {};
+  const rows = Object.values(book);
+  return { total: rows.length, right: rows.filter((v) => v && v.correct).length };
+}
+
 function loadSnapshots() {
   try {
     const data = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
@@ -926,7 +978,19 @@ async function handleRecapButton(interaction) {
   }
   if (action === 'guess') {
     const r = guessReply(model, parts[2]);
-    await replyPrivate(interaction, { content: r ? r.content : 'That question has closed.' });
+    if (!r) {
+      await replyPrivate(interaction, { content: 'That question has closed.' });
+      return;
+    }
+    const slide = model.slides.find((s) => s.id === 'guess');
+    const votes = loadVotes();
+    const { recorded, vote } = recordVote(votes, slide.compId, interaction.user.id, r.pick, r.correct, Date.now());
+    if (!recorded) {
+      await replyPrivate(interaction, { content: `Your vote is already in for ${vote.pick}. First tap counts.` });
+      return;
+    }
+    try { saveVotes(votes); } catch { /* a failed save never eats the answer */ }
+    await replyPrivate(interaction, { content: `${r.content} Your vote is in.` });
     return;
   }
   if (action === 'receipts') {
@@ -962,7 +1026,7 @@ module.exports = {
   COMP_IDS, COMP_KILLERS, COMP_UNIQUES, VALUABLE_GP,
   buildRecap, tollOf, dropsOf, dropBoss, killerBoss, uniqueRate, firstScorer, closestFight,
   deathFromMessage, dropFromMessage, parseGp, readGallery,
-  guessReply, receiptsText, winnerCardPayload, yourCardModel, statusLabel,
+  guessReply, recordVote, voteTally, loadVotes, receiptsText, winnerCardPayload, yourCardModel, statusLabel,
   components, cardPayload, slideMessagePayload, handleRecapButton,
   _clearCache: () => { cache = null; },
 };

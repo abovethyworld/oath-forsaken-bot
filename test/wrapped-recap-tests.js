@@ -275,6 +275,28 @@ group('guess first answers right and wrong', () => {
   assert.strictEqual(wr.guessReply(model, 7), null);
 });
 
+group('guess votes: first tap counts', () => {
+  const votes = {};
+  const first = wr.recordVote(votes, 169934, 'user-a', 'Bax Da Boy', true, 1000);
+  assert.strictEqual(first.recorded, true);
+  assert.deepStrictEqual(first.vote, { pick: 'Bax Da Boy', correct: true, at: 1000 });
+  const second = wr.recordVote(votes, 169934, 'user-a', 'PTstud', false, 2000);
+  assert.strictEqual(second.recorded, false, 'a later tap changes nothing');
+  assert.strictEqual(second.vote.pick, 'Bax Da Boy');
+  wr.recordVote(votes, 169934, 'user-b', 'PTstud', false, 3000);
+  wr.recordVote(votes, 169731, 'user-a', 'Ben Lad Iron', true, 4000);
+  assert.deepStrictEqual(wr.voteTally(votes, 169934), { total: 2, right: 1 });
+  assert.deepStrictEqual(wr.voteTally(votes, 169731), { total: 1, right: 1 });
+  assert.deepStrictEqual(wr.voteTally(votes, 999), { total: 0, right: 0 });
+});
+
+group('deck wording: the lines the owner settled', () => {
+  assert.strictEqual(byId(model, 'guess').note, 'Who\'s your pick? Answer\'s on the next slide.');
+  assert.strictEqual(byId(model, 'week').headline, '80 Zulrah kills. 6 Barrows chests.');
+  assert.strictEqual(byId(model, 'close').headline, '1st place was a runaway.');
+  assert.ok(!byId(model, 'cover').note.includes('UTC'), byId(model, 'cover').note);
+});
+
 group('receipts name a source and the counts', () => {
   const stat = ['winners', 'week', 'first', 'drops', 'toll', 'close'];
   model.slides.forEach((s, i) => {
