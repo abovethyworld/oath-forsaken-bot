@@ -50,6 +50,16 @@ for (const [name, id] of Object.entries({
   if (looksPlaceholder(id)) problems.push(`config.calendar.${name} is not set`);
 }
 if (!cal.timezone) problems.push('config.calendar.timezone is not set');
+// Comp recap deck: the two achievement gallery channels it reads.
+// Either may be null (that slide is left out); a set value must be
+// a channel id, never a placeholder.
+const wr = config.wrappedRecap || {};
+for (const name of ['lootTrackerChannelId', 'sacrificesChannelId']) {
+  const v = wr[name];
+  if (v != null && !(typeof v === 'string' && /^\d{17,20}$/.test(v))) {
+    problems.push(`config.wrappedRecap.${name} must be a channel id or null`);
+  }
+}
 const sen = config.seniority || {};
 
 // The sync assigns roles from seniorityRanks while rank-up stories mention

@@ -1,0 +1,942 @@
+'use strict';
+
+// The comp recap deck (Wrapped, OSRS blend). the owner, Dec 19, 2026:
+// "build it with claude". Design: wrapped-osrs-design.md (Dec 19).
+//
+// One post per finished comp pair: the winners announcement on top,
+// Prev and Next flip the slides, and a Your card button shows the
+// tapper their own week. The standard deck, in the design's order:
+//
+//   cover, guess first, winners, the clan's week, first on the
+//   board, the drops, the toll, close calls, your card
+//
+// One rule runs through everything: no invented numbers. A slide
+// whose data is not real for the comp is left out of that deck.
+//
+// Sources (design section 4):
+//  - Wise Old Man comp records (the wrapped-demo comp reading),
+//  - the bot's standings snapshots (data/comp-history.json),
+//  - Loot-Tracker posts in the achievement gallery (drops),
+//  - Sacrifices posts in the achievement gallery (deaths).
+// The two gallery channel ids live in config.json
+// (wrappedRecap.lootTrackerChannelId / sacrificesChannelId). When a
+// channel id is not set, its slide is left out; nothing is guessed.
+//
+// Button ids use the recap: family so they never collide with the
+// demo's wrapped: family in the same thread. Every message and reply
+// this module sends carries allowedMentions parse [].
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const config = require('./config');
+const wom = require('./wom');
+const rsnLinks = require('./rsn-links');
+const staffCard = require('./staff-card');
+const demo = require('./wrapped-demo');
+
+// The live example: the BOTW that ended Dec 18, 2026 (HT Zulrah,
+// LT Barrows). These two ids ARE the record of that week.
+const COMP_IDS = [169934, 169731];
+const CACHE_MS = 10 * 60 * 1000;
+const HISTORY_FILE = path.join(__dirname, '..', 'data', 'comp-history.json');
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NO_MENTIONS = { parse: [] };
+// The loot board's "valuable" line (design section 5): the recap
+// uses the same line so the two never disagree.
+const VALUABLE_GP = 500000;
+// Gallery reads page back 100 posts at a time, capped.
+const GALLERY_MAX_PAGES = 30;
+
+// The comp's own bosses, as a Killed By field names them. A death
+// counts for the toll only when its Killed By names one of these
+// (design section 6). The Location field is never read.
+const COMP_KILLERS = {
+  Zulrah: ['Zulrah'],
+  Barrows: ['Ahrim', 'Dharok', 'Guthan', 'Karil', 'Torag', 'Verac'],
+};
+
+// Drop rates from the design's section 7 table (OSRS Wiki, checked
+// Dec 19, 2026). `any` is the any-unique line the dry framing uses.
+const COMP_UNIQUES = {
+  Zulrah: {
+    any: { rate: 128, per: 'kill', word: 'kills', what: 'any unique' },
+    items: {
+      'tanzanite fang': 512,
+      'magic fang': 512,
+      'serpentine visage': 512,
+      'uncut onyx': 512,
+      'tanzanite mutagen': 3277,
+      'magma mutagen': 3277,
+      'jar of swamp': 3000,
+      'pet snakeling': 4000,
+    },
+    source: /\bzulrah\b/i,
+  },
+  Barrows: {
+    any: { rate: 15, per: 'chest', word: 'chests', what: 'any Barrows piece' },
+    // Any of the 24 brother pieces: one named piece is about 1 in 350.
+    itemPattern: /^(ahrim|dharok|guthan|karil|torag|verac)'s\s/i,
+    itemRate: 350,
+    source: /\bbarrows\b/i,
+  },
+};
+
+let cache = null; // { at, model }
+
+// ---------------------------------------------------------------- words
+
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+const placeWord = demo.placeWord;
+
+function shortDay(ms) {
+  const d = new Date(ms);
+  return `${MONTHS_SHORT[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+function longDay(ms) {
+  const d = new Date(ms);
+  return `${WEEKDAYS[d.getUTCDay()]}, ${MONTHS_LONG[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+function windowText(win) {
+  const end = new Date(win.end);
+  return `${shortDay(win.start)} to ${shortDay(win.end)}, ${end.getUTCFullYear()} (UTC)`;
+}
+
+function fmtGp(n) {
+  if (!Number.isFinite(n)) return '?';
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1).replace(/\.0$/, '')}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}K`;
+  return String(n);
+}
+
+function plural(n, one, many) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function norm(name) {
+  return String(name || '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+}
+
+function escapeRe(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// ---------------------------------------------------- gallery post parsing
+//
+// DropTracker posts one embed per drop (Loot-Tracker) and per death
+// (Sacrifices). The design names the Sacrifices fields: the player,
+// the time, Value Lost, Location, and on most posts Killed By. The
+// readers below pull fields BY NAME and keep the post's own Discord
+// timestamp as the time. A post they cannot read a player from is
+// skipped, never guessed.
+
+function fieldOf(embed, re) {
+  const f = ((embed && embed.fields) || []).find((x) => re.test(String((x && x.name) || '').trim()));
+  if (!f) return null;
+  const v = String(f.value || '').replace(/[*_`~|]/g, '').trim();
+  return v || null;
+}
+
+function playerOf(embed) {
+  const fromField = fieldOf(embed, /^(player|rsn|name)$/i);
+  if (fromField) return fromField;
+  const author = embed && embed.author && String(embed.author.name || '').trim();
+  if (author) return author;
+  return null;
+}
+
+// Only bot or webhook posts count: members can type free text in the
+// gallery channels (channel audit, Nov 27), and a typed post must
+// never be read as a drop or a death.
+function fromFeed(message) {
+  if (!message) return false;
+  if (message.webhookId) return true;
+  return Boolean(message.author && message.author.bot);
+}
+
+function parseGp(text) {
+  if (!text) return null;
+  const m = /([\d][\d,.]*)\s*([kmb])?/i.exec(String(text));
+  if (!m) return null;
+  let n = Number(m[1].replace(/,/g, ''));
+  if (!Number.isFinite(n)) return null;
+  const unit = (m[2] || '').toLowerCase();
+  if (unit === 'k') n *= 1e3;
+  if (unit === 'm') n *= 1e6;
+  if (unit === 'b') n *= 1e9;
+  return Math.round(n);
+}
+
+
+// The real DropTracker post layout (checked live Dec 19, 2026 against
+// the Loot-Tracker and Sacrifices channels): the player is the link
+// text in the message content, the item is the embed title behind an
+// item emoji, the value and drop rate sit in the embed description,
+// and the source boss is the first part of the screenshot file name.
+function playerFromContent(message) {
+  const text = String((message && message.content) || '');
+  const m = /\[([^\]]+)\]\(https:\/\/www\.droptracker\.io\/players\//.exec(text);
+  return m ? m[1].trim() : null;
+}
+
+function sourceFromAttachments(message, item) {
+  const atts = message && message.attachments;
+  const list = !atts ? [] : (Array.isArray(atts) ? atts : [...atts.values()]);
+  const name = list.length && list[0] && list[0].name ? String(list[0].name) : null;
+  if (!name) return null;
+  const parts = name.replace(/\.[a-z0-9]+$/i, '').split('_');
+  if (parts.length < 3 || /^submission$/i.test(parts[0])) return null;
+  parts.pop();
+  if (item) {
+    const slug = item.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').split('_');
+    if (parts.length > slug.length
+      && parts.slice(parts.length - slug.length).join('_').toLowerCase() === slug.join('_')) {
+      parts.splice(parts.length - slug.length);
+    }
+  }
+  return parts.length ? parts.join(' ') : null;
+}
+
+function deathFromMessage(message) {
+  if (!fromFeed(message)) return null;
+  const embed = (message.embeds || [])[0];
+  if (!embed) return null;
+  const player = playerFromContent(message) || playerOf(embed);
+  if (!player) return null;
+  return {
+    id: message.id || null,
+    at: Number(message.createdTimestamp) || 0,
+    player,
+    killedBy: fieldOf(embed, /^killed\s*by$/i),
+  };
+}
+
+function dropFromMessage(message) {
+  if (!fromFeed(message)) return null;
+  const embed = (message.embeds || [])[0];
+  if (!embed) return null;
+  const player = playerFromContent(message) || playerOf(embed);
+  const rawTitle = embed.title ? String(embed.title).trim() : null;
+  const item = fieldOf(embed, /^item$/i)
+    || (rawTitle ? rawTitle.replace(/^<a?:[^>]+>\s*/, '') : null);
+  if (!player || !item) return null;
+  const geValue = /G\/E Value:\s*`([^`]+)`/.exec(String(embed.description || ''));
+  return {
+    id: message.id || null,
+    at: Number(message.createdTimestamp) || 0,
+    player,
+    item,
+    value: parseGp(geValue ? geValue[1] : fieldOf(embed, /value/i)),
+    source: sourceFromAttachments(message, item) || fieldOf(embed, /^(source|from|npc|boss)$/i),
+  };
+}
+
+// Pages back through one gallery channel until the posts reach the
+// window start. Returns { records, reachedStart } or null when the
+// channel is not set or cannot be read.
+async function readGallery(client, channelId, sinceMs, parse) {
+  if (!client || !channelId) return null;
+  const chan = await client.channels.fetch(channelId).catch(() => null);
+  if (!chan || typeof chan.isTextBased !== 'function' || !chan.isTextBased()) return null;
+  const records = [];
+  let before;
+  let reachedStart = false;
+  for (let page = 0; page < GALLERY_MAX_PAGES; page += 1) {
+    const batch = await chan.messages.fetch({ limit: 100, ...(before ? { before } : {}) }).catch(() => null);
+    if (!batch) return null;
+    if (!batch.size) { reachedStart = true; break; }
+    let oldest = Infinity;
+    for (const m of batch.values()) {
+      oldest = Math.min(oldest, m.createdTimestamp);
+      const rec = parse(m);
+      if (rec) records.push(rec);
+    }
+    if (oldest <= sinceMs) { reachedStart = true; break; }
+    before = batch.last().id;
+  }
+  return { records, reachedStart };
+}
+
+// ------------------------------------------------------------- pure model
+
+function compWindow(comps) {
+  const starts = comps.map((c) => c.startsAt).filter(Number.isFinite);
+  const ends = comps.map((c) => c.endsAt).filter(Number.isFinite);
+  if (!starts.length || !ends.length) return null;
+  return { start: Math.min(...starts) * 1000, end: Math.max(...ends) * 1000 };
+}
+
+function inWindow(at, win) {
+  return Number.isFinite(at) && at >= win.start && at <= win.end;
+}
+
+function killersFor(comps) {
+  const out = [];
+  for (const c of comps) {
+    for (const k of COMP_KILLERS[c.boss] || [c.boss]) out.push({ name: k, boss: c.boss });
+  }
+  return out;
+}
+
+// The comp boss a Killed By value names, or null. Whole words only:
+// "Ahrim the Blighted" names Ahrim; "Zulrah" names Zulrah.
+function killerBoss(killedBy, killers) {
+  if (typeof killedBy !== 'string' || !killedBy.trim()) return null;
+  for (const k of killers) {
+    if (new RegExp(`\\b${escapeRe(k.name)}\\b`, 'i').test(killedBy)) return k.boss;
+  }
+  return null;
+}
+
+// The toll: Sacrifices posts inside the window whose Killed By names
+// one of the comp's own bosses. Posts with no Killed By never count.
+// Location is never read.
+function tollOf(deaths, win, comps) {
+  const killers = killersFor(comps);
+  const inside = (deaths || []).filter((d) => d && inWindow(d.at, win));
+  const counted = [];
+  let noKiller = 0;
+  for (const d of inside) {
+    if (typeof d.killedBy !== 'string' || !d.killedBy.trim()) { noKiller += 1; continue; }
+    const boss = killerBoss(d.killedBy, killers);
+    if (boss) counted.push({ ...d, boss });
+  }
+  const tally = (keyOf) => {
+    const map = new Map();
+    for (const d of counted) {
+      const k = keyOf(d);
+      map.set(k, (map.get(k) || 0) + 1);
+    }
+    return [...map.entries()].map(([key, count]) => ({ key, count }))
+      .sort((a, b) => b.count - a.count || String(a.key).localeCompare(String(b.key)));
+  };
+  return {
+    total: counted.length,
+    counted,
+    postsInWindow: inside.length,
+    noKiller,
+    byPlayer: tally((d) => d.player),
+    byBoss: tally((d) => d.boss),
+    byDay: tally((d) => new Date(d.at).toISOString().slice(0, 10)),
+  };
+}
+
+// A comp unique: the item is on the boss's section 7 list AND the
+// post names the comp boss as its source. A post with no source is
+// never counted as a comp unique.
+function uniqueRate(drop, comp) {
+  const u = COMP_UNIQUES[comp.boss];
+  if (!u || !drop || !drop.source || !u.source.test(drop.source)) return null;
+  const item = norm(drop.item);
+  if (u.items && Object.prototype.hasOwnProperty.call(u.items, item)) return u.items[item];
+  if (u.itemPattern && u.itemPattern.test(String(drop.item || '').trim())) return u.itemRate;
+  return null;
+}
+
+function dropsOf(drops, win, comps) {
+  const inside = (drops || []).filter((d) => d && inWindow(d.at, win));
+  const byValue = (a, b) => (b.value || 0) - (a.value || 0) || a.at - b.at;
+  const uniques = [];
+  for (const d of inside) {
+    for (const c of comps) {
+      const rate = uniqueRate(d, c);
+      if (rate) { uniques.push({ ...d, comp: c, rate }); break; }
+    }
+  }
+  uniques.sort((a, b) => b.rate - a.rate || byValue(a, b));
+  const valuable = inside.filter((d) => Number.isFinite(d.value) && d.value >= VALUABLE_GP).sort(byValue);
+  return { inside, uniques, valuable };
+}
+
+// First on the board, from the standings snapshots: the first
+// snapshot holding any gain names the first scorer. When that
+// snapshot already holds two or more scorers, the snapshots cannot
+// say who was first, and the slide is left out.
+function firstScorer(snapshots, compId) {
+  const mine = (snapshots || [])
+    .filter((s) => s && s.compId === compId)
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  for (const s of mine) {
+    const scorers = Object.entries(s.ranks || {}).filter(([, v]) => v && v.gained > 0);
+    if (!scorers.length) continue;
+    if (scorers.length > 1) return null;
+    const at = Date.parse(s.at);
+    return { name: scorers[0][0], gained: scorers[0][1].gained, at, dayText: longDay(at), snapshots: mine.length };
+  }
+  return null;
+}
+
+// A player's gain in each snapshot, oldest first.
+function snapshotTrail(snapshots, compId, name) {
+  const key = norm(name);
+  return (snapshots || [])
+    .filter((s) => s && s.compId === compId)
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+    .map((s) => {
+      const hit = Object.entries(s.ranks || {}).find(([n]) => norm(n) === key);
+      return { at: Date.parse(s.at), gained: hit && hit[1] ? Number(hit[1].gained) || 0 : 0 };
+    });
+}
+
+// The real fight for close calls: the smallest gap between two
+// scorers at the top (1st v 2nd), or 2nd v 3rd when that gap is
+// smaller. A comp with one scorer has no gap and offers none.
+function closestFight(comps) {
+  let best = null;
+  for (const c of comps) {
+    const s = c.scorers;
+    for (let i = 0; i + 1 < s.length && i < 2; i += 1) {
+      const gap = s[i].gained - s[i + 1].gained;
+      if (!best || gap < best.gap) best = { comp: c, ahead: s[i], behind: s[i + 1], gap };
+    }
+  }
+  return best;
+}
+
+function bossArt(comp, form) {
+  if (!comp) return null;
+  if (comp.boss === 'Zulrah') return `zulrah-${form || 'serpentine'}`;
+  if (comp.boss === 'Barrows') return 'barrows-lineup';
+  return null;
+}
+
+function compLabel(c) {
+  return `${c.id} (${c.tier}, ${c.boss})`;
+}
+
+// Three names under the question: the winner and the next two in
+// the standings. A tier with fewer than three entrants gets no quiz.
+function guessOptions(comp) {
+  if (!comp || !comp.winner || comp.rows.length < 3) return null;
+  const picks = comp.rows.slice(0, 3).map((r) => r.name);
+  return [...picks].sort((a, b) => a.localeCompare(b));
+}
+
+// Builds the whole deck. comps: [high, low] from demo.compModel.
+// drops / deaths: { records, reachedStart } from the gallery
+// readers, or null when the channel is not set or unreadable.
+function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
+  const list = (comps || []).filter(Boolean);
+  const high = list[0];
+  const win = compWindow(list);
+  const endDate = win ? new Date(win.end) : null;
+  const kicker = endDate
+    ? `BOSS OF THE WEEK · ${MONTHS_LONG[endDate.getUTCMonth()].toUpperCase()} ${endDate.getUTCDate()}, ${endDate.getUTCFullYear()}`
+    : 'BOSS OF THE WEEK';
+  const slides = [];
+  const womSrc = (c) => `Wise Old Man competition ${compLabel(c)}`;
+
+  // 0. Cover.
+  if (high && win) {
+    slides.push({
+      id: 'cover', kind: 'cover', kicker,
+      headline: 'Boss of the Week',
+      bosses: list.map((c) => `${c.tier}: ${c.boss}`),
+      art: bossArt(high),
+      art2: list[1] ? bossArt(list[1]) : null,
+      note: windowText(win),
+    });
+  }
+
+  // 1. Guess first: who took the first tier.
+  const options = guessOptions(high);
+  if (options) {
+    slides.push({
+      id: 'guess', kind: 'guess', kicker,
+      headline: `Who took ${high.tier}?`,
+      options,
+      answer: high.winner.name,
+      compId: high.id,
+      note: 'Pick a name, then tap Next for the answer.',
+    });
+  }
+
+  // 2. Winners, one per tier, biggest number first.
+  const winners = list.filter((c) => c.winner);
+  if (winners.length) {
+    const block = (c) => ({
+      value: String(c.winner.gained),
+      label: c.metric.toUpperCase(),
+      sub: `${c.winner.name} · ${c.tier} winner`,
+    });
+    const slide = {
+      id: 'winners', color: 'crimson', kicker,
+      headline: winners.length > 1 ? 'Two winners took a tier each.' : `${winners[0].winner.name} took ${winners[0].tier}.`,
+      hero: block(winners[0]),
+      art: bossArt(winners[0]),
+      winnerCards: winners.map((c) => ({ tier: c.tier === 'Low Tier' ? 'low' : 'high', compId: c.id })),
+      receipts: [
+        `Source: ${winners.map(womSrc).join(' and ')}, final standings.`,
+        win ? `Window: ${windowText(win)}.` : null,
+        ...winners.map((c) => `${c.tier}: ${c.winner.name} gained ${c.winner.gained} ${c.metric}, 1st of ${c.tookPart}.`),
+        'These are gains inside the window, not lifetime totals.',
+      ],
+    };
+    if (winners[1]) {
+      slide.second = block(winners[1]);
+      slide.art2 = bossArt(winners[1]);
+    }
+    slides.push(slide);
+  }
+
+  // 3. The clan's week.
+  if (high) {
+    const everyone = new Set();
+    const scored = new Set();
+    for (const c of list) {
+      for (const r of c.rows) everyone.add(r.username);
+      for (const r of c.scorers) scored.add(r.username);
+    }
+    const tiles = [];
+    for (const c of list.slice(1)) tiles.push({ value: String(c.total), label: `${c.metric} in ${c.tier}` });
+    tiles.push({ value: String(everyone.size), label: 'in the comp' });
+    tiles.push({ value: String(scored.size), label: 'scored' });
+    slides.push({
+      id: 'week', color: 'violet', kicker,
+      headline: /kill|kc/i.test(high.metric) ? `The clan killed ${high.boss} ${high.total} times.` : `${high.total} ${high.metric} in one week.`,
+      art: bossArt(high),
+      hero: { value: String(high.total), label: `${high.metric.toUpperCase()} · CLAN TOTAL`, sub: `${high.boss} · ${high.tier}` },
+      tiles: tiles.slice(0, 3),
+      receipts: [
+        `Source: ${list.map(womSrc).join(' and ')}, final standings summed.`,
+        win ? `Window: ${windowText(win)}.` : null,
+        ...list.map((c) => `${c.tier}: ${c.total} ${c.metric} from ${plural(c.scorers.length, 'scorer', 'scorers')}, ${c.tookPart} in the comp.`),
+        `${everyone.size} different players were in the comp; ${scored.size} scored in at least one tier.`,
+      ],
+    });
+  }
+
+  // 4. First on the board, from the bot's standings snapshots.
+  const firstComp = list.find((c) => firstScorer(snapshots, c.id)) || null;
+  const first = firstComp ? firstScorer(snapshots, firstComp.id) : null;
+  if (first) {
+    slides.push({
+      id: 'first', color: 'royal', kicker,
+      headline: `${first.name} was first on the board.`,
+      art: bossArt(firstComp, 'magma'),
+      hero: {
+        value: '1ST',
+        label: 'FIRST ON THE BOARD',
+        sub: `${first.gained} ${firstComp.metric} by ${first.dayText}. Nobody else had scored.`,
+      },
+      receipts: [
+        `Source: the bot's standings snapshots of competition ${compLabel(firstComp)}, ${plural(first.snapshots, 'snapshot', 'snapshots')} in all.`,
+        win ? `Window: ${windowText(win)}.` : null,
+        `The first snapshot with any score was taken ${new Date(first.at).toISOString().slice(0, 16).replace('T', ' ')} UTC. It held one scorer: ${first.name} on ${first.gained}.`,
+        'Snapshots run hours apart, so this is the day, not the minute.',
+      ],
+    });
+  }
+
+  // 5. The drops (Loot-Tracker). Left out when the posts do not
+  // cover the window or none fall inside it.
+  const dropData = drops && drops.reachedStart && win ? dropsOf(drops.records, win, list) : null;
+  if (dropData && dropData.inside.length) {
+    const slide = dropsSlide(dropData, list, kicker, win);
+    if (slide) slides.push(slide);
+  }
+
+  // 6. The toll (Sacrifices). Left out when the posts do not cover
+  // the window.
+  const tollData = deaths && deaths.reachedStart && win ? tollOf(deaths.records, win, list) : null;
+  if (tollData) slides.push(tollSlide(tollData, list, kicker, win));
+
+  // 7. Close calls: the real fight. Left out when no tier had two
+  // scorers.
+  const fight = closestFight(list);
+  if (fight) {
+    const c = fight.comp;
+    slides.push({
+      id: 'close', color: 'ember', kicker,
+      headline: `The closest fight was for ${placeWord(fight.ahead.place)}.`,
+      art: bossArt(c, 'tanzanite'),
+      hero: {
+        value: placeWord(fight.behind.place),
+        label: `${c.tier.toUpperCase()} · ${c.boss.toUpperCase()}`,
+        sub: `${fight.behind.name} · ${fight.behind.gained} ${c.metric}, ${fight.gap} behind ${fight.ahead.name}`,
+      },
+      receipts: [
+        `Source: ${womSrc(c)}, final standings.`,
+        win ? `Window: ${windowText(win)}.` : null,
+        `${placeWord(fight.ahead.place)}: ${fight.ahead.name}, ${fight.ahead.gained} ${c.metric}. ${placeWord(fight.behind.place)}: ${fight.behind.name}, ${fight.behind.gained} ${c.metric}. Gap: ${fight.gap}.`,
+      ],
+    });
+  }
+
+  // 8. Your card: the explainer; the card itself is personal.
+  slides.push({
+    id: 'yours', color: 'teal', surface: 'parchment', kicker,
+    headline: 'Your week is on its own card.',
+    hero: { value: 'YOU', label: 'YOUR PLACE · YOUR GAINS', sub: 'Only the person who taps sees it.' },
+    note: 'Tap Your card under this post.',
+  });
+
+  slides.forEach((s, i) => {
+    s.theme = 'osrs';
+    s.footer = `OATH FORSAKEN · SLIDE ${i + 1} OF ${slides.length}`;
+    if (Array.isArray(s.receipts)) s.receipts = s.receipts.filter(Boolean);
+  });
+  return { comps: list, window: win, kicker, slides, first, toll: tollData, drops: dropData, snapshots };
+}
+
+function dryLine(c) {
+  const u = COMP_UNIQUES[c.boss];
+  if (!u) return null;
+  const owed = c.total < u.any.rate ? 'that is still normal luck' : 'the rolls stayed dry';
+  return `${c.total} ${c.boss} ${u.any.word}, no unique. At 1 in ${u.any.rate} for ${u.any.what}, ${owed}.`;
+}
+
+function dropsSlide(data, comps, kicker, win) {
+  const receipts = [
+    'Source: Loot-Tracker posts in the achievement gallery.',
+    `Window: ${windowText(win)}.`,
+    `${plural(data.inside.length, 'drop post', 'drop posts')} inside the window; ${data.valuable.length} at or over ${fmtGp(VALUABLE_GP)} gp.`,
+    `Comp uniques posted from ${comps.map((c) => c.boss).join(' or ')}: ${data.uniques.length}.`,
+  ];
+  const tilesFrom = (rows) => rows.slice(0, 2).map((d) => ({
+    value: Number.isFinite(d.value) ? fmtGp(d.value) : '?',
+    label: `${d.item}, ${d.player}`,
+  }));
+  const base = { id: 'drops', kind: 'drops', kicker };
+  if (data.uniques.length) {
+    const u = data.uniques[0];
+    receipts.push(`Crowned: ${u.item}, ${u.player}, ${shortDay(u.at)}, from ${u.source}. Rate 1 in ${u.rate}.`);
+    return {
+      ...base,
+      headline: `${u.player} hit the 1 in ${u.rate}.`,
+      item: u.item,
+      hero: { value: `1 IN ${u.rate}`, label: u.item.toUpperCase(), sub: `${u.player} · ${longDay(u.at)}` },
+      tiles: tilesFrom(data.uniques.slice(1)),
+      receipts,
+    };
+  }
+  const dry = comps.map(dryLine).filter(Boolean);
+  if (data.valuable.length) {
+    const top = data.valuable[0];
+    receipts.push(`Biggest: ${top.item}, ${fmtGp(top.value)} gp, ${top.player}, ${shortDay(top.at)}.`);
+    return {
+      ...base,
+      headline: 'No comp unique. Here is the week\'s biggest drop.',
+      item: top.item,
+      hero: { value: fmtGp(top.value), label: top.item.toUpperCase(), sub: `${top.player} · ${longDay(top.at)}` },
+      tiles: tilesFrom(data.valuable.slice(1)),
+      note: dry.join(' '),
+      receipts,
+    };
+  }
+  // Nothing valuable and no unique: the dry chase is the story.
+  const c = comps[0];
+  if (!dry.length) return null;
+  return {
+    ...base,
+    headline: 'No unique this week.',
+    item: null,
+    hero: { value: String(c.total), label: `${c.metric.toUpperCase()} · NO UNIQUE`, sub: dryLine(c) },
+    note: dry.slice(1).join(' '),
+    receipts,
+  };
+}
+
+function tollSlide(t, comps, kicker, win) {
+  const bossNames = comps.map((c) => c.boss);
+  const receipts = [
+    'Source: Sacrifices posts in the achievement gallery.',
+    `Window: ${windowText(win)}.`,
+    `${plural(t.postsInWindow, 'death post', 'death posts')} inside the window. ${t.total} name ${bossNames.join(' or ')} in Killed By and count here.`,
+    `${plural(t.noKiller, 'post has', 'posts have')} no Killed By and ${t.noKiller === 1 ? 'is' : 'are'} not counted. Location is never read.`,
+    ...t.byPlayer.slice(0, 10).map((p) => `${p.key}: ${p.count}.`),
+    'This is a floor: a death with no named killer cannot be counted.',
+  ];
+  const base = { id: 'toll', kind: 'toll', kicker, receipts };
+  if (!t.total) {
+    return {
+      ...base,
+      headline: `No deaths at ${bossNames.join(' or ')} on record.`,
+      hero: { value: '0', label: 'DEATHS AT THE COMP BOSSES', sub: 'Counted from Sacrifices posts that name the killer.' },
+    };
+  }
+  const topBoss = t.byBoss[0];
+  const topPlayer = t.byPlayer[0];
+  const topDay = t.byDay[0];
+  const dayMs = Date.parse(`${topDay.key}T00:00:00Z`);
+  return {
+    ...base,
+    headline: `${topBoss.key} cost us ${plural(topBoss.count, 'death', 'deaths')}.`,
+    hero: {
+      value: String(t.total),
+      label: 'DEATHS AT THE COMP BOSSES',
+      sub: t.byBoss.map((b) => `${b.key} ${b.count}`).join(' · '),
+    },
+    tiles: [
+      { value: String(topPlayer.count), label: `${topPlayer.key}, most deaths` },
+      { value: String(topDay.count), label: `${longDay(dayMs)}, the worst day` },
+    ],
+    note: 'Counted from Sacrifices posts that name the killer.',
+  };
+}
+
+// ----------------------------------------------------------- personal bits
+
+function winnerCardPayload(model, tier) {
+  const want = tier === 'low' ? 'Low Tier' : 'High Tier';
+  const c = model.comps.find((x) => x.tier === want && x.winner);
+  if (!c) return null;
+  return {
+    theme: 'osrs', color: 'crimson',
+    kicker: `WINNER CARD · ${model.kicker}`,
+    headline: c.winner.name,
+    art: bossArt(c),
+    hero: { value: String(c.winner.gained), label: c.metric.toUpperCase(), sub: `${c.tier} · 1st of ${c.tookPart}` },
+    footer: `OATH FORSAKEN · ${c.tier.toUpperCase()} WINNER`,
+  };
+}
+
+// Guess first: index into the guess slide's options. Pure.
+function guessReply(model, index) {
+  const slide = model.slides.find((s) => s.id === 'guess');
+  if (!slide) return null;
+  const pick = slide.options[Number(index)];
+  if (!pick) return null;
+  const correct = pick === slide.answer;
+  return {
+    correct,
+    pick,
+    content: correct
+      ? `Right. ${pick} took it. Tap Next for the numbers.`
+      : `Not ${pick}. Tap Next for the answer.`,
+  };
+}
+
+// One label from the tapper's own numbers (design section 2, slide 8).
+function statusLabel(model, results) {
+  const scored = results.filter((r) => r.row.gained > 0);
+  if (!scored.length) return 'took part';
+  const names = new Set(results.map((r) => norm(r.row.name)).concat(results.map((r) => norm(r.row.username))));
+  if (model.first && names.has(norm(model.first.name))) return 'first to score';
+  for (const { comp: c, row } of scored) {
+    const trail = snapshotTrail(model.snapshots, c.id, row.name);
+    const firstHit = trail.find((p) => p.gained > 0);
+    if (firstHit && c.startsAt && firstHit.at - c.startsAt * 1000 <= DAY_MS) return 'scored on day one';
+  }
+  for (const { comp: c, row } of scored) {
+    if (!c.endsAt) continue;
+    const cut = c.endsAt * 1000 - 2 * DAY_MS;
+    const trail = snapshotTrail(model.snapshots, c.id, row.name).filter((p) => p.at <= cut);
+    if (trail.length && row.gained - trail[trail.length - 1].gained >= row.gained / 2) return 'late surge';
+  }
+  if (model.comps.length > 1 && scored.length === 1) return 'one boss all week';
+  return 'on the board';
+}
+
+function yourCardModel(model, rsn) {
+  const base = { kicker: 'YOUR CARD · BOSS OF THE WEEK', color: 'teal', theme: 'osrs', footer: 'ONLY YOU CAN SEE THIS' };
+  const key = String(rsn || '').trim().toLowerCase();
+  if (!key) {
+    return {
+      ...base,
+      headline: 'No name linked yet.',
+      hero: { value: '?', label: 'NO RUNESCAPE NAME LINKED', sub: 'Ask staff to link your RSN, then tap Your card again.' },
+    };
+  }
+  const results = [];
+  for (const c of model.comps) {
+    const row = c.rows.find((r) => r.username === key);
+    if (row) results.push({ comp: c, row });
+  }
+  if (!results.length) {
+    return { ...base, headline: 'You sat this one out.', hero: { value: '0', label: 'NOT IN THIS BOTW', sub: 'The next one is coming.' } };
+  }
+  // Biggest gain first; with no score anywhere, the comps keep their
+  // order (High Tier, the headline comp, leads).
+  results.sort((a, b) => b.row.gained - a.row.gained || (a.row.gained > 0 ? a.row.place - b.row.place : 0));
+  const best = results[0];
+  const label = statusLabel(model, results);
+  const display = best.row.name || rsn;
+  return {
+    ...base,
+    art: bossArt(best.comp),
+    headline: `Your BOTW, ${display}.`,
+    hero: {
+      value: best.row.gained > 0 ? placeWord(best.row.place) : '-',
+      label: `${best.comp.tier.toUpperCase()} · ${best.comp.boss.toUpperCase()}`,
+      sub: best.row.gained > 0
+        ? `${best.row.gained} ${best.comp.metric}, ${placeWord(best.row.place)} of ${best.comp.tookPart}`
+        : `You took part. The clan total was ${best.comp.total} ${best.comp.metric}.`,
+    },
+    tiles: [
+      { value: label.toUpperCase(), label: 'your week in one line' },
+      ...results.slice(1).map(({ comp: c, row }) => ({
+        value: row.gained > 0 ? placeWord(row.place) : '-',
+        label: row.gained > 0 ? `${c.tier} · ${row.gained} ${c.metric}` : `${c.tier} · took part`,
+      })),
+    ].slice(0, 3),
+    status: label,
+  };
+}
+
+// --------------------------------------------------------------- receipts
+
+function receiptsText(model, n) {
+  const slide = model.slides[n - 1];
+  if (!slide || !Array.isArray(slide.receipts) || !slide.receipts.length) return null;
+  return `**Receipts: slide ${n}**\n${slide.receipts.join('\n')}`;
+}
+
+// --------------------------------------------------------------- discord
+
+function cardPayload(slide) {
+  const { receipts, winnerCards, answer, compId, id, ...card } = slide;
+  return card;
+}
+
+function components(model, n) {
+  const slide = model.slides[n - 1];
+  const rows = [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`recap:prev:${n}`).setLabel('◀ Prev').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`recap:next:${n}`).setLabel('Next ▶').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('recap:mine').setLabel('Your card').setStyle(ButtonStyle.Primary),
+  )];
+  if (!slide) return rows;
+  const extra = [];
+  if (slide.id === 'guess') {
+    slide.options.forEach((name, i) => extra.push(
+      new ButtonBuilder().setCustomId(`recap:guess:${i}`).setLabel(name.slice(0, 80)).setStyle(ButtonStyle.Success),
+    ));
+  }
+  if (Array.isArray(slide.receipts) && slide.receipts.length) {
+    extra.push(new ButtonBuilder().setCustomId(`recap:receipts:${n}`).setLabel('Receipts').setStyle(ButtonStyle.Secondary));
+  }
+  for (const w of slide.winnerCards || []) {
+    extra.push(new ButtonBuilder().setCustomId(`recap:winnercard:${w.tier}`)
+      .setLabel(`${w.tier === 'low' ? 'Low' : 'High'} Tier winner card`).setStyle(ButtonStyle.Secondary));
+  }
+  if (extra.length) rows.push(new ActionRowBuilder().addComponents(...extra.slice(0, 5)));
+  return rows;
+}
+
+function loadSnapshots() {
+  try {
+    const data = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
+    return Array.isArray(data && data.snapshots) ? data.snapshots : [];
+  } catch {
+    return [];
+  }
+}
+
+function galleryIds() {
+  const cfg = (config && config.wrappedRecap) || {};
+  return { loot: cfg.lootTrackerChannelId || null, deaths: cfg.sacrificesChannelId || null };
+}
+
+async function loadModel(client) {
+  if (cache && Date.now() - cache.at < CACHE_MS) return cache.model;
+  const comps = [];
+  for (const id of COMP_IDS) {
+    const comp = await wom.getCompetition(id);
+    if (!comp || !Array.isArray(comp.participations)) return null;
+    comps.push(demo.compModel(comp));
+  }
+  comps.sort((a, b) => (a.tier === 'High Tier' ? -1 : 0) - (b.tier === 'High Tier' ? -1 : 0));
+  const win = compWindow(comps);
+  const ids = galleryIds();
+  const since = win ? win.start : Date.now();
+  const [drops, deaths] = await Promise.all([
+    readGallery(client, ids.loot, since, dropFromMessage).catch(() => null),
+    readGallery(client, ids.deaths, since, deathFromMessage).catch(() => null),
+  ]);
+  const model = buildRecap({ comps, snapshots: loadSnapshots(), drops, deaths });
+  cache = { at: Date.now(), model };
+  return model;
+}
+
+const CARD_DOWN_TEXT = 'The card service is down right now. Try again in a bit.';
+const NOT_LOADING = 'The recap is not loading right now. Try again in a bit.';
+
+async function slideMessagePayload(n, client) {
+  const model = await loadModel(client);
+  if (!model) return null;
+  const slide = model.slides[n - 1];
+  if (!slide) return null;
+  let content = '';
+  if (n === 1) {
+    let mentions = new Map();
+    try { mentions = demo.mentionMap(rsnLinks.loadLinksSafe()); } catch { mentions = new Map(); }
+    content = demo.announcementText(model, mentions);
+  }
+  const files = await staffCard.cardFiles('recap.png', cardPayload(slide), '/wrapped-slide');
+  // Card down: the demo's fallback shape. No payload, so the
+  // caller leaves the post as it is and answers privately.
+  if (!files) return null;
+  return { content, embeds: [], files, attachments: [], components: components(model, n), allowedMentions: NO_MENTIONS };
+}
+
+async function replyPrivate(interaction, body) {
+  await interaction.reply({ ...body, ephemeral: true, allowedMentions: NO_MENTIONS });
+}
+
+async function handleRecapButton(interaction) {
+  const parts = interaction.customId.split(':');
+  const action = parts[1];
+  const model = await loadModel(interaction.client);
+  if (!model) {
+    await replyPrivate(interaction, { content: NOT_LOADING });
+    return;
+  }
+  if (action === 'mine') {
+    let rsn = null;
+    try { rsn = rsnLinks.activeRsnOf(interaction.user.id, rsnLinks.loadLinksSafe()); } catch { rsn = null; }
+    const payload = yourCardModel(model, rsn);
+    const files = await staffCard.cardFiles('recap-mine.png', payload, '/wrapped-slide');
+    if (files) await replyPrivate(interaction, { embeds: [], files });
+    else await replyPrivate(interaction, { content: payload.headline || CARD_DOWN_TEXT });
+    return;
+  }
+  if (action === 'guess') {
+    const r = guessReply(model, parts[2]);
+    await replyPrivate(interaction, { content: r ? r.content : 'That question has closed.' });
+    return;
+  }
+  if (action === 'receipts') {
+    const text = receiptsText(model, Number(parts[2]));
+    await replyPrivate(interaction, { content: text || 'This slide has no receipts.' });
+    return;
+  }
+  if (action === 'winnercard') {
+    const payload = winnerCardPayload(model, parts[2]);
+    if (!payload) {
+      await replyPrivate(interaction, { content: 'That tier had no winner.' });
+      return;
+    }
+    const files = await staffCard.cardFiles('recap-winner.png', payload, '/wrapped-slide');
+    if (files) await replyPrivate(interaction, { embeds: [], files });
+    else await replyPrivate(interaction, { content: `${payload.headline}: ${payload.hero.value} ${payload.hero.label.toLowerCase()}, ${payload.hero.sub}.` });
+    return;
+  }
+  if (action !== 'next' && action !== 'prev') return;
+  const total = model.slides.length;
+  const current = Math.min(total, Math.max(1, Number(parts[2]) || 1));
+  const next = action === 'next' ? (current % total) + 1 : ((current + total - 2) % total) + 1;
+  const payload = await slideMessagePayload(next, interaction.client);
+  if (!payload) {
+    await replyPrivate(interaction, { content: NOT_LOADING });
+    return;
+  }
+  await interaction.deferUpdate();
+  await interaction.message.edit(payload);
+}
+
+module.exports = {
+  COMP_IDS, COMP_KILLERS, COMP_UNIQUES, VALUABLE_GP,
+  buildRecap, tollOf, dropsOf, killerBoss, uniqueRate, firstScorer, closestFight,
+  deathFromMessage, dropFromMessage, parseGp, readGallery,
+  guessReply, receiptsText, winnerCardPayload, yourCardModel, statusLabel,
+  components, cardPayload, slideMessagePayload, handleRecapButton,
+  _clearCache: () => { cache = null; },
+};

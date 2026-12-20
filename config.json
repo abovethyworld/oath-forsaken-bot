@@ -897,5 +897,10 @@
     "_comment": "Wrapped demo (Dec 19, 2026): the Boss of the Week role the winners post addresses, and the winner emoji that bookends its title. Both from the Dec 18, 2026 BOTW winners draft.",
     "announceRoleId": "1558399089815724062",
     "winnerEmoji": "<:botwwinner:1559070945400987740>"
+  },
+  "wrappedRecap": {
+    "_comment": "Comp recap deck (Dec 19, 2026): the two achievement gallery channels the recap reads. Loot-Tracker feeds the drops slide, Sacrifices feeds the toll. null leaves that slide out of every deck. Fill with the real channel ids before the ship.",
+    "lootTrackerChannelId": "1568449226361536543",
+    "sacrificesChannelId": "1558460747275833434"
   }
 }
