@@ -21,7 +21,6 @@ const {
   ButtonBuilder,
   ButtonStyle,
   PermissionFlagsBits,
-  StringSelectMenuBuilder,
 } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
@@ -185,7 +184,30 @@ function cleanupCaseRefusal(userId) {
   return null;
 }
 
-// Become a Member: guest picks iron/main, bot promotes instantly
+// Become a Member: the guest answers the clan application's own two
+// questions (merge session 2 step 6, the owner's ruling Dec 20, 2026),
+// then the bot promotes them. The question payloads are recruit's
+// own (guestKindPayload / modePickPayload in src/recruit.js), so the
+// wording, options and emoji cannot drift from the application flow;
+// only the button ids are re-pointed to this flow:
+//   apply:pickkind:<ironman|main>  -> member:kind:<ironman|main>
+//   apply:pick:<badge|auto>        -> member:pick:<badge|auto>
+// buttons.js sends every member:* button to handleMemberButton.
+const MEMBER_PICK_IDS = [['apply:pickkind:', 'member:kind:'], ['apply:pick:', 'member:pick:']];
+function memberPickPayload(payload) {
+  for (const row of payload.components || []) {
+    for (const btn of row.components || []) {
+      const id = String((btn.data && btn.data.custom_id) || '');
+      const hit = MEMBER_PICK_IDS.find(([from]) => id.startsWith(from));
+      // An id this flow does not own would route a member into the
+      // application flow: refuse the payload rather than show it.
+      if (!hit) throw new Error(`unmapped picker button id: ${id}`);
+      btn.setCustomId(hit[1] + id.slice(hit[0].length));
+    }
+  }
+  return payload;
+}
+
 async function showMemberSelect(interaction) {
   const types = config.recruit?.types || {};
   const member = interaction.member;
@@ -206,23 +228,65 @@ async function showMemberSelect(interaction) {
     await interaction.reply({ content: 'This is for guests looking to join. Apply first if you have not.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
-  const menu = new StringSelectMenuBuilder()
-    .setCustomId('member:select')
-    .setPlaceholder('Pick your account type')
-    .addOptions([
-      { label: 'Ironman', value: 'iron', emoji: config.recruit?.ironEmojiId },
-      { label: 'Main', value: 'main', emoji: config.recruit?.mainEmojiId },
-    ]);
-  await interaction.reply({
-    content: 'Pick your account type.',
-    components: [new ActionRowBuilder().addComponents(menu)],
-    ephemeral: true,
-  }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+  // First question: "What game mode do you play?" (Ironman / Main).
+  let payload;
+  try {
+    payload = memberPickPayload(require('./recruit').guestKindPayload());
+  } catch (e) {
+    console.error('[tickets.js] Become a Member picker failed:', e.message);
+    await interaction.reply({ content: 'Something went wrong. Try again.', ephemeral: true }).catch((err) => console.error("[tickets.js] Non-fatal error:", err.message));
+    return;
+  }
+  await interaction.reply({ ...payload, ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
 }
 
+// Every member:* button: the two picker questions, then the RSN
+// confirm (member:confirm / member:wrongname).
+async function handleMemberButton(interaction) {
+  const [, action, pick] = interaction.customId.split(':');
+  if (action === 'kind') return handleMemberKindPick(interaction, pick);
+  if (action === 'pick') return handleMemberModePick(interaction, pick);
+  return handleMemberConfirm(interaction);
+}
+
+// "What game mode do you play?" answered. Ironman leads to "What kind
+// of iron are you?"; Main completes the pick with badge 'main', as
+// recruit's handleGuestKindPick does.
+async function handleMemberKindPick(interaction, pick) {
+  if (pick === 'main') return proceedWithMemberPick(interaction, 'main', 'main');
+  if (pick !== 'ironman') return;
+  let payload;
+  try {
+    payload = memberPickPayload(require('./recruit').modePickPayload());
+  } catch (e) {
+    console.error('[tickets.js] Become a Member picker failed:', e.message);
+    await interaction.update({ content: 'Something went wrong. Try again.', components: [] }).catch((err) => console.error("[tickets.js] Non-fatal error:", err.message));
+    return;
+  }
+  await interaction.update(payload).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+}
+
+// "What kind of iron are you?" answered: the badge is the pick, null
+// for "Not sure", as recruit's handleModePick reads it. 'main' is not
+// an iron answer (the screen never offers it), so it is refused here.
+async function handleMemberModePick(interaction, pick) {
+  const badge = pick === 'auto' ? null : pick;
+  const { BADGES } = require('./teams');
+  if (badge !== null && (badge === 'main' || !BADGES.some((b) => b.id === badge))) return;
+  return proceedWithMemberPick(interaction, 'iron', badge);
+}
+
+// A menu from the old one-step picker (shown before this build) can
+// still be on someone's screen: send them back to the button.
 async function handleMemberSelect(interaction) {
   if (interaction.customId !== 'member:select') return;
-  const choice = interaction.values[0]; // 'iron' or 'main'
+  await interaction.reply({ content: 'That pick timed out. Press Become a Member and pick again.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+}
+
+// The finished pick: choice is the game mode ('iron' or 'main', the
+// same gameMode value recruit records), badge the per-RSN badge
+// recruit would store with the names (null for "Not sure").
+async function proceedWithMemberPick(interaction, choice, badge) {
   const types = config.recruit?.types || {};
   const t = types[choice];
   if (!t || !t.roleId) {
@@ -260,7 +324,7 @@ async function handleMemberSelect(interaction) {
   const answers = store.getApplicationAnswers(guild.id, member.id);
   const rsnOnFile = answers && answers.rsn ? String(answers.rsn).trim() : '';
   if (rsnOnFile) {
-    pendingMemberPicks.set(member.id, { choice, at: Date.now() });
+    pendingMemberPicks.set(member.id, { choice, badge, at: Date.now() });
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId('member:confirm').setLabel('Yes, that is my name').setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId('member:wrongname').setLabel('Not my name').setStyle(ButtonStyle.Secondary),
@@ -272,12 +336,12 @@ async function handleMemberSelect(interaction) {
     return;
   }
 
-  await interaction.deferReply({ ephemeral: true });
-  await executePromotion(interaction, choice);
+  await interaction.deferUpdate();
+  await executePromotion(interaction, choice, badge);
 }
 
 // Staged Become a Member picks waiting on the RSN confirm tap.
-// userId -> { choice, at }
+// userId -> { choice, badge, at }
 const pendingMemberPicks = new Map();
 const MEMBER_PICK_TTL_MS = 10 * 60 * 1000;
 
@@ -317,12 +381,46 @@ async function handleMemberConfirm(interaction) {
     return;
   }
   await interaction.deferUpdate();
-  await executePromotion(interaction, staged.choice);
+  await executePromotion(interaction, staged.choice, staged.badge ?? null);
+}
+
+// The picker's writes, as recruit's flow makes them (submit + approval
+// prelink): gameMode on the application record, the badge on each of
+// the record's names, and the badge stated per linked RSN through
+// setStatedBadge, then the mode role sync. A null badge ("Not sure")
+// states nothing, as recruit does. With no application on file
+// (staff handed out Guest directly) there are no names to write.
+// Runs only after every role change landed, so a failed promotion
+// records nothing. Never throws: the promotion has already happened.
+async function recordMemberPick(client, guildId, userId, gameMode, badge) {
+  try {
+    const record = store.getApplicationAnswers(guildId, userId);
+    if (!record) return;
+    const prelinkNames = record.prelink && Array.isArray(record.prelink.names) ? record.prelink.names.map((n) => n && n.name).filter(Boolean) : [];
+    const names = prelinkNames.length ? prelinkNames : require('./recruit').parseRsnList(record.rsn || '');
+    const next = { ...record, gameMode };
+    if (record.prelink && Array.isArray(record.prelink.names)) {
+      next.prelink = { ...record.prelink, names: record.prelink.names.map((n) => ({ ...n, badge })) };
+    }
+    store.setApplicationAnswers(guildId, userId, next);
+    if (!badge) return;
+    const { getRsnEntry, setStatedBadge, syncModeRoles } = require('./teams');
+    const linked = new Set(((getRsnEntry(userId) || {}).rsns || []).map((r) => String(r).toLowerCase()));
+    let stated = false;
+    for (const rsn of names) {
+      if (!linked.has(String(rsn).toLowerCase())) continue;
+      setStatedBadge(userId, rsn, badge);
+      stated = true;
+    }
+    if (stated) await syncModeRoles(client, userId).catch((e) => console.error('[tickets.js] Mode role sync failed:', e.message));
+  } catch (e) {
+    console.error(`[tickets.js] Become a Member pick write failed for ${userId}:`, e.message);
+  }
 }
 
 // The promotion itself. The interaction is already deferred (reply or
 // update) by whichever path got here.
-async function executePromotion(interaction, choice) {
+async function executePromotion(interaction, choice, badge = null) {
   const types = config.recruit?.types || {};
   const t = types[choice];
   const member = interaction.member;
@@ -340,9 +438,9 @@ async function executePromotion(interaction, choice) {
   // Record the promotion as membership (ruling Nov 20, 2026): an
   // approval writes this record, and the seniority sync, the website
   // roster, and the staff reports read it. Without it a promoted
-  // member still read as a guest everywhere outside Discord. No
-  // badge is recorded from the pick - the comp roster keeps typing
-  // them from Wise Old Man, same as before.
+  // member still read as a guest everywhere outside Discord. The
+  // pick's gameMode and badge are written after the role changes
+  // land (recordMemberPick), the same writes recruit's flow makes.
   // Recorded BEFORE the first role add so role-watch's promotion path,
   // which fires on the Member role landing, sees a member and posts no
   // second welcome for this same promotion. The record it replaces is
@@ -415,6 +513,9 @@ async function executePromotion(interaction, choice) {
     await interaction.editReply({ content: 'Something went wrong. Try again.', components: [] }).catch((e) => console.error('[tickets.js] Non-fatal error:', e.message));
     return;
   }
+  // The picker's gameMode and per-RSN badge, as recruit writes them.
+  await recordMemberPick(interaction.client, guild.id, member.id, choice, badge);
+
   // Queue the CC Rank Checklist entry, as an approval does, so staff
   // set the in-game rank: from the rank actually held to the
   // ladder's real bottom rung.
@@ -442,4 +543,4 @@ async function executePromotion(interaction, choice) {
 // command, which dispatches to setupTickets (exported below).
 const commands = [];
 
-module.exports = { commands, setupTickets, postTicketPanel, repostTicketPanel, handleTicketButton, handleMemberSelect, handleMemberConfirm, ensureStaffInTicketThread, THREAD_ADD_EXCLUDED_USER_IDS, openOldTicketThreadId };
+module.exports = { commands, setupTickets, postTicketPanel, repostTicketPanel, handleTicketButton, handleMemberSelect, handleMemberButton, ensureStaffInTicketThread, THREAD_ADD_EXCLUDED_USER_IDS, openOldTicketThreadId };

@@ -296,19 +296,59 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     };
     return i;
   }
-  await t('labelled guest is NOT told they are a member (menu opens)', async () => {
+  // The picker asks the clan application's two questions (merge
+  // session 2 step 6, Dec 20, 2026): game mode first, then the kind
+  // of iron for an Ironman tap, with recruit's own labels.
+  const ids = (p) => p.components.map((r) => r.toJSON().components.map((b) => [b.custom_id, b.label]));
+  await t('labelled guest is NOT told they are a member (game mode question opens)', async () => {
     const i = ticketInteraction('ticket:create:member', [R.guest, R.iron]);
     await tickets.handleTicketButton(i);
-    assert.strictEqual(i.replies[0].content, 'Pick your account type.');
+    assert.strictEqual(i.replies[0].content, 'What game mode do you play?');
+    assert.deepStrictEqual(ids(i.replies[0]), [[['member:kind:ironman', 'Ironman'], ['member:kind:main', 'Main']]]);
+    assert.strictEqual(i.replies[0].ephemeral, true);
+  });
+  await t('the picker questions are recruit\'s own wording and options', async () => {
+    const same = (a, b) => assert.deepStrictEqual(
+      a.components.map((r) => r.toJSON().components.map((c) => [c.label, c.emoji && c.emoji.name, c.style])),
+      b.components.map((r) => r.toJSON().components.map((c) => [c.label, c.emoji && c.emoji.name, c.style])));
+    const door = ticketInteraction('ticket:create:member', [R.guest]);
+    await tickets.handleTicketButton(door);
+    same(door.replies[0], recruit.guestKindPayload());
+    const iron = ticketInteraction('member:kind:ironman', [R.guest]);
+    await tickets.handleMemberButton(iron);
+    assert.strictEqual(iron.replies[0].content, 'What kind of iron are you?');
+    assert.strictEqual(iron.replies[0].content, recruit.modePickPayload().content);
+    same(iron.replies[0], recruit.modePickPayload());
+    assert.deepStrictEqual(ids(iron.replies[0]), [
+      [['member:pick:ironman', 'Ironman'], ['member:pick:hc', 'Hardcore Ironman'], ['member:pick:ult', 'Ultimate Ironman']],
+      [['member:pick:gim', 'Group Ironman'], ['member:pick:ugim', 'Unranked Group Ironman'], ['member:pick:hcgim', 'Hardcore Group Ironman'], ['member:pick:auto', 'Not sure']],
+    ]);
+    assert.strictEqual(iron.member.log.added.length, 0, 'the iron question changes no roles');
+  });
+  await t('a crafted pick outside the iron options does nothing', async () => {
+    for (const id of ['member:pick:main', 'member:pick:bogus', 'member:kind:bogus']) {
+      const i = ticketInteraction(id, [R.guest]);
+      await tickets.handleMemberButton(i);
+      assert.strictEqual(i.replies.length, 0, id);
+      assert.strictEqual(i.member.log.added.length, 0, id);
+    }
+  });
+  await t('a menu left from the old one-step picker sends them back to the button', async () => {
+    const i = ticketInteraction('member:select', [R.guest], ['iron']);
+    await tickets.handleMemberSelect(i);
+    assert.strictEqual(i.replies[0].content, 'That pick timed out. Press Become a Member and pick again.');
+    assert.strictEqual(i.member.log.added.length, 0);
   });
   await t('holding Member is told they are already a member', async () => {
     const i = ticketInteraction('ticket:create:member', [R.guest, R.member]);
     await tickets.handleTicketButton(i);
     assert.strictEqual(i.replies[0].content, 'You are already a member of the clan.');
   });
+  // The finished pick: Main is one tap, an iron is the kind-of-iron tap.
+  const pickId = (pick) => (pick === 'iron' ? 'member:pick:ironman' : 'member:kind:main');
   await t('pick guard reads Member too', async () => {
-    const i = ticketInteraction('member:select', [R.member], ['iron']);
-    await tickets.handleMemberSelect(i);
+    const i = ticketInteraction(pickId('iron'), [R.member]);
+    await tickets.handleMemberButton(i);
     assert.strictEqual(i.replies[0].content, 'You are already a member of the clan.');
   });
   for (const [pick, held, want, drop] of [
@@ -317,8 +357,8 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     ['main', [R.guest], R.main, R.iron],
   ]) {
     await t(`promotion (${pick}, held ${held.length - 1 ? 'other label' : 'no label'}): Member on, Guest off, label follows, Initiate on`, async () => {
-      const i = ticketInteraction('member:select', held, [pick]);
-      await tickets.handleMemberSelect(i);
+      const i = ticketInteraction(pickId(pick), held);
+      await tickets.handleMemberButton(i);
       const { added, removed } = i.member.log;
       const initiate = config.seniorityRanks.find((r) => r.minMonths === 0).roleId;
       assert.ok(added.includes(R.member), 'Member on');
@@ -330,10 +370,10 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
       assert.ok(!removed.includes(config.roles.oathForsakersId), 'Oath Forsakers untouched');
     });
   }
-  await t('Friend holder is NOT gated out (menu opens)', async () => {
+  await t('Friend holder is NOT gated out (game mode question opens)', async () => {
     const i = ticketInteraction('ticket:create:member', [R.friend]);
     await tickets.handleTicketButton(i);
-    assert.strictEqual(i.replies[0].content, 'Pick your account type.');
+    assert.strictEqual(i.replies[0].content, 'What game mode do you play?');
   });
   await t('holding neither Guest nor Friend is gated out', async () => {
     const i = ticketInteraction('ticket:create:member', [R.iron]);
@@ -342,8 +382,8 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
   });
   await t('promotion from Friend: Member on, Friend off, label + Initiate on, standing recorded', async () => {
     const store = require('../src/store');
-    const i = ticketInteraction('member:select', [R.friend], ['iron']);
-    await tickets.handleMemberSelect(i);
+    const i = ticketInteraction(pickId('iron'), [R.friend]);
+    await tickets.handleMemberButton(i);
     const { added, removed } = i.member.log;
     const initiate = config.seniorityRanks.find((r) => r.minMonths === 0).roleId;
     assert.ok(added.includes(R.member), 'Member on');
@@ -360,8 +400,8 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
   });
   await t('promotion queues the CC checklist entry and records member standing', async () => {
     const store = require('../src/store');
-    const i = ticketInteraction('member:select', [R.guest, R.iron], ['iron']);
-    await tickets.handleMemberSelect(i);
+    const i = ticketInteraction(pickId('iron'), [R.guest, R.iron]);
+    await tickets.handleMemberButton(i);
     const rec = store.getMembership('g-tix')[i.member.id];
     assert.strictEqual(rec && rec.standing, 'member');
     const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'tickets.js'), 'utf8');
@@ -370,6 +410,70 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     // old hardcoded 'None' -> 'Initiate' literals.
     assert.ok(src.includes('bottomRankEntry()') && src.includes('heldRankShortOf(member)'), 'entry resolves its ranks');
     assert.ok(!/addCcEntry\(guild, member\.id, 'None', 'Initiate'\)/.test(src), 'no hardcoded rank pair left');
+  });
+
+  console.log('\nBecome a Member: the pick\'s writes');
+  // The same gameMode and per-RSN badge writes recruit's flow makes:
+  // gameMode on the application record, the badge on the record's
+  // names, the badge stated per linked RSN; 'main' for Main and no
+  // stated badge for "Not sure".
+  async function promoteWithRecord(userId, taps) {
+    const store = require('../src/store');
+    const teams = require('../src/teams');
+    const rsn = `Fake Rsn ${userId.slice(-4)}`;
+    teams.addRsn(userId, rsn);
+    store.setApplicationAnswers('g-tix', userId, {
+      rsn, gameMode: null, prelink: { names: [{ name: rsn, badge: null }], linkState: 'typed', dropped: [] },
+    });
+    let last = null;
+    for (const id of taps) {
+      last = ticketInteraction(id, [R.guest]);
+      last.member.id = userId; last.user.id = userId;
+      await tickets.handleMemberButton(last);
+    }
+    return { rsn, i: last, rec: store.getApplicationAnswers('g-tix', userId), badge: teams.getStatedBadge(userId, rsn) };
+  }
+  for (const [label, taps, gameMode, badge] of [
+    ['Main', ['member:kind:main'], 'main', 'main'],
+    ['Hardcore Ironman', ['member:kind:ironman', 'member:pick:hc'], 'iron', 'hc'],
+    ['Not sure', ['member:kind:ironman', 'member:pick:auto'], 'iron', null],
+  ]) {
+    await t(`${label}: RSN confirm, then gameMode ${gameMode} and badge ${badge} written`, async () => {
+      const userId = `u-pick-${gameMode}-${badge}-${Date.now() % 100000}`;
+      const { rsn, i, rec, badge: stated } = await promoteWithRecord(userId, [...taps, 'member:confirm']);
+      assert.match(i.replies[i.replies.length - 1].content, /^Welcome aboard!/);
+      assert.strictEqual(rec.gameMode, gameMode);
+      assert.deepStrictEqual(rec.prelink.names, [{ name: rsn, badge }]);
+      assert.strictEqual(stated || null, badge);
+    });
+  }
+  await t('RSN confirm shows the name on file before anything changes', async () => {
+    const userId = `u-pick-confirm-${Date.now() % 100000}`;
+    const { rsn, i, rec } = await promoteWithRecord(userId, ['member:kind:ironman', 'member:pick:ult']);
+    assert.strictEqual(i.replies[0].content, `Joining as ${config.recruit.types.iron.label}. Your RSN on file is **${rsn}**. Is that still your name?`);
+    assert.strictEqual(i.member.log.added.length, 0, 'no role yet');
+    assert.strictEqual(rec.gameMode, null, 'nothing written before the confirm');
+  });
+  await t('a failed promotion writes no gameMode or badge', async () => {
+    const store = require('../src/store');
+    const teams = require('../src/teams');
+    const userId = `u-pick-fail-${Date.now() % 100000}`;
+    const rsn = 'Fake Rsn Fail';
+    teams.addRsn(userId, rsn);
+    store.setApplicationAnswers('g-tix', userId, { rsn, gameMode: null, prelink: { names: [{ name: rsn, badge: null }], linkState: 'typed', dropped: [] } });
+    const i = ticketInteraction('member:pick:gim', [R.guest]);
+    i.member.id = userId; i.user.id = userId;
+    i.member.roles.add = async () => { throw new Error('Missing Permissions (injected)'); };
+    i.client = {};
+    await tickets.handleMemberButton(i);
+    const confirm = ticketInteraction('member:confirm', [R.guest]);
+    confirm.member.id = userId; confirm.user.id = userId;
+    confirm.member.roles.add = async () => { throw new Error('Missing Permissions (injected)'); };
+    confirm.client = {};
+    await tickets.handleMemberButton(confirm);
+    assert.ok(!JSON.stringify(confirm.replies).includes('Welcome aboard'));
+    assert.strictEqual(store.getApplicationAnswers('g-tix', userId).gameMode, null);
+    assert.strictEqual(teams.getStatedBadge(userId, rsn) || null, null);
   });
 
   console.log('\nGates');

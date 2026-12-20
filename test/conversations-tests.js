@@ -583,7 +583,7 @@ function promoWorld(member, failOn) {
   };
   const replies = [];
   const i = {
-    customId: 'member:select', values: ['iron'], guild, guildId: GUILD_ID, member: gm, user: member, client: {},
+    customId: 'member:pick:ironman', guild, guildId: GUILD_ID, member: gm, user: member, client: {},
     reply: async (p) => replies.push(p), update: async (p) => replies.push(p),
     deferReply: async () => {}, deferUpdate: async () => {}, editReply: async (p) => replies.push(p),
   };
@@ -594,7 +594,7 @@ test('Become a Member: a failed Member add removes nothing, says no "Welcome abo
   const u = makeUser('300000000000000015', 'fake-ora');
   membership.set(`${GUILD_ID}:${u.id}`, { standing: 'guest', at: 1, via: 'approval' });
   const pw = promoWorld(u, (id, op) => op === 'add' && id === config.roles.member);
-  await tickets.handleMemberSelect(pw.i);
+  await tickets.handleMemberButton(pw.i);
   const text = JSON.stringify(pw.replies);
   assert.ok(!text.includes('Welcome aboard'), 'no welcome');
   assert.strictEqual(pw.replies[pw.replies.length - 1].content, 'Something went wrong. Try again.');
@@ -609,7 +609,7 @@ test('Become a Member: a failed Member add removes nothing, says no "Welcome abo
 test('Become a Member: a failed later swap (label add) is still no welcome; no prior standing -> record cleared', async () => {
   const u = makeUser('300000000000000016', 'fake-pip');
   const pw = promoWorld(u, (id, op) => op === 'add' && id === config.recruit.types.iron.roleId);
-  await tickets.handleMemberSelect(pw.i);
+  await tickets.handleMemberButton(pw.i);
   assert.ok(!JSON.stringify(pw.replies).includes('Welcome aboard'));
   assert.strictEqual(membership.has(`${GUILD_ID}:${u.id}`), false, 'no standing record claims a promotion');
   assert.ok(keyIs(`promotion-roles-failed:${u.id}`));
@@ -618,7 +618,7 @@ test('Become a Member: a failed later swap (label add) is still no welcome; no p
 test('Become a Member: the happy path still welcomes and records member standing', async () => {
   const u = makeUser('300000000000000017', 'fake-quin');
   const pw = promoWorld(u, () => false);
-  await tickets.handleMemberSelect(pw.i);
+  await tickets.handleMemberButton(pw.i);
   assert.match(pw.replies[pw.replies.length - 1].content, /^Welcome aboard!/);
   assert.strictEqual(membership.get(`${GUILD_ID}:${u.id}`).standing, 'member');
   assert.strictEqual(alerts.length, 0);

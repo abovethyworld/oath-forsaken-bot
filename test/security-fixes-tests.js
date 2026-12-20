@@ -146,8 +146,9 @@ function restoreFile(file, orig) {
           remove: async (id) => { held.delete(id); },
         },
       };
-      // Door: the panel button must offer the account-type menu,
-      // not the old staff-move refusal.
+      // Door: the panel button must offer the picker's first question
+      // (recruit's "What game mode do you play?"), not the old
+      // staff-move refusal.
       let door = null;
       await tickets.handleTicketButton({
         customId: 'ticket:create:member',
@@ -157,16 +158,17 @@ function restoreFile(file, orig) {
       assert.ok(door, 'the button answered');
       assert.ok(!String(door.content || '').includes('Staff moved you'), 'no refusal at the door');
       assert.ok(Array.isArray(door.components) && door.components.length === 1, 'account-type menu offered');
-      // Pick: no RSN on file for this user, so the pick runs the
-      // promotion directly.
+      assert.strictEqual(door.content, 'What game mode do you play?', 'game mode question first');
+      // Pick: Ironman, then the kind of iron. No RSN on file for this
+      // user, so the kind-of-iron tap runs the promotion directly.
       let final = null;
-      await tickets.handleMemberSelect({
-        customId: 'member:select',
-        values: ['iron'],
+      await tickets.handleMemberButton({
+        customId: 'member:pick:ironman',
         member, guild, guildId: G,
         reply: async (p) => { final = p; },
         update: async (p) => { final = p; },
         deferReply: async () => {},
+        deferUpdate: async () => {},
         editReply: async (p) => { final = p; },
       });
       assert.ok(final && String(final.content || '').includes('Welcome aboard'), 'promotion completed');

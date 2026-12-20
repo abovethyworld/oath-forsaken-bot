@@ -1,6 +1,6 @@
 // Handles clicks on role-toggle buttons posted by /setup (panel: roles).
 // Button custom IDs look like: "role:<roleId>" or "ticket:<action>"
-const { handleTicketButton, handleMemberConfirm } = require('./tickets');
+const { handleTicketButton, handleMemberButton } = require('./tickets');
 const { handleApplyButton } = require('./recruit');
 const { handleCcButton } = require('./cc-checklist');
 const { handleWomSyncButton } = require('./wom-sync-alerts');
@@ -51,7 +51,9 @@ async function routeButton(interaction) {
   if (kind === 'help') return handleHelpButton(interaction);
   if (kind === 'bump') return handleBumpButton(interaction);
   if (kind === 'ticket') return handleTicketButton(interaction);
-  if (kind === 'member') return handleMemberConfirm(interaction);
+  // Become a Member picker (member:kind:*, member:pick:*) and its RSN
+  // confirm (member:confirm, member:wrongname).
+  if (kind === 'member') return handleMemberButton(interaction);
   if (kind === 'stafflink') return handleStaffLinkButton(interaction);
   if (kind === 'webctl') return handleWebsiteControlsButton(interaction);
   if (kind === 'cleanup') return handleCleanupButton(interaction);
