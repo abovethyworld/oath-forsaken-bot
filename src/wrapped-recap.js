@@ -686,7 +686,7 @@ function tollSlide(t, comps, kicker, win) {
     return {
       ...base,
       headline: `No deaths at ${bossNames.join(' or ')} on record.`,
-      hero: { value: '0', label: 'DEATHS AT THE COMP BOSSES', sub: 'Counted from Sacrifices posts that name the killer.' },
+      hero: { value: '0', label: 'DEATHS AT THE COMP BOSSES', sub: bossNames.join(' · ') },
     };
   }
   const topBoss = t.byBoss[0];
@@ -705,7 +705,6 @@ function tollSlide(t, comps, kicker, win) {
       { value: String(topPlayer.count), label: `${topPlayer.key}, most deaths` },
       { value: String(topDay.count), label: `${longDay(dayMs)}, the worst day` },
     ],
-    note: 'Counted from Sacrifices posts that name the killer.',
   };
 }
 
