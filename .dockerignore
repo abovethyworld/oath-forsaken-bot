@@ -5,6 +5,7 @@ data
 assets/*
 !assets/party-board/
 !assets/countdown/
+!assets/cc-rank-sheet.png
 deploy
 tools
 docs
