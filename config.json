@@ -899,8 +899,9 @@
     "winnerEmoji": "<:botwwinner:1559070945400987740>"
   },
   "wrappedRecap": {
-    "_comment": "Comp recap deck (Dec 19, 2026): the two achievement gallery channels the recap reads. Loot-Tracker feeds the drops slide, Sacrifices feeds the toll. null leaves that slide out of every deck. Fill with the real channel ids before the ship.",
+    "_comment": "Comp recap deck (Dec 19, 2026): the three achievement gallery channels the recap reads. Loot-Tracker feeds the drops slide, Sacrifices feeds the toll, Personal-Best feeds the PB slide. null leaves that slide out of every deck.",
     "lootTrackerChannelId": "1568449226361536543",
-    "sacrificesChannelId": "1558460747275833434"
+    "sacrificesChannelId": "1558460747275833434",
+    "personalBestChannelId": "1568449239242248277"
   }
 }

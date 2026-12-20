@@ -115,6 +115,20 @@ const DROPS = { records: LOOT_MSGS.map(wr.dropFromMessage).filter(Boolean), reac
 const DEATHS = { records: DEATH_MSGS.map(wr.deathFromMessage).filter(Boolean), reachedStart: true };
 const WIN = { start: Date.parse(START), end: Date.parse(END) };
 
+// Personal-Best fixtures: Bax Da Boy's Zulrah arc inside the
+// window, plus noise (one post, another boss, outside).
+const PBS = {
+  reachedStart: true,
+  records: [
+    { id: 'pb1', at: WIN.start + 1000, player: 'Bax Da Boy', boss: 'Zulrah', seconds: 128.4 },
+    { id: 'pb2', at: WIN.start + 2000, player: 'Bax Da Boy', boss: 'Zulrah', seconds: 112.8 },
+    { id: 'pb3', at: WIN.end - 1000, player: 'Bax Da Boy', boss: 'Zulrah', seconds: 67.2 },
+    { id: 'pb4', at: WIN.start + 3000, player: 'PTstud', boss: 'Zulrah', seconds: 300.0 },
+    { id: 'pb5', at: WIN.start + 3000, player: 'Bax Da Boy', boss: 'Shellbane Gryphon', seconds: 88.2 },
+    { id: 'pb6', at: WIN.start - 5000, player: 'Bax Da Boy', boss: 'Zulrah', seconds: 999.0 },
+  ],
+};
+
 const model = wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: DROPS, deaths: DEATHS });
 const byId = (m, id) => m.slides.find((s) => s.id === id);
 let groups = 0;
@@ -122,7 +136,7 @@ function group(name, fn) { fn(); groups += 1; console.log(`ok - ${name}`); }
 
 group('deck order follows the design', () => {
   assert.deepStrictEqual(model.slides.map((s) => s.id),
-    ['cover', 'guess', 'winners', 'week', 'first', 'drops', 'toll', 'close']);
+    ['cover', 'guess', 'winners', 'week', 'drops', 'toll', 'close']);
   model.slides.forEach((s, i) => {
     assert.strictEqual(s.theme, 'osrs');
     assert.ok(s.footer.endsWith(`SLIDE ${i + 1} OF ${model.slides.length}`), s.footer);
@@ -131,7 +145,7 @@ group('deck order follows the design', () => {
   assert.strictEqual(byId(model, 'guess').kind, 'guess');
   assert.strictEqual(byId(model, 'drops').kind, 'drops');
   assert.strictEqual(byId(model, 'toll').kind, 'toll');
-  assert.strictEqual(byId(model, 'toll').color, undefined, 'the toll carries no colour wash');
+  assert.strictEqual(byId(model, 'toll').color, 'gold', 'the toll wears gold (per-slide colours, the owner, Dec 20, 2026)');
   assert.ok(byId(model, 'cover').note.includes('Dec 11 to Dec 18, 2026'), byId(model, 'cover').note);
 });
 
@@ -147,9 +161,8 @@ group('numbers match the fixtures behind them', () => {
   assert.ok(wk.tiles.some((t) => t.value === String(sum(RAW_LOW))), JSON.stringify(wk.tiles));
   assert.ok(wk.tiles.some((t) => t.value === String(ROSTER.length) && t.label === 'in the comp'));
   assert.ok(wk.tiles.some((t) => t.value === '3' && t.label === 'scored'));
-  const f = byId(model, 'first');
-  assert.ok(f.headline.startsWith('PTstud'), f.headline);
-  assert.ok(f.hero.sub.includes('Sunday, December 13'), f.hero.sub);
+  // No PB posts are passed to the base model: no PB slide.
+  assert.ok(!model.slides.some((x) => x.id === 'pb'), 'no pb slide without the posts');
 
   // Drops (the owner, Dec 20, 2026: only drops from the comp's own
   // bosses show). No fixture post names Zulrah or Barrows as its
@@ -178,7 +191,8 @@ group('numbers match the fixtures behind them', () => {
 
   const c = byId(model, 'close');
   assert.strictEqual(c.hero.value, '2nd');
-  assert.ok(c.hero.sub.includes('Ptstud') && c.hero.sub.includes('72 behind Bax Da Boy'), c.hero.sub);
+  assert.strictEqual(c.who, 'Ptstud');
+  assert.ok(c.hero.sub.includes('72 behind Bax Da Boy'), c.hero.sub);
 });
 
 group('toll filter: the four cases', () => {
@@ -207,8 +221,8 @@ group('toll filter: the four cases', () => {
 group('the deck shrinks when a slide\'s data is absent', () => {
   const ids = (m) => m.slides.map((s) => s.id);
   const noGallery = wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: null, deaths: null });
-  assert.deepStrictEqual(ids(noGallery), ['cover', 'guess', 'winners', 'week', 'first', 'close']);
-  assert.ok(noGallery.slides[5].footer.endsWith('SLIDE 6 OF 6'));
+  assert.deepStrictEqual(ids(noGallery), ['cover', 'guess', 'winners', 'week', 'close']);
+  assert.ok(noGallery.slides[4].footer.endsWith('SLIDE 5 OF 5'));
   const outsideOnly = { records: DROPS.records.filter((d) => d.at < WIN.start), reachedStart: true };
   assert.ok(!ids(wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: outsideOnly, deaths: DEATHS })).includes('drops'),
     'no drop posts in the window: no drops slide');
@@ -217,9 +231,10 @@ group('the deck shrinks when a slide\'s data is absent', () => {
     'posts that do not reach back to the window start: no drops slide');
   const twoAtOnce = [{ compId: 169934, at: '2026-12-12T00:00:00Z', ranks: { PTstud: { gained: 2 }, 'Bax Da Boy': { gained: 3 } } }];
   assert.strictEqual(wr.firstScorer(twoAtOnce, 169934), null);
-  assert.ok(!ids(wr.buildRecap({ comps: [high, low], snapshots: twoAtOnce, drops: DROPS, deaths: DEATHS })).includes('first'),
-    'two scorers in the first scoring snapshot: no first slide');
-  assert.ok(!ids(wr.buildRecap({ comps: [high, low], snapshots: [], drops: DROPS, deaths: DEATHS })).includes('first'));
+  assert.ok(!ids(wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: DROPS, deaths: DEATHS, pbs: { records: [], reachedStart: true } })).includes('pb'),
+    'no PB posts in the window: no pb slide');
+  assert.ok(!ids(wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: DROPS, deaths: DEATHS, pbs: { records: PBS.records, reachedStart: false } })).includes('pb'),
+    'PB posts that do not reach back to the window start: no pb slide');
   const solo = demo.compModel(rawComp('Oath Forsaken HT BOTW Zulrah', { 'Bax Da Boy': 76 }, 169934));
   assert.ok(!ids(wr.buildRecap({ comps: [solo, low], snapshots: SNAPS })).includes('close'), 'no second scorer: no close calls');
   const zeroDeaths = wr.buildRecap({ comps: [high, low], deaths: { records: [], reachedStart: true } });
@@ -232,7 +247,8 @@ group('drops: a real comp unique is crowned with its rate', () => {
   const m = wr.buildRecap({ comps: [high, low], drops: { records: [...DROPS.records, fang, onyx], reachedStart: true } });
   const d = byId(m, 'drops');
   assert.strictEqual(d.headline, 'Bax Da Boy hit the 1 in 512.');
-  assert.ok(d.hero.sub.includes('Bax Da Boy') && d.hero.sub.includes('December 15'), d.hero.sub);
+  assert.strictEqual(d.who, 'Bax Da Boy');
+  assert.ok(d.hero.sub.includes('December 15'), d.hero.sub);
   // Under the crown, only other comp-boss drops ride as tiles. The
   // week's biggest off-boss drop never shows (the owner, Dec 20, 2026).
   assert.ok(d.tiles.some((t) => t.label.includes('Uncut onyx')), JSON.stringify(d.tiles));
@@ -261,7 +277,7 @@ group('drops: only comp-boss drops count as valuable', () => {
 
 group('guess first answers right and wrong', () => {
   const g = byId(model, 'guess');
-  assert.strictEqual(g.headline, 'Who took High Tier?');
+  assert.strictEqual(g.headline, undefined);
   assert.strictEqual(g.options.length, 3);
   assert.ok(g.options.includes('Bax Da Boy'));
   const right = wr.guessReply(model, g.options.indexOf('Bax Da Boy'));
@@ -290,6 +306,38 @@ group('guess votes: first tap counts', () => {
   assert.deepStrictEqual(wr.voteTally(votes, 999), { total: 0, right: 0 });
 });
 
+
+group('personal best: the fastest arc at a comp boss', () => {
+  const pb = wr.pbOf(PBS.records, WIN, [high, low]);
+  assert.strictEqual(pb.player, 'Bax Da Boy');
+  assert.strictEqual(pb.boss, 'Zulrah');
+  assert.strictEqual(pb.runs, 3);
+  assert.strictEqual(wr.shortPb(pb.first.seconds), '2:08');
+  assert.strictEqual(wr.shortPb(pb.last.seconds), '1:07');
+  assert.strictEqual(wr.pbOf([PBS.records[0]], WIN, [high, low]), null, 'one post is not an arc');
+  const withPb = wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: DROPS, deaths: DEATHS, pbs: PBS });
+  const slide = withPb.slides.find((x) => x.id === 'pb');
+  assert.ok(slide, 'the pb slide builds');
+  assert.strictEqual(slide.headline, 'Bax Da Boy set a new Zulrah best.');
+  assert.strictEqual(slide.hero.value, '1:07');
+  assert.strictEqual(slide.hero.label, 'NEW ZULRAH BEST');
+  assert.strictEqual(slide.hero.sub, 'The old best was 2:08.');
+  assert.deepStrictEqual(withPb.slides.map((x) => x.id),
+    ['cover', 'guess', 'winners', 'week', 'pb', 'drops', 'toll', 'close']);
+});
+
+group('personal best posts parse from the feed shape', () => {
+  const msg = {
+    author: { bot: true, username: 'DropTracker.io' },
+    content: '[Bax Da Boy](https://www.droptracker.io/players/123) has achieved a new personal best:',
+    embeds: [{ title: ':tada: Zulrah :tada:', description: 'Time achieved: **1:07.2**', fields: [] }],
+    createdTimestamp: WIN.start + 5000,
+    id: 'pbx',
+  };
+  const rec = wr.pbFromMessage(msg);
+  assert.ok(rec && rec.player === 'Bax Da Boy' && rec.boss === 'Zulrah' && Math.abs(rec.seconds - 67.2) < 0.001, JSON.stringify(rec));
+});
+
 group('deck wording: the lines the owner settled', () => {
   assert.strictEqual(byId(model, 'guess').note, 'Who\'s your pick? Answer\'s on the next slide.');
   assert.strictEqual(byId(model, 'week').headline, '80 Zulrah kills. 6 Barrows chests.');
@@ -298,7 +346,7 @@ group('deck wording: the lines the owner settled', () => {
 });
 
 group('receipts name a source and the counts', () => {
-  const stat = ['winners', 'week', 'first', 'drops', 'toll', 'close'];
+  const stat = ['winners', 'week', 'drops', 'toll', 'close'];
   model.slides.forEach((s, i) => {
     const text = wr.receiptsText(model, i + 1);
     if (stat.includes(s.id)) {

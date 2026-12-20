@@ -254,6 +254,55 @@ function dropFromMessage(message) {
   };
 }
 
+// Personal-Best posts (DropTracker): the content names the
+// player, the embed title names the boss, the description
+// carries "Time achieved: **1:07.2**".
+function pbFromMessage(message) {
+  if (!fromFeed(message)) return null;
+  const embed = (message.embeds || [])[0];
+  if (!embed) return null;
+  const player = playerFromContent(message);
+  const boss = embed.title ? String(embed.title).replace(/:tada:/g, '').trim() : null;
+  const tm = /Time achieved:\s*\*\*([0-9]+):([0-9]{2})(?:\.([0-9]+))?\*\*/.exec(String(embed.description || ''));
+  if (!player || !boss || !tm) return null;
+  const seconds = Number(tm[1]) * 60 + Number(tm[2]) + (tm[3] ? Number('0.' + tm[3]) : 0);
+  return { id: message.id || null, at: Number(message.createdTimestamp) || 0, player, boss, seconds };
+}
+
+function shortPb(seconds) {
+  const t = Math.floor(seconds);
+  return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+}
+
+// The PB story: one player, one comp boss, at least two posts in
+// the window, and the last faster than the first. The biggest
+// time drop wins the slide.
+function pbOf(records, win, comps) {
+  const inside = (records || []).filter((r) => r && r.at >= win.start && r.at <= win.end);
+  let best = null;
+  for (const c of comps || []) {
+    const rows = inside.filter((r) => r.boss.toLowerCase().includes(String(c.boss).toLowerCase()));
+    const byPlayer = new Map();
+    for (const r of rows) {
+      const key = r.player.toLowerCase();
+      if (!byPlayer.has(key)) byPlayer.set(key, []);
+      byPlayer.get(key).push(r);
+    }
+    for (const runs of byPlayer.values()) {
+      if (runs.length < 2) continue;
+      runs.sort((a, b) => a.at - b.at);
+      const first = runs[0];
+      const last = runs[runs.length - 1];
+      const gain = first.seconds - last.seconds;
+      if (gain <= 0) continue;
+      if (!best || gain > best.gain || (gain === best.gain && last.seconds < best.last.seconds)) {
+        best = { player: last.player, boss: c.boss, comp: c, first, last, gain, runs: runs.length };
+      }
+    }
+  }
+  return best;
+}
+
 // Pages back through one gallery channel until the posts reach the
 // window start. Returns { records, reachedStart } or null when the
 // channel is not set or cannot be read.
@@ -456,7 +505,7 @@ function guessOptions(comp) {
 // Builds the whole deck. comps: [high, low] from demo.compModel.
 // drops / deaths: { records, reachedStart } from the gallery
 // readers, or null when the channel is not set or unreadable.
-function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
+function buildRecap({ comps, snapshots = [], drops = null, deaths = null, pbs = null }) {
   const list = (comps || []).filter(Boolean);
   const high = list[0];
   const win = compWindow(list);
@@ -476,6 +525,7 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
       art: bossArt(high),
       art2: list[1] ? bossArt(list[1]) : null,
       note: windowText(win),
+      ...(high.boss === 'Zulrah' ? { variant: 'photo', photo: 'zulrah-wizard' } : {}),
     });
   }
 
@@ -483,8 +533,10 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
   const options = guessOptions(high);
   if (options) {
     slides.push({
-      id: 'guess', kind: 'guess', kicker,
-      headline: `Who took ${high.tier}?`,
+      id: 'guess', kind: 'guess', color: 'ember', kicker,
+      // No headline (the owner, Dec 20, 2026: "Who took high tier
+      // sounds dumb. Just remove it."). The names and the pick
+      // line carry the slide.
       options,
       answer: high.winner.name,
       compId: high.id,
@@ -502,7 +554,7 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
     });
     const slide = {
       id: 'winners', color: 'crimson', kicker,
-      headline: winners.length > 1 ? 'Two winners took a tier each.' : `${winners[0].winner.name} took ${winners[0].tier}.`,
+      headline: winners.length > 1 ? 'The winners.' : `${winners[0].winner.name} took ${winners[0].tier}.`,
       hero: block(winners[0]),
       art: bossArt(winners[0]),
       winnerCards: winners.map((c) => ({ tier: c.tier === 'Low Tier' ? 'low' : 'high', compId: c.id })),
@@ -516,6 +568,10 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
     if (winners[1]) {
       slide.second = block(winners[1]);
       slide.art2 = bossArt(winners[1]);
+    }
+    if (list.some((c) => c.boss === 'Barrows')) {
+      slide.variant = 'photostat';
+      slide.photo = 'barrows-bloodmoon';
     }
     slides.push(slide);
   }
@@ -534,6 +590,7 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
     tiles.push({ value: String(scored.size), label: 'scored' });
     slides.push({
       id: 'week', color: 'violet', kicker,
+      ...(high.boss === 'Zulrah' ? { variant: 'photostat', photo: 'fighting-zulrah', photoBright: 0.30, photoBlur: 1.6 } : {}),
       headline: list.length > 1
         ? `${list.map((c) => `${c.total} ${c.boss} ${metricWord(c)}`).join('. ')}.`
         : (/kill|kc/i.test(high.metric) ? `The clan killed ${high.boss} ${high.total} times.` : `${high.total} ${high.metric} in one week.`),
@@ -549,24 +606,24 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
     });
   }
 
-  // 4. First on the board, from the bot's standings snapshots.
-  const firstComp = list.find((c) => firstScorer(snapshots, c.id)) || null;
-  const first = firstComp ? firstScorer(snapshots, firstComp.id) : null;
-  if (first) {
+  // 4. Personal best (the owner, Dec 20, 2026: the PB slide swaps
+  // in for first on the board). From the Personal-Best posts:
+  // one player's fastest arc at a comp boss inside the week.
+  const pbData = pbs && pbs.reachedStart && win ? pbOf(pbs.records, win, list) : null;
+  if (pbData) {
     slides.push({
-      id: 'first', color: 'royal', kicker,
-      headline: `${first.name} was first on the board.`,
-      art: bossArt(firstComp, 'magma'),
+      id: 'pb', color: 'royal', kicker,
+      headline: `${pbData.player} set a new ${pbData.boss} best.`,
+      art: bossArt(pbData.comp, 'magma'),
       hero: {
-        value: '1ST',
-        label: 'FIRST ON THE BOARD',
-        sub: `${first.gained} ${firstComp.metric} by ${first.dayText}. Nobody else had scored.`,
+        value: shortPb(pbData.last.seconds),
+        label: `NEW ${pbData.boss.toUpperCase()} BEST`,
+        sub: `The old best was ${shortPb(pbData.first.seconds)}.`,
       },
       receipts: [
-        `Source: the bot's standings snapshots of competition ${compLabel(firstComp)}, ${plural(first.snapshots, 'snapshot', 'snapshots')} in all.`,
+        'Source: Personal-Best posts in the achievement gallery.',
         win ? `Window: ${windowText(win)}.` : null,
-        `The first snapshot with any score was taken ${new Date(first.at).toISOString().slice(0, 16).replace('T', ' ')}. It held one scorer: ${first.name} on ${first.gained}.`,
-        'Snapshots run hours apart, so this is the day, not the minute.',
+        `${pbData.player} posted ${pbData.runs} ${pbData.boss} personal bests in the window, from ${shortPb(pbData.first.seconds)} down to ${shortPb(pbData.last.seconds)}.`,
       ],
     });
   }
@@ -591,6 +648,7 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
     const c = fight.comp;
     slides.push({
       id: 'close', color: 'ember', kicker,
+      who: fight.behind.name,
       headline: fight.gap > fight.behind.gained
         ? `${placeWord(fight.ahead.place)} place was a runaway.`
         : `The closest fight was for ${placeWord(fight.ahead.place)}.`,
@@ -598,7 +656,7 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
       hero: {
         value: placeWord(fight.behind.place),
         label: `${c.tier.toUpperCase()} · ${c.boss.toUpperCase()}`,
-        sub: `${fight.behind.name} · ${fight.behind.gained} ${c.metric}, ${fight.gap} behind ${fight.ahead.name}`,
+        sub: `${fight.behind.gained} ${c.metric}, ${fight.gap} behind ${fight.ahead.name}`,
       },
       receipts: [
         `Source: ${womSrc(c)}, final standings.`,
@@ -613,7 +671,7 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null }) {
     s.footer = `OATH FORSAKEN · SLIDE ${i + 1} OF ${slides.length}`;
     if (Array.isArray(s.receipts)) s.receipts = s.receipts.filter(Boolean);
   });
-  return { comps: list, window: win, kicker, slides, first, toll: tollData, drops: dropData, snapshots };
+  return { comps: list, window: win, kicker, slides, toll: tollData, drops: dropData, snapshots };
 }
 
 function dryLine(c) {
@@ -634,7 +692,7 @@ function dropsSlide(data, comps, kicker, win) {
     value: Number.isFinite(d.value) ? fmtGp(d.value) : '?',
     label: `${d.item}, ${d.player}`,
   }));
-  const base = { id: 'drops', kind: 'drops', kicker };
+  const base = { id: 'drops', kind: 'drops', color: 'gold', kicker };
   if (data.uniques.length) {
     const u = data.uniques[0];
     receipts.push(`Crowned: ${u.item}, ${u.player}, ${shortDay(u.at)}, from ${u.source}. Rate 1 in ${u.rate}.`);
@@ -651,7 +709,8 @@ function dropsSlide(data, comps, kicker, win) {
       ...base,
       headline: `${u.player} hit the 1 in ${u.rate}.`,
       item: u.item,
-      hero: { value: `1 IN ${u.rate}`, label: u.item.toUpperCase(), sub: `${u.player} · ${longDay(u.at)}` },
+      who: u.player,
+      hero: { value: `1 IN ${u.rate}`, label: u.item.toUpperCase(), sub: longDay(u.at) },
       tiles: tilesFrom([...data.uniques.slice(1), ...big]),
       receipts,
     };
@@ -664,7 +723,8 @@ function dropsSlide(data, comps, kicker, win) {
       ...base,
       headline: 'No comp unique. Here is the week\'s biggest drop.',
       item: top.item,
-      hero: { value: fmtGp(top.value), label: top.item.toUpperCase(), sub: `${top.player} · ${longDay(top.at)}` },
+      who: top.player,
+      hero: { value: fmtGp(top.value), label: top.item.toUpperCase(), sub: longDay(top.at) },
       tiles: tilesFrom(data.valuable.slice(1)),
       note: dry.join(' '),
       receipts,
@@ -693,7 +753,10 @@ function tollSlide(t, comps, kicker, win) {
     ...t.byPlayer.slice(0, 10).map((p) => `${p.key}: ${p.count}.`),
     'This is a floor: a death with no named killer cannot be counted.',
   ];
-  const base = { id: 'toll', kind: 'toll', kicker, receipts };
+  const base = {
+    id: 'toll', kind: 'toll', color: 'gold', kicker, receipts,
+    ...(comps.some((c) => c.boss === 'Zulrah') ? { variant: 'photostat', photo: 'zul-andra' } : {}),
+  };
   if (!t.total) {
     return {
       ...base,
@@ -840,7 +903,11 @@ function loadSnapshots() {
 
 function galleryIds() {
   const cfg = (config && config.wrappedRecap) || {};
-  return { loot: cfg.lootTrackerChannelId || null, deaths: cfg.sacrificesChannelId || null };
+  return {
+    loot: cfg.lootTrackerChannelId || null,
+    deaths: cfg.sacrificesChannelId || null,
+    pb: cfg.personalBestChannelId || null,
+  };
 }
 
 async function loadModel(client) {
@@ -855,11 +922,12 @@ async function loadModel(client) {
   const win = compWindow(comps);
   const ids = galleryIds();
   const since = win ? win.start : Date.now();
-  const [drops, deaths] = await Promise.all([
+  const [drops, deaths, pbs] = await Promise.all([
     readGallery(client, ids.loot, since, dropFromMessage).catch(() => null),
     readGallery(client, ids.deaths, since, deathFromMessage).catch(() => null),
+    readGallery(client, ids.pb, since, pbFromMessage).catch(() => null),
   ]);
-  const model = buildRecap({ comps, snapshots: loadSnapshots(), drops, deaths });
+  const model = buildRecap({ comps, snapshots: loadSnapshots(), drops, deaths, pbs });
   cache = { at: Date.now(), model };
   return model;
 }
@@ -878,7 +946,9 @@ async function slideMessagePayload(n, client) {
     try { mentions = demo.mentionMap(rsnLinks.loadLinksSafe()); } catch { mentions = new Map(); }
     content = demo.announcementText(model, mentions);
   }
-  const files = await staffCard.cardFiles('recap.png', cardPayload(slide), '/wrapped-slide');
+  const payload = cardPayload(slide);
+  payload.bar = [n, model.slides.length];
+  const files = await staffCard.cardFiles('recap.png', payload, '/wrapped-slide');
   // Card down: the demo's fallback shape. No payload, so the
   // caller leaves the post as it is and answers privately.
   if (!files) return null;
@@ -946,7 +1016,7 @@ async function handleRecapButton(interaction) {
 module.exports = {
   COMP_IDS, COMP_KILLERS, COMP_UNIQUES, VALUABLE_GP,
   buildRecap, tollOf, dropsOf, dropBoss, killerBoss, uniqueRate, firstScorer, closestFight,
-  deathFromMessage, dropFromMessage, parseGp, readGallery,
+  deathFromMessage, dropFromMessage, pbFromMessage, pbOf, shortPb, parseGp, readGallery,
   guessReply, recordVote, voteTally, loadVotes, receiptsText, winnerCardPayload,
   components, cardPayload, slideMessagePayload, handleRecapButton,
   _clearCache: () => { cache = null; },
