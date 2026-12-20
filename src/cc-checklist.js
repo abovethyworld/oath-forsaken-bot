@@ -10,6 +10,7 @@
 // entries once, from the sync module's first run.
 const {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
@@ -542,6 +543,13 @@ async function refreshChecklist(guild) {
   const embed = buildEmbed(data.entries, page);
   const components = buildButtons(data.entries, page);
   const files = await staffCard.cardFiles('cc-checklist.png', buildCard(data.entries, page, Date.now()));
+  if (files) {
+    // The rank reference sheet rides on the panel post itself, image
+    // only, so it sits at the top of the thread as part of the first
+    // card (the owner, Dec 20, 2026: "it must be at the top the first card").
+    const sheet = path.join(__dirname, '..', 'assets', 'cc-rank-sheet.png');
+    if (fs.existsSync(sheet)) files.push(new AttachmentBuilder(sheet, { name: 'clan-ranks.png' }));
+  }
   const payload = staffCard.panelMessage(files, components, { embeds: [embed], components });
 
   try {
