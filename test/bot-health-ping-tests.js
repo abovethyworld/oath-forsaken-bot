@@ -1,8 +1,9 @@
-// Tests for the Dec 19, 2026 alert-routing change in bot-health:
-// failure alerts ping the owner (config.reminders.pingUserId - the owner)
-// and nobody else, because bot, server, and data failures are his to
-// act on alone. opts.noPing posts without the ping (the boot note).
-// The throttle (same key at most once an hour) is unchanged.
+// Tests for the Dec 20, 2026 alert-routing change in bot-health:
+// failure alerts ping NOBODY. Error posts land in Bot-Health and Muse
+// picks them up from there; the owner hears about an error only when it
+// needs him or in the fix report. opts.pingOwner is the one exception,
+// for an error that needs the owner personally. The throttle (same key at
+// most once an hour) is unchanged.
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -31,26 +32,35 @@ test('owner ping id is configured', () => {
   assert.ok(OWNER, 'config.reminders.pingUserId is set');
 });
 
-test('a failure alert pings the owner and allows only his mention', async () => {
+test('a failure alert pings nobody by default', async () => {
   const ok = await health.alertHealth(client, 'test:ping-default', 'Something broke.');
   assert.strictEqual(ok, true);
   assert.strictEqual(sent.length, 1);
-  assert.ok(sent[0].content.startsWith(`<@${OWNER}> Something broke.`), `content leads with the owner ping: ${sent[0].content}`);
-  assert.deepStrictEqual(sent[0].allowedMentions, { users: [OWNER] });
+  assert.ok(sent[0].content.startsWith('Something broke.'), `content carries no ping: ${sent[0].content}`);
+  assert.ok(!sent[0].content.includes(`<@${OWNER}>`), 'no owner mention in the content');
+  assert.deepStrictEqual(sent[0].allowedMentions, { users: [] });
+});
+
+test('pingOwner pings the owner and allows only his mention', async () => {
+  const ok = await health.alertHealth(client, 'test:ping-owner', 'Needs the owner.', { pingOwner: true });
+  assert.strictEqual(ok, true);
+  assert.strictEqual(sent.length, 2);
+  assert.ok(sent[1].content.startsWith(`<@${OWNER}> Needs the owner.`), `content leads with the owner ping: ${sent[1].content}`);
+  assert.deepStrictEqual(sent[1].allowedMentions, { users: [OWNER] });
 });
 
 test('noPing posts without a mention (the boot note)', async () => {
   const ok = await health.alertHealth(client, 'test:ping-noping', 'The bot is up.', { suffix: '', noPing: true });
   assert.strictEqual(ok, true);
-  assert.strictEqual(sent.length, 2);
-  assert.strictEqual(sent[1].content, 'The bot is up.');
-  assert.deepStrictEqual(sent[1].allowedMentions, { users: [] });
+  assert.strictEqual(sent.length, 3);
+  assert.strictEqual(sent[2].content, 'The bot is up.');
+  assert.deepStrictEqual(sent[2].allowedMentions, { users: [] });
 });
 
 test('the same key inside the hour is throttled', async () => {
   const ok = await health.alertHealth(client, 'test:ping-default', 'Something broke again.');
   assert.strictEqual(ok, false);
-  assert.strictEqual(sent.length, 2);
+  assert.strictEqual(sent.length, 3);
 });
 
 (async () => {
