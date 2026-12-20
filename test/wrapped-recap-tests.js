@@ -172,7 +172,7 @@ group('numbers match the fixtures behind them', () => {
   const t = byId(model, 'toll');
   assert.strictEqual(expected, 14);
   assert.strictEqual(t.hero.value, String(expected));
-  assert.strictEqual(t.headline, 'Zulrah cost us 13 deaths.');
+  assert.strictEqual(t.headline, '14 deaths at the comp bosses.');
   assert.ok(t.hero.sub.includes('Zulrah 13') && t.hero.sub.includes('Barrows 1'), t.hero.sub);
   assert.ok(t.tiles[0].value === '13' && t.tiles[0].label.startsWith('Bax Da Boy'), JSON.stringify(t.tiles));
 

@@ -707,7 +707,9 @@ function tollSlide(t, comps, kicker, win) {
   const dayMs = Date.parse(`${topDay.key}T00:00:00Z`);
   return {
     ...base,
-    headline: `${topBoss.key} cost us ${plural(topBoss.count, 'death', 'deaths')}.`,
+    headline: t.byBoss.length === 1
+      ? `${plural(t.total, 'death', 'deaths')} at ${topBoss.key}.`.replace(/^./, (ch) => ch.toUpperCase())
+      : `${t.total} deaths at the comp bosses.`,
     hero: {
       value: String(t.total),
       label: 'DEATHS AT THE COMP BOSSES',
