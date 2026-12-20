@@ -289,7 +289,7 @@ async function runHandlers() {
     ok('View notes routes to the notes view with the picked ID (note:act:view:<id>)');
   }
   {
-    // Start modmail -> the modmail module's own start modal.
+    // Start modmail -> the conversation engine's staff start modal.
     const i = ix({ user: STAFF, staff: true, customId: `m360:mm:${TARGET.id}` });
     await m360.handleMember360Button(i);
     assert.strictEqual(i.modals.length, 1);
@@ -299,6 +299,26 @@ async function runHandlers() {
     await m360.handleMember360Button(bad);
     assert.strictEqual(bad.modals.length + bad.replies.length, 0);
     ok('Start modmail opens the modmail start modal for the picked ID (modmail:start:<id>)');
+  }
+  {
+    // Merge session 2 (Dec 20, 2026): the history count reads the
+    // conversation engine's one reader, which covers both transcript
+    // logs and THROWS when either is quarantined - so the field says
+    // unavailable, never a false "None".
+    const conversations = require('../src/conversations');
+    const real = conversations.historyFor;
+    try {
+      conversations.historyFor = (id) => { assert.strictEqual(id, TARGET.id); return { count: 3, lastClosedAt: Date.parse('2026-12-01T15:00:00Z') }; };
+      let d = m360.buildCardData(TARGET.id, { ...m360.liveReaders('g', null), now: () => NOW });
+      assert.strictEqual(d.fields.modmail.value, '3 · last closed Dec 1, 2026');
+      conversations.historyFor = () => { throw new Error('conversation log unavailable'); };
+      d = m360.buildCardData(TARGET.id, { ...m360.liveReaders('g', null), now: () => NOW });
+      assert.strictEqual(d.fields.modmail.ok, false);
+      assert.strictEqual(d.fields.modmail.value, m360.TEXT.unavailable);
+    } finally {
+      conversations.historyFor = real;
+    }
+    ok('past conversations: read through the engine (both logs); a quarantined log reads unavailable, not None');
   }
   {
     // Router + Staff Controls wiring.

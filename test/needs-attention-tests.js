@@ -92,6 +92,9 @@ function fixtures() {
         [U5]: { threadId: idAt(NOW - 30 * HOUR), openedBy: 'staff' }, // legacy: no openedAt, no cached name
       },
     },
+    // The conversation engine's store (merge session 2): empty here;
+    // section 1b drives it.
+    conversations: { conversations: {} },
     // The Reminders panel's own state file: read for its thread only.
     reminderPanel: { threadId: idAt(NOW - 50 * DAY), messageId: idAt(NOW - 49 * DAY), pinged: {}, contacted: {}, goneQuiet: {} },
     // Hand-built rows in reminder-panel loadRows(client).rows shape.
@@ -177,6 +180,31 @@ async function runTests() {
     ok('labels: no user ids shown as labels');
   }
 
+  // ---- 1b. merge session 2: the engine store joins the modmail queue ------
+  {
+    const f = fixtures();
+    const T9 = idAt(NOW - 3 * DAY);
+    f.conversations = { conversations: { [T9]: { threadId: T9, userId: U3, door: 'panel', kind: 'report', openedAt: NOW - 3 * DAY } } };
+    const r = byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor }));
+    assert.strictEqual(r.modmail.count, 3, 'two old-store conversations + one engine conversation');
+    assert.strictEqual(r.modmail.waited, '3 days', 'the engine conversation is the oldest');
+    assert.strictEqual(r.modmail.oldestLabel, 'modmail with Kit');
+    assert.strictEqual(r.modmail.url, `https://discord.com/channels/${GUILD}/${T9}`, 'links the engine thread');
+    // A corrupt engine store makes the queue unavailable, never a false count.
+    f.conversations = null;
+    assert.strictEqual(byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor })).modmail.available, false);
+    // readStores: no engine store yet reads as an empty one; a corrupt one as null.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'na-conv-'));
+    const conv = path.join(dir, 'conversations.json');
+    assert.deepStrictEqual(na.readStores({ conversations: conv }).conversations, { conversations: {} }, 'missing engine store: empty, not unavailable');
+    fs.writeFileSync(conv, '{ nope');
+    assert.strictEqual(na.readStores({ conversations: conv }).conversations, null, 'corrupt engine store: unavailable');
+    assert.strictEqual(fs.readFileSync(conv, 'utf8'), '{ nope', 'and left where it was');
+    fs.rmSync(dir, { recursive: true, force: true });
+    assert.ok(na.FILES.conversations && na.FILES.conversations.endsWith('conversations.json'), 'the live file list reads the engine store');
+    ok('modmail queue: reads the engine store (data/conversations.json) and the old modmail store together; missing engine store is empty, corrupt is unavailable');
+  }
+
   // ---- 2. named modmail + empty queues ------------------------------------
   {
     const f = fixtures();
@@ -203,7 +231,7 @@ async function runTests() {
       assert.ok(row.url, `${row.key} still links somewhere`);
     }
     r = byKey(rows);
-    assert.strictEqual(r.modmail.url, `https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`, 'no open modmail: link the channel');
+    assert.strictEqual(r.modmail.url, `https://discord.com/channels/${GUILD}/${config.tickets.panelChannelId}`, 'no open conversation: link the Contact Staff channel (merge session 2: new threads live there)');
     assert.strictEqual(r.checklist.url, `https://discord.com/channels/${GUILD}/${config.ccChecklist.threadId}`, 'no recorded message: link the thread');
     const home = `https://discord.com/channels/${GUILD}/${config.staffControls.parentChannelId}`;
     assert.strictEqual(r.reminders.url, home, 'no Reminders thread recorded: Bot-Commands-Staff');

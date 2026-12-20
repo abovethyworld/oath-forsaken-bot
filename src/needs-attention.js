@@ -35,9 +35,14 @@
 //  - WOM Sync (src/wom-sync-alerts.js, data/wom-sync-alerts.json):
 //    every case on the panel (state.cases). The case's first-ping
 //    time (state.sent[key]) is when it opened.
-//  - Modmail (src/modmail.js, data/modmail.json): every conversation
-//    in state.conversations (closing deletes it). Opened at openedAt,
-//    else the thread's creation time.
+//  - Modmail: every open conversation. Since merge session 2 (Dec 20,
+//    2026) that is the conversation engine's store
+//    (src/conversations.js, data/conversations.json, one record per
+//    thread) PLUS the old modmail store (src/modmail.js,
+//    data/modmail.json) for the conversations that were open at the
+//    switch and finish there. Opened at openedAt, else the thread's
+//    creation time. No engine store yet is an empty queue, not an
+//    unavailable one; a corrupt one is unavailable.
 //
 //  - Reminders and Gone Quiet (the owner, Dec 19, 2026: "Reminders
 //    counts everyone currently on the Reminders panel as waiting;
@@ -95,6 +100,7 @@ const FILES = {
   checklist: path.join(DATA_DIR, 'cc-checklist.json'),
   wom: path.join(DATA_DIR, 'wom-sync-alerts.json'),
   modmail: path.join(DATA_DIR, 'modmail.json'),
+  conversations: path.join(DATA_DIR, 'conversations.json'),
   reminderPanel: path.join(DATA_DIR, 'reminder-panel.json'),
 };
 
@@ -185,9 +191,19 @@ function readStore(file) {
   }
 }
 
+// Same, but a file that does not exist yet reads as an empty store:
+// the engine's store only appears with its first conversation.
+function readStoreOrEmpty(file, empty) {
+  if (!file) return null;
+  if (!fs.existsSync(file)) return empty();
+  return readStore(file);
+}
+
 function readStores(files = FILES) {
   const out = {};
-  for (const [k, f] of Object.entries(files)) out[k] = readStore(f);
+  for (const [k, f] of Object.entries(files)) {
+    out[k] = k === 'conversations' ? readStoreOrEmpty(f, () => ({ conversations: {} })) : readStore(f);
+  }
   return out;
 }
 
@@ -269,18 +285,30 @@ function countWom(state) {
   return { items };
 }
 
-function countModmail(state, { nameFor }) {
-  if (!isObj(state)) return null;
-  const convs = isObj(state.conversations) ? state.conversations : {};
+// oldState: data/modmail.json ({ conversations: { userId: conv } }).
+// engineState: data/conversations.json ({ conversations: { threadId:
+// { userId, threadId, openedAt } } }); undefined when the caller only
+// passes the old store (older callers and fixtures). Either store
+// unreadable makes the queue unavailable.
+function countModmail(oldState, { nameFor }, engineState) {
+  if (!isObj(oldState)) return null;
+  if (engineState !== undefined && !isObj(engineState)) return null;
   const items = [];
-  for (const [userId, conv] of Object.entries(convs)) {
-    if (!isObj(conv)) continue;
+  const push = (userId, conv) => {
     const who = cleanName(nameFor(userId));
     items.push({
       at: Number.isFinite(conv.openedAt) ? conv.openedAt : idTime(conv.threadId),
       label: who ? `modmail with ${who}` : 'a modmail',
       threadId: typeof conv.threadId === 'string' ? conv.threadId : null,
     });
+  };
+  const convs = isObj(oldState.conversations) ? oldState.conversations : {};
+  for (const [userId, conv] of Object.entries(convs)) {
+    if (isObj(conv)) push(userId, conv);
+  }
+  const engine = engineState && isObj(engineState.conversations) ? engineState.conversations : {};
+  for (const [threadId, rec] of Object.entries(engine)) {
+    if (isObj(rec) && typeof rec.userId === 'string') push(rec.userId, { ...rec, threadId: rec.threadId || threadId });
   }
   return { items };
 }
@@ -370,7 +398,8 @@ function computeCounts(stores = {}, opts = {}) {
     },
     modmail: (oldest) => {
       if (oldest && oldest.threadId) return link(guildId, oldest.threadId);
-      return link(guildId, cfg.modmail && cfg.modmail.parentChannelId);
+      // New conversations live under Contact Staff (merge session 2).
+      return link(guildId, (cfg.tickets && cfg.tickets.panelChannelId) || (cfg.modmail && cfg.modmail.parentChannelId));
     },
     reminders: () => reminderPanelUrl(),
     gonequiet: () => reminderPanelUrl(),
@@ -380,7 +409,7 @@ function computeCounts(stores = {}, opts = {}) {
     applications: () => countApplications(s.applications, s.membership, s.appStats, ctx),
     checklist: () => countChecklist(s.checklist, ctx),
     wom: () => countWom(s.wom),
-    modmail: () => countModmail(s.modmail, ctx),
+    modmail: () => countModmail(s.modmail, ctx, s.conversations),
     reminders: () => countReminders(s.reminderRows, ctx),
     gonequiet: () => countGoneQuiet(s.reminderRows, ctx),
   };

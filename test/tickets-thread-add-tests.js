@@ -1,24 +1,40 @@
-// Tests for the Contact-Staff ticket staff auto-add (src/tickets.js
-// ensureStaffInTicketThread, Dec 11, 2026): a ticket thread is
-// private, so the Lord of Chaos tag in the welcome post only notifies
-// thread members. At creation every holder of the five staff roles
-// (config.roles.staff) is added as a member, so the tag lands and all
-// staff can see the ticket. Run with: node test/tickets-thread-add-tests.js
-// Stubs only: in-memory store, fake thread/guild/interaction. No
-// Discord, no data/ writes.
+// Tests for the Contact Staff staff auto-add. Since merge session 2
+// (Dec 20, 2026) a panel tap opens a conversation on the one engine
+// (src/conversations.js), which holds the ONE thread-add copy
+// (ensureStaffInThread; tickets.ensureStaffInTicketThread is a thin
+// name for it). The thread is private, so the opening ping only
+// notifies thread members: at creation every holder of the five
+// staff roles (config.roles.staff) is added as a member first, then
+// the opening ping names the member and every staff role.
+// Run with: node test/tickets-thread-add-tests.js
+// Stubs only: in-memory ticket rows and conversation store, fake
+// thread/guild/interaction, Bot Health recorded. No Discord, no
+// data/ writes.
 const assert = require('node:assert');
 
 // In-memory ticket records in place of the real store's ticket rows.
 const ticketRecords = new Map();
 const storePath = require.resolve('../src/store');
 const realStore = require('../src/store');
+// The engine's store and transcript log live in memory here.
+const memFiles = new Map();
+const isConvFile = (f) => /conversations(-log)?\.json$/.test(String(f));
 require.cache[storePath].exports = {
   ...realStore,
   getTicket: (g, u) => ticketRecords.get(`${g}:${u}`) || null,
   setTicket: (g, u, id) => { ticketRecords.set(`${g}:${u}`, id); },
   removeTicket: (g, u) => { ticketRecords.delete(`${g}:${u}`); },
   setHealthClient: () => {},
+  getMembership: () => ({}),
+  atomicWrite: (file, data) => (isConvFile(file) ? memFiles.set(file, JSON.parse(JSON.stringify(data))) : realStore.atomicWrite(file, data)),
+  loadJsonSafe: (file, fallback, validate) => (isConvFile(file)
+    ? (memFiles.has(file) ? JSON.parse(JSON.stringify(memFiles.get(file))) : fallback())
+    : realStore.loadJsonSafe(file, fallback, validate)),
 };
+const alerts = [];
+const healthPath = require.resolve('../src/bot-health');
+const realHealth = require('../src/bot-health');
+require.cache[healthPath].exports = { ...realHealth, alertHealth: async (c, key, text) => { alerts.push({ key, text }); return true; } };
 
 // deleteThreadNotification would fetch real channel messages; stub it
 // to a recorder. Everything else in utils stays real.
@@ -30,7 +46,13 @@ require.cache[utilsPath].exports = {
 };
 
 const tickets = require('../src/tickets');
+const conversations = require('../src/conversations');
 const config = require('../src/config');
+// The engine's record for a thread (in-memory store above).
+const convRecord = (threadId) => {
+  const st = memFiles.get(conversations.STORE_FILE);
+  return st && st.conversations ? st.conversations[threadId] || null : null;
+};
 const STAFF = config.roles.staff; // [Lord of Chaos, Warmonger, Ritualist, Inquisitor, Chaos Machinist]
 const PANEL_ID = config.tickets.panelChannelId;
 
@@ -45,6 +67,8 @@ let memberFetchCalls = 0;
 
 const thread = {
   id: 'thread1',
+  archived: false,
+  setArchived: async (v) => { thread.archived = v; },
   send: async (payload) => { events.push('send:welcome'); sentPayloads.push(payload); return { id: 'w1' }; },
   members: {
     fetch: async () => {
@@ -59,10 +83,13 @@ const thread = {
   },
   toString: () => '<#thread1>',
 };
+let createOpts = [];
 const panelChannel = {
   id: PANEL_ID,
-  threads: { create: async () => { events.push('create'); return thread; } },
+  threads: { create: async (o) => { events.push('create'); createOpts.push(o); return thread; } },
 };
+// The opening ping is the thread's first post; the header follows.
+const pings = () => sentPayloads.filter((p) => typeof p.content === 'string' && p.content.startsWith('<@'));
 
 // roleMembers: Map roleId -> Map(memberId -> {}) for the role member
 // caches, or null for a role whose member cache is unusable (fallback
@@ -88,10 +115,16 @@ function makeGuild({ roleMembers = new Map(), allMembers = new Map() } = {}) {
 }
 
 function makeInteraction(guild, userId = 'creator1', username = 'creator') {
+  const user = { id: userId, username, tag: `${username}#0001`, displayAvatarURL: () => null, send: async () => {} };
   return {
     guildId: 'g',
     guild,
-    user: { id: userId, username, tag: `${username}#0001` },
+    user,
+    client: {
+      channels: { fetch: async (id) => { if (id === PANEL_ID) return panelChannel; if (id === 'thread1') return thread; throw Object.assign(new Error('Unknown Channel'), { code: 10003 }); } },
+      users: { fetch: async () => user },
+      guilds: { cache: { get: () => guild } },
+    },
     customId: 'ticket:create:inquiry',
     reply: async (p) => { replies.push({ type: 'reply', ...p }); },
     deferReply: async () => { events.push('defer'); },
@@ -110,6 +143,10 @@ const reset = () => {
   memberFetchFails = false;
   memberFetchCalls = 0;
   ticketRecords.clear();
+  memFiles.clear();
+  alerts.length = 0;
+  createOpts = [];
+  thread.archived = false;
 };
 const adds = () => events.filter((e) => e.startsWith('add:')).map((e) => e.slice(4));
 const staffAdds = () => adds().filter((id) => id !== 'creator1');
@@ -117,7 +154,7 @@ const staffAdds = () => adds().filter((id) => id !== 'creator1');
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
-test('creation: holders of all five staff roles are added; welcome posts after the adds with the LoC tag intact', async () => {
+test('creation: holders of all five staff roles are added; the opening ping posts after the adds and names the member and every staff role', async () => {
   reset();
   const roleMembers = new Map([
     [STAFF[0], new Map([['owner1', {}]])],
@@ -131,11 +168,14 @@ test('creation: holders of all five staff roles are added; welcome posts after t
   assert.deepStrictEqual(adds(), ['creator1', 'owner1', 'ritual1', 'louie1', 'kyle1', 'nick1']);
   assert.strictEqual(memberFetchCalls, 0, 'role caches were complete: no full member fetch');
   const welcomeIdx = events.indexOf('send:welcome');
-  assert.ok(welcomeIdx > events.lastIndexOf('add:nick1'), 'welcome posts after every add');
-  assert.strictEqual(sentPayloads.length, 1);
-  assert.ok(sentPayloads[0].content.includes(`<@&${STAFF[0]}>`), 'welcome still tags Lord of Chaos');
-  assert.deepStrictEqual(sentPayloads[0].allowedMentions, { users: ['creator1'], roles: [STAFF[0]] });
-  assert.strictEqual(ticketRecords.get('g:creator1'), 'thread1', 'ticket recorded');
+  assert.ok(welcomeIdx > events.lastIndexOf('add:nick1'), 'the opening ping posts after every add');
+  assert.strictEqual(sentPayloads.indexOf(pings()[0]), 0, 'the ping is the thread\'s first post');
+  assert.strictEqual(pings().length, 1, 'one ping');
+  for (const r of STAFF) assert.ok(pings()[0].content.includes(`<@&${r}>`), `the ping names staff role ${r}`);
+  assert.deepStrictEqual(pings()[0].allowedMentions, { users: ['creator1'], roles: STAFF.map(String) });
+  assert.ok(!pings()[0].content.includes(`<@&${config.tickets.applyPingRoleId}>`), 'Doorman is never pinged on a conversation');
+  assert.strictEqual(convRecord('thread1').userId, 'creator1', 'conversation recorded, keyed by the thread');
+  assert.strictEqual(ticketRecords.size, 0, 'nothing written to the old ticket store');
   assert.ok(replies.some((r) => r.type === 'editReply' && r.content.startsWith('Ticket created:')), 'creator told the ticket opened');
 });
 
@@ -185,8 +225,8 @@ test('a failed staff add never breaks ticket creation', async () => {
   } finally { console.error = orig; }
   assert.ok(!threadMemberIds.has('louie1'), 'failed add did not fake membership');
   assert.ok(threadMemberIds.has('owner1') && threadMemberIds.has('kyle1'), 'other staff still added');
-  assert.strictEqual(sentPayloads.length, 1, 'welcome still posted');
-  assert.strictEqual(ticketRecords.get('g:creator1'), 'thread1', 'ticket still recorded');
+  assert.strictEqual(pings().length, 1, 'opening ping still posted');
+  assert.strictEqual(convRecord('thread1').userId, 'creator1', 'conversation still recorded');
   assert.ok(replies.some((r) => r.type === 'editReply' && r.content.startsWith('Ticket created:')), 'creator still told the ticket opened');
 });
 
@@ -216,8 +256,8 @@ test('thread member fetch failure: no staff adds attempted, ticket still opens',
     await tickets.handleTicketButton(makeInteraction(guild));
   } finally { console.error = orig; }
   assert.deepStrictEqual(adds(), ['creator1'], 'creator add only');
-  assert.strictEqual(sentPayloads.length, 1, 'welcome still posted');
-  assert.strictEqual(ticketRecords.get('g:creator1'), 'thread1');
+  assert.strictEqual(pings().length, 1, 'opening ping still posted');
+  assert.strictEqual(convRecord('thread1').userId, 'creator1');
 });
 
 test('ensure is a no-op and never throws on missing pieces', async () => {
@@ -247,8 +287,31 @@ test('exclusion: both of Nick\'s accounts are skipped even as Chaos Machinist ho
   await tickets.handleTicketButton(makeInteraction(guild));
   assert.deepStrictEqual(adds(), ['creator1', 'owner1', 'louie1', 'cmOther1'], 'non-Nick holders added, Nick skipped');
   assert.ok(!threadMemberIds.has(NICK_A) && !threadMemberIds.has(NICK_B), 'neither Nick account is a thread member');
-  assert.strictEqual(sentPayloads.length, 1, 'welcome still posted');
-  assert.strictEqual(ticketRecords.get('g:creator1'), 'thread1', 'ticket still recorded');
+  assert.strictEqual(pings().length, 1, 'opening ping still posted');
+  assert.strictEqual(convRecord('thread1').userId, 'creator1', 'conversation still recorded');
+});
+
+test('one copy: tickets and modmail both use the engine\'s thread-add and its exclusion list', async () => {
+  reset();
+  const modmail = require('../src/modmail');
+  assert.strictEqual(tickets.THREAD_ADD_EXCLUDED_USER_IDS, conversations.THREAD_ADD_EXCLUDED_USER_IDS, 'tickets: the same Set object');
+  assert.strictEqual(modmail.THREAD_ADD_EXCLUDED_USER_IDS, conversations.THREAD_ADD_EXCLUDED_USER_IDS, 'modmail: the same Set object');
+  const roleMembers = new Map([[STAFF[0], new Map([['owner1', {}]])]]);
+  const guild = makeGuild({ roleMembers });
+  await tickets.ensureStaffInTicketThread(guild, thread, 'creator1');
+  await modmail.ensureStaffInModmailThread(guild, thread);
+  assert.deepStrictEqual(adds(), ['owner1'], 'both names add through the one copy (second call sees owner1 already in)');
+});
+
+test('the panel thread: private, not invitable, auto-archives after 7 days, under Contact Staff', async () => {
+  reset();
+  await tickets.handleTicketButton(makeInteraction(makeGuild({})));
+  assert.strictEqual(createOpts.length, 1);
+  const o = createOpts[0];
+  assert.strictEqual(o.type, require('discord.js').ChannelType.PrivateThread);
+  assert.strictEqual(o.invitable, false);
+  assert.strictEqual(o.autoArchiveDuration, 10080);
+  assert.match(o.name, /^Inquiry - creator-tor1$/);
 });
 
 (async () => {

@@ -13,8 +13,8 @@
 //     -> the card, with two buttons:
 //          m360:notes:<id> -> the notes module's own View path
 //                             (note:act:view:<id>, src/notes.js)
-//          m360:mm:<id>    -> the modmail module's own start modal
-//                             (handleModmailSelect, src/modmail.js)
+//          m360:mm:<id>    -> the conversation engine's staff start modal
+//                             (handleStartSelect, src/conversations.js)
 //
 // The card is assembled by buildCardData(userId, readers): pure, so
 // tests drive it with fixture readers. Each field calls only its
@@ -308,9 +308,13 @@ function liveReaders(guildId, member) {
       const data = store.loadJsonSafe(notes.NOTES_FILE, notes.emptyNotes, notes.validNotes);
       return notes.getNotes(notes.validNotes(data) ? data : notes.emptyNotes(), userId);
     },
-    // data/modmail-log.json: read through the modmail module's own
-    // exported live reader (one reader of the log file).
-    modmailHistory: (userId) => require('./modmail').modmailHistoryFor(userId),
+    // Past conversations across both transcript logs (merge session 2,
+    // Dec 20, 2026): data/modmail-log.json for conversations closed
+    // before and at the switch, data/conversations-log.json for the
+    // engine's. Read through the engine's one reader, which THROWS
+    // when either log was quarantined, so the field shows unavailable
+    // instead of a false "None".
+    modmailHistory: (userId) => require('./conversations').historyFor(userId),
     // data/departed.json: the registry's reader.
     departedEntry: (userId) => departed.loadDeparted()[userId] || null,
     // data/activity.json: the activity engine's own per-member
@@ -417,10 +421,10 @@ async function handleMember360Button(interaction) {
     return handleNoteButton(asInteraction(interaction, { customId: `note:act:view:${userId}` }));
   }
   if (action === 'mm') {
-    // The modmail module's own start modal (the pick step of its
-    // Start modmail door), with this person already picked.
-    const { handleModmailSelect } = require('./modmail');
-    return handleModmailSelect(asInteraction(interaction, { customId: 'modmail:pick', values: [userId] }));
+    // The conversation engine's staff start modal (the pick step of
+    // the Start modmail door), with this person already picked.
+    const { handleStartSelect } = require('./conversations');
+    return handleStartSelect(asInteraction(interaction, { customId: 'modmail:pick', values: [userId] }));
   }
 }
 

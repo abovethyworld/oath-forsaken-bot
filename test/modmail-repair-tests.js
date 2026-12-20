@@ -73,6 +73,9 @@ const DATA = path.join(__dirname, '..', 'data');
 const STATE_FILE = path.join(DATA, 'modmail.json');
 const LOG_FILE = path.join(DATA, 'modmail-log.json');
 const PARENT_ID = config.modmail.parentChannelId;
+const CONTACT_ID = config.tickets.panelChannelId;
+const CONV_FILE = path.join(DATA, 'conversations.json');
+const CONV_LOG_FILE = path.join(DATA, 'conversations-log.json');
 const LOG_CHANNEL_ID = config.modmail.logChannelId;
 const NOTES_CHANNEL_ID = config.channels && config.channels.modLog;
 const GUILD_ID = config.guildId;
@@ -157,6 +160,8 @@ function makeWorld({ targets = [], threadKnobs = {} } = {}) {
   };
   const parent = makeParent(PARENT_ID);
   const notes = makeParent(NOTES_CHANNEL_ID);
+  // Merge session 2: new conversations open under Contact Staff.
+  const contact = makeParent(CONTACT_ID);
   const logSends = [];
   const logChannel = { id: LOG_CHANNEL_ID, send: async (p) => { logSends.push(p); return { id: 'logmsg' }; } };
   const guild = {
@@ -175,6 +180,7 @@ function makeWorld({ targets = [], threadKnobs = {} } = {}) {
     channels: {
       fetch: async (id) => {
         if (id === PARENT_ID) return parent;
+        if (id === CONTACT_ID) return contact;
         if (id === NOTES_CHANNEL_ID) return notes;
         if (id === LOG_CHANNEL_ID) return logChannel;
         if (threads.has(id)) return threads.get(id);
@@ -184,7 +190,7 @@ function makeWorld({ targets = [], threadKnobs = {} } = {}) {
     guilds: { cache: { get: (id) => (id === GUILD_ID ? guild : undefined) } },
     users: { fetch: async (id) => { const u = directory.get(String(id)); if (!u) throw new Error('Unknown User'); return u; } },
   };
-  return { client, guild, parent, notes, threads, knobs, logSends };
+  return { client, guild, parent, contact, notes, threads, knobs, logSends };
 }
 
 function dmMessage(user, client, extra = {}) {
@@ -224,6 +230,11 @@ const isHeader = (p) => !!(p.embeds && p.embeds[0] && p.embeds[0].data.title ===
 const isPing = (p) => typeof p.content === 'string' && p.content.includes('New modmail from');
 const relayDescs = (thread) => embedsIn(thread.sent).filter((p) => !isHeader(p)).map((p) => p.embeds[0].data.description);
 const alertKeys = () => alerts.map((a) => a.key);
+// Merge session 2 (Dec 20, 2026): alert keys carry the member id
+// (<kind>:<userId>), so a second member's failure inside the hour
+// still alerts. keyHas matches the kind with or without the id.
+const keyHas = (k) => alertKeys().some((x) => x === k || x.startsWith(`${k}:`));
+const keyIs = (x, k) => x.key === k || x.key.startsWith(`${k}:`);
 
 // ─── (a) class 4, saveState half ─────────────────────────────────
 test('(a) a saveState throw during open: member is told, staff alerted, orphan archived, the next DM reaches staff', async () => {
@@ -235,7 +246,7 @@ test('(a) a saveState throw during open: member is told, staff alerted, orphan a
       await modmail.handleModmailMessage(dmMessage(member, world.client, { content: 'first try' }));
       assert.strictEqual(failNextStateWrite, false, 'the injected saveState failure actually fired');
       assert.ok(member.sent.some((p) => p.content === TEXT.openFailedDmBody), 'the member got the failure notice');
-      assert.ok(alertKeys().includes('modmail-open-failed'), 'Bot Health was alerted');
+      assert.ok(keyHas('modmail-open-failed'), 'Bot Health was alerted');
       const orphan = world.threads.get('thread1');
       assert.ok(orphan, 'the thread was created before the save failed');
       assert.strictEqual(orphan.archived, true, 'the unrecorded orphan thread was archived');
@@ -278,15 +289,18 @@ async function deliver(message) {
 test('(c) "!" DMs through the real router: a command opens and relays nothing; an unknown "!" reaches staff once', async () => {
   assert.ok(gateway && gateway.listeners(Events.MessageCreate).length >= 2, 'index.js registered its MessageCreate listeners');
   const member = makeUser('300000000000000203', 'repair-c');
+  // Merge session 2: the router hands a member with no old modmail
+  // record to the conversation engine, so the unknown "!" opens an
+  // engine thread under Contact Staff (store + log sandboxed too).
   await withFile(STATE_FILE, freshState(), async () => {
-    await withFile(LOG_FILE, {}, async () => {
+    await withFile(LOG_FILE, {}, async () => { await withFile(CONV_FILE, null, async () => { await withFile(CONV_LOG_FILE, null, async () => {
       const world = makeWorld({ targets: [member] });
       kcCalls.length = 0;
       for (const content of ['!kc zulrah', '/!kc vorkath', '  !zulrah']) {
         await deliver(dmMessage(member, world.client, { content }));
       }
       assert.strictEqual(kcCalls.length, 3, 'the router answered all three as card commands');
-      assert.strictEqual(world.parent.created.length, 0, 'no command DM opened a thread');
+      assert.strictEqual(world.parent.created.length + world.contact.created.length, 0, 'no command DM opened a thread');
       assert.strictEqual(member.sent.length, 0, 'nothing was sent to the member by modmail');
       assert.deepStrictEqual(readState().conversations, {}, 'no conversation recorded');
       assert.deepStrictEqual(logLinesFor(member.id), [], 'nothing in the transcript');
@@ -294,13 +308,14 @@ test('(c) "!" DMs through the real router: a command opens and relays nothing; a
       // Control: a "!" that is not a command reaches staff - exactly once.
       await deliver(dmMessage(member, world.client, { content: '!help i need a staff member' }));
       assert.strictEqual(kcCalls.length, 3, 'no card command for an unknown !');
-      assert.strictEqual(world.parent.created.length, 1, 'the unknown ! opened one thread');
+      assert.strictEqual(world.contact.created.length, 1, 'the unknown ! opened one thread (engine, under Contact Staff)');
+      assert.strictEqual(world.parent.created.length, 0, 'nothing new opened under the old Modmail channel');
       assert.deepStrictEqual(relayDescs(world.threads.get('thread1')), ['!help i need a staff member'], 'relayed into the thread exactly once');
       // A guild "!" unknown outside modmail stays ignored.
       const guildMsg = { ...dmMessage(member, world.client, { content: '!nonsense' }), channel: { type: ChannelType.GuildText, id: 'general', isThread: () => false }, guild: world.guild };
       await deliver(guildMsg);
-      assert.strictEqual(world.parent.created.length, 1, 'a guild ! opened nothing');
-    });
+      assert.strictEqual(world.contact.created.length + world.parent.created.length, 1, 'a guild ! opened nothing');
+    }); }); });
   });
 });
 
@@ -312,10 +327,10 @@ test('(d1) a member message that cannot be posted into the open thread alerts Bo
       const world = makeWorld({ targets: [member], threadKnobs: { sendThrows: (p) => !!p.embeds && !isHeader(p) } });
       await modmail.handleModmailMessage(dmMessage(member, world.client, { content: 'will not post' }));
       assert.ok(world.threads.get('thread1'), 'the open itself succeeded');
-      const a = alerts.find((x) => x.key === 'modmail-relay-failed');
+      const a = alerts.find((x) => keyIs(x, 'modmail-relay-failed'));
       assert.ok(a, 'the relay-failed alert posted');
       assert.ok(a.text.includes(member.id), 'the alert names the member');
-      assert.ok(!alertKeys().includes('modmail-open-failed'), 'it is not reported as an open failure');
+      assert.ok(!keyHas('modmail-open-failed'), 'it is not reported as an open failure');
     });
   });
 });
@@ -326,7 +341,7 @@ test('(d2) a failed opening ping alerts Bot Health', async () => {
     await withFile(LOG_FILE, {}, async () => {
       const world = makeWorld({ targets: [member], threadKnobs: { sendThrows: isPing } });
       await modmail.handleModmailMessage(dmMessage(member, world.client, { content: 'ping alert check' }));
-      const a = alerts.find((x) => x.key === 'modmail-ping-failed');
+      const a = alerts.find((x) => keyIs(x, 'modmail-ping-failed'));
       assert.ok(a, 'the ping-failed alert posted');
       assert.ok(a.text.includes(member.id), 'the alert names the member');
       assert.deepStrictEqual(relayDescs(world.threads.get('thread1')), ['ping alert check'], 'the message still relayed');
@@ -340,7 +355,7 @@ test('(d3) a staff-started open that fails alerts Bot Health and says the first 
     await withFile(LOG_FILE, {}, async () => {
       const world = makeWorld({ targets: [target], threadKnobs: { createThrows: true } });
       await modmail.handleModmailModal(startModal(world, target.id, 'hello from staff'));
-      const a = alerts.find((x) => x.key === 'modmail-open-failed');
+      const a = alerts.find((x) => keyIs(x, 'modmail-open-failed'));
       assert.ok(a, 'the staff-path open-failed alert posted');
       assert.ok(a.text.includes(target.id), 'the alert names the member');
       assert.ok(a.text.includes('WAS delivered'), 'the alert says the first message reached the member');
@@ -366,7 +381,7 @@ test('(d4) a close whose archive fails alerts Bot Health', async () => {
       };
       await modmail.handleModmailButton(interaction);
       assert.strictEqual(readState().conversations[member.id], undefined, 'the conversation closed');
-      const a = alerts.find((x) => x.key === 'modmail-close-archive-failed');
+      const a = alerts.find((x) => keyIs(x, 'modmail-close-archive-failed'));
       assert.ok(a, 'the archive-failed alert posted');
       assert.ok(a.text.includes(member.id), 'the alert names the member');
     });
@@ -415,12 +430,12 @@ test('(f) with the modmail parent key unset, an open creates nothing under Mod-A
         assert.strictEqual(world.notes.created.length, 0, 'no thread under the notes channel');
         assert.strictEqual(world.parent.created.length, 0, 'no thread anywhere');
         assert.ok(member.sent.some((p) => p.content === TEXT.openFailedDmBody), 'the member got the failure notice');
-        assert.ok(alertKeys().includes('modmail-open-failed'), 'the open failure alerted Bot Health');
+        assert.ok(keyHas('modmail-open-failed'), 'the open failure alerted Bot Health');
         alerts.length = 0;
         const posted = await modmail.ensureModmailPanel(world.client);
         assert.strictEqual(posted, false, 'the panel does not post');
         assert.strictEqual(world.notes.sent.length, 0, 'nothing posted in the notes channel');
-        assert.ok(alertKeys().includes('modmail-parent-missing'), 'the missing key is named in Bot Health');
+        assert.ok(keyHas('modmail-parent-missing'), 'the missing key is named in Bot Health');
       });
     });
   } finally {

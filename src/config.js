@@ -26,10 +26,18 @@ for (const panel of config.rolePanels || []) {
     if (looksPlaceholder(btn.roleId)) problems.push(`role panel "${panel.title}" button "${btn.label}" has no roleId`);
   }
 }
+// config.tickets: panelChannelId is the Contact Staff channel (the
+// panel and, since merge session 2, every conversation thread);
+// logChannelId is read by the join log. categoryId was removed on
+// Dec 20, 2026 (merge session 2): nothing read it but this check (the
+// only other mention was the one-shot server setup writer,
+// tools/one-shot/setup-structure.js). The old one-button panel keys
+// (title, description, buttonLabel, introMessage, banner) went the
+// same day - read by nothing. applyPingRoleId / acceptPingRoleId stay:
+// recruit.js and the join flow read them.
 const t = config.tickets || {};
 for (const [name, id] of Object.entries({
   panelChannelId: t.panelChannelId,
-  categoryId: t.categoryId,
   logChannelId: t.logChannelId,
 })) {
   if (looksPlaceholder(id)) problems.push(`config.tickets.${name} is not set`);

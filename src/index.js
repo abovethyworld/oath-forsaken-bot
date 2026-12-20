@@ -62,7 +62,11 @@ const { syncCompetitions } = require('./competitions');
 const { warmMemberStats } = require('./wom-warm');
 const { onMemberLeave: onWomSyncLeave, onMemberRejoin: onWomSyncRejoin, startWomSyncAlerts } = require('./wom-sync-alerts');
 const { ensureReminderPanel, sweepReminders } = require('./reminder-panel');
-const { ensureModmailPanel, handleModmailMessage, handleModmailModal, handleModmailSelect } = require('./modmail');
+const { ensureModmailPanel } = require('./modmail');
+// The one conversation engine (merge session 2, Dec 20, 2026): every
+// DM and Contact Staff / Modmail thread message goes through its
+// router, which hands old-store conversations to src/modmail.js.
+const { handleMessage: handleConversationMessage, handleStartModal, handleStartSelect } = require('./conversations');
 const { onMemberLeave: onCleanupLeave, onMemberRejoin: onCleanupRejoin } = require('./leaver-cleanup');
 const { handleBoostMessage } = require('./boost-thanks');
 const { ensureLookupThread, handleLookupMessage, handleThreadUpdate: handleLookupThreadUpdate } = require('./rsn-lookup');
@@ -643,7 +647,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       } else if (interaction.customId === 'octl:hold:member') {
         await handleHoldSelect(interaction);
       } else if (interaction.customId === 'modmail:pick') {
-        await handleModmailSelect(interaction);
+        await handleStartSelect(interaction);
       } else if (interaction.customId === 'm360:pick') {
         await require('./member-360').handleMember360Select(interaction);
       } else if (interaction.customId === 'webctl:member') {
@@ -664,7 +668,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       } else if (modalKind === 'stafflink') {
         await handleStaffLinkModal(interaction);
       } else if (modalKind === 'modmail') {
-        await handleModmailModal(interaction);
+        await handleStartModal(interaction);
       } else if (modalKind === 'octl') {
         await handleOwnerControlsModal(interaction);
       } else if (modalKind === 'paneltext') {
@@ -698,11 +702,12 @@ client.on(Events.MessageCreate, async (message) => {
   await handleLookupMessage(message);
 });
 
-// Modmail relay: user DMs to the bot and staff replies inside
-// Modmail channel threads (src/modmail.js). The handler ignores
-// everything that is not part of an open modmail conversation.
+// Conversation relay: user DMs to the bot and staff replies inside
+// conversation threads (src/conversations.js; conversations still
+// open on the old modmail store are handed to src/modmail.js). The
+// router ignores everything that is not part of a conversation.
 client.on(Events.MessageCreate, async (message) => {
-  await handleModmailMessage(message);
+  await handleConversationMessage(message);
 });
 
 // Member activity counting (/activity): counts only — one increment
@@ -764,7 +769,7 @@ client.on(Events.MessageCreate, async (message) => {
     // filter and this router's silence - the router owns the one
     // command list, so the fall-through lives here and cannot
     // drift from it. Guild "!" unknowns stay ignored.
-    else if (message.channel && message.channel.type === ChannelType.DM) await handleModmailMessage(message, { viaRouter: true });
+    else if (message.channel && message.channel.type === ChannelType.DM) await handleConversationMessage(message, { viaRouter: true });
   } catch (err) {
     console.error(`Show-off command ${cmd} failed:`, err.message);
   }

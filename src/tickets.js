@@ -1,28 +1,35 @@
-// Ticket system: /setup (panel: tickets) posts an "Open a Ticket" panel.
-// Clicking it creates a private channel (user + staff only) with a Close button.
-// Closing archives and locks the thread (staff-only).
+// The Contact Staff panel and the Become a Member door.
+//
+// Merge session 2 (Dec 20, 2026): the panel's Report, Inquiry and
+// Claim Reward buttons now open conversations on the one
+// conversation engine (src/conversations.js). The retired ticket
+// engine - its thread creation, its store writes and its welcome card
+// - moved to src/tickets-archive.js (ARCHIVE, wired to nothing).
+// What stays live here:
+// - the panel post (/setup and Repost panels), wording from the
+//   engine's signed set;
+// - the CUTOVER close for tickets already open when the merge
+//   shipped (the owner's ruling, Dec 19, 2026: "threads open at the
+//   switch finish on the system that opened them") - their Close
+//   button (ticket:close) and the old store's read;
+// - Become a Member, which is a promotion flow, not a conversation,
+//   and never enters the engine;
+// - ensureStaffInTicketThread, now a thin name for the engine's one
+//   thread-add copy (src/bounty.js calls it by this name).
 const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  ChannelType,
-  EmbedBuilder,
   PermissionFlagsBits,
-  SlashCommandBuilder,
   StringSelectMenuBuilder,
 } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
-const { isStaff, buildPromotionWelcome, safeFetch, ZAMORAK_RED, deleteThreadNotification, bottomRankEntry, rankShortName, heldRankShortOf } = require('./utils');
+const { isStaff, buildPromotionWelcome, bottomRankEntry, rankShortName, heldRankShortOf } = require('./utils');
+const { alertHealth } = require('./bot-health');
+const conversations = require('./conversations');
 const { postOrEdit } = require('./panel-store');
 const { addEntry: addCcEntry } = require('./cc-checklist');
-
-// Per-button ticket themes (every ticket themed to the button clicked)
-const TICKET_TYPES = {
-  report: { label: 'Report', emoji: '⚠️', intro: 'Tell staff what happened. Include names, dates, and any proof.' },
-  inquiry: { label: 'Inquiry', emoji: '💬', intro: 'Ask your question below.' },
-  claim: { label: 'Reward Claim', emoji: '🏆', intro: 'Tell staff what you won and which event it was from.' },
-};
 
 async function setupTickets(interaction) {
   if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
@@ -44,44 +51,10 @@ async function setupTickets(interaction) {
 // so the Owner Controls Repost panels flow posts the identical
 // panel without an interaction.
 async function postTicketPanel(channel) {
-  const embed = new EmbedBuilder()
-    .setTitle('⛧ Contact Staff ⛧')
-    .setDescription(
-      `**⚠️ Report**\n` +
-      `⛧ See something wrong in the server? Tell staff here.\n\n` +
-      `**💬 Inquiry**\n` +
-      `⛧ Got a question? Ask it here.\n\n` +
-      `**🏆 Claim Reward**\n` +
-      `⛧ Won an event? Claim your reward here.\n\n` +
-      `**⬆️ Become a Member**\n` +
-      `⛧ Currently a guest? Press the button and pick your account type to become a member.\n\n` +
-      `Press a button below to get started.`
-    )
-    .setColor(ZAMORAK_RED);
-
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId('ticket:create:report')
-      .setLabel('Report')
-      .setStyle(ButtonStyle.Danger)
-      .setEmoji('⚠️'),
-    new ButtonBuilder()
-      .setCustomId('ticket:create:inquiry')
-      .setLabel('Inquiry')
-      .setStyle(ButtonStyle.Danger)
-      .setEmoji('💬'),
-    new ButtonBuilder()
-      .setCustomId('ticket:create:claim')
-      .setLabel('Claim Reward')
-      .setStyle(ButtonStyle.Danger)
-      .setEmoji('🏆'),
-    new ButtonBuilder()
-      .setCustomId('ticket:create:member')
-      .setLabel('Become a Member')
-      .setStyle(ButtonStyle.Danger)
-      .setEmoji('⬆️')
-  );
-  await postOrEdit(channel, 'tickets', { embeds: [embed], components: [row] });
+  // the owner's signed panel wording (Dec 19, 2026), held once in the
+  // conversation engine; the button ids are unchanged so the live
+  // panel keeps routing.
+  await postOrEdit(channel, 'tickets', conversations.panelPayload());
 }
 
 // Repost-panels door (Dec 14, 2026): refresh the Contact Staff panel
@@ -100,197 +73,47 @@ async function repostTicketPanel(guild) {
   return true;
 }
 
-// In-memory claim per user+guild while a thread is being created, so two
-// taps that land before store.setTicket cannot both open a ticket.
-const ticketClaims = new Set();
-
-// ---- Staff thread membership (Dec 11, 2026) --------------------------
-// A ticket thread is private: a role mention inside it neither adds
-// nor notifies anyone who is not already a member. The welcome post
-// tags the Lord of Chaos role, so for that tag to reach anyone, every
-// current holder of the staff roles (config.roles.staff - the same
-// set isStaff gates tickets on) is added as a thread member at
-// creation, alongside the creator. Adding a member posts nothing and
-// pings no one, and the adds are idempotent (holders already in the
-// thread are skipped; a staff creator is never added twice).
-// Best-effort by design: a failed add is logged and ticket creation
-// carries on - the creator's ticket never breaks over a staff add.
-
-// Thread-add exclusion (owner ruling, Dec 11, 2026: "Remove nick
-// from mod mail and tickets"): the user IDs in
-// config.modmail.threadAddExcludedUserIds are never added to a
-// ticket thread by the staff auto-add below, even while they hold
-// a staff role. This is the SAME list the modmail auto-add uses
-// (src/modmail.js THREAD_ADD_EXCLUDED_USER_IDS) - one ruling, one
-// list, read cross-section from config the same way modmail reads
-// config.tickets. Both of Nick's accounts (itsnickss, nikolai) -
-// he keeps the Chaos Machinist role; this governs only the thread
-// adds, applied by user ID so it holds for both accounts.
-const THREAD_ADD_EXCLUDED_USER_IDS = new Set(
-  (config.modmail && Array.isArray(config.modmail.threadAddExcludedUserIds))
-    ? config.modmail.threadAddExcludedUserIds.map(String)
-    : [],
-);
+// ---- Staff thread membership ---------------------------------------
+// The one thread-add copy lives in the conversation engine (merge
+// session 2, Dec 20, 2026). Before that, this module and modmail.js
+// each kept a hand-copied version of the add and of the exclusion
+// list (owner ruling, Dec 11, 2026: "Remove nick from mod mail and
+// tickets"). These two names stay for src/bounty.js.
+const THREAD_ADD_EXCLUDED_USER_IDS = conversations.THREAD_ADD_EXCLUDED_USER_IDS;
 
 async function ensureStaffInTicketThread(guild, thread, creatorId) {
-  try {
-    if (!guild || !thread || !thread.members
-      || typeof thread.members.add !== 'function'
-      || typeof thread.members.fetch !== 'function') return;
-    const staffRoleIds = (config.roles && Array.isArray(config.roles.staff)) ? config.roles.staff : [];
-    if (!staffRoleIds.length) return;
-    // Current holders of the staff roles: the roles' member caches
-    // first. If any staff role has no usable member cache, fall back
-    // to one full member fetch filtered by the staff roles.
-    const holderIds = new Set();
-    let cacheComplete = true;
-    for (const roleId of staffRoleIds) {
-      const role = guild.roles && guild.roles.cache && typeof guild.roles.cache.get === 'function'
-        ? guild.roles.cache.get(roleId)
-        : null;
-      if (role && role.members && typeof role.members.keys === 'function') {
-        for (const id of role.members.keys()) holderIds.add(String(id));
-      } else {
-        cacheComplete = false;
-      }
-    }
-    if (!cacheComplete && guild.members && typeof guild.members.fetch === 'function') {
-      const all = await guild.members.fetch().catch(() => null);
-      if (all && typeof all.forEach === 'function') {
-        all.forEach((m, key) => {
-          if (m && m.roles && m.roles.cache && typeof m.roles.cache.has === 'function'
-            && staffRoleIds.some((r) => m.roles.cache.has(r))) {
-            holderIds.add(String(m.id || key));
-          }
-        });
-      }
-    }
-    // The creator is added separately, so they never come through
-    // this path (a staff member who opens a ticket is added once).
-    if (creatorId) holderIds.delete(String(creatorId));
-    // Excluded holders are never staff-added (owner ruling,
-    // Dec 11, 2026 - see THREAD_ADD_EXCLUDED_USER_IDS above).
-    for (const id of THREAD_ADD_EXCLUDED_USER_IDS) holderIds.delete(id);
-    if (!holderIds.size) return;
-    // Who is already in the thread. If that cannot be read, skip the
-    // adds rather than guess - the ticket still opens either way.
-    const fetched = await thread.members.fetch().catch((e) => {
-      console.error('[tickets.js] Staff thread member fetch failed:', e.message);
-      return null;
-    });
-    if (!fetched || typeof fetched.forEach !== 'function') return;
-    const inThread = new Set();
-    fetched.forEach((tm, key) => { inThread.add(String((tm && tm.id) || key)); });
-    for (const id of holderIds) {
-      if (inThread.has(id)) continue;
-      await thread.members.add(id).catch((e) => console.error(`[tickets.js] Staff thread add failed for ${id}:`, e.message));
-    }
-  } catch (err) {
-    console.error('[tickets.js] Staff thread ensure failed:', err.message);
-  }
+  return conversations.ensureStaffInThread(guild, thread, creatorId);
 }
 
-async function createTicket(interaction, ticketType) {
-  const claimKey = `${interaction.guildId}:${interaction.user.id}`;
-  if (ticketClaims.has(claimKey)) {
-    await interaction.reply({ content: 'Your ticket is already being opened.', ephemeral: true }).catch(() => {});
-    return;
+// ---- Cutover: the old ticket store, read only -------------------------
+// The thread id of the ticket a member has open on the OLD system,
+// or null. The old system's own rule: a thread that still exists
+// blocks a new ticket, unless it is archived or locked (a moderator
+// finished it by hand). Only a proven unknown channel (10003) reads
+// as gone; any other fetch error keeps it open. Nothing here writes
+// the old store: no old record is rewritten at cutover.
+async function openOldTicketThreadId(guild, userId) {
+  if (!guild) return null;
+  const existingId = store.getTicket(guild.id, userId);
+  if (!existingId) return null;
+  let existing = guild.channels && guild.channels.cache ? guild.channels.cache.get(existingId) : null;
+  if (!existing) {
+    try {
+      existing = await guild.channels.fetch(existingId);
+    } catch (err) {
+      if (err && err.code === 10003) return null;
+      return existingId;
+    }
   }
-  ticketClaims.add(claimKey);
-  try {
-    await createTicketInner(interaction, ticketType);
-  } finally {
-    ticketClaims.delete(claimKey);
-  }
+  if (existing && !existing.archived && !existing.locked) return existingId;
+  return null;
 }
 
-async function createTicketInner(interaction, ticketType) {
-  const t = config.tickets;
-  const theme = TICKET_TYPES[ticketType] || TICKET_TYPES.inquiry;
-
-  const existingId = store.getTicket(interaction.guildId, interaction.user.id);
-  if (existingId) {
-    // A thread that still exists blocks a new ticket, unless it is archived
-    // or locked (a moderator closed it by hand): that record is stale.
-    let existing = interaction.guild.channels.cache.get(existingId);
-    if (!existing) {
-      existing = await safeFetch(interaction.guild.channels.fetch(existingId), 'ticket channel fetch');
-    }
-    if (existing && !existing.archived && !existing.locked) {
-      await interaction.reply({ content: `You already have an open ticket: ${existing}`, ephemeral: true });
-      return;
-    }
-    store.removeTicket(interaction.guildId, interaction.user.id); // stale record
-  }
-
-  await interaction.deferReply({ ephemeral: true });
-
-  // Get the tickets channel (where threads will be created)
-  const ticketsChannel = interaction.guild.channels.cache.get(t.panelChannelId);
-  if (!ticketsChannel) {
-    await interaction.editReply('Tickets channel not found. Tell staff.');
-    return;
-  }
-
-  const safeName = interaction.user.username.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20) || 'user';
-  let thread;
-  try {
-    // Create a private thread — named for the ticket type.
-    // Append user ID suffix to avoid collisions (two "johndoe"s).
-    const threadName = `${theme.label} - ${safeName}-${interaction.user.id.slice(-4)}`.slice(0, 100);
-    thread = await ticketsChannel.threads.create({
-      name: threadName,
-      type: ChannelType.PrivateThread,
-      // Nobody added to a ticket may invite others in (Dec 15,
-      // 2026, deep review B5): without this, invitable defaults to
-      // true on private threads and any thread member can pull in
-      // other non-moderators.
-      invitable: false,
-      reason: `${theme.label} ticket opened by ${interaction.user.tag}`,
-    });
-    await deleteThreadNotification(ticketsChannel, thread);
-    // Add the ticket creator to the thread
-    await thread.members.add(interaction.user.id).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
-    // Add every staff role holder too (Dec 11, 2026): the welcome
-    // post below tags the Lord of Chaos role, and in a private thread
-    // that tag only notifies members - without these adds it reached
-    // nobody and staff only found tickets by browsing the thread list.
-    await ensureStaffInTicketThread(interaction.guild, thread, interaction.user.id);
-  } catch (err) {
-    await interaction.editReply('Could not create the ticket thread. Make sure I have the **Create Private Threads** permission.');
-    return;
-  }
-
-  store.setTicket(interaction.guildId, interaction.user.id, thread.id);
-
-  const embed = new EmbedBuilder()
-    .setTitle(`${theme.emoji} ${theme.label}`)
-    .setDescription(theme.intro + (theme.noCloser ? '' : '\n\nStaff will be with you shortly.'))
-    .setColor(t.color ?? ZAMORAK_RED);
-
-  const closeRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId('ticket:close')
-      .setLabel('Close Ticket')
-      .setStyle(ButtonStyle.Danger)
-      .setEmoji('🔒')
-  );
-  await thread.send({
-    // Staff are tagged on new tickets. Every staff role holder was
-    // added as a thread member above, so the Lord of Chaos tag here
-    // notifies for real - a role ping inside a private thread only
-    // ever reaches members.
-    content: `${interaction.user} <@&${config.roles.staff[0]}>`.trim(),
-    embeds: [embed],
-    components: [closeRow],
-    allowedMentions: { users: [interaction.user.id], roles: [config.roles.staff[0]] },
-  });
-
-  await interaction.editReply(`Ticket created: ${thread}`);
-}
-
-// isStaff imported from utils.js
-
+// The CUTOVER close for a ticket opened before the merge (old store,
+// old Close button ticket:close). Unchanged from the retired engine:
+// it finishes the old tickets on the system that opened them. Every
+// conversation opened since the merge closes on the engine's one
+// close path (conv:close:<threadId>) instead.
 async function closeTicket(interaction) {
   const thread = interaction.channel;
   const ownerId = store.getTicketOwner(interaction.guildId, thread.id);
@@ -325,7 +148,8 @@ async function handleTicketButton(interaction) {
     const ticketType = parts[2] || 'inquiry';
     // Become a Member is direct promotion, not a ticket
     if (ticketType === 'member') return showMemberSelect(interaction);
-    return createTicket(interaction, ticketType);
+    // Report / Inquiry / Claim Reward: the engine's panel door.
+    return conversations.openFromPanel(interaction, ticketType);
   }
   if (action === 'close') return closeTicket(interaction);
 }
@@ -519,6 +343,16 @@ async function executePromotion(interaction, choice) {
   // member still read as a guest everywhere outside Discord. No
   // badge is recorded from the pick - the comp roster keeps typing
   // them from Wise Old Man, same as before.
+  // Recorded BEFORE the first role add so role-watch's promotion path,
+  // which fires on the Member role landing, sees a member and posts no
+  // second welcome for this same promotion. The record it replaces is
+  // kept so a failed role swap can put it back (merge session 2,
+  // Dec 20, 2026: the standing write must never claim a promotion
+  // that did not complete).
+  let priorStanding = null;
+  try {
+    priorStanding = (store.getMembership(guild.id) || {})[member.id] || null;
+  } catch { priorStanding = null; }
   try {
     store.setMembershipStanding(guild.id, member.id, 'member', 'promotion');
   } catch (e) {
@@ -532,29 +366,55 @@ async function executePromotion(interaction, choice) {
   } catch (e) {
     console.error('[tickets.js] Seniority marker clear failed:', e.message);
   }
-  // Recorded BEFORE the first role add so role-watch's promotion path,
-  // which fires on the Member role landing, sees a member and posts no
-  // second welcome for this same promotion.
 
   // Member on, Guest/Friend off. Member is what makes them a member; the
   // Iron Sworn / Unbound label follows the pick (t.roleId) and the
   // other label comes off if they hold it, so nobody holds both.
   // Oath Forsakers is deliberately not touched here (open call).
-  await member.roles.add(config.roles.member, 'Guest to member promotion').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
-  if (types.guest?.roleId && member.roles.cache.has(types.guest.roleId)) {
-    await member.roles.remove(types.guest.roleId, 'Guest to member promotion').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
-  }
-  if (config.roles.friend && member.roles.cache.has(config.roles.friend)) {
-    await member.roles.remove(config.roles.friend, 'Friend to member promotion').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
-  }
-  await member.roles.add(t.roleId, 'Guest to member promotion').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
-  const otherLabel = (choice === 'iron' ? types.main : types.iron)?.roleId;
-  if (otherLabel && otherLabel !== t.roleId && member.roles.cache.has(otherLabel)) {
-    await member.roles.remove(otherLabel, 'Guest to member promotion: label follows the pick').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
-  }
+  // Every role change is checked (merge session 2, inventory: a failed
+  // Member add still stripped Guest/Friend and said "Welcome aboard"):
+  // if the Member add fails nothing is removed; if any change fails the
+  // member is not welcomed, the standing record goes back to what it
+  // was, and Bot Health is told who and what.
   const entry = bottomRankEntry();
   const heldRank = heldRankShortOf(member);
-  if (entry) await member.roles.add(entry.roleId, 'New member tenure rank').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+  const failed = [];
+  const step = async (label, fn) => {
+    try { await fn(); return true; } catch (e) {
+      console.error(`[tickets.js] Promotion step failed (${label}) for ${member.id}:`, e.message);
+      failed.push(`${label} (${e.message})`);
+      return false;
+    }
+  };
+  const memberOn = await step('add Member', () => member.roles.add(config.roles.member, 'Guest to member promotion'));
+  if (memberOn) {
+    if (types.guest?.roleId && member.roles.cache.has(types.guest.roleId)) {
+      await step('remove Guest', () => member.roles.remove(types.guest.roleId, 'Guest to member promotion'));
+    }
+    if (config.roles.friend && member.roles.cache.has(config.roles.friend)) {
+      await step('remove Friend', () => member.roles.remove(config.roles.friend, 'Friend to member promotion'));
+    }
+    await step(`add ${t.label || choice} label`, () => member.roles.add(t.roleId, 'Guest to member promotion'));
+    const otherLabel = (choice === 'iron' ? types.main : types.iron)?.roleId;
+    if (otherLabel && otherLabel !== t.roleId && member.roles.cache.has(otherLabel)) {
+      await step('remove the other label', () => member.roles.remove(otherLabel, 'Guest to member promotion: label follows the pick'));
+    }
+    if (entry) await step('add the new member tenure rank', () => member.roles.add(entry.roleId, 'New member tenure rank'));
+  }
+  if (failed.length) {
+    try {
+      if (priorStanding && priorStanding.standing) {
+        store.setMembershipStanding(guild.id, member.id, priorStanding.standing, priorStanding.via);
+      } else {
+        store.clearMembershipStanding(guild.id, member.id);
+      }
+    } catch (e) {
+      console.error('[tickets.js] Membership record restore failed:', e.message);
+    }
+    await alertHealth(interaction.client, `promotion-roles-failed:${member.id}`, `Become a Member: the promotion for <@${member.id}> (user ${member.id}) did not complete. Failed: ${failed.join('; ')}. They were not welcomed and their standing record was put back; fix their roles by hand.`).catch(() => {});
+    await interaction.editReply({ content: 'Something went wrong. Try again.', components: [] }).catch((e) => console.error('[tickets.js] Non-fatal error:', e.message));
+    return;
+  }
   // Queue the CC Rank Checklist entry, as an approval does, so staff
   // set the in-game rank: from the rank actually held to the
   // ladder's real bottom rung.
@@ -582,4 +442,4 @@ async function executePromotion(interaction, choice) {
 // command, which dispatches to setupTickets (exported below).
 const commands = [];
 
-module.exports = { commands, setupTickets, postTicketPanel, repostTicketPanel, handleTicketButton, handleMemberSelect, handleMemberConfirm, ensureStaffInTicketThread, THREAD_ADD_EXCLUDED_USER_IDS };
+module.exports = { commands, setupTickets, postTicketPanel, repostTicketPanel, handleTicketButton, handleMemberSelect, handleMemberConfirm, ensureStaffInTicketThread, THREAD_ADD_EXCLUDED_USER_IDS, openOldTicketThreadId };

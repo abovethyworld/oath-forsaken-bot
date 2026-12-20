@@ -245,6 +245,31 @@ async function runTests() {
     ok('registrations: Refresh routed, due job every 30 minutes, ensure at boot');
   }
 
+  // ---- 11. merge session 2: the Hub's Modmail row reads the engine store ------
+  {
+    const T = idAt(NOW - 2 * DAY);
+    const stores = {
+      applications: { [GUILD]: { __decided: {} } },
+      membership: {},
+      checklist: { entries: [], messageId: null },
+      wom: { cases: [], sent: {} },
+      modmail: { panelMessageId: null, conversations: {} }, // old store: nothing left open
+      conversations: { conversations: { [T]: { threadId: T, userId: idAt(NOW - 900 * DAY), door: 'dm', kind: null, openedAt: NOW - 2 * DAY } } },
+      reminderPanel: {},
+      reminderRows: { notApplied: [], guests: [], goneQuiet: [] },
+    };
+    const rows = na.computeCounts(stores, { guildId: GUILD, now: NOW, nameFor: () => 'Wren' });
+    const model = hub.buildModel({ queueRows: rows, now: NOW });
+    const entries = model.sections[0].groups[0].entries;
+    const mm = entries.find((e) => e.name === 'Modmail');
+    assert.strictEqual(mm.countText, '1 waiting', 'an engine conversation counts on the Hub');
+    assert.strictEqual(model.verdict, '1 thing needs a person today.');
+    assert.strictEqual(model.startHere.text, 'modmail with Wren has waited in Modmail. Longest wait on the card.');
+    const link = rows.find((r) => r.key === 'modmail').url;
+    assert.strictEqual(link, `https://discord.com/channels/${GUILD}/${T}`, 'the jump goes to the engine thread');
+    ok('hub: a conversation on the new engine store shows in the Modmail row, the verdict and START HERE');
+  }
+
   console.log(`\nstaff-hub-tests: ${passed} groups passed`);
 }
 
