@@ -222,7 +222,7 @@ client.once(Events.ClientReady, async (c) => {
       // old by definition, so its own figure was always 0m/1m. No prior
       // session on record -> no uptime line at all.
       const suffix = prevRunSecs === null ? '' : `\nLast run: ${formatUptime(prevRunSecs)}`;
-      await alertHealth(client, 'boot', `The bot is up. Started ${when} UTC.`, { suffix });
+      await alertHealth(client, 'boot', `The bot is up. Started ${when} UTC.`, { suffix, noPing: true });
     }
   })().catch((e) => console.error('Health start-up note failed:', e.message));
 
@@ -270,7 +270,12 @@ client.once(Events.ClientReady, async (c) => {
     { name: 'staff-hub', fn: () => refreshStaffHub(), periodMs: 30 * 60 * 1000 },
   ].map((j) => ({ periodMs: jobs.DAY_MS, ...j }));
   const refreshNeedsAttention = async () => {
-    const ok = await require('./needs-attention').refresh(client);
+    const na = require('./needs-attention');
+    // Retired Dec 19, 2026: refresh() returns false on purpose when the
+    // panel is not live. That skip is a success, not a failure - the
+    // Staff Hub holds these queues now.
+    if (!na.PANEL_LIVE) return true;
+    const ok = await na.refresh(client);
     if (!ok) throw new Error('Needs Attention refresh skipped: panel channel or guild unavailable');
     return ok;
   };

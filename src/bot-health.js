@@ -142,6 +142,10 @@ function ensureHealthChannel(client) {
 // Same key at most once an hour. Never throws. opts.suffix replaces the
 // usual current-uptime line (the boot post passes the previous run's
 // figure instead; '' posts no uptime line at all).
+// Failure alerts ping the owner (the owner, Dec 19, 2026, permanent): these
+// are bot, server, and data failures only he can act on, so the ping
+// goes to him and nobody else. opts.noPing posts without the ping (the
+// boot note uses it: a restart is not a failure).
 async function alertHealth(client, key, text, opts = {}) {
   try {
     const now = Date.now();
@@ -151,7 +155,11 @@ async function alertHealth(client, key, text, opts = {}) {
     const channel = await ensureHealthChannel(client);
     if (!channel) return false;
     const suffix = opts.suffix !== undefined ? opts.suffix : `\nUptime: ${formatUptime(process.uptime())}`;
-    await channel.send({ content: String(text).slice(0, 1900) + suffix });
+    const pingId = !opts.noPing && config.reminders && config.reminders.pingUserId
+      ? config.reminders.pingUserId
+      : null;
+    const body = (pingId ? `<@${pingId}> ` : '') + String(text).slice(0, 1900) + suffix;
+    await channel.send({ content: body, allowedMentions: { users: pingId ? [pingId] : [] } });
     return true;
   } catch (e) {
     console.error('Health alert failed:', e.message);
