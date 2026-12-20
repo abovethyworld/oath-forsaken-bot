@@ -15,7 +15,13 @@
 // - "threads live under the Contact Staff channel"
 // - "On open, the thread pings the member and the staff roles.
 //   Doorman is NOT pinged on conversations: Doorman is for joining
-//   applications only."
+//   applications only." The member half of that ping is superseded
+//   by the Dec 20, 2026 ruling below.
+// - Dec 20, 2026 (the owner, on session 2's Finding 1): "That's not a mod
+//   mail then that's a ticket." The thread is staff only on every
+//   door: the member is never added to it and never pinged in it.
+//   The member's side of every conversation is their DMs with the
+//   bot. Staff names and "//" lines stay thread-side only.
 // - "No ping on member replies. Opening ping only."
 // - "threads open at the switch finish on the system that opened
 //   them"
@@ -28,8 +34,9 @@
 // card command, never a conversation). Staff can also start one
 // (the Modmail panel's Start button and Member 360's door). Every
 // door opens the same thing: one private thread under the Contact
-// Staff channel (config.tickets.panelChannelId) with the member and
-// the staff added, one record in data/conversations.json keyed by
+// Staff channel (config.tickets.panelChannelId) with the staff added
+// and the member NOT added (they talk to staff through their DMs with
+// the bot, on every door), one record in data/conversations.json keyed by
 // the THREAD id, one close path.
 //
 // Relay behaviour is modmail's, unchanged: staff lines in the thread
@@ -390,17 +397,19 @@ function buildKindCard(kind) {
   return new EmbedBuilder().setTitle(card.title).setDescription(card.description).setColor(color);
 }
 
-// The opening post: the member and every staff role, and nobody
-// else. Doorman is never pinged (ruling 3) and nothing from the
-// applications flow is read.
-function buildOpeningPing({ userId, kind }) {
+// The opening post: every staff role, and nobody else. The member is
+// never pinged (Dec 20, 2026 ruling: the thread is staff only),
+// Doorman is never pinged (ruling 3) and nothing from the
+// applications flow is read. The member is named in the header, not
+// mentioned here.
+function buildOpeningPing({ kind } = {}) {
   const roles = staffRoleIds();
-  const content = [`<@${userId}>`, ...roles.map((r) => `<@&${r}>`)].join(' ');
+  const content = roles.map((r) => `<@&${r}>`).join(' ');
   const card = buildKindCard(kind);
   return {
     content,
     embeds: card ? [card] : [],
-    allowedMentions: { users: [String(userId)], roles },
+    allowedMentions: { users: [], roles },
   };
 }
 
@@ -510,7 +519,8 @@ async function openInner(client, user, { door, kind, openedBy, guild }) {
     return { openFailed: true };
   }
   await deleteThreadNotification(parent, thread).catch(() => {});
-  await thread.members.add(user.id).catch((e) => console.error(`${TAG} member add failed for ${user.id}:`, e.message));
+  // Staff only. The member is never added (Dec 20, 2026 ruling), and
+  // is skipped even if they hold a staff role themselves.
   await ensureStaffInThread(guild, thread, user.id);
   const rec = {
     threadId: String(thread.id),
@@ -535,10 +545,15 @@ async function openInner(client, user, { door, kind, openedBy, guild }) {
   if (!staffRoleIds().length) {
     await alertHealth(client, 'conversations-ping-config-missing', `Conversations: config.roles.staff is empty, so the opening ping for <@${user.id}> (user ${user.id}) named no staff role. The conversation is open.`).catch(() => {});
   }
-  await thread.send(buildOpeningPing({ userId: user.id, kind: rec.kind })).catch(async (err) => {
-    console.error(`${TAG} opening ping failed for ${user.id}:`, err.message);
-    await alertHealth(client, `conversations-ping-failed:${user.id}`, `Conversations: the opening ping for <@${user.id}> (user ${user.id}) failed to post (${err.message}). The thread is open but staff may not have been notified.`).catch(() => {});
-  });
+  const ping = buildOpeningPing({ kind: rec.kind });
+  // Nothing to post (no staff roles and no card, a DM or staff door):
+  // the config-missing alert above already says so.
+  if (ping.content || ping.embeds.length) {
+    await thread.send(ping).catch(async (err) => {
+      console.error(`${TAG} opening ping failed for ${user.id}:`, err.message);
+      await alertHealth(client, `conversations-ping-failed:${user.id}`, `Conversations: the opening ping for <@${user.id}> (user ${user.id}) failed to post (${err.message}). The thread is open but staff may not have been notified.`).catch(() => {});
+    });
+  }
 
   // 2) The header: standing, past count + most recent close, Close
   // and Notes buttons.
@@ -569,14 +584,20 @@ async function openInner(client, user, { door, kind, openedBy, guild }) {
     await alertHealth(client, `conversations-header-failed:${user.id}`, `Conversations: the header did not post in the thread for <@${user.id}> (user ${user.id}) (${err.message}). The header carries the only Close button, so this conversation CANNOT be closed from the thread until a header is posted or the thread is archived by hand.`).catch(() => {});
   }
 
-  // 3) DM door only: the one opening DM. Staff-opened conversations
-  // send the member nothing until the first staff message; the panel
-  // door's member is already in the thread.
-  if (door === 'dm') {
+  // 3) Panel and DM doors: the one signed opening DM. The member's
+  // side of the conversation is their DMs with the bot. Staff-opened
+  // conversations send the member nothing until the first staff
+  // message (which carries the staff-opened line). If the DM cannot
+  // be delivered, staff are told in the thread with the existing
+  // not-delivered notice.
+  if (door === 'dm' || door === 'panel') {
     try {
       await user.send({ embeds: [buildOpenedDm(guild)], allowedMentions: { parse: [] } });
     } catch (err) {
       console.error(`${TAG} opening DM failed for ${user.id}:`, err.message);
+      logLine(user.id, rec.threadId, 'system', 'The opening DM was not delivered to the member (the DM send failed).');
+      await thread.send({ content: mm().TEXT.dmNotDelivered, allowedMentions: { parse: [] } })
+        .catch((e) => console.error(`${TAG} not-delivered notice failed:`, e.message));
     }
   }
   logLine(user.id, rec.threadId, 'system', `Conversation opened (by ${rec.openedBy}${rec.kind ? `, ${rec.kind}` : ''}).`);
@@ -753,7 +774,9 @@ async function handleThreadMessage(message) {
   const rec = recordForThread(state, message.channel.id);
   if (!rec) return; // not an engine conversation (an old ticket, or closed)
   const attachments = [...(message.attachments ? message.attachments.values() : [])];
-  // The member writing in their own thread: kept in the transcript.
+  // The member is never added to the thread (Dec 20, 2026 ruling). If
+  // they somehow post in it anyway, nothing relays; it is kept in the
+  // transcript only.
   if (message.author.id === rec.userId) {
     const words = m.relayText(message.content, attachments) || m.relayFallbackText(message);
     if (words) logLine(rec.userId, rec.threadId, 'user', words);

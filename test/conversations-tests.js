@@ -236,7 +236,9 @@ function buttonTap(world, customId, channel, { staff = true, user = STAFFER } = 
 const convStore = () => (mem.get('conversations.json') || { conversations: {} }).conversations;
 const convLog = (uid) => ((mem.get('conversations-log.json') || {})[uid]) || [];
 const keyIs = (k) => alerts.find((a) => a.key === k);
-const isPing = (p) => typeof p.content === 'string' && /^<@\d+>/.test(p.content);
+// The opening ping is the one post whose allowedMentions lists roles
+// (Dec 20, 2026 ruling: staff roles only, never the member).
+const isPing = (p) => !!(p && p.allowedMentions && Array.isArray(p.allowedMentions.roles));
 const isHeader = (p) => !!(p.embeds && p.embeds[0] && p.embeds[0].data.title === modmail.TEXT.headerTitle);
 const relayDescs = (t) => t.sent.filter((p) => p.embeds && p.embeds[0] && !isHeader(p) && !isPing(p)).map((p) => p.embeds[0].data.description);
 const flush = () => new Promise((r) => setImmediate(r));
@@ -323,7 +325,7 @@ test('signed wording: the built payloads carry the signed strings (panel, cards,
 // ════════════════════════════════════════════════════════════════
 // 2. Doors, one conversation per member
 // ════════════════════════════════════════════════════════════════
-test('panel door: private thread under Contact Staff, member + staff only in the ping, Doorman never, card carries the kind; member told where', async () => {
+test('panel door: private staff-only thread under Contact Staff, staff roles only in the ping, Doorman never, card carries the kind; member gets the signed opening DM', async () => {
   const m = makeUser('300000000000000001', 'fake-ana');
   const w = makeWorld({ users: [m] });
   const i = panelTap(w, m, 'report');
@@ -335,17 +337,20 @@ test('panel door: private thread under Contact Staff, member + staff only in the
   assert.strictEqual(opts.autoArchiveDuration, 10080, 'auto-archives after 7 days');
   const t = w.threads.get('thread1');
   assert.strictEqual(t.parentId, CONTACT_ID);
-  assert.ok(t.memberSet.has(m.id), 'the member is in the thread');
+  assert.ok(!t.memberSet.has(m.id), 'the member is NOT added to the thread (Dec 20, 2026 ruling)');
   const ping = t.sent[0];
   assert.ok(isPing(ping), 'the first post is the ping');
-  assert.strictEqual(ping.content, [`<@${m.id}>`, ...STAFF_ROLES.map((r) => `<@&${r}>`)].join(' '));
-  assert.deepStrictEqual(ping.allowedMentions, { users: [m.id], roles: STAFF_ROLES }, 'exactly the member and the staff roles');
+  assert.strictEqual(ping.content, STAFF_ROLES.map((r) => `<@&${r}>`).join(' '));
+  assert.ok(!ping.content.includes(m.id), 'the member is never named in the ping');
+  assert.deepStrictEqual(ping.allowedMentions, { users: [], roles: STAFF_ROLES }, 'exactly the staff roles');
   assert.ok(!ping.content.includes(DOORMAN) || STAFF_ROLES.includes(DOORMAN), 'Doorman is never pinged');
   assert.strictEqual(ping.embeds[0].toJSON().title, '⚠️ Report');
   assert.ok(isHeader(t.sent[1]), 'then the header');
   const ids = t.sent[1].components[0].components.map((b) => b.toJSON().custom_id);
   assert.deepStrictEqual(ids, [`conv:close:${t.id}`, `conv:notes:${t.id}`], 'Close and Notes, keyed to the thread');
-  assert.strictEqual(m.sent.length, 0, 'the panel door DMs the member nothing');
+  assert.strictEqual(m.sent.length, 1, 'the panel door sends the member one DM');
+  assert.strictEqual(m.sent[0].embeds[0].toJSON().description, SIGNED_LITERAL.openedDm, 'the signed opening DM, word for word');
+  assert.deepStrictEqual(m.sent[0].allowedMentions, { parse: [] });
   assert.deepStrictEqual(i.calls.editReply, [{ content: `Ticket created: <#${t.id}>` }]);
   const rec = convStore()[t.id];
   assert.deepStrictEqual({ userId: rec.userId, door: rec.door, kind: rec.kind }, { userId: m.id, door: 'panel', kind: 'report' });
@@ -398,7 +403,7 @@ test('replies ping nobody: member relays and staff mirrors carry parse: []', asy
   assert.deepStrictEqual(m.sent[m.sent.length - 1].allowedMentions, { parse: [] });
 });
 
-test('opening ping with no staff roles configured: still opens, pings the member, Bot Health told', async () => {
+test('opening ping with no staff roles configured: still opens, pings nobody (never the member), Bot Health told', async () => {
   const m = makeUser('300000000000000006', 'fake-fay');
   const w = makeWorld({ users: [m] });
   const saved = config.roles.staff;
@@ -408,8 +413,10 @@ test('opening ping with no staff roles configured: still opens, pings the member
   } finally { config.roles.staff = saved; }
   const t = w.threads.get('thread1');
   assert.ok(t, 'the conversation opened');
-  assert.strictEqual(t.sent[0].content, `<@${m.id}>`);
-  assert.deepStrictEqual(t.sent[0].allowedMentions, { users: [m.id], roles: [] });
+  assert.strictEqual(t.sent[0].content, '', 'no role to name, and the member is never named');
+  assert.strictEqual(t.sent[0].embeds[0].toJSON().title, '💬 Inquiry', 'the card still posts');
+  assert.deepStrictEqual(t.sent[0].allowedMentions, { users: [], roles: [] });
+  assert.ok(!t.memberSet.has(m.id), 'the member is not added');
   assert.ok(keyIs('conversations-ping-config-missing'), 'Bot Health alerted');
 });
 
@@ -439,14 +446,95 @@ test('staff reply: delete-and-repost as the staff embed (real name in the thread
   assert.deepStrictEqual(convLog(m.id).filter((e) => e.from === 'staff').map((e) => e.text), ['we can help']);
 });
 
-test('the member writing in their own thread is kept in the transcript, never relayed back', async () => {
+test('the member is never in the thread; a line from them there anyway is kept in the transcript, never relayed back', async () => {
   const m = makeUser('300000000000000008', 'fake-hal');
   const w = makeWorld({ users: [m] });
   await tickets.handleTicketButton(panelTap(w, m, 'inquiry'));
   const t = w.threads.get('thread1');
+  assert.ok(!t.memberSet.has(m.id), 'not added');
+  assert.strictEqual(m.sent.length, 1, 'the opening DM only');
   await conversations.handleMessage(threadMsg(w, t, m, plainMember(m.id), 'my question is this'));
-  assert.strictEqual(m.sent.length, 0);
+  assert.strictEqual(m.sent.length, 1, 'nothing relayed back');
   assert.deepStrictEqual(convLog(m.id).filter((e) => e.from === 'user').map((e) => e.text), ['my question is this']);
+});
+
+// The modmail property (the owner, Dec 20, 2026: "That's not a mod mail
+// then that's a ticket."): the thread is staff only on every door,
+// and the member sees only what staff choose to send, by DM.
+test('modmail property, every door: the member is never added, never pinged; their side is DMs; no // line or staff name ever reaches them', async () => {
+  const pm = makeUser('300000000000000041', 'fake-pia');
+  const dmu = makeUser('300000000000000042', 'fake-dov');
+  const st = makeUser('300000000000000043', 'fake-sta');
+  const w = makeWorld({ users: [pm, dmu, st] });
+  // Panel door.
+  await tickets.handleTicketButton(panelTap(w, pm, 'claim'));
+  // DM door.
+  await conversations.handleMessage(dm(w, dmu, 'hi staff'));
+  // Staff start door.
+  await conversations.handleStartModal({
+    customId: `modmail:start:${st.id}`, user: STAFFER, member: staffMember(), guild: w.guild, client: w.client,
+    fields: { getTextInputValue: () => '' },
+    reply: async () => {}, deferReply: async () => {}, editReply: async () => {},
+  });
+  const pairs = [[pm, 'thread1'], [dmu, 'thread2'], [st, 'thread3']];
+  for (const [u, tid] of pairs) {
+    const t = w.threads.get(tid);
+    assert.ok(t, `${tid} opened`);
+    assert.ok(!t.memberSet.has(u.id), `${u.username} is never added to the thread`);
+    const pings = t.sent.filter(isPing);
+    assert.strictEqual(pings.length, 1, 'one opening ping');
+    assert.ok(!pings[0].content.includes(u.id), 'the ping never names the member');
+    assert.deepStrictEqual(pings[0].allowedMentions, { users: [], roles: STAFF_ROLES }, 'staff roles only');
+    // Staff talk in the thread: a reply, then a // note.
+    await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'an answer for you'));
+    await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), '// secret staff note'));
+    assert.ok(!t.memberSet.has(u.id), 'still not added after staff talk');
+  }
+  // The DM door member writes back by DM: it lands in the thread.
+  await conversations.handleMessage(dm(w, dmu, 'thanks'));
+  assert.ok(relayDescs(w.threads.get('thread2')).includes('thanks'), 'member DMs relay into the thread');
+  // Panel door member writes back by DM too: same thread, no second one.
+  await conversations.handleMessage(dm(w, pm, 'it was the raffle'));
+  assert.ok(relayDescs(w.threads.get('thread1')).includes('it was the raffle'));
+  assert.strictEqual(w.parentCreated.length, 3, 'one conversation per member');
+  for (const [u] of pairs) {
+    const blob = JSON.stringify(u.sent);
+    assert.ok(!blob.includes('secret staff note') && !blob.includes('//'), `${u.username}: no // line reaches the member`);
+    assert.ok(!blob.includes('staffer-fake'), `${u.username}: no staff real name reaches the member`);
+    const replies = u.sent.filter((p) => JSON.stringify(p).includes('an answer for you'));
+    assert.strictEqual(replies.length, 1, `${u.username}: the staff reply arrives once`);
+    assert.strictEqual(replies[0].embeds[0].toJSON().author.name, 'Oath Forsaken Staff', 'only as the anonymous staff embed');
+    for (const p of u.sent) {
+      const e = p.embeds && p.embeds[0] && p.embeds[0].toJSON();
+      assert.ok(e, 'everything the member gets is an embed');
+      assert.ok(e.description === SIGNED_LITERAL.openedDm || e.author.name === 'Oath Forsaken Staff',
+        'the member only ever gets the signed opening DM or the anonymous staff embed');
+    }
+  }
+  assert.strictEqual(pm.sent[0].embeds[0].toJSON().description, SIGNED_LITERAL.openedDm, 'panel door: signed opening DM first');
+  assert.strictEqual(dmu.sent[0].embeds[0].toJSON().description, SIGNED_LITERAL.openedDm, 'DM door: signed opening DM first');
+  assert.strictEqual(st.sent[0].content, SIGNED.staffOpened, 'staff door: nothing until the first staff message, which carries the signed line');
+});
+
+test('panel door with closed DMs: the conversation opens, staff are told in the thread the opening DM did not arrive', async () => {
+  const m = makeUser('300000000000000044', 'fake-cly');
+  m.dmThrows = true;
+  const w = makeWorld({ users: [m] });
+  const i = panelTap(w, m, 'report');
+  await tickets.handleTicketButton(i);
+  const t = w.threads.get('thread1');
+  assert.ok(t && convStore()[t.id], 'opened and recorded');
+  assert.ok(!t.memberSet.has(m.id));
+  assert.ok(t.sent.some((p) => p.content === modmail.TEXT.dmNotDelivered), 'the existing not-delivered notice, thread-side');
+  assert.deepStrictEqual(i.calls.editReply, [{ content: `Ticket created: <#${t.id}>` }]);
+});
+
+test('source: the engine never adds the member to a thread', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'conversations.js'), 'utf8');
+  const adds = src.split('\n').filter((l) => /members\.add\(/.test(l));
+  assert.strictEqual(adds.length, 1, 'one add, inside ensureStaffInThread');
+  assert.ok(/members\.add\(id\)/.test(adds[0]), 'the add is the staff loop variable, never user.id');
+  assert.ok(!/members\.add\((user|rec|message\.author|interaction\.user)/.test(src));
 });
 
 // ════════════════════════════════════════════════════════════════
@@ -883,7 +971,8 @@ test('staff-opened: the member gets nothing until the first staff message, which
   await conversations.handleStartModal(modal);
   const t = w.threads.get('thread1');
   assert.ok(t && t.parentId === CONTACT_ID, 'thread under Contact Staff');
-  assert.ok(isPing(t.sent[0]) && t.sent[0].content.startsWith(`<@${m.id}>`), 'same ping rule');
+  assert.ok(isPing(t.sent[0]) && t.sent[0].content === STAFF_ROLES.map((r) => `<@&${r}>`).join(' '), 'same ping rule: staff roles only');
+  assert.ok(!t.sent[0].content.includes(m.id) && !t.memberSet.has(m.id), 'the member is neither named nor added');
   assert.ok(isHeader(t.sent[1]));
   assert.strictEqual(m.sent.length, 0, 'nothing sent to the member yet');
   assert.strictEqual(convStore()[t.id].door, 'staff');
