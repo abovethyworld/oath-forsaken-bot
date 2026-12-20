@@ -288,9 +288,22 @@ function buildCard(entries, page, now) {
     const facts = `${plainRank(oldRankDisplay(e.oldRank))} to ${plainRank(newRankDisplay(e.newRank))}`
       + `${date ? `, ${date}` : ''}${e.held ? ' · HELD' : ''}`;
     const waited = staffCard.fmtWaited(now - (e.at || 0) * 1000);
+    // The card draws the real rank icons beside the rank names
+    // (the owner, Dec 20, 2026): the renderer pastes assets/rank-icons
+    // slugs from this line; facts keep the plain text for the embed
+    // fallback and the card-down path.
+    const slug = (rank) => (rank ? String(rank).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') : null);
+    const rankLine = {
+      old: e.oldRank && e.oldRank !== 'None' ? slug(e.oldRank) : null,
+      oldName: plainRank(oldRankDisplay(e.oldRank)),
+      new: e.newRank && e.newRank !== 'Remove' ? slug(e.newRank) : null,
+      newName: plainRank(newRankDisplay(e.newRank)),
+      tail: `${date ? `, ${date}` : ''}${e.held ? ' \u00b7 HELD' : ''}`,
+    };
     return {
       name: `${start + i + 1}. ${name}`,
       facts,
+      rankLine,
       chip: waited ? { text: `waiting ${waited}`, tone: staffCard.toneForAge(now - (e.at || 0) * 1000) } : null,
     };
   });
