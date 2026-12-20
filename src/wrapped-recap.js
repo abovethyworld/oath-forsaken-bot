@@ -608,12 +608,19 @@ function dropsSlide(data, comps, kicker, win) {
   if (data.uniques.length) {
     const u = data.uniques[0];
     receipts.push(`Crowned: ${u.item}, ${u.player}, ${shortDay(u.at)}, from ${u.source}. Rate 1 in ${u.rate}.`);
+    // Under the crown, the week's biggest drops still show
+    // (design section 5): other uniques first, then the biggest
+    // valuable drops that are not already on the slide.
+    const keyOf = (d) => `${d.id}|${d.at}|${d.item}|${d.player}`;
+    const shown = new Set([keyOf(u), ...data.uniques.slice(1).map(keyOf)]);
+    const big = data.valuable.filter((d) => !shown.has(keyOf(d)));
+    if (big.length) receipts.push(`Biggest: ${big[0].item}, ${fmtGp(big[0].value)} gp, ${big[0].player}, ${shortDay(big[0].at)}.`);
     return {
       ...base,
       headline: `${u.player} hit the 1 in ${u.rate}.`,
       item: u.item,
       hero: { value: `1 IN ${u.rate}`, label: u.item.toUpperCase(), sub: `${u.player} · ${longDay(u.at)}` },
-      tiles: tilesFrom(data.uniques.slice(1)),
+      tiles: tilesFrom([...data.uniques.slice(1), ...big]),
       receipts,
     };
   }

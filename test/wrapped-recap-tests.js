@@ -231,6 +231,8 @@ group('drops: a real comp unique is crowned with its rate', () => {
   const d = byId(m, 'drops');
   assert.strictEqual(d.headline, 'Bax Da Boy hit the 1 in 512.');
   assert.ok(d.hero.sub.includes('Bax Da Boy') && d.hero.sub.includes('December 15'), d.hero.sub);
+  // The week's biggest drop rides under the crown as a tile.
+  assert.ok(d.tiles.some((t) => t.label.includes('Dragon warhammer')), JSON.stringify(d.tiles));
   // A unique item with no source, or another source, is not a comp unique.
   assert.strictEqual(wr.uniqueRate({ item: 'Uncut onyx', source: null }, high), null);
   assert.strictEqual(wr.uniqueRate({ item: 'Uncut onyx', source: 'Zulrah' }, high), 512);
