@@ -340,6 +340,21 @@ function uniqueRate(drop, comp) {
   return null;
 }
 
+// The comp boss a drop's Source names, or null. the owner, Dec 20, 2026:
+// "In the drops it can only be ones related to those bosses." A drop
+// shows anywhere in the recap only when its post names one of the
+// comp's own bosses as its source, the same bosses-only rule the
+// toll runs on for deaths (design section 6). A post with no source
+// never counts.
+function dropBoss(drop, comps) {
+  if (!drop || !drop.source) return null;
+  for (const c of comps) {
+    const u = COMP_UNIQUES[c.boss];
+    if (u && u.source.test(drop.source)) return c.boss;
+  }
+  return null;
+}
+
 function dropsOf(drops, win, comps) {
   const inside = (drops || []).filter((d) => d && inWindow(d.at, win));
   const byValue = (a, b) => (b.value || 0) - (a.value || 0) || a.at - b.at;
@@ -351,8 +366,11 @@ function dropsOf(drops, win, comps) {
     }
   }
   uniques.sort((a, b) => b.rate - a.rate || byValue(a, b));
-  const valuable = inside.filter((d) => Number.isFinite(d.value) && d.value >= VALUABLE_GP).sort(byValue);
-  return { inside, uniques, valuable };
+  const atBoss = inside
+    .map((d) => ({ ...d, boss: dropBoss(d, comps) }))
+    .filter((d) => d.boss);
+  const valuable = atBoss.filter((d) => Number.isFinite(d.value) && d.value >= VALUABLE_GP).sort(byValue);
+  return { inside, uniques, atBoss, valuable };
 }
 
 // First on the board, from the standings snapshots: the first
@@ -597,7 +615,7 @@ function dropsSlide(data, comps, kicker, win) {
   const receipts = [
     'Source: Loot-Tracker posts in the achievement gallery.',
     `Window: ${windowText(win)}.`,
-    `${plural(data.inside.length, 'drop post', 'drop posts')} inside the window; ${data.valuable.length} at or over ${fmtGp(VALUABLE_GP)} gp.`,
+    `${plural(data.inside.length, 'drop post', 'drop posts')} inside the window; ${plural(data.atBoss.length, 'drop', 'drops')} from ${comps.map((c) => c.boss).join(' or ')}; ${data.valuable.length} of those at or over ${fmtGp(VALUABLE_GP)} gp.`,
     `Comp uniques posted from ${comps.map((c) => c.boss).join(' or ')}: ${data.uniques.length}.`,
   ];
   const tilesFrom = (rows) => rows.slice(0, 2).map((d) => ({
@@ -608,9 +626,11 @@ function dropsSlide(data, comps, kicker, win) {
   if (data.uniques.length) {
     const u = data.uniques[0];
     receipts.push(`Crowned: ${u.item}, ${u.player}, ${shortDay(u.at)}, from ${u.source}. Rate 1 in ${u.rate}.`);
-    // Under the crown, the week's biggest drops still show
-    // (design section 5): other uniques first, then the biggest
-    // valuable drops that are not already on the slide.
+    // Under the crown, the biggest drops from the comp's own
+    // bosses still show (design section 5, as ruled Dec 20, 2026):
+    // other uniques first, then the biggest valuable comp-boss
+    // drops that are not already on the slide. Drops from anywhere
+    // else never show.
     const keyOf = (d) => `${d.id}|${d.at}|${d.item}|${d.player}`;
     const shown = new Set([keyOf(u), ...data.uniques.slice(1).map(keyOf)]);
     const big = data.valuable.filter((d) => !shown.has(keyOf(d)));
@@ -941,7 +961,7 @@ async function handleRecapButton(interaction) {
 
 module.exports = {
   COMP_IDS, COMP_KILLERS, COMP_UNIQUES, VALUABLE_GP,
-  buildRecap, tollOf, dropsOf, killerBoss, uniqueRate, firstScorer, closestFight,
+  buildRecap, tollOf, dropsOf, dropBoss, killerBoss, uniqueRate, firstScorer, closestFight,
   deathFromMessage, dropFromMessage, parseGp, readGallery,
   guessReply, receiptsText, winnerCardPayload, yourCardModel, statusLabel,
   components, cardPayload, slideMessagePayload, handleRecapButton,

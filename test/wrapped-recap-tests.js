@@ -151,17 +151,18 @@ group('numbers match the fixtures behind them', () => {
   assert.ok(f.headline.startsWith('PTstud'), f.headline);
   assert.ok(f.hero.sub.includes('Sunday, December 13'), f.hero.sub);
 
-  // Drops: the biggest in-window valuable post, counted from the fixtures.
-  const inWin = DROPS.records.filter((d) => d.at >= WIN.start && d.at <= WIN.end);
-  const biggest = [...inWin].sort((a, b) => b.value - a.value)[0];
+  // Drops (the owner, Dec 20, 2026: only drops from the comp's own
+  // bosses show). No fixture post names Zulrah or Barrows as its
+  // source, so the slide is the dry chase: no drop is crowned, and
+  // the week's biggest off-boss drops never appear.
   const d = byId(model, 'drops');
-  assert.strictEqual(biggest.item, 'Dragon warhammer');
-  assert.strictEqual(d.item, biggest.item);
-  assert.strictEqual(d.hero.value, '12.6M');
-  assert.ok(d.hero.sub.includes('Whuki'), d.hero.sub);
-  assert.ok(d.headline.includes('No comp unique'), d.headline);
-  assert.ok(d.note.includes(`${sum(RAW_HIGH)} Zulrah kills, no unique. At 1 in 128`), d.note);
+  assert.strictEqual(d.item, null);
+  assert.strictEqual(d.headline, 'No unique this week.');
+  assert.strictEqual(d.hero.value, String(sum(RAW_HIGH)));
+  assert.ok(d.hero.sub.includes(`${sum(RAW_HIGH)} Zulrah kills, no unique. At 1 in 128`), d.hero.sub);
   assert.ok(d.note.includes(`${sum(RAW_LOW)} Barrows chests, no unique. At 1 in 15`), d.note);
+  assert.ok(!JSON.stringify(d).includes('Dragon warhammer'), 'a Lizardman drop stays out');
+  assert.ok(!JSON.stringify(d).includes('Basilisk jaw'), 'a Basilisk drop stays out');
   assert.ok(!JSON.stringify(d).includes('Twisted bow'), 'a drop before the window stays out');
   assert.ok(!JSON.stringify(d).includes('Prankster'), 'a typed member post is never read');
 
@@ -227,17 +228,35 @@ group('the deck shrinks when a slide\'s data is absent', () => {
 
 group('drops: a real comp unique is crowned with its rate', () => {
   const fang = wr.dropFromMessage(lootPost('2026-12-15T12:00:00Z', 'Bax Da Boy', 'Tanzanite fang', '1,800,000 gp', 'Zulrah'));
-  const m = wr.buildRecap({ comps: [high, low], drops: { records: [...DROPS.records, fang], reachedStart: true } });
+  const onyx = wr.dropFromMessage(lootPost('2026-12-16T12:30:00Z', 'Bax Da Boy', 'Uncut onyx', '1,500,000 gp', 'Zulrah'));
+  const m = wr.buildRecap({ comps: [high, low], drops: { records: [...DROPS.records, fang, onyx], reachedStart: true } });
   const d = byId(m, 'drops');
   assert.strictEqual(d.headline, 'Bax Da Boy hit the 1 in 512.');
   assert.ok(d.hero.sub.includes('Bax Da Boy') && d.hero.sub.includes('December 15'), d.hero.sub);
-  // The week's biggest drop rides under the crown as a tile.
-  assert.ok(d.tiles.some((t) => t.label.includes('Dragon warhammer')), JSON.stringify(d.tiles));
+  // Under the crown, only other comp-boss drops ride as tiles. The
+  // week's biggest off-boss drop never shows (the owner, Dec 20, 2026).
+  assert.ok(d.tiles.some((t) => t.label.includes('Uncut onyx')), JSON.stringify(d.tiles));
+  assert.ok(!JSON.stringify(d).includes('Dragon warhammer'), JSON.stringify(d.tiles));
   // A unique item with no source, or another source, is not a comp unique.
   assert.strictEqual(wr.uniqueRate({ item: 'Uncut onyx', source: null }, high), null);
   assert.strictEqual(wr.uniqueRate({ item: 'Uncut onyx', source: 'Zulrah' }, high), 512);
   assert.strictEqual(wr.uniqueRate({ item: "Verac's flail", source: 'Barrows' }, low), 350);
   assert.strictEqual(wr.uniqueRate({ item: "Verac's flail", source: 'Barrows' }, high), null);
+});
+
+group('drops: only comp-boss drops count as valuable', () => {
+  const at = Date.parse('2026-12-14T00:00:00Z');
+  const offBoss = { at, player: 'A', item: 'Dragon warhammer', value: 12600000, source: 'Lizardman shaman' };
+  const noSource = { at, player: 'A', item: 'Crystal armour seed', value: 4600000, source: null };
+  const atBoss = { at, player: 'A', item: "Zulrah's scales", value: 600000, source: 'Zulrah' };
+  const out = wr.dropsOf([offBoss, noSource, atBoss], WIN, [high, low]);
+  assert.strictEqual(out.inside.length, 3);
+  assert.deepStrictEqual(out.atBoss.map((d) => d.item), ["Zulrah's scales"]);
+  assert.deepStrictEqual(out.valuable.map((d) => d.item), ["Zulrah's scales"]);
+  assert.strictEqual(wr.dropBoss(offBoss, [high, low]), null);
+  assert.strictEqual(wr.dropBoss(noSource, [high, low]), null);
+  assert.strictEqual(wr.dropBoss(atBoss, [high, low]), 'Zulrah');
+  assert.strictEqual(wr.dropBoss({ ...atBoss, source: 'Barrows' }, [high, low]), 'Barrows');
 });
 
 group('guess first answers right and wrong', () => {
