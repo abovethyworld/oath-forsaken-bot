@@ -45,7 +45,8 @@
 // Part 2 (closeExpiredCases, run daily from index.js): a case open
 // for 7 days is closed - plugin records archived, a tombstone
 // written to data/cleanup-closed.json without the link or role
-// snapshot, the live case deleted, one staff line posted.
+// snapshot, the live case deleted. Nothing is posted: the rank work
+// was finished when the person left (owner ruling, Dec 21, 2026).
 const fs = require('fs');
 const path = require('path');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, AuditLogEvent } = require('discord.js');
@@ -71,13 +72,19 @@ const TAG = '[leaver-cleanup]';
 // this one block, so wording changes land with a single edit. Posts go to the CC
 // checklist thread with mentions parsing disabled - no pings.
 // (The openedLeave string was removed Dec 9, 2026, owner ruling: a
-// server leave no longer posts a paragraph at all.)
+// server leave no longer posts a paragraph at all. The restored and
+// day-7 closed strings went Dec 21, 2026, owner ruling: a cleanup
+// notice that gives staff nothing to do does not post to that thread.
+// Both posts here carry the Restore button.)
 // =====================================================================
+// Name once, RSN in brackets when it adds something.
+const who = (name, rsns) => {
+  const others = (rsns || []).filter((r) => r.toLowerCase() !== String(name).toLowerCase());
+  return `**${name}${others.length ? ` (${others.join(', ')})` : ''}**`;
+};
 const TEXT = {
-  openedPanel: (name, rsns) => `Cleanup: staff removed ${name} from the clan. Their record is marked left, their RSN link is on hold, and the comp roster has been updated. Remove CC rank is on the checklist.${rsns.length ? ` RSNs: ${rsns.join(', ')}.` : ''} Restore below undoes this if it was a mistake.`,
-  rejoin: (name) => `Cleanup: ${name} is back in the server and their case is still open. Restore gives back their record, link, roles and rank eligibility.`,
-  restored: (name) => `Cleanup: ${name} was restored - record, link, roles and rank eligibility are back. The case is closed.`,
-  closed: (name, rsns) => `Cleanup: ${name}'s case closed after 7 days. Their RSN link is deleted and their plugin data is archived.${rsns.length ? ` RSNs: ${rsns.join(', ')}.` : ''}`,
+  openedPanel: (name, rsns) => `Staff removed ${who(name, rsns)} from the clan. Taking off their clan chat rank is on the checklist.\nIf this was a mistake, press Restore within 7 days.`,
+  rejoin: (name, rsns) => `${who(name, rsns)} is back in the server but is no longer in the clan.\nPress Restore to put them back in the clan. If they should stay out, do nothing.`,
 };
 
 // ---- Case store -------------------------------------------------------
@@ -461,8 +468,7 @@ async function onPanelRemove(client, guild, targetId, staffId) {
 // Rejoin (index.js guildMemberAdd): with a case still open, a
 // leave case restores itself - the member is back, so the
 // standing, link, roles and rank eligibility come back with no
-// staff tap (Dec 9, 2026 ruling; restoreCase posts the short
-// "restored" line itself). A panel case is a staff removal, so
+// staff tap (Dec 9, 2026 ruling), and posts nothing. A panel case is a staff removal, so
 // its undo stays a staff decision: the rejoin posts the restore
 // offer, like before.
 async function onMemberRejoin(client, member) {
@@ -483,7 +489,7 @@ async function onMemberRejoin(client, member) {
     // (once per rejoin), and the stamp then keeps the startup
     // reconcile from re-posting the same offer on later boots (N2).
     const posted = await postToChecklist(client, {
-      content: TEXT.rejoin(theCase.name || displayNameOf(member, member.id)),
+      content: TEXT.rejoin(theCase.name || displayNameOf(member, member.id), theCase.rsns),
       components: [restoreRow(member.id)],
     });
     if (posted) stampOfferPosted(member.id);
@@ -597,7 +603,6 @@ async function restoreCase(client, guild, userId, member) {
       }
     }
 
-    await postToChecklist(client, { content: TEXT.restored(theCase.name || `user ${userId}`) });
     refreshWomPanel(client);
     console.log(`${TAG} case restored for ${userId}`);
     return true;
@@ -638,7 +643,7 @@ function dropApplicationRecord(guild, userId) {
 
 // Closes every case open 7+ days (by openedAt). Per case: archive plugin
 // records, write the tombstone (no priorLink / priorRoleIds), delete the
-// live case, post one staff line. A failure in the first two leaves the
+// live case. Nothing is posted to staff. A failure in the first two leaves the
 // case open. Idempotent; never throws. Returns the closed user ids.
 async function closeExpiredCases(client, guild, now = Date.now()) {
   const closedIds = [];
@@ -685,7 +690,6 @@ async function closeExpiredCases(client, guild, now = Date.now()) {
         closedIds.push(userId);
         dropApplicationRecord(guild, userId);
         console.log(`${TAG} case closed for ${userId} (day-7)`);
-        await postToChecklist(client, { content: TEXT.closed(c.name || `user ${userId}`, rsns) });
       } catch (err) {
         console.error(`${TAG} day-7 close failed for ${userId}, case stays open:`, err.message);
       }
@@ -778,7 +782,7 @@ async function reconcileMembership(client, guild, opts = {}) {
     if (staffGated) {
       if (opts.offerPanel && !c.offerPostedAt) {
         const posted = await postToChecklist(client, {
-          content: TEXT.rejoin(c.name || displayNameOf(member, userId)),
+          content: TEXT.rejoin(c.name || displayNameOf(member, userId), c.rsns),
           components: [restoreRow(userId)],
         });
         if (posted) {

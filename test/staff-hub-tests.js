@@ -153,6 +153,11 @@ async function runTests() {
     assert.strictEqual(embed.embeds.length, 1);
     assert.deepStrictEqual(embed.attachments, [], 'the fallback clears any old picture');
     assert.match(embed.embeds[0].data.description, /13 things need a person today\./);
+    // Bug pass, Dec 21, 2026: the queue lines read "[object Object]".
+    assert.ok(!embed.embeds[0].data.description.includes('[object'), embed.embeds[0].data.description);
+    assert.match(embed.embeds[0].data.description, /^\*\*Applications:\*\* .+$/m);
+    const down = queueRows().map((r) => ({ ...r, available: false, count: null, oldestAt: null, waited: null }));
+    assert.strictEqual(hub.buildModel({ queueRows: down, now: NOW }).verdict, hub.TEXT.countsMissing, 'unread queues are never "all clear"');
     ok('payloads: the card carries the model; the fallback embed carries the verdict and clears the picture');
   }
 

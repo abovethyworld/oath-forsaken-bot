@@ -1494,7 +1494,7 @@ function sec(name) {
         !!readJsonCl('departed.json')[UCL.stayer] && readJsonCl('departed.json')[UCL.stayer].via === 'panel',
         JSON.stringify(readJsonCl('departed.json')[UCL.stayer] || null));
       ok('cleanup: a panel remove still posts its paragraph with the restore button',
-        sentCl.some((m) => typeof m.content === 'string' && m.content.includes('staff removed')
+        sentCl.some((m) => typeof m.content === 'string' && m.content.includes('Staff removed')
           && JSON.stringify(m.components || []).includes(`cleanup:restore:${UCL.stayer}`)),
         JSON.stringify(sentCl.map((m) => m.content)));
 
@@ -1562,17 +1562,15 @@ function sec(name) {
       ok('cleanup2: the plugin record moved to archive/',
         !fs.existsSync(PC2.recordPath(rsnO))
         && fs.existsSync(path.join(archiveDir2, path.basename(PC2.recordPath(rsnO)))));
-      ok('cleanup2: one staff line, no pings',
-        sent2.length === 1 && sent2[0].content === LC2.TEXT.closed('Old', [rsnO])
-        && JSON.stringify(sent2[0].allowedMentions) === JSON.stringify({ parse: [] }), JSON.stringify(sent2));
-      console.log(`    staff line captured: ${sent2[0] && sent2[0].content}`);
+      // Owner ruling, Dec 21, 2026: no staff action, no post.
+      ok('cleanup2: the day-7 close posts nothing to staff', sent2.length === 0, JSON.stringify(sent2));
 
       const casesBefore2 = fs.readFileSync(LC2.CASES_FILE, 'utf8');
       const closedBefore2 = fs.readFileSync(LC2.CLOSED_FILE, 'utf8');
       await LC2.closeExpiredCases(client2, null, NOW2 + 1000);
       ok('cleanup2: a second sweep changes nothing',
         fs.readFileSync(LC2.CASES_FILE, 'utf8') === casesBefore2
-        && fs.readFileSync(LC2.CLOSED_FILE, 'utf8') === closedBefore2 && sent2.length === 1);
+        && fs.readFileSync(LC2.CLOSED_FILE, 'utf8') === closedBefore2 && sent2.length === 0);
 
       // Forced archive failure: the case stays open.
       const orig2 = PC2.archiveRecordsFor;
@@ -1589,7 +1587,7 @@ function sec(name) {
         console.error = errOrig2;
       }
       ok('cleanup2: a failed archive keeps the case open',
-        !!cases2()[U2.fail] && !closed2()[U2.fail] && fs.existsSync(PC2.recordPath(rsnF)) && sent2.length === 1);
+        !!cases2()[U2.fail] && !closed2()[U2.fail] && fs.existsSync(PC2.recordPath(rsnF)) && sent2.length === 0);
 
       // Once closed, restore has nothing to act on and rejoin posts no offer.
       ok('cleanup2: getCase on a closed case is null (Restore answers already-closed)', LC2.getCase(U2.old) === null);

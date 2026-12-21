@@ -237,6 +237,31 @@ test('day-7 close: a leave case never closes under someone sitting in the server
   assert.ok(!lc.getCase('9101'), 'the case closed by restoring, not by the day-7 sweep');
 });
 
+// ---- C. cleanup notices with nothing for staff to do (Dec 21, 2026) -------
+test('cleanup notices: the day-7 close and a finished restore post nothing; a rejoin that needs a person still offers Restore', async () => {
+  reset();
+  const now = Date.now();
+  const mk = (over) => ({ openedAt: now - 8 * 24 * 3600 * 1000, openedBy: 'leave', by: null, name: 'Gone', rsns: [], priorStanding: 'member', priorLink: null, priorRank: null, priorRoleIds: [], ...over });
+  casesFixture = { '9201': mk(), '9202': mk({ openedAt: now }), '9203': mk({ openedAt: now, openedBy: 'panel' }) };
+  lc.saveCases(casesFixture);
+  membershipFixture = { '9201': { standing: 'left' }, '9202': { standing: 'left' }, '9203': { standing: 'left' } };
+  const guild = {
+    id: GID, client: {},
+    members: { cache: new Collection(), fetch: async () => { throw Object.assign(new Error('Unknown Member'), { code: 10007 }); } },
+    channels: { cache: new Collection() }, roles: { cache: new Collection() },
+  };
+  const client = { guilds: { cache: new Collection([[GID, guild]]) }, channels: { fetch: async () => thread } };
+  guild.client = client;
+  const person = (id) => ({ id, guild, displayName: 'Gone', user: { username: 'gone', bot: false }, roles: { cache: new Collection(), add: async () => {} } });
+  assert.deepStrictEqual(await lc.closeExpiredCases(client, guild, now), ['9201']);
+  assert.strictEqual(await lc.onMemberRejoin(client, person('9202')), true, 'restored');
+  assert.ok(!sends.some((p) => /Gone/.test(p.content || '')), `no post for either: ${JSON.stringify(sends)}`);
+  sends.length = 0;
+  await lc.onMemberRejoin(client, person('9203'));
+  assert.strictEqual(sends.length, 1);
+  assert.ok(JSON.stringify(sends[0].components).includes('cleanup:restore:9203'));
+});
+
 (async () => {
   for (const fn of queue) await fn();
   console.log(`Results: ${passed} passed, ${failed} failed`);

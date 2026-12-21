@@ -1373,6 +1373,184 @@ const ALERT_SITES = [
   ['staff start open failed', /^conversations-open-failed:/, /staff-started/],
   ['promotion did not complete', /^promotion-roles-failed:/],
 ];
+// ════════════════════════════════════════════════════════════════
+// Bug pass, Dec 21, 2026. Each of these fails without its fix.
+// ════════════════════════════════════════════════════════════════
+test('bug pass: closing with a user object as the closer still posts the transcript, naming them (old path)', async () => {
+  const m = makeUser('300000000000000101', 'fake-p1');
+  const w = makeWorld({ users: [m] });
+  mem.set('modmail.json', { panelMessageId: null, conversations: { [m.id]: { threadId: 'gone', openedAt: Date.now(), openedBy: 'user' } } });
+  const r = await modmail.closeConversation(w.client, m.id, { id: STAFFER.id, username: STAFFER.username });
+  assert.strictEqual(r.logPosted, true);
+  assert.strictEqual(w.logSends.length, 1);
+  assert.strictEqual(w.logSends[0].embeds[0].toJSON().fields.find((f) => f.name === 'Closed by').value, STAFFER.username);
+  assert.match(w.logSends[0].files[0].attachment.toString('utf8'), /Closed by: staffer-fake/);
+});
+
+test('bug pass: a refused Mod-Log post is tried once more without the embed, on both close paths', async () => {
+  for (const engine of [true, false]) {
+    const m = makeUser(engine ? '300000000000000102' : '300000000000000103', 'fake-p2');
+    const w = makeWorld({ users: [m] });
+    const log = await w.client.channels.fetch(LOG_ID);
+    const send = log.send;
+    log.send = async (p) => { if (p.embeds) throw new Error('Received one or more errors'); return send(p); };
+    if (engine) {
+      await conversations.handleMessage(dm(w, m, 'my words'));
+      const t = w.threads.get('thread1');
+      await conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
+    } else {
+      mem.set('modmail.json', { panelMessageId: null, conversations: { [m.id]: { threadId: 'gone', openedAt: Date.now() - 1000, openedBy: 'user' } } });
+      mem.set('modmail-log.json', { [m.id]: [{ at: Date.now(), from: 'user', text: 'my words' }] });
+      assert.strictEqual((await modmail.closeConversation(w.client, m.id, 'staffer')).logPosted, true);
+    }
+    assert.strictEqual(w.logSends.length, 1, engine ? 'engine' : 'old path');
+    assert.match(w.logSends[0].files[0].attachment.toString('utf8'), /my words/);
+  }
+});
+
+test('bug pass: the old close path tells Bot Health when the transcript cannot post', async () => {
+  const m = makeUser('300000000000000104', 'fake-p4');
+  const w = makeWorld({ users: [m] });
+  w.knobs.logThrows = true;
+  mem.set('modmail.json', { panelMessageId: null, conversations: { [m.id]: { threadId: 'gone', openedAt: Date.now(), openedBy: 'user' } } });
+  assert.strictEqual((await modmail.closeConversation(w.client, m.id, 'staffer')).logPosted, false);
+  assert.ok(keyIs(`modmail-log-failed:${m.id}`));
+});
+
+test('bug pass: a DM sent while Close is running opens a new conversation instead of waking the closing thread', async () => {
+  const m = makeUser('300000000000000105', 'fake-p5');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'first'));
+  const t = w.threads.get('thread1');
+  const archive = t.setArchived;
+  t.setArchived = async (v) => { await archive(v); await new Promise((r) => setTimeout(r, 30)); };
+  const closing = conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
+  await new Promise((r) => setTimeout(r, 10));
+  await Promise.all([closing, conversations.handleMessage(dm(w, m, 'one more thing'))]);
+  assert.ok(t.archived, 'the closed thread stays closed');
+  const live = Object.keys(convStore());
+  assert.strictEqual(live.length, 1, 'the late DM has a recorded conversation');
+  assert.deepStrictEqual(relayDescs(w.threads.get(live[0])).filter((d) => d === 'one more thing').length, 1);
+});
+
+test('bug pass: a staff line still sending when Close is pressed is in the transcript; a later one is not sent and says so', async () => {
+  const m = makeUser('300000000000000106', 'fake-p6');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'hello'));
+  const t = w.threads.get('thread1');
+  const send = m.send;
+  m.send = async (p) => { await new Promise((r) => setTimeout(r, 20)); return send(p); };
+  const before = m.sent.length;
+  const slow = conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'answer'));
+  const late = conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'second answer'));
+  const close = conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
+  await Promise.all([slow, late, close]);
+  assert.match(w.logSends[0].files[0].attachment.toString('utf8'), /second answer/);
+  assert.strictEqual(m.sent.length, before + 2);
+  // Now one that reads the record before the close and gets its turn after it.
+  await conversations.handleMessage(dm(w, m, 'again'));
+  const t2 = w.threads.get('thread2');
+  const n = m.sent.length;
+  let release; const gate = new Promise((r) => { release = r; });
+  const hold = conversations.serial(`t:${t2.id}`, () => gate);
+  const closing = conversations.handleConversationButton(buttonTap(w, `conv:close:${t2.id}`, t2));
+  await flush();
+  const tooLate = conversations.handleMessage(threadMsg(w, t2, STAFFER, staffMember(), 'too late'));
+  release();
+  await Promise.all([hold, closing, tooLate]);
+  assert.strictEqual(m.sent.length, n, 'nothing sent after the close');
+  assert.ok(t2.sent.some((p) => p.content === modmail.TEXT.dmNotDelivered), 'the thread says it was not sent');
+  assert.ok(t2.archived);
+});
+
+test('bug pass: a close whose record cannot be saved is a failed close: thread reopened, closer told, no throw', async () => {
+  const m = makeUser('300000000000000107', 'fake-p7');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'hello'));
+  const t = w.threads.get('thread1');
+  const set = mem.set;
+  mem.set = function failing(k, v) { if (k === 'conversations.json') throw new Error('ENOSPC (injected)'); return set.call(this, k, v); };
+  const i = buttonTap(w, `conv:close:${t.id}`, t);
+  try { await conversations.handleConversationButton(i); } finally { mem.set = set; }
+  assert.ok(convStore()[t.id], 'still recorded');
+  assert.ok(!t.archived && !t.locked, 'the thread is usable again');
+  assert.ok(i.calls.followUp.some((p) => p.ephemeral && p.content === conversations.TEXT.closeFailed));
+  assert.ok(keyIs(`conversations-close-failed:${m.id}`));
+  assert.strictEqual(w.logSends.length, 0, 'no transcript for a conversation that is still open');
+});
+
+test('bug pass: a store that cannot be saved during an open tells the member; nothing escapes', async () => {
+  const m = makeUser('300000000000000108', 'fake-p8');
+  const w = makeWorld({ users: [m] });
+  mem.set('conversations.json', { conversations: { dead: { threadId: 'dead', userId: m.id, door: 'dm', openedAt: 1 } } });
+  const set = mem.set;
+  mem.set = function failing(k, v) { if (k === 'conversations.json') throw new Error('ENOSPC (injected)'); return set.call(this, k, v); };
+  try { await conversations.handleMessage(dm(w, m, 'hello?')); } finally { mem.set = set; }
+  assert.deepStrictEqual(m.sent.map((p) => p.content), [SIGNED.failureNotice]);
+});
+
+test('bug pass: the message router lets no rejection out', async () => {
+  const m = makeUser('300000000000000109', 'fake-p9');
+  const w = makeWorld({ users: [m] });
+  const bad = dm(w, m, 'x');
+  Object.defineProperty(bad, 'attachments', { get() { throw new Error('injected'); } });
+  await conversations.handleMessage(bad);
+});
+
+test('bug pass: a thread rename (a Discord notice) is never relayed to the member', async () => {
+  const m = makeUser('300000000000000110', 'fake-q1');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'hello'));
+  const t = w.threads.get('thread1');
+  const before = m.sent.length;
+  await conversations.handleMessage(Object.assign(threadMsg(w, t, STAFFER, staffMember(), 'liar - watch this one'), { system: true }));
+  assert.strictEqual(m.sent.length, before);
+});
+
+test('bug pass: a staff line that mentions the member takes them straight back out of the thread, // lines included', async () => {
+  const m = makeUser('300000000000000111', 'fake-q2');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'hello'));
+  const t = w.threads.get('thread1');
+  t.members.remove = async (id) => { t.memberSet.delete(String(id)); };
+  for (const text of [`<@${m.id}> hi`, `// <@${m.id}> is on thin ice`]) {
+    t.memberSet.add(m.id); // what Discord does with the mention
+    await conversations.handleMessage(Object.assign(threadMsg(w, t, STAFFER, staffMember(), text), { mentions: { users: new Map([[m.id, m]]) } }));
+    assert.ok(!t.memberSet.has(m.id), text);
+  }
+});
+
+test('bug pass: two quick first staff lines carry the staff-opened words once', async () => {
+  const m = makeUser('300000000000000112', 'fake-q3');
+  const w = makeWorld({ users: [m] });
+  const r = await conversations.openConversation(w.client, m, { door: 'staff', openedBy: 'staff', guild: w.guild });
+  await Promise.all(['one', 'two'].map((x) => conversations.handleMessage(threadMsg(w, r.thread, STAFFER, staffMember(), x))));
+  assert.strictEqual(m.sent.length, 2);
+  assert.strictEqual(m.sent.filter((p) => p.content === SIGNED.staffOpened).length, 1);
+});
+
+test('bug pass: an old ticket whose thread will not archive keeps its record, so Close can be pressed again', async () => {
+  const m = makeUser('300000000000000113', 'fake-q4');
+  const w = makeWorld({ users: [m] });
+  const t = w.makeThread('old-ticket', CONTACT_ID);
+  ticketRows.set(`${GUILD_ID}:${m.id}`, t.id);
+  w.knobs.archiveThrows = true;
+  const tap = () => ({ ...buttonTap(w, 'ticket:close', t), guildId: GUILD_ID });
+  await tickets.handleTicketButton(tap());
+  assert.strictEqual(ticketRows.get(`${GUILD_ID}:${m.id}`), t.id);
+  w.knobs.archiveThrows = false;
+  await tickets.handleTicketButton(tap());
+  assert.ok(!ticketRows.has(`${GUILD_ID}:${m.id}`));
+});
+
+test('bug pass: the plain-line copy of a very long staff message fits Discord', async () => {
+  const sent = [];
+  const channel = { send: async (p) => { if (p.embeds) throw new Error('injected'); sent.push(p); } };
+  await modmail.replaceWithStaffEmbed({ author: STAFFER, content: 'x'.repeat(3500), attachments: new Map(), channel, delete: async () => {} });
+  assert.strictEqual(sent.length, 1);
+  assert.ok(sent[0].content.length <= 2000);
+});
+
 test('alert sites (ruling 10): every alert site fired in this run with its options recorded, and none asks for an owner ping', async () => {
   // Make sure the sites only some tests reach have fired too.
   {

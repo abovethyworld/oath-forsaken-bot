@@ -54,6 +54,7 @@ const TEXT = {
   refreshed: 'Staff Hub is up to date.',
   refreshFailed: 'Could not refresh the card right now. Try again in a bit.',
   allClear: 'All clear. Nothing needs a person today.',
+  countsMissing: 'Some counts are unavailable right now.',
   verdict: (n) => (n === 1 ? '1 thing needs a person today.' : `${n} things need a person today.`),
 };
 
@@ -118,7 +119,11 @@ function buildModel({ queueRows, now }) {
     ? { text: candidates[0].text, chip: candidates[0].chip }
     : null;
   return {
-    verdict: total === 0 && !candidates.length ? TEXT.allClear : TEXT.verdict(Math.max(total, 0)),
+    // A queue that could not be read is not an empty one: never "all
+    // clear" over a missing count (Dec 21, 2026).
+    verdict: total > 0
+      ? TEXT.verdict(total)
+      : (queueRows || []).some((row) => !row.available) ? TEXT.countsMissing : TEXT.allClear,
     startHere,
     sections: [
       { title: 'Needs Attention', groups: [{ label: null, entries: queueEntries }] },
@@ -187,7 +192,10 @@ function renderEmbed(model, { now, guildId }) {
   const lines = [model.verdict];
   if (model.startHere) lines.push('', `**Start here:** ${model.startHere.text} (${model.startHere.chip})`);
   lines.push('');
-  for (const row of model.queueRows || []) lines.push(na.plainLineFor(row));
+  for (const row of model.queueRows || []) {
+    const { name, status } = na.plainLineFor(row);
+    lines.push(`**${name}:** ${status}`);
+  }
   lines.push('', `Last refreshed <t:${Math.floor(now / 1000)}:R>`);
   const embed = new EmbedBuilder()
     .setTitle(TEXT.title)

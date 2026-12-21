@@ -472,6 +472,29 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     assert.strictEqual(i.member.log.added.length, 0, 'no role yet');
     assert.strictEqual(rec.gameMode, null, 'nothing written before the confirm');
   });
+  // Bug pass, Dec 21, 2026: the pick was dropped without a word when the
+  // application record was gone or named an RSN no longer linked.
+  for (const [label, record] of [
+    ['no application record', null],
+    ['a record naming an RSN that is no longer linked', { rsn: 'Fake Old Name', gameMode: null, prelink: { names: [{ name: 'Fake Old Name', badge: null }], linkState: 'typed', dropped: [] } }],
+  ]) {
+    await t(`the pick lands on the active linked RSN with ${label}`, async () => {
+      const store = require('../src/store');
+      const teams = require('../src/teams');
+      const userId = `u-norec-${record ? 'old' : 'none'}-${Date.now() % 100000}`;
+      teams.addRsn(userId, 'Fake Alt Rsn');
+      teams.addRsn(userId, 'Fake Live Rsn'); // the last one added is active
+      if (record) store.setApplicationAnswers('g-tix', userId, record);
+      for (const id of ['member:kind:ironman', 'member:pick:hc', ...(record ? ['member:confirm'] : [])]) {
+        const i = ticketInteraction(id, [R.guest]);
+        i.member.id = userId; i.user.id = userId;
+        await tickets.handleMemberButton(i);
+      }
+      assert.strictEqual(teams.getStatedBadge(userId, 'Fake Live Rsn'), 'hc');
+      assert.strictEqual(teams.getStatedBadge(userId, 'Fake Alt Rsn') || null, null, 'the alt is not touched');
+      if (!record) assert.ok(!store.getApplicationAnswers('g-tix', userId), 'no application record is invented');
+    });
+  }
   await t('a failed promotion writes no gameMode or badge', async () => {
     const store = require('../src/store');
     const teams = require('../src/teams');

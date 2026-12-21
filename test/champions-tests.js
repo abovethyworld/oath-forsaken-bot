@@ -426,11 +426,19 @@ test('untrusted rank snapshot holds the filing instead of filing New', withConfi
   const e = mk(1, END, ['Foo']);
   const b = batchStub();
   const d = { ...deps, ...b, now: END + D, rankIndex: { byUser: new Map(), byRsn: new Map(), ok: false } };
-  assert.strictEqual(await champions.fileTitleSets(client, [e], d), false);
+  const health = require('../src/bot-health');
+  const realAlert = health.alertHealth;
+  const told = [];
+  health.alertHealth = async (c, key, text) => { told.push(text); return true; };
+  try {
+    assert.strictEqual(await champions.fileTitleSets(client, [e], d), false);
+  } finally { health.alertHealth = realAlert; }
   assert.strictEqual(b.log.length, 0, 'nothing filed while the snapshot is untrusted');
   assert.strictEqual(e.ccFiled, undefined, 'no guard written, a later sweep retries');
-  assert.strictEqual(sent.length, 1, 'staff got the hold notice');
-  assert.ok(sent[0].content.includes('held this sweep'));
+  // Dec 21, 2026: no action for a CC Updater, so not in their thread.
+  assert.strictEqual(sent.length, 0, 'nothing in the checklist thread');
+  assert.strictEqual(told.length, 1, 'Bot Health is told');
+  assert.ok(told[0].includes('held this sweep'));
 }));
 
 test('untrusted snapshot still files when the live role rank resolves', withConfig(async () => {

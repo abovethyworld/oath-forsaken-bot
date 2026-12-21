@@ -130,12 +130,14 @@ async function closeTicket(interaction) {
 
   await interaction.reply({ content: 'Closing ticket…', ephemeral: true });
 
-  store.removeTicket(interaction.guildId, ownerId);
-  // Archive and lock the thread instead of deleting
+  // Archive and lock the thread instead of deleting. The record goes
+  // only once that worked (Dec 21, 2026): dropped first, a failed
+  // archive left an open thread whose Close button no longer knew it.
   try {
     await thread.send('Staff has closed this ticket.').catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     await thread.setLocked(true);
     await thread.setArchived(true);
+    store.removeTicket(interaction.guildId, ownerId);
     await interaction.followUp({ content: 'Ticket closed.', ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
   } catch (err) {
     await interaction.followUp({ content: 'Could not archive the thread: ' + (err.message || err), ephemeral: true }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
@@ -390,31 +392,33 @@ async function handleMemberConfirm(interaction) {
 // prelink): gameMode on the application record, the badge on each of
 // the record's names, and the badge stated per linked RSN through
 // setStatedBadge, then the mode role sync. A null badge ("Not sure")
-// states nothing, as recruit does. With no application on file
-// (staff handed out Guest directly) there are no names to write.
+// states nothing, as recruit does. With no application on file, or one
+// whose names are not linked any more (a rename), the badge is stated
+// on the active linked RSN (Dec 21, 2026: the pick used to be dropped
+// with nothing said).
 // Runs only after every role change landed, so a failed promotion
 // records nothing. Never throws: the promotion has already happened.
 async function recordMemberPick(client, guildId, userId, gameMode, badge) {
   try {
     const record = store.getApplicationAnswers(guildId, userId);
-    if (!record) return;
-    const prelinkNames = record.prelink && Array.isArray(record.prelink.names) ? record.prelink.names.map((n) => n && n.name).filter(Boolean) : [];
-    const names = prelinkNames.length ? prelinkNames : require('./recruit').parseRsnList(record.rsn || '');
-    const next = { ...record, gameMode };
-    if (record.prelink && Array.isArray(record.prelink.names)) {
-      next.prelink = { ...record.prelink, names: record.prelink.names.map((n) => ({ ...n, badge })) };
+    const prelinkNames = record && record.prelink && Array.isArray(record.prelink.names) ? record.prelink.names.map((n) => n && n.name).filter(Boolean) : [];
+    const names = prelinkNames.length ? prelinkNames : require('./recruit').parseRsnList((record && record.rsn) || '');
+    if (record) {
+      const next = { ...record, gameMode };
+      if (record.prelink && Array.isArray(record.prelink.names)) {
+        next.prelink = { ...record.prelink, names: record.prelink.names.map((n) => ({ ...n, badge })) };
+      }
+      store.setApplicationAnswers(guildId, userId, next);
     }
-    store.setApplicationAnswers(guildId, userId, next);
     if (!badge) return;
     const { getRsnEntry, setStatedBadge, syncModeRoles } = require('./teams');
-    const linked = new Set(((getRsnEntry(userId) || {}).rsns || []).map((r) => String(r).toLowerCase()));
-    let stated = false;
-    for (const rsn of names) {
-      if (!linked.has(String(rsn).toLowerCase())) continue;
-      setStatedBadge(userId, rsn, badge);
-      stated = true;
-    }
-    if (stated) await syncModeRoles(client, userId).catch((e) => console.error('[tickets.js] Mode role sync failed:', e.message));
+    const entry = getRsnEntry(userId) || {};
+    const linked = new Set((entry.rsns || []).map((r) => String(r).toLowerCase()));
+    let targets = names.filter((rsn) => linked.has(String(rsn).toLowerCase()));
+    if (!targets.length) targets = [entry.active || (entry.rsns || [])[0]].filter(Boolean);
+    for (const rsn of targets) setStatedBadge(userId, rsn, badge);
+    if (!targets.length) console.error(`[tickets.js] Become a Member pick for ${userId} (${badge}) has no linked RSN to go on`);
+    if (targets.length) await syncModeRoles(client, userId).catch((e) => console.error('[tickets.js] Mode role sync failed:', e.message));
   } catch (e) {
     console.error(`[tickets.js] Become a Member pick write failed for ${userId}:`, e.message);
   }

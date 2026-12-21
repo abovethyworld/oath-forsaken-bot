@@ -395,7 +395,7 @@ function buildTranscript({ username, userId, entries, openedAt, closedAt, closed
     `User ID: ${userId}`,
     `Opened: ${openedAt ? new Date(openedAt).toISOString() : 'Unknown'}`,
     `Closed: ${closedAt ? new Date(closedAt).toISOString() : 'Unknown'}`,
-    `Closed by: ${closedBy || 'Staff'}`,
+    `Closed by: ${closerName(closedBy)}`,
     '',
     '---',
     '',
@@ -421,6 +421,15 @@ function buildOpenedDmEmbed({ guildName, guildIcon } = {}) {
     .setTimestamp(new Date());
 }
 
+// A closer's name as plain text. The embed builder refuses anything
+// that is not a string, so a caller that handed over a user object
+// lost the whole Mod-Log post ("Received one or more errors", Dec 21,
+// 2026).
+function closerName(v) {
+  const name = v && typeof v === 'object' ? (v.username || v.tag || v.id) : v;
+  return String(name || 'Staff').slice(0, 1024);
+}
+
 // The closing embed posted to Mod-Log with the transcript attached.
 function buildClosingLogEmbed({ username, userId, openedAt, closedAt, closedBy } = {}) {
   return new EmbedBuilder()
@@ -429,8 +438,8 @@ function buildClosingLogEmbed({ username, userId, openedAt, closedAt, closedBy }
     .setDescription('Full transcript attached.')
     .addFields(
       { name: 'Member', value: userId ? `<@${userId}>` : 'Unknown', inline: true },
-      { name: 'User ID', value: userId || 'Unknown', inline: true },
-      { name: 'Closed by', value: closedBy || 'Staff', inline: true },
+      { name: 'User ID', value: userId ? String(userId) : 'Unknown', inline: true },
+      { name: 'Closed by', value: closerName(closedBy), inline: true },
       { name: 'Opened', value: tsField(openedAt), inline: true },
       { name: 'Closed', value: tsField(closedAt), inline: true },
       { name: '\u200b', value: '\u200b', inline: true },
@@ -831,6 +840,23 @@ async function relayToUser(client, userId, text, { guild, attachments } = {}) {
   await user.send({ embeds: [embed], files, allowedMentions: { parse: [] } });
 }
 
+// The one Mod-Log transcript send, shared with the conversation
+// engine. A failed first send is tried once more with a plain line in
+// place of the embed, so a problem with the embed can never cost the
+// transcript (Dec 21, 2026). Throws when both sends fail.
+async function sendTranscript(channel, { buildEmbed, buildFile, username, userId }) {
+  try {
+    await channel.send({ embeds: [buildEmbed()], files: [buildFile()], allowedMentions: { parse: [] } });
+  } catch (err) {
+    console.error(`${TAG} transcript post failed for ${userId}, trying once more without the embed:`, err.message);
+    await channel.send({
+      content: `${TEXT.closedLogTitle}\n${username} (${userId}). Full transcript attached.`,
+      files: [buildFile()],
+      allowedMentions: { parse: [] },
+    });
+  }
+}
+
 // Post the closing embed + full transcript to the real Mod-Log
 // channel. Best-effort by design: a Mod-Log failure is logged and
 // the close still completes.
@@ -847,13 +873,13 @@ async function postCloseToModLog(client, { userId, username, openedAt, closedAt,
       username, userId, entries, openedAt, closedAt, closedBy,
     });
     const safeName = String(username || userId).replace(/[^\w-]+/g, '_');
-    const file = new AttachmentBuilder(Buffer.from(transcript, 'utf8'), {
-      name: `modmail-${safeName}-${new Date(closedAt).toISOString().slice(0, 10)}.md`,
-    });
-    await channel.send({
-      embeds: [buildClosingLogEmbed({ username, userId, openedAt, closedAt, closedBy })],
-      files: [file],
-      allowedMentions: { parse: [] },
+    await sendTranscript(channel, {
+      username,
+      userId,
+      buildEmbed: () => buildClosingLogEmbed({ username, userId, openedAt, closedAt, closedBy }),
+      buildFile: () => new AttachmentBuilder(Buffer.from(transcript, 'utf8'), {
+        name: `modmail-${safeName}-${new Date(closedAt).toISOString().slice(0, 10)}.md`,
+      }),
     });
     return true;
   } catch (err) {
@@ -911,6 +937,11 @@ async function closeConversation(client, userId, closedBy, threadId = null) {
   const logPosted = await postCloseToModLog(client, {
     userId, username, openedAt, closedAt, closedBy: closedBy || 'Staff',
   });
+  // Bot Health is told, as the engine tells it: the closer's reply is
+  // easy to miss, and nothing posts the transcript later (Dec 21, 2026).
+  if (!logPosted) {
+    await alertHealth(client, `modmail-log-failed:${userId}`, `Modmail: the conversation with user ${userId} closed, but its transcript could not be posted to Mod-Log. The words are still in the bot's own transcript log.`).catch(() => {});
+  }
   // logPosted rides back so the closer can be told when the
   // transcript did not reach Mod-Log (class 11) - the close still
   // completes either way.
@@ -949,7 +980,7 @@ async function replaceWithStaffEmbed(message) {
     console.error(`${TAG} staff mirror post failed after delete:`, err.message);
     const words = relayText(message.content, attachments);
     await message.channel.send({
-      content: `**${message.author.username}:** ${words}`,
+      content: `**${message.author.username}:** ${words}`.slice(0, 2000),
       allowedMentions: { parse: [] },
     }).catch((e) => console.error(`${TAG} staff mirror fallback post failed:`, e.message));
     return 'fallback';
@@ -1446,6 +1477,7 @@ module.exports = {
   buildTranscript,
   buildOpenedDmEmbed,
   buildClosingLogEmbed,
+  sendTranscript,
   buildStaffDmEmbed,
   buildStaffThreadEmbed,
   buildUserRelayEmbed,

@@ -505,8 +505,21 @@ async function openConversation(client, user, { door, kind = null, openedBy, gui
   if (oldMm) return { existing: { threadId: oldMm.threadId, system: 'modmail' } };
   const oldTicket = await oldTicketThreadId(g, user.id);
   if (oldTicket) return { existing: { threadId: oldTicket, system: 'ticket' } };
-  return mutate(() => openInner(client, user, { door, kind, openedBy, guild: g }));
+  try {
+    return await mutate(() => openInner(client, user, { door, kind, openedBy, guild: g }));
+  } catch (err) {
+    // An unexpected throw (a store write that failed) is a failed open:
+    // every door already tells the person about one of those. It used
+    // to escape, and the member's DM vanished (Dec 21, 2026).
+    console.error(`${TAG} open failed for ${user.id}:`, err.message);
+    return { openFailed: true };
+  }
 }
+
+// One lane per member. DMs, panel taps, staff starts and closes for the
+// same person run one after another, so a message can never wake a
+// thread that is halfway through closing (Dec 21, 2026).
+const memberLane = (userId, fn) => serial(`u:${userId}`, fn);
 
 async function openInner(client, user, { door, kind, openedBy, guild }) {
   const state = loadStore(client);
@@ -644,9 +657,9 @@ async function openFromPanel(interaction, kindIn) {
       await interaction.editReply(REUSED.channelMissing);
       return;
     }
-    const res = await openConversation(interaction.client, interaction.user, {
+    const res = await memberLane(interaction.user.id, () => openConversation(interaction.client, interaction.user, {
       door: 'panel', kind, openedBy: 'user', guild: interaction.guild,
-    });
+    }));
     if (res.existing) {
       await interaction.editReply(SIGNED.panelAlreadyOpen);
       return;
@@ -713,7 +726,7 @@ async function handleDm(message, opts = {}) {
   }
   // One lane per member: the open and the post into the thread run in
   // order, so two quick DMs land in the order they were sent.
-  await serial(`u:${uid}`, async () => {
+  await memberLane(uid, async () => {
     let res = await openConversation(message.client, message.author, { door: 'dm', openedBy: 'user' });
     if (res.existing && res.existing.system === 'modmail') {
       // Cutover: an old modmail conversation is handled by the old
@@ -830,6 +843,15 @@ async function handleThreadMessage(message) {
   }
   const staff = canUse(message.member);
   if (!staff) return;
+  // Discord adds a person to a private thread when someone who can
+  // manage threads mentions them in it. The thread is staff only (Dec
+  // 20, 2026 ruling), so a staff line naming the member would let them
+  // read all of it: take them straight back out (Dec 21, 2026).
+  const named = message.mentions && message.mentions.users;
+  if (named && named.has(rec.userId)) {
+    await message.channel.members.remove(rec.userId)
+      .catch((e) => console.error(`${TAG} could not take the mentioned member out of thread ${rec.threadId}:`, e.message));
+  }
   // Per line: every "//" line is held back; a message of nothing but
   // "//" lines is a staff note and relays nothing at all.
   const { visible, held } = splitStaffOnlyLines(message.content);
@@ -843,8 +865,19 @@ async function handleThreadMessage(message) {
     return;
   }
   await serial(`t:${rec.threadId}`, async () => {
+    // Read again now it is this line's turn: a close may have finished
+    // while it waited (then nothing is sent, and the thread says so),
+    // and an earlier line may already have carried the staff-opened
+    // words (Dec 21, 2026).
+    const live = recordForThread(loadStore(message.client), rec.threadId);
+    if (!live) {
+      await message.channel.send({ content: m.TEXT.dmNotDelivered, allowedMentions: { parse: [] } })
+        .catch((e) => console.error(`${TAG} not-delivered notice failed:`, e.message));
+      await message.channel.setArchived(true, 'Conversation closed').catch(() => {});
+      return;
+    }
     try {
-      await relayToMember(message.client, rec, visible, { guild: message.guild, attachments });
+      await relayToMember(message.client, live, visible, { guild: message.guild, attachments });
     } catch (err) {
       // Closed DMs, a blocked bot, or a member who has left and
       // shares no server with the bot: say so IN the thread.
@@ -877,6 +910,10 @@ async function alertOldRecordDropped(client, userId, threadId) {
 async function handleMessage(message, opts = {}) {
   try {
     if (!message || !message.author || message.author.bot) return;
+    // Discord's own notices (a thread rename, a pin) arrive as messages
+    // from the staff member who did it. A rename carries the new thread
+    // name as its text, which was relayed to the member (Dec 21, 2026).
+    if (message.system) return;
     noteClient(message.client);
     const m = mm();
     if (message.channel && message.channel.type === ChannelType.DM) {
@@ -888,12 +925,12 @@ async function handleMessage(message, opts = {}) {
         if (r !== 'handback') return;
         await alertOldRecordDropped(message.client, message.author.id, old.threadId);
       }
-      return handleDm(message, opts);
+      return await handleDm(message, opts); // awaited, so a throw lands in the catch below
     }
     if (!message.channel || typeof message.channel.isThread !== 'function' || !message.channel.isThread()) return;
     const modmailParent = config.modmail && config.modmail.parentChannelId;
-    if (modmailParent && message.channel.parentId === modmailParent) return m.handleModmailMessage(message, opts);
-    if (message.channel.parentId === parentChannelId()) return handleThreadMessage(message);
+    if (modmailParent && message.channel.parentId === modmailParent) return await m.handleModmailMessage(message, opts);
+    if (message.channel.parentId === parentChannelId()) return await handleThreadMessage(message);
   } catch (err) {
     console.error(`${TAG} message handling failed:`, err.message);
   }
@@ -924,10 +961,11 @@ async function postTranscript(client, rec, { username, closedAt, closedBy }) {
   try {
     const channel = await client.channels.fetch(id);
     if (!channel) return false;
-    await channel.send({
-      embeds: [mm().buildClosingLogEmbed({ username, userId: rec.userId, openedAt: rec.openedAt, closedAt, closedBy })],
-      files: [buildTranscriptFile(rec, username, closedAt, closedBy)],
-      allowedMentions: { parse: [] },
+    await mm().sendTranscript(channel, {
+      username,
+      userId: rec.userId,
+      buildEmbed: () => mm().buildClosingLogEmbed({ username, userId: rec.userId, openedAt: rec.openedAt, closedAt, closedBy }),
+      buildFile: () => buildTranscriptFile(rec, username, closedAt, closedBy),
     });
     return true;
   } catch (err) {
@@ -954,7 +992,12 @@ async function closeFromButton(interaction, threadId) {
   }
   closing.add(key);
   try {
-    await closeInner(interaction, client, key);
+    // The close takes the member's lane and the thread's lane (always in
+    // that order): messages already on their way land first and are in
+    // the transcript, later ones see a closed conversation.
+    const rec = recordForThread(loadStore(client), key);
+    const run = () => closeInner(interaction, client, key);
+    await (rec ? memberLane(rec.userId, () => serial(`t:${key}`, run)) : run());
   } finally {
     closing.delete(key);
   }
@@ -986,30 +1029,33 @@ async function closeInner(interaction, client, threadId) {
     if (!thread) throw new Error('thread could not be fetched');
     await thread.setLocked(true, 'Conversation closed');
     await thread.setArchived(true, 'Conversation closed');
+    // Locked and archived: now, and only now, the record goes. A record
+    // that cannot be saved is a failed close too: it used to throw past
+    // everything below and skip the transcript (Dec 21, 2026).
+    await mutate(() => {
+      const st = loadStore(client);
+      if (st.conversations[rec.threadId]) {
+        delete st.conversations[rec.threadId];
+        saveStore(st);
+      }
+    });
   } catch (err) {
     lockedErr = err;
   }
   if (lockedErr) {
     console.error(`${TAG} close lock/archive failed for ${rec.userId}:`, lockedErr.message);
+    if (thread && thread.archived) await thread.setArchived(false).catch(() => {});
     if (marker && typeof marker.delete === 'function') await marker.delete().catch(() => {});
     if (thread && thread.locked) await thread.setLocked(false).catch(() => {});
     await alertHealth(client, `conversations-close-failed:${rec.userId}`, `Conversations: closing the conversation with <@${rec.userId}> (user ${rec.userId}) failed: the thread could not be locked and archived (${lockedErr.message}). The conversation is still open and recorded.`).catch(() => {});
     await interaction.followUp({ content: TEXT.closeFailed, ephemeral: true }).catch(() => {});
     return;
   }
-  // Locked and archived: now, and only now, the record goes.
-  await mutate(() => {
-    const st = loadStore(client);
-    if (st.conversations[rec.threadId]) {
-      delete st.conversations[rec.threadId];
-      saveStore(st);
-    }
-  });
   const closedAt = Date.now();
   logLine(rec.userId, rec.threadId, 'system', 'Conversation closed by staff.');
   const posted = await postTranscript(client, rec, { username: name, closedAt, closedBy });
   if (!posted) {
-    await alertHealth(client, `conversations-log-failed:${rec.userId}`, `Conversations: the conversation with <@${rec.userId}> (user ${rec.userId}) closed, but its transcript could not be posted to Mod-Log.`).catch(() => {});
+    await alertHealth(client, `conversations-log-failed:${rec.userId}`, `Conversations: the conversation with <@${rec.userId}> (user ${rec.userId}) closed, but its transcript could not be posted to Mod-Log. The words are still in the bot's own transcript log.`).catch(() => {});
     await interaction.followUp({ content: TEXT.logFailed, ephemeral: true }).catch(() => {});
   }
 }
@@ -1089,9 +1135,9 @@ async function handleStartModal(interaction) {
     return;
   }
   await interaction.deferReply({ ephemeral: true });
-  const res = await openConversation(interaction.client, member.user, {
+  const res = await memberLane(userId, () => openConversation(interaction.client, member.user, {
     door: 'staff', openedBy: 'staff', guild: interaction.guild,
-  });
+  }));
   if (res.existing) {
     await interaction.editReply({ content: TEXT.startAlreadyOpen(member.user.username, res.existing.threadId) });
     return;
@@ -1124,7 +1170,7 @@ async function handleStartModal(interaction) {
   }
   if (hasFirst) {
     try {
-      await relayToMember(interaction.client, res.rec, firstVisible, { guild: interaction.guild });
+      await serial(`t:${res.rec.threadId}`, () => relayToMember(interaction.client, res.rec, firstVisible, { guild: interaction.guild }));
     } catch {
       logLine(userId, res.rec.threadId, 'system', 'A staff message was not delivered to the member (the DM send failed).');
       await res.thread.send({ content: m.TEXT.dmNotDelivered, allowedMentions: { parse: [] } }).catch(() => {});

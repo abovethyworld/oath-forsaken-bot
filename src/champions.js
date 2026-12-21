@@ -565,7 +565,9 @@ async function fileTitleSets(client, entries, deps = {}) {
     }
     if (held.length) {
       console.error(`Champions: held ${held.length} title filing(s), rank snapshot untrusted: ${held.join(', ')}`);
-      await postStaffNotice(client, `Champions: the rank snapshot (data/rank-holders.json) is missing or unreadable, so title entries for ${held.join(', ')} were held this sweep instead of being filed as "New". They will file on a later sweep once the snapshot is back.`, deps);
+// Bot Health, not the CC Rank Checklist thread (Dec 21, 2026): there
+      // is nothing in it for a CC Updater to do.
+      await require('./bot-health').alertHealth(client, 'champions:rank-snapshot', `Champions: the rank snapshot (data/rank-holders.json) is missing or unreadable, so title entries for ${held.join(', ')} were held this sweep instead of being filed as "New". They will file on a later sweep once the snapshot is back.`).catch(() => {});
     }
     if (!items.length) return false;
     let handled;
