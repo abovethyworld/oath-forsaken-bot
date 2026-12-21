@@ -178,7 +178,7 @@ test('creation: holders of all five staff roles are added, the member never (Dec
   assert.ok(!pings()[0].content.includes(`<@&${config.tickets.applyPingRoleId}>`), 'Doorman is never pinged on a conversation');
   assert.strictEqual(convRecord('thread1').userId, 'creator1', 'conversation recorded, keyed by the thread');
   assert.strictEqual(ticketRecords.size, 0, 'nothing written to the old ticket store');
-  assert.ok(replies.some((r) => r.type === 'editReply' && r.content.startsWith('Ticket created:')), 'creator told the ticket opened');
+  assert.ok(replies.some((r) => r.type === 'editReply' && r.content === 'Ticket created. Staff will reply in your DMs with the bot.'), 'creator told the ticket opened');
 });
 
 test('non-staff guild members are never added', async () => {
@@ -231,7 +231,7 @@ test('a failed staff add never breaks ticket creation', async () => {
   assert.ok(threadMemberIds.has('owner1') && threadMemberIds.has('kyle1'), 'other staff still added');
   assert.strictEqual(pings().length, 1, 'opening ping still posted');
   assert.strictEqual(convRecord('thread1').userId, 'creator1', 'conversation still recorded');
-  assert.ok(replies.some((r) => r.type === 'editReply' && r.content.startsWith('Ticket created:')), 'creator still told the ticket opened');
+  assert.ok(replies.some((r) => r.type === 'editReply' && r.content === 'Ticket created. Staff will reply in your DMs with the bot.'), 'creator still told the ticket opened');
 });
 
 test('fallback: no usable role member caches -> holders found via member fetch filtered by staff roles', async () => {

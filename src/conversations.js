@@ -97,32 +97,37 @@ const SIGNED = {
     + '⛧ Won an event? Claim your prize from staff.\n\n'
     + '**⬆️ Become a Member**\n'
     + '⛧ Currently a guest? Pick your account type to become a member.\n\n'
-    + 'Each button opens a private thread that only you and staff can see.',
+    + 'Tap a button, then check your DMs. Staff will reply to you there.',
   cards: {
     report: {
       title: '⚠️ Report',
-      description: 'Tell staff what happened. Say who was involved and when it happened. Add any proof you have.\n\nStaff will reply in this thread.',
+      description: 'Tell staff what happened. Say who was involved and when it happened. Add any proof you have.\n\nReplies you send here go to the member\'s DMs.',
     },
     inquiry: {
       title: '💬 Inquiry',
-      description: 'Ask your question below.\n\nStaff will reply in this thread.',
+      description: 'Ask your question below.\n\nReplies you send here go to the member\'s DMs.',
     },
     claim: {
       title: '🏆 Claim Reward',
-      description: 'Tell staff what you won and which event it was from.\n\nStaff will reply in this thread.',
+      description: 'Tell staff what you won and which event it was from.\n\nReplies you send here go to the member\'s DMs.',
     },
   },
   staffOpened: 'Staff have opened a conversation with you. Anything you send here goes to them.',
+  // Dec 20, 2026 amendment (the owner, on the member-out correction: "Fix
+  // these."): the member is never in the thread, so the panel replies
+  // no longer link it.
+  panelCreated: 'Ticket created. Staff will reply in your DMs with the bot.',
+  panelAlreadyOpen: 'You already have an open ticket. Staff will reply in your DMs with the bot.',
 };
 
 // Existing member-facing strings, reused word for word from the code
 // they stood in (src/tickets.js, src/needs-attention.js). Not new.
+// (The two panel replies that linked the thread are signed now: see
+// SIGNED.panelCreated and SIGNED.panelAlreadyOpen.)
 const REUSED = {
   alreadyOpening: 'Your ticket is already being opened.',
-  alreadyOpen: (where) => `You already have an open ticket: ${where}`,
   channelMissing: 'Tickets channel not found. Tell staff.',
   createFailed: 'Could not create the ticket thread. Make sure I have the **Create Private Threads** permission.',
-  created: (thread) => `Ticket created: ${thread}`,
   staffOnlyButton: 'That button is for staff only.',
 };
 
@@ -133,6 +138,7 @@ const TEXT = {
   logFailed: 'The transcript could not be posted to Mod-Log.',
   startAlreadyOpen: (name, threadId) => `**${name}** already has an open conversation: <#${threadId}>`,
   notesClosed: 'This conversation is closed. Use /note or Staff Controls to see their notes.',
+  closeInFlight: 'This conversation is already being closed.',
 };
 
 const KINDS = ['report', 'inquiry', 'claim'];
@@ -304,7 +310,15 @@ function loadLog() {
   const existed = fs.existsSync(LOG_FILE);
   const raw = loadJsonSafe(LOG_FILE, () => null, (v) => v && typeof v === 'object' && !Array.isArray(v));
   if (raw) return raw;
-  if (existed) return { [LOG_QUARANTINED_KEY]: Date.now() };
+  if (existed) {
+    // loadJsonSafe has just moved the corrupt file aside. The marker is
+    // written straight away (fix pass, Dec 20, 2026), so a reader that
+    // got here first still leaves the log reading as unavailable, never
+    // as an empty "no history" (session 3's latent false "None").
+    const marked = { [LOG_QUARANTINED_KEY]: Date.now() };
+    try { atomicWrite(LOG_FILE, marked); } catch (err) { console.error(`${TAG} quarantine marker write failed:`, err.message); }
+    return marked;
+  }
   return {};
 }
 
@@ -340,7 +354,14 @@ function logLine(userId, threadId, from, text) {
 // "None".
 function historyFor(userId) {
   const m = mm();
-  if (!m.logAvailable() || !logAvailable()) throw new Error('conversation log unavailable');
+  if (!logAvailable()) {
+    // A corrupt engine log is quarantined here too (moved aside, the
+    // marker left in its place), then the reader is told it is
+    // unavailable: Member 360 shows "Unavailable", never a count.
+    loadLog();
+    throw new Error('conversation log unavailable');
+  }
+  if (!m.logAvailable()) throw new Error('conversation log unavailable');
   const a = m.modmailHistoryFor(userId);
   const b = m.modmailHistory(loadLog(), String(userId));
   const times = [a.lastClosedAt, b.lastClosedAt].filter((t) => Number.isFinite(t));
@@ -627,7 +648,7 @@ async function openFromPanel(interaction, kindIn) {
       door: 'panel', kind, openedBy: 'user', guild: interaction.guild,
     });
     if (res.existing) {
-      await interaction.editReply(REUSED.alreadyOpen(`<#${res.existing.threadId}>`));
+      await interaction.editReply(SIGNED.panelAlreadyOpen);
       return;
     }
     if (!res.thread) {
@@ -636,10 +657,10 @@ async function openFromPanel(interaction, kindIn) {
       return;
     }
     if (!res.fresh) {
-      await interaction.editReply(REUSED.alreadyOpen(`${res.thread}`));
+      await interaction.editReply(SIGNED.panelAlreadyOpen);
       return;
     }
-    await interaction.editReply(REUSED.created(`${res.thread}`));
+    await interaction.editReply(SIGNED.panelCreated);
   } catch (err) {
     console.error(`${TAG} panel open failed:`, err.message);
     await interaction.editReply(REUSED.createFailed).catch(() => {});
@@ -701,6 +722,7 @@ async function handleDm(message, opts = {}) {
       // the engine opens the new conversation.
       const r = await m.handleModmailMessage(message, { ...opts, cutover: true });
       if (r !== 'handback') return;
+      await alertOldRecordDropped(message.client, uid, res.existing.threadId);
       res = await openConversation(message.client, message.author, { door: 'dm', openedBy: 'user' });
       if (res.existing && res.existing.system === 'modmail') return;
     }
@@ -734,6 +756,30 @@ async function handleDm(message, opts = {}) {
     }
     logLine(uid, thread.id, 'user', text);
   });
+}
+
+// =====================================================================
+// "//" LINES STAY STAFF-ONLY, PER LINE (fix pass, Dec 20, 2026,
+// session 3 ruling 9). Any line whose first non-space characters are
+// "//" is held back; every other line of the message relays. A message
+// left with nothing after its held lines relays nothing (its
+// attachments included: a // message is a staff note). The rule runs
+// on every engine door that carries a staff message to the member:
+// thread messages and the staff Start modal's first message.
+// =====================================================================
+const NOTE_PREFIX = '//';
+function isHeldLine(line) {
+  return String(line).trimStart().startsWith(NOTE_PREFIX);
+}
+// { visible, held }: visible is the text that may reach the member
+// ('' when nothing may), held is whether any line was held back.
+function splitStaffOnlyLines(content) {
+  const lines = (typeof content === 'string' ? content : '').split('\n');
+  const kept = lines.filter((l) => !isHeldLine(l));
+  const held = kept.length !== lines.length;
+  while (kept.length && !kept[0].trim()) kept.shift();
+  while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+  return { visible: kept.join('\n'), held };
 }
 
 // =====================================================================
@@ -784,7 +830,11 @@ async function handleThreadMessage(message) {
   }
   const staff = canUse(message.member);
   if (!staff) return;
-  const text = m.relayText(message.content, attachments);
+  // Per line: every "//" line is held back; a message of nothing but
+  // "//" lines is a staff note and relays nothing at all.
+  const { visible, held } = splitStaffOnlyLines(message.content);
+  if (held && !visible) return; // a // note
+  const text = m.relayText(visible, attachments);
   if (!text) {
     if (m.messageHasContent(message)) {
       await message.channel.send({ content: m.TEXT.notRelayable, allowedMentions: { parse: [] } })
@@ -792,10 +842,9 @@ async function handleThreadMessage(message) {
     }
     return;
   }
-  if (!m.shouldRelayThreadMessage({ staff, isBot: false, content: message.content })) return; // a // note
   await serial(`t:${rec.threadId}`, async () => {
     try {
-      await relayToMember(message.client, rec, message.content, { guild: message.guild, attachments });
+      await relayToMember(message.client, rec, visible, { guild: message.guild, attachments });
     } catch (err) {
       // Closed DMs, a blocked bot, or a member who has left and
       // shares no server with the bot: say so IN the thread.
@@ -810,6 +859,16 @@ async function handleThreadMessage(message) {
   });
 }
 
+// The old path dropped a dead modmail record at handback (its thread
+// is proven gone or unreadable: 10003, 50001 or 50013). Bot Health is told, as the engine tells it when it
+// clears a dead record of its own (reviveThread). Fix pass, Dec 20,
+// 2026 (session 3, ruling 6 minor).
+async function alertOldRecordDropped(client, userId, threadId) {
+  if (oldModmailRecord(userId)) return; // not dropped after all
+  console.error(`${TAG} old modmail record for ${userId} (thread ${threadId}) was dropped at handback; the engine opens`);
+  await alertHealth(client, `conversations-old-record-cleared:${userId}`, `Conversations: the old modmail thread for <@${userId}> (user ${userId}) could not be reached any more (it is gone, or the bot lost access to it), so the old path cleared their open record and their message opens a new conversation. The old conversation's transcript was not posted to Mod-Log.`).catch(() => {});
+}
+
 // =====================================================================
 // ROUTER: every MessageCreate the old modmail handler used to get.
 // Old-store conversations go to the old path; everything else to the
@@ -821,11 +880,13 @@ async function handleMessage(message, opts = {}) {
     noteClient(message.client);
     const m = mm();
     if (message.channel && message.channel.type === ChannelType.DM) {
-      if (oldModmailRecord(message.author.id)) {
+      const old = oldModmailRecord(message.author.id);
+      if (old) {
         // Cutover: the old record finishes on the old path. A
         // handback means its thread is proven gone: the engine opens.
         const r = await m.handleModmailMessage(message, { ...opts, cutover: true });
         if (r !== 'handback') return;
+        await alertOldRecordDropped(message.client, message.author.id, old.threadId);
       }
       return handleDm(message, opts);
     }
@@ -875,10 +936,31 @@ async function postTranscript(client, rec, { username, closedAt, closedBy }) {
   }
 }
 
+// Threads with a close already in flight (fix pass, Dec 20, 2026,
+// session 3 ruling 7): a second Close press on the same thread while
+// the first is still running answers plainly and does nothing, so one
+// close posts one closing embed and one Mod-Log transcript. The check
+// and the claim run with no await between them.
+const closing = new Set();
+
 async function closeFromButton(interaction, threadId) {
   const client = interaction.client;
   noteClient(client);
   await interaction.deferUpdate().catch(() => {});
+  const key = String(threadId);
+  if (closing.has(key)) {
+    await interaction.followUp({ content: TEXT.closeInFlight, ephemeral: true }).catch(() => {});
+    return;
+  }
+  closing.add(key);
+  try {
+    await closeInner(interaction, client, key);
+  } finally {
+    closing.delete(key);
+  }
+}
+
+async function closeInner(interaction, client, threadId) {
   const rec = recordForThread(loadStore(client), threadId);
   let name = rec ? rec.userId : 'that member';
   if (rec) {
@@ -1023,18 +1105,33 @@ async function handleStartModal(interaction) {
     await interaction.editReply({ content: TEXT.startAlreadyOpen(member.user.username, res.thread.id) });
     return;
   }
-  const hasFirst = !!(firstMessage && firstMessage.trim());
+  // The "//" rule applies here too (fix pass, Dec 20, 2026): only the
+  // first message's visible lines reach the member; the whole message,
+  // held lines included, is mirrored into the staff-only thread.
+  const typed = !!(firstMessage && firstMessage.trim());
+  const { visible: firstVisible } = splitStaffOnlyLines(firstMessage);
+  const hasFirst = !!firstVisible;
   let mirror = null;
+  if (typed && !hasFirst) {
+    await res.thread.send({
+      embeds: [m.buildStaffThreadEmbed({ staffName: interaction.user.username, staffAvatar: avatarOf(interaction.user), text: firstMessage })],
+      allowedMentions: { parse: [] },
+    }).catch(async () => {
+      mirror = 'fallback';
+      await res.thread.send({ content: `**${interaction.user.username}:** ${firstMessage}`, allowedMentions: { parse: [] } })
+        .catch(() => { mirror = 'missing'; });
+    });
+  }
   if (hasFirst) {
     try {
-      await relayToMember(interaction.client, res.rec, firstMessage, { guild: interaction.guild });
+      await relayToMember(interaction.client, res.rec, firstVisible, { guild: interaction.guild });
     } catch {
       logLine(userId, res.rec.threadId, 'system', 'A staff message was not delivered to the member (the DM send failed).');
       await res.thread.send({ content: m.TEXT.dmNotDelivered, allowedMentions: { parse: [] } }).catch(() => {});
       await interaction.editReply({ content: m.TEXT.dmFailed, embeds: [m.buildStartedCard({ username: member.user.username, threadId: res.thread.id })] });
       return;
     }
-    logLine(userId, res.rec.threadId, 'staff', firstMessage);
+    logLine(userId, res.rec.threadId, 'staff', firstVisible);
     await res.thread.send({
       embeds: [m.buildStaffThreadEmbed({ staffName: interaction.user.username, staffAvatar: avatarOf(interaction.user), text: firstMessage })],
       allowedMentions: { parse: [] },

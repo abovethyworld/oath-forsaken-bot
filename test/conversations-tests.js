@@ -20,13 +20,26 @@ const os = require('node:os');
 const path = require('node:path');
 
 // ─── Stubs, installed before anything requires the modules ───────
+// Bot Health is recorded with the OPTIONS each call passes (fix pass,
+// Dec 20, 2026, session 3 ruling 10): every alert site in the engine
+// and the promotion is checked for asking for an owner ping
+// (opts.pingOwner, the one opt-in on main's alert default: alerts
+// ping nobody). allAlerts keeps every call of the run for the
+// per-site check at the end.
 const alerts = [];
+const allAlerts = [];
 const healthPath = require.resolve('../src/bot-health');
 const realHealth = require('../src/bot-health');
 require.cache[healthPath].exports = {
   ...realHealth,
-  alertHealth: async (client, key, text) => { alerts.push({ key, text: String(text) }); return true; },
+  alertHealth: async (client, key, text, opts) => {
+    const rec = { key, text: String(text), opts: opts === undefined ? undefined : { ...opts } };
+    alerts.push(rec);
+    allAlerts.push(rec);
+    return true;
+  },
 };
+const asksOwnerPing = (a) => !!(a.opts && (a.opts.pingOwner || a.opts.ping || a.opts.pingUserId));
 const utilsPath = require.resolve('../src/utils');
 const realUtils = require('../src/utils');
 require.cache[utilsPath].exports = { ...realUtils, deleteThreadNotification: async () => {} };
@@ -39,13 +52,34 @@ const MEM_FILES = new Set(['conversations.json', 'conversations-log.json', 'modm
 const inMem = (f) => MEM_FILES.has(path.basename(String(f)));
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const membership = new Map(); // `${g}:${u}` -> record
+const seniorityClears = []; // `${g}:${u}` per clearSeniorityAssigned call
 const ticketRows = new Map(); // `${g}:${u}` -> threadId
 let membershipThrows = false;
+// data/membership.json as a file: the promotion's exact restore reads
+// the file itself and writes it through store.atomicWrite, so both
+// land on the in-memory map here (never the real data/).
+const membershipFileData = () => {
+  const out = {};
+  for (const [k, v] of membership) { const [g, u] = k.split(':'); (out[g] = out[g] || {})[u] = clone(v); }
+  return out;
+};
+const realReadFileSync = fs.readFileSync;
+fs.readFileSync = function readFileSyncStub(file, ...rest) {
+  if (typeof file === 'string' && path.basename(file) === 'membership.json') return JSON.stringify(membershipFileData());
+  return realReadFileSync.call(this, file, ...rest);
+};
 const storePath = require.resolve('../src/store');
 const realStore = require('../src/store');
 require.cache[storePath].exports = {
   ...realStore,
-  atomicWrite: (file, data) => (inMem(file) ? mem.set(path.basename(file), clone(data)) : realStore.atomicWrite(file, data)),
+  atomicWrite: (file, data) => {
+    if (path.basename(String(file)) === 'membership.json') {
+      membership.clear();
+      for (const [g, users] of Object.entries(data || {})) for (const [u, v] of Object.entries(users || {})) membership.set(`${g}:${u}`, clone(v));
+      return;
+    }
+    return inMem(file) ? mem.set(path.basename(file), clone(data)) : realStore.atomicWrite(file, data);
+  },
   loadJsonSafe: (file, fallback, validate) => {
     if (!inMem(file)) return realStore.loadJsonSafe(file, fallback, validate);
     const k = path.basename(file);
@@ -62,7 +96,7 @@ require.cache[storePath].exports = {
   },
   setMembershipStanding: (g, u, standing, via) => { membership.set(`${g}:${u}`, { standing, at: Date.now(), via }); },
   clearMembershipStanding: (g, u) => { membership.delete(`${g}:${u}`); },
-  clearSeniorityAssigned: () => {},
+  clearSeniorityAssigned: (g, u) => { seniorityClears.push(`${g}:${u}`); },
   getApplicationAnswers: () => null,
   getTicket: (g, u) => ticketRows.get(`${g}:${u}`) || null,
   getTicketOwner: (g, id) => { for (const [k, v] of ticketRows) if (v === id) return k.split(':')[1]; return null; },
@@ -115,6 +149,7 @@ function makeWorld({ users = [] } = {}) {
         if (knobs.headerThrows && p.components && p.embeds && p.embeds[0] && p.embeds[0].data.title === modmail.TEXT.headerTitle) {
           throw new Error('Missing Permissions (injected)');
         }
+        if (knobs.pingThrows && p.allowedMentions && Array.isArray(p.allowedMentions.roles)) throw new Error('Missing Permissions (injected)');
         if (knobs.slowFirstSend && knobs.slowFirstSend(p)) await new Promise((r) => setTimeout(r, 40));
         const msg = { id: `${id}-m${t.sent.length + 1}`, payload: p, delete: async () => { t.deleted.push(msg.id); } };
         t.sent.push(p);
@@ -246,8 +281,14 @@ const flush = () => new Promise((r) => setImmediate(r));
 let passed = 0; let failed = 0; const queue = [];
 const test = (name, fn) => queue.push(async () => {
   alerts.length = 0; mem.clear(); membership.clear(); ticketRows.clear(); events.length = 0; ccEntries.length = 0;
+  seniorityClears.length = 0;
   membershipThrows = false;
-  try { await fn(); passed++; console.log(`ok - ${name}`); } catch (e) { failed++; console.log(`FAIL - ${name}: ${e.stack || e.message}`); }
+  try {
+    await fn();
+    // Every alert this test raised: none asks for an owner ping.
+    for (const a of alerts) assert.ok(!asksOwnerPing(a), `alert ${a.key} asks for an owner ping: ${JSON.stringify(a.opts)}`);
+    passed++; console.log(`ok - ${name}`);
+  } catch (e) { failed++; console.log(`FAIL - ${name}: ${e.stack || e.message}`); }
 });
 
 // ════════════════════════════════════════════════════════════════
@@ -257,15 +298,20 @@ const SIGNED_LITERAL = {
   openedDm: 'You are now talking to Oath Forsaken staff. Send your messages here. Staff will see them and reply here.',
   failureNotice: 'Your message didn\'t reach staff. Try again in a few minutes, or use the Contact Staff panel in the server.',
   panelTitle: '⛧ Contact Staff ⛧',
-  panelBody: '**⚠️ Report**\n⛧ Someone breaking the rules, or something wrong in the server? Tell staff what happened.\n\n**💬 Inquiry**\n⛧ Ask staff anything about the clan or the server.\n\n**🏆 Claim Reward**\n⛧ Won an event? Claim your prize from staff.\n\n**⬆️ Become a Member**\n⛧ Currently a guest? Pick your account type to become a member.\n\nEach button opens a private thread that only you and staff can see.',
+  panelBody: '**⚠️ Report**\n⛧ Someone breaking the rules, or something wrong in the server? Tell staff what happened.\n\n**💬 Inquiry**\n⛧ Ask staff anything about the clan or the server.\n\n**🏆 Claim Reward**\n⛧ Won an event? Claim your prize from staff.\n\n**⬆️ Become a Member**\n⛧ Currently a guest? Pick your account type to become a member.\n\nTap a button, then check your DMs. Staff will reply to you there.',
   buttons: ['Report', 'Inquiry', 'Claim Reward', 'Become a Member'],
   cards: {
-    report: ['⚠️ Report', 'Tell staff what happened. Say who was involved and when it happened. Add any proof you have.\n\nStaff will reply in this thread.'],
-    inquiry: ['💬 Inquiry', 'Ask your question below.\n\nStaff will reply in this thread.'],
-    claim: ['🏆 Claim Reward', 'Tell staff what you won and which event it was from.\n\nStaff will reply in this thread.'],
+    report: ['⚠️ Report', 'Tell staff what happened. Say who was involved and when it happened. Add any proof you have.\n\nReplies you send here go to the member\'s DMs.'],
+    inquiry: ['💬 Inquiry', 'Ask your question below.\n\nReplies you send here go to the member\'s DMs.'],
+    claim: ['🏆 Claim Reward', 'Tell staff what you won and which event it was from.\n\nReplies you send here go to the member\'s DMs.'],
   },
   staffOpened: 'Staff have opened a conversation with you. Anything you send here goes to them.',
+  // Dec 20, 2026 amendment: the two panel replies, no thread link.
+  panelCreated: 'Ticket created. Staff will reply in your DMs with the bot.',
+  panelAlreadyOpen: 'You already have an open ticket. Staff will reply in your DMs with the bot.',
 };
+const CREATED = { content: SIGNED_LITERAL.panelCreated };
+const ALREADY_OPEN = { content: SIGNED_LITERAL.panelAlreadyOpen };
 
 test('signed wording: every string in the engine matches the signed file byte for byte', async () => {
   assert.strictEqual(SIGNED.openedDm, SIGNED_LITERAL.openedDm);
@@ -276,9 +322,16 @@ test('signed wording: every string in the engine matches the signed file byte fo
   for (const [k, [title, desc]] of Object.entries(SIGNED_LITERAL.cards)) {
     assert.strictEqual(SIGNED.cards[k].title, title, `${k} title`);
     assert.strictEqual(SIGNED.cards[k].description, desc, `${k} description`);
-    assert.ok(desc.endsWith('Staff will reply in this thread.'), `${k} ends with the amended line`);
+    assert.ok(desc.endsWith('Replies you send here go to the member\'s DMs.'), `${k} ends with the Dec 20 closing line`);
   }
   assert.strictEqual(SIGNED.staffOpened, SIGNED_LITERAL.staffOpened);
+  assert.strictEqual(SIGNED.panelCreated, SIGNED_LITERAL.panelCreated);
+  assert.strictEqual(SIGNED.panelAlreadyOpen, SIGNED_LITERAL.panelAlreadyOpen);
+  // The superseded lines are gone from everything the engine sends.
+  const engineText = JSON.stringify(SIGNED) + JSON.stringify(conversations.REUSED);
+  for (const gone of ['Each button opens a private thread', 'Staff will reply in this thread.', 'Ticket created:', 'You already have an open ticket:']) {
+    assert.ok(!engineText.includes(gone), `superseded line still present: ${gone}`);
+  }
   // And against the signed file itself, where this machine has it.
   const candidates = [process.env.SIGNED_WORDING_FILE,
     path.join(os.homedir(), 'work', 'conversations-signed-wording.md'),
@@ -287,6 +340,7 @@ test('signed wording: every string in the engine matches the signed file byte fo
   if (file) {
     const md = fs.readFileSync(file, 'utf8');
     const all = [SIGNED.openedDm, SIGNED.failureNotice, SIGNED.panelTitle, SIGNED.panelBody, SIGNED.staffOpened,
+      SIGNED.panelCreated, SIGNED.panelAlreadyOpen,
       `Button labels (unchanged): ${Object.values(SIGNED.buttons).join(' / ')}`,
       ...Object.values(SIGNED.cards).flatMap((c) => [c.title, c.description])];
     for (const s of all) assert.ok(md.includes(s), `signed file carries: ${JSON.stringify(s.slice(0, 60))}`);
@@ -351,7 +405,7 @@ test('panel door: private staff-only thread under Contact Staff, staff roles onl
   assert.strictEqual(m.sent.length, 1, 'the panel door sends the member one DM');
   assert.strictEqual(m.sent[0].embeds[0].toJSON().description, SIGNED_LITERAL.openedDm, 'the signed opening DM, word for word');
   assert.deepStrictEqual(m.sent[0].allowedMentions, { parse: [] });
-  assert.deepStrictEqual(i.calls.editReply, [{ content: `Ticket created: <#${t.id}>` }]);
+  assert.deepStrictEqual(i.calls.editReply, [CREATED]);
   const rec = convStore()[t.id];
   assert.deepStrictEqual({ userId: rec.userId, door: rec.door, kind: rec.kind }, { userId: m.id, door: 'panel', kind: 'report' });
   assert.strictEqual(ticketRows.size, 0, 'the old ticket store is never written');
@@ -374,7 +428,7 @@ test('cross-door: panel then DM -> ONE conversation, the DM relays into the pane
   const i = panelTap(w, b, 'claim');
   await tickets.handleTicketButton(i);
   assert.strictEqual(w.parentCreated.length, 2, 'the panel opened nothing new');
-  assert.deepStrictEqual(i.calls.editReply, [{ content: `You already have an open ticket: <#${tb.id}>` }]);
+  assert.deepStrictEqual(i.calls.editReply, [ALREADY_OPEN]);
   assert.strictEqual(Object.keys(convStore()).length, 2, 'one record per member');
 });
 
@@ -526,7 +580,7 @@ test('panel door with closed DMs: the conversation opens, staff are told in the 
   assert.ok(t && convStore()[t.id], 'opened and recorded');
   assert.ok(!t.memberSet.has(m.id));
   assert.ok(t.sent.some((p) => p.content === modmail.TEXT.dmNotDelivered), 'the existing not-delivered notice, thread-side');
-  assert.deepStrictEqual(i.calls.editReply, [{ content: `Ticket created: <#${t.id}>` }]);
+  assert.deepStrictEqual(i.calls.editReply, [CREATED]);
 });
 
 test('source: the engine never adds the member to a thread', () => {
@@ -687,7 +741,9 @@ test('Become a Member: a failed Member add removes nothing, says no "Welcome abo
   assert.ok(!text.includes('Welcome aboard'), 'no welcome');
   assert.strictEqual(pw.replies[pw.replies.length - 1].content, 'Something went wrong. Try again.');
   assert.ok(pw.held.has(config.recruit.types.guest.roleId), 'Guest was NOT stripped');
-  assert.strictEqual(membership.get(`${GUILD_ID}:${u.id}`).standing, 'guest', 'standing put back, no promotion claimed');
+  assert.deepStrictEqual(membership.get(`${GUILD_ID}:${u.id}`), { standing: 'guest', at: 1, via: 'approval' }, 'standing record exactly as before, timestamp included');
+  assert.deepStrictEqual(seniorityClears, [], 'seniority marker never cleared');
+  assert.ok(!pw.held.has(config.roles.member), 'no Member role');
   assert.strictEqual(pw.generalSends.length, 0, 'no #general welcome');
   assert.strictEqual(ccEntries.length, 0, 'no checklist entry');
   const a = keyIs(`promotion-roles-failed:${u.id}`);
@@ -700,7 +756,27 @@ test('Become a Member: a failed later swap (label add) is still no welcome; no p
   await tickets.handleMemberButton(pw.i);
   assert.ok(!JSON.stringify(pw.replies).includes('Welcome aboard'));
   assert.strictEqual(membership.has(`${GUILD_ID}:${u.id}`), false, 'no standing record claims a promotion');
-  assert.ok(keyIs(`promotion-roles-failed:${u.id}`));
+  assert.ok(!pw.held.has(config.roles.member), 'the Member role was taken back off');
+  assert.ok(pw.held.has(config.recruit.types.guest.roleId), 'Guest put back on');
+  assert.deepStrictEqual(seniorityClears, [], 'seniority marker never cleared');
+  assert.strictEqual(ccEntries.length, 0, 'no checklist entry');
+  assert.strictEqual(pw.generalSends.length, 0, 'no #general welcome');
+  const a = keyIs(`promotion-roles-failed:${u.id}`);
+  assert.ok(a && /taken back off/.test(a.text));
+});
+
+test('Become a Member: a later step fails and the Member role will not come back off -> standing stays member (role-watch has nothing to finish), alert says so', async () => {
+  const u = makeUser('300000000000000061', 'fake-rho');
+  membership.set(`${GUILD_ID}:${u.id}`, { standing: 'guest', at: 1, via: 'approval' });
+  const pw = promoWorld(u, (id, op) => (op === 'add' && id === config.recruit.types.iron.roleId) || (op === 'remove' && id === config.roles.member));
+  await tickets.handleMemberButton(pw.i);
+  assert.ok(pw.held.has(config.roles.member), 'the take-back failed');
+  assert.strictEqual(membership.get(`${GUILD_ID}:${u.id}`).standing, 'member', 'record matches the role still held');
+  assert.ok(!JSON.stringify(pw.replies).includes('Welcome aboard'));
+  assert.strictEqual(pw.generalSends.length, 0);
+  assert.deepStrictEqual(seniorityClears, []);
+  const a = keyIs(`promotion-roles-failed:${u.id}`);
+  assert.ok(a && /could NOT be taken back off/.test(a.text), 'the alert says the Member role is still on');
 });
 
 test('Become a Member: the happy path still welcomes and records member standing', async () => {
@@ -709,6 +785,7 @@ test('Become a Member: the happy path still welcomes and records member standing
   await tickets.handleMemberButton(pw.i);
   assert.match(pw.replies[pw.replies.length - 1].content, /^Welcome aboard!/);
   assert.strictEqual(membership.get(`${GUILD_ID}:${u.id}`).standing, 'member');
+  assert.deepStrictEqual(seniorityClears, [`${GUILD_ID}:${u.id}`], 'the marker is cleared once every step landed');
   assert.strictEqual(alerts.length, 0);
 });
 
@@ -727,7 +804,7 @@ test('cutover: an old-store modmail conversation still relays both ways and clos
   // A panel tap points at the old conversation.
   const i = panelTap(w, m, 'report');
   await tickets.handleTicketButton(i);
-  assert.deepStrictEqual(i.calls.editReply, [{ content: 'You already have an open ticket: <#old1>' }]);
+  assert.deepStrictEqual(i.calls.editReply, [ALREADY_OPEN]);
   // Staff reply in the old thread relays on the old path.
   const before = m.sent.length;
   await conversations.handleMessage(threadMsg(w, old, STAFFER, staffMember(), 'old path reply'));
@@ -756,6 +833,20 @@ test('cutover: an old record whose thread is proven gone never reopens on the ol
   assert.deepStrictEqual(relayDescs(t), ['anyone there?']);
   assert.ok(!JSON.stringify(t.sent).includes(`<@&${DOORMAN}>`) || STAFF_ROLES.includes(DOORMAN), 'no Doorman ping');
   assert.deepStrictEqual(mem.get('modmail.json').conversations, {}, 'the dead old record dropped, as the old system always did');
+  // Fix pass, Dec 20, 2026: Bot Health is told, as when the engine
+  // clears a dead record of its own.
+  const a = keyIs(`conversations-old-record-cleared:${m.id}`);
+  assert.ok(a && a.text.includes(`<@${m.id}>`), 'Bot Health told, member named');
+  assert.strictEqual(alerts.filter((x) => x.key === a.key).length, 1, 'told once');
+});
+
+test('cutover: a live old modmail record that relays normally raises no dropped-record alert', async () => {
+  const m = makeUser('300000000000000062', 'fake-sig');
+  const w = makeWorld({ users: [m] });
+  w.makeThread('old1', MODMAIL_PARENT);
+  mem.set('modmail.json', { panelMessageId: null, conversations: { [m.id]: { threadId: 'old1', openedAt: Date.now() - 1000, openedBy: 'user' } } });
+  await conversations.handleMessage(dm(w, m, 'still around'));
+  assert.ok(!alerts.some((a) => a.key.startsWith('conversations-old-record-cleared')));
 });
 
 test('cutover: an old modmail Close button in a stale thread closes nothing of the member\'s live conversation', async () => {
@@ -782,7 +873,7 @@ test('cutover: an old open ticket blocks a new panel open and still closes on ti
   ticketRows.set(`${GUILD_ID}:${m.id}`, 'tk1');
   const i = panelTap(w, m, 'inquiry');
   await tickets.handleTicketButton(i);
-  assert.deepStrictEqual(i.calls.editReply, [{ content: 'You already have an open ticket: <#tk1>' }]);
+  assert.deepStrictEqual(i.calls.editReply, [ALREADY_OPEN]);
   assert.strictEqual(ticketRows.get(`${GUILD_ID}:${m.id}`), 'tk1', 'old record untouched');
   // Staff close it on the old path.
   const r = [];
@@ -1022,7 +1113,7 @@ test('an auto-archived thread with an open record is unarchived and reused (DM a
   const i = panelTap(w, m, 'report');
   await tickets.handleTicketButton(i);
   assert.strictEqual(t.archived, false);
-  assert.deepStrictEqual(i.calls.editReply, [{ content: `You already have an open ticket: <#${t.id}>` }]);
+  assert.deepStrictEqual(i.calls.editReply, [ALREADY_OPEN]);
 });
 
 test('a transient fetch error never reads as "thread gone": record kept, member told, nothing duplicated', async () => {
@@ -1049,22 +1140,7 @@ test('a proven unknown channel clears the record, tells Bot Health with the memb
   assert.ok(a && a.text.includes(`<@${m.id}>`));
 });
 
-test('a corrupt conversation store is quarantined by the safe loader and Bot Health is told', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conv-q-'));
-  // Drive the real loader against a scratch copy: the engine's file
-  // name in a temp dir, through store.loadJsonSafe's quarantine.
-  const file = path.join(dir, 'conversations.json');
-  fs.writeFileSync(file, '{ not json');
-  const out = realStore.loadJsonSafe(file, () => null, () => true);
-  assert.strictEqual(out, null);
-  assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('conversations.json.corrupt-')), 'moved aside, not overwritten');
-  fs.rmSync(dir, { recursive: true, force: true });
-  // The engine's own path: the file existed but did not load.
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'conversations.js'), 'utf8');
-  const body = src.slice(src.indexOf('function loadStore('), src.indexOf('function saveStore('));
-  assert.ok(/loadJsonSafe\(STORE_FILE/.test(body) && /conversations-store-quarantined/.test(body), 'safe loader + Bot Health alert');
-  assert.ok(!/\bloadJson\(/.test(src), 'never the throwing loader');
-});
+// (The corrupt-store case is asserted by behaviour in section 11, S6.)
 
 // ════════════════════════════════════════════════════════════════
 // 10. Wiring and config
@@ -1105,6 +1181,240 @@ test('retired ticket engine: archived with an ARCHIVE header, required by nothin
     assert.ok(!fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8').includes("require('./tickets-archive')"), `${f} does not require the archive`);
   }
 });
+
+
+// ════════════════════════════════════════════════════════════════
+// 11. Fix pass (Dec 20, 2026): session 3 findings
+// ════════════════════════════════════════════════════════════════
+const startModal = (w, target, msg, edits) => ({
+  customId: `modmail:start:${target.id}`, user: STAFFER, member: staffMember(), guild: w.guild, client: w.client,
+  fields: { getTextInputValue: () => msg },
+  reply: async (p) => edits.push(p), deferReply: async () => {}, editReply: async (p) => edits.push(p),
+});
+
+test('double close (ruling 7): two Close presses at the same moment -> one transcript, one public closing post; the second answers plainly', async () => {
+  const m = makeUser('300000000000000063', 'fake-tov');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'please close me'));
+  const t = w.threads.get('thread1');
+  const a = buttonTap(w, `conv:close:${t.id}`, t);
+  const b = buttonTap(w, `conv:close:${t.id}`, t, { user: { id: '100000000000000002', username: 'staffer-two' } });
+  await Promise.all([conversations.handleConversationButton(a), conversations.handleConversationButton(b)]);
+  assert.strictEqual(w.logSends.length, 1, 'one Mod-Log transcript');
+  const publicPosts = [...a.calls.followUp, ...b.calls.followUp].filter((p) => !p.ephemeral);
+  assert.strictEqual(publicPosts.length, 1, 'one public closing post');
+  const plain = [...a.calls.followUp, ...b.calls.followUp].filter((p) => p.ephemeral);
+  assert.deepStrictEqual(plain, [{ content: conversations.TEXT.closeInFlight, ephemeral: true }], 'the second press is told plainly');
+  assert.strictEqual(events.filter((e) => e === `archive:${t.id}:true`).length, 1, 'archived once');
+  assert.strictEqual(convStore()[t.id], undefined, 'closed');
+  assert.strictEqual(convLog(m.id).filter((e) => e.from === 'system' && /closed by staff/.test(e.text)).length, 1, 'one close in the log');
+  // Once the first close finished, a later press is the ordinary "nothing open".
+  const c = buttonTap(w, `conv:close:${t.id}`, t);
+  await conversations.handleConversationButton(c);
+  assert.strictEqual(c.calls.followUp[0].content, 'There is no open conversation with that member to close.');
+});
+
+test('per-line // (ruling 9): a mixed staff message relays every line but the // line; the thread keeps the whole message', async () => {
+  const m = makeUser('300000000000000064', 'fake-uli');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'hi'));
+  const t = w.threads.get('thread1');
+  const msg = threadMsg(w, t, STAFFER, staffMember(), 'Thanks for waiting.\n// secret: check their alts first\nWe will sort it today.');
+  await conversations.handleMessage(msg);
+  const out = m.sent[m.sent.length - 1];
+  assert.strictEqual(out.embeds[0].toJSON().description, 'Thanks for waiting.\nWe will sort it today.', 'only the visible lines reach the member');
+  assert.ok(!JSON.stringify(m.sent).includes('secret') && !JSON.stringify(m.sent).includes('//'), 'the held line never reaches the member');
+  assert.deepStrictEqual(convLog(m.id).filter((e) => e.from === 'staff').map((e) => e.text), ['Thanks for waiting.\nWe will sort it today.'], 'the transcript logs what was sent');
+  assert.ok(msg.deleted, 'mirrored as the staff embed');
+  assert.match(t.sent[t.sent.length - 1].embeds[0].toJSON().description, /secret: check their alts first/, 'staff still see the whole message in the thread');
+  // A held line first, an indented held line, and only held lines.
+  const before = m.sent.length;
+  await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), '// note up top\nVisible answer'));
+  assert.strictEqual(m.sent[m.sent.length - 1].embeds[0].toJSON().description, 'Visible answer');
+  const only = threadMsg(w, t, STAFFER, staffMember(), '// one\n   // two');
+  await conversations.handleMessage(only);
+  assert.strictEqual(m.sent.length, before + 1, 'a message of only // lines relays nothing');
+  assert.ok(!only.deleted, 'and stays as typed in the thread');
+});
+
+test('per-line // (ruling 9): the staff Start modal first message holds back its // lines; only // lines relays nothing', async () => {
+  const m = makeUser('300000000000000065', 'fake-val');
+  const n = makeUser('300000000000000066', 'fake-wen');
+  const w = makeWorld({ users: [m, n] });
+  const edits = [];
+  await conversations.handleStartModal(startModal(w, m, '// internal: check their alts first\nHi, staff here. Got a minute?', edits));
+  assert.strictEqual(m.sent.length, 1);
+  assert.strictEqual(m.sent[0].content, SIGNED.staffOpened);
+  assert.strictEqual(m.sent[0].embeds[0].toJSON().description, 'Hi, staff here. Got a minute?');
+  assert.ok(!JSON.stringify(m.sent).includes('internal') && !JSON.stringify(m.sent).includes('//'), 'the // line never reaches the member');
+  const t1 = w.threads.get('thread1');
+  assert.match(relayDescs(t1)[0], /internal: check their alts first/, 'the thread mirror keeps the whole message');
+  assert.deepStrictEqual(convLog(m.id).filter((e) => e.from === 'staff').map((e) => e.text), ['Hi, staff here. Got a minute?']);
+  // Only // lines: nothing reaches the member; the staff-opened line waits for the first real message.
+  await conversations.handleStartModal(startModal(w, n, '// just a note for staff', edits));
+  assert.strictEqual(n.sent.length, 0, 'nothing relayed');
+  const t2 = w.threads.get('thread2');
+  assert.match(relayDescs(t2)[0], /just a note for staff/, 'the note is kept in the thread for staff');
+  assert.strictEqual(convStore()[t2.id].staffLinePending, true, 'the staff-opened line still waits');
+  await conversations.handleMessage(threadMsg(w, t2, STAFFER, staffMember(), 'Hello'));
+  assert.strictEqual(n.sent[0].content, SIGNED.staffOpened);
+  assert.strictEqual(n.sent[0].embeds[0].toJSON().description, 'Hello');
+});
+
+test('R1e: a staff start for a member with an OLD modmail conversation points at it and opens nothing', async () => {
+  const m = makeUser('300000000000000067', 'fake-xia');
+  const w = makeWorld({ users: [m] });
+  w.makeThread('oldmm1', MODMAIL_PARENT);
+  mem.set('modmail.json', { panelMessageId: null, conversations: { [m.id]: { threadId: 'oldmm1', openedAt: Date.now() - 1000, openedBy: 'user' } } });
+  const edits = [];
+  await conversations.handleStartModal(startModal(w, m, 'hello', edits));
+  assert.deepStrictEqual(edits, [{ content: `**fake-xia** already has an open conversation: <#oldmm1>` }]);
+  assert.strictEqual(w.parentCreated.length + w.modmailParent.created.length, 0, 'nothing opened');
+  assert.strictEqual(m.sent.length, 0, 'nothing sent to the member');
+  assert.deepStrictEqual(convStore(), {});
+  assert.strictEqual(alerts.length, 0);
+});
+
+test('R1e: a staff start for a member with an OLD open ticket points at it and opens nothing', async () => {
+  const m = makeUser('300000000000000068', 'fake-yul');
+  const w = makeWorld({ users: [m] });
+  const tk = w.makeThread('tk9', CONTACT_ID);
+  w.guild.channels.cache.set('tk9', tk);
+  ticketRows.set(`${GUILD_ID}:${m.id}`, 'tk9');
+  const edits = [];
+  await conversations.handleStartModal(startModal(w, m, 'hello', edits));
+  assert.deepStrictEqual(edits, [{ content: `**fake-yul** already has an open conversation: <#tk9>` }]);
+  assert.strictEqual(w.parentCreated.length, 0, 'nothing opened');
+  assert.strictEqual(m.sent.length, 0);
+  assert.strictEqual(ticketRows.get(`${GUILD_ID}:${m.id}`), 'tk9', 'old record untouched');
+});
+
+test('R1f: a panel tap, two DMs and a staff start for one member at the same moment -> ONE conversation', async () => {
+  const m = makeUser('300000000000000069', 'fake-zed');
+  const w = makeWorld({ users: [m] });
+  // Slow thread creation widens the window two unserialised opens would race through.
+  const create = w.contact.threads.create;
+  w.contact.threads.create = async (opts) => { await new Promise((r) => setTimeout(r, 30)); return create(opts); };
+  const tap = panelTap(w, m, 'report');
+  const edits = [];
+  await Promise.all([
+    tickets.handleTicketButton(tap),
+    conversations.handleMessage(dm(w, m, 'first dm')),
+    conversations.handleMessage(dm(w, m, 'second dm')),
+    conversations.handleStartModal(startModal(w, m, '', edits)),
+  ]);
+  assert.strictEqual(w.parentCreated.length, 1, 'one thread');
+  assert.strictEqual(Object.keys(convStore()).length, 1, 'one record');
+  const t = w.threads.get('thread1');
+  assert.deepStrictEqual(relayDescs(t).filter((d) => /dm$/.test(d)), ['first dm', 'second dm'], 'both DMs in the one thread, in order');
+  assert.strictEqual(m.sent.filter((p) => p.embeds && p.embeds[0].toJSON().description === SIGNED_LITERAL.openedDm).length, 1, 'one opening DM');
+});
+
+test('S6: a corrupt conversation store is quarantined and Bot Health is told (behaviour, real files in a scratch copy)', async () => {
+  const out = runInScratch(`
+    const fs = require('fs'); const path = require('path');
+    const alerts = [];
+    const hp = require.resolve('./src/bot-health');
+    require.cache[hp] = { id: hp, filename: hp, loaded: true, exports: { ...require('./src/bot-health'), alertHealth: async (c, key, text, opts) => { alerts.push({ key, text: String(text), opts: opts === undefined ? null : opts }); return true; } } };
+    const conv = require('./src/conversations');
+    fs.writeFileSync(conv.STORE_FILE, '{ not json');
+    const state = conv.loadStore({ fake: true });
+    setImmediate(() => {
+      console.log('RESULT ' + JSON.stringify({ state, alerts, files: fs.readdirSync(path.dirname(conv.STORE_FILE)) }));
+    });
+  `);
+  assert.deepStrictEqual(out.state, { conversations: {} }, 'the engine reads no conversations from it');
+  assert.ok(!out.files.includes('conversations.json'), 'the corrupt file is no longer in place');
+  assert.ok(out.files.some((f) => f.startsWith('conversations.json.corrupt-')), 'moved aside, not overwritten');
+  const a = out.alerts.find((x) => x.key === 'conversations-store-quarantined');
+  assert.ok(a, 'Bot Health told');
+  assert.ok(/quarantined/.test(a.text));
+  assert.ok(!(a.opts && a.opts.pingOwner), 'asks for no owner ping');
+  allAlerts.push({ key: a.key, text: a.text, opts: a.opts || undefined });
+});
+
+test('alert sites: the opening ping failing and the Mod-Log transcript failing each alert, naming the member', async () => {
+  const m = makeUser('300000000000000070', 'fake-amo');
+  const w = makeWorld({ users: [m] });
+  w.knobs.pingThrows = true;
+  await tickets.handleTicketButton(panelTap(w, m, 'inquiry'));
+  assert.ok(keyIs(`conversations-ping-failed:${m.id}`));
+  w.knobs.pingThrows = false;
+  w.knobs.logThrows = true;
+  const t = w.threads.get('thread1');
+  await conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
+  assert.ok(keyIs(`conversations-log-failed:${m.id}`));
+  // A staff start that cannot open.
+  const n = makeUser('300000000000000071', 'fake-bix');
+  w.directory.set(n.id, n);
+  w.knobs.createThrows = true;
+  await conversations.handleStartModal(startModal(w, n, 'hi', []));
+  assert.ok(alerts.some((a) => a.key === `conversations-open-failed:${n.id}` && /staff-started/.test(a.text)));
+});
+
+// Every alert site in src/conversations.js and src/tickets.js, each
+// identified by its key and text. Session 3 ruling 10: the per-site
+// ping must be guarded, so every site has to have fired at least once
+// in this run, and no call may ask for an owner ping (main's default:
+// alerts ping nobody; opts.pingOwner is the one opt-in).
+const ALERT_SITES = [
+  ['store quarantined', /^conversations-store-quarantined$/],
+  ['engine record cleared', /^conversations-record-cleared:/],
+  ['ping config missing', /^conversations-ping-config-missing$/],
+  ['opening ping failed', /^conversations-ping-failed:/],
+  ['standing lookup failed', /^conversations-standing-failed:/],
+  ['header failed', /^conversations-header-failed:/],
+  ['panel open failed', /^conversations-open-failed:/, /Contact Staff/],
+  ['DM open failed', /^conversations-open-failed:/, /a DM from .* could not be opened/],
+  ['DM relay failed / nothing relayable', /^conversations-relay-failed:/],
+  ['old record dropped at handback', /^conversations-old-record-cleared:/],
+  ['close failed', /^conversations-close-failed:/],
+  ['transcript to Mod-Log failed', /^conversations-log-failed:/],
+  ['staff start open failed', /^conversations-open-failed:/, /staff-started/],
+  ['promotion did not complete', /^promotion-roles-failed:/],
+];
+test('alert sites (ruling 10): every alert site fired in this run with its options recorded, and none asks for an owner ping', async () => {
+  // Make sure the sites only some tests reach have fired too.
+  {
+    const u = makeUser('300000000000000072', 'fake-cyr');
+    const w = makeWorld({ users: [u] });
+    w.knobs.createThrows = true;
+    await tickets.handleTicketButton(panelTap(w, u, 'report'));
+  }
+  const seen = allAlerts.concat(alerts);
+  const missing = ALERT_SITES.filter(([, k, t]) => !seen.some((a) => k.test(a.key) && (!t || t.test(a.text)))).map(([n]) => n);
+  assert.deepStrictEqual(missing, [], 'every alert site was exercised');
+  const pinging = seen.filter(asksOwnerPing).map((a) => a.key);
+  assert.deepStrictEqual(pinging, [], 'no alert asks for an owner ping');
+  // The site list is complete: one entry per alertHealth call in the
+  // two files; notDelivered is one call carrying two of the listed
+  // sites (DM open failed, DM relay failed), hence one fewer call.
+  const calls = ['conversations.js', 'tickets.js']
+    .map((f) => (fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8').match(/\balertHealth\(/g) || []).length)
+    .reduce((x, y) => x + y, 0);
+  assert.strictEqual(calls, ALERT_SITES.length - 1, `alertHealth call count (${calls}) matches the site list`);
+});
+
+// Runs a short script against a throwaway copy of src/ (real files,
+// never the real data/), printing one RESULT line of JSON.
+function runInScratch(script) {
+  const { execFileSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'conv-scratch-'));
+  try {
+    const root = path.join(__dirname, '..');
+    fs.cpSync(path.join(root, 'src'), path.join(dir, 'src'), { recursive: true });
+    for (const f of ['config.json', 'package.json']) if (fs.existsSync(path.join(root, f))) fs.copyFileSync(path.join(root, f), path.join(dir, f));
+    if (fs.existsSync(path.join(root, 'node_modules'))) fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'dir');
+    fs.mkdirSync(path.join(dir, 'data'));
+    fs.writeFileSync(path.join(dir, 'run.js'), script);
+    const stdout = execFileSync(process.execPath, ['run.js'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const line = stdout.split('\n').find((l) => l.startsWith('RESULT '));
+    if (!line) throw new Error(`scratch run printed no RESULT:\n${stdout}`);
+    return JSON.parse(line.slice('RESULT '.length));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 (async () => {
   for (const t of queue) await t();

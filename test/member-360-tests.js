@@ -321,6 +321,67 @@ async function runHandlers() {
     ok('past conversations: read through the engine (both logs); a quarantined log reads unavailable, not None');
   }
   {
+    // Fix pass (Dec 20, 2026), session 3 S4 + S5: the history count
+    // driven for real, through Member 360's live reader, against real
+    // log files in a throwaway copy of src/ (never the real data/).
+    const D1 = Date.parse('2026-11-10T15:00:00Z');
+    const D2 = Date.parse('2026-12-05T15:00:00Z');
+    const D3 = Date.parse('2026-12-12T15:00:00Z');
+    const closed = (at) => ({ at, from: 'system', text: 'Conversation closed by staff.' });
+    // S4: the engine log counts, alongside the old modmail log.
+    let out = runInScratch(`
+      const fs = require('fs');
+      const conv = require('./src/conversations');
+      const mm = require('./src/modmail');
+      const m360 = require('./src/member-360');
+      fs.writeFileSync(mm.LOG_FILE || require('path').join(__dirname, 'data', 'modmail-log.json'), JSON.stringify({ '${TARGET.id}': [${JSON.stringify(closed(D1))}] }));
+      fs.writeFileSync(conv.LOG_FILE, JSON.stringify({
+        '${TARGET.id}': [{ at: ${D2 - 5000}, from: 'user', text: 'hi', threadId: 't1' }, ${JSON.stringify({ ...closed(D2), threadId: 't1' })}, ${JSON.stringify({ ...closed(D3), threadId: 't2' })}],
+        '999999999999999999': [${JSON.stringify(closed(D3))}],
+      }));
+      const d = m360.buildCardData('${TARGET.id}', { ...m360.liveReaders('g', null), now: () => ${NOW} });
+      console.log('RESULT ' + JSON.stringify({ field: d.fields.modmail }));
+    `);
+    assert.strictEqual(out.field.ok, true);
+    assert.strictEqual(out.field.count, 3, 'one old modmail close + two engine closes');
+    assert.strictEqual(out.field.value, '3 · last closed Dec 12, 2026', 'the most recent close is the engine one');
+    ok('S4: past conversations count the engine log (real files): old modmail + engine closes, latest close across both');
+
+    // S5: a corrupt engine log is quarantined, Member 360 shows no
+    // history count ("Unavailable", never a false "None" and never a
+    // number), and nothing throws to the caller - also on a second read.
+    out = runInScratch(`
+      const fs = require('fs'); const path = require('path');
+      const conv = require('./src/conversations');
+      const m360 = require('./src/member-360');
+      fs.writeFileSync(conv.LOG_FILE, '{ "${TARGET.id}": [ not json');
+      const res = {};
+      try {
+        res.first = m360.buildCardData('${TARGET.id}', { ...m360.liveReaders('g', null), now: () => ${NOW} }).fields.modmail;
+        res.files = fs.readdirSync(path.dirname(conv.LOG_FILE));
+        res.inPlace = fs.existsSync(conv.LOG_FILE) ? JSON.parse(fs.readFileSync(conv.LOG_FILE, 'utf8')) : null;
+        res.second = m360.buildCardData('${TARGET.id}', { ...m360.liveReaders('g', null), now: () => ${NOW} }).fields.modmail;
+        // A reader that quarantines first (the transcript build's loadLog)
+        // must not turn the log into a false "None" either.
+        fs.rmSync(conv.LOG_FILE, { force: true });
+        fs.writeFileSync(conv.LOG_FILE, '{ broken');
+        conv.loadLog();
+        res.afterReaderFirst = m360.buildCardData('${TARGET.id}', { ...m360.liveReaders('g', null), now: () => ${NOW} }).fields.modmail;
+        res.threw = false;
+      } catch (e) { res.threw = e.message; }
+      console.log('RESULT ' + JSON.stringify(res));
+    `);
+    assert.strictEqual(out.threw, false, 'nothing throws to the caller');
+    for (const k of ['first', 'second', 'afterReaderFirst']) {
+      assert.strictEqual(out[k].ok, false, `${k}: no history read`);
+      assert.strictEqual(out[k].value, m360.TEXT.unavailable, `${k}: shows Unavailable, not None and not a count`);
+      assert.strictEqual(out[k].count, undefined, `${k}: no count`);
+    }
+    assert.ok(out.files.some((f) => f.startsWith('conversations-log.json.corrupt-')), 'the corrupt engine log is quarantined (moved aside)');
+    assert.ok(out.inPlace && out.inPlace._quarantinedAt, 'the quarantine marker stands in its place');
+    ok('S5: a corrupt engine log is quarantined, reads as Unavailable (no history count), never throws to the caller');
+  }
+  {
     // Router + Staff Controls wiring.
     const { routeButton } = require('../src/buttons');
     const i = ix({ user: STAFF, staff: true, customId: 'm360:open' });
@@ -333,6 +394,30 @@ async function runHandlers() {
     assert.strictEqual(btn.label, 'Member 360');
     assert.ok(sc.TEXT.lines.some((l) => l.startsWith('Member 360 - ')), 'with its panel line');
     ok('buttons.js routes m360:*, and Staff Controls shows the Member 360 button and line');
+  }
+}
+
+// Runs a short script against a throwaway copy of src/ (real files,
+// never the real data/), printing one RESULT line of JSON.
+function runInScratch(script) {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { execFileSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'm360-scratch-'));
+  try {
+    const root = path.join(__dirname, '..');
+    fs.cpSync(path.join(root, 'src'), path.join(dir, 'src'), { recursive: true });
+    for (const f of ['config.json', 'package.json']) if (fs.existsSync(path.join(root, f))) fs.copyFileSync(path.join(root, f), path.join(dir, f));
+    if (fs.existsSync(path.join(root, 'node_modules'))) fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'dir');
+    fs.mkdirSync(path.join(dir, 'data'));
+    fs.writeFileSync(path.join(dir, 'run.js'), script);
+    const stdout = execFileSync(process.execPath, ['run.js'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const line = stdout.split('\n').find((l) => l.startsWith('RESULT '));
+    if (!line) throw new Error(`scratch run printed no RESULT:\n${stdout}`);
+    return JSON.parse(line.slice('RESULT '.length));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 

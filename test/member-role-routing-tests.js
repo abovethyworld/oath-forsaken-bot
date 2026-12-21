@@ -5,6 +5,24 @@
 // Discord connection. These write to data/: run them through the sandbox
 // runner (bash tools/run-suites.sh tests), never bare against a live data/.
 const assert = require('node:assert');
+// Recorded before tickets.js loads (it binds addEntry at load): every
+// CC checklist entry and Bot Health alert the promotion makes, with
+// the options each alert passes. Both still run through to the real
+// module, so the happy paths behave as before.
+const ccCalls = [];
+const ccPath = require.resolve('../src/cc-checklist');
+const realCc = require('../src/cc-checklist');
+require.cache[ccPath].exports = { ...realCc, addEntry: async (...a) => { ccCalls.push(a.slice(1, 4)); return realCc.addEntry(...a); } };
+const healthCalls = [];
+const healthPath = require.resolve('../src/bot-health');
+const realHealth = require('../src/bot-health');
+require.cache[healthPath].exports = {
+  ...realHealth,
+  alertHealth: async (client, key, text, opts) => {
+    healthCalls.push({ key, text: String(text), opts: opts === undefined ? undefined : { ...opts } });
+    return realHealth.alertHealth(client, key, text, opts);
+  },
+};
 const config = require('../src/config');
 const recruit = require('../src/recruit');
 const roleWatch = require('../src/role-watch');
@@ -475,6 +493,127 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     assert.strictEqual(store.getApplicationAnswers('g-tix', userId).gameMode, null);
     assert.strictEqual(teams.getStatedBadge(userId, rsn) || null, null);
   });
+
+  console.log('\nBecome a Member: a half-failed promotion is rolled back (fix pass, Dec 20, 2026)');
+  // Session 3 ruling 8 FAIL: a step failing AFTER the Member role add
+  // left the Member role on and rewrote the standing record with a new
+  // timestamp, the seniority marker was already cleared, and role-watch
+  // then finished the promotion and welcomed them ~5 s later. Now: the
+  // Member role comes back off, Guest/Friend go back on, the standing
+  // record on disk is byte-identical, the marker is untouched, and no
+  // welcome, checklist entry or pick write follows. role-watch is then
+  // driven for real on the final state: it classifies nothing.
+  {
+    const fs = require('fs');
+    const path = require('path');
+    const store = require('../src/store');
+    const teams = require('../src/teams');
+    const { bottomRankEntry } = require('../src/utils');
+    const MEMBERSHIP = path.join(__dirname, '..', 'data', 'membership.json');
+    const readBytes = () => (fs.existsSync(MEMBERSHIP) ? fs.readFileSync(MEMBERSHIP) : null);
+    const types = config.recruit.types;
+    const initiate = bottomRankEntry().roleId;
+    // Held before the attempt: Guest, Friend and the OTHER label, so
+    // every step after the Member add actually runs.
+    const HELD = [R.guest, R.friend, types.main.roleId];
+    const STEPS = [
+      ['remove Guest', (id, op) => op === 'remove' && id === R.guest],
+      ['remove Friend', (id, op) => op === 'remove' && id === R.friend],
+      ['add Iron label', (id, op) => op === 'add' && id === types.iron.roleId],
+      ['remove the other label', (id, op) => op === 'remove' && id === types.main.roleId],
+      ['add the new member tenure rank', (id, op) => op === 'add' && id === initiate],
+    ];
+    function failingMember(userId, held, failOn) {
+      const m = new Map(held.map((id) => [id, { id }]));
+      const cache = { has: (id) => m.has(id), some: (fn) => [...m.values()].some(fn), get: (id) => m.get(id), keys: () => m.keys() };
+      const log = { added: [], removed: [] };
+      return {
+        id: userId, log,
+        roles: {
+          cache,
+          add: async (r) => { const id = (r && r.id) || r; if (failOn(id, 'add')) throw new Error('Missing Permissions (injected)'); log.added.push(id); m.set(id, { id }); },
+          remove: async (id) => { if (failOn(id, 'remove')) throw new Error('Missing Permissions (injected)'); log.removed.push(id); m.delete(id); },
+        },
+      };
+    }
+    async function halfFail(label, failOn, { guildId = 'g-tix', prior = true } = {}) {
+      const userId = `u-half-${label.replace(/\W+/g, '').toLowerCase()}-${Date.now() % 100000}`;
+      const rsn = `Fake Half ${userId.slice(-5)}`;
+      teams.addRsn(userId, rsn);
+      store.setApplicationAnswers(guildId, userId, { rsn, gameMode: null, prelink: { names: [{ name: rsn, badge: null }], linkState: 'typed', dropped: [] } });
+      if (prior) store.setMembershipStanding(guildId, userId, 'guest', 'approval');
+      store.markSeniorityAssigned(guildId, { [userId]: 'Zealot' });
+      const markerBefore = JSON.stringify(store.getSeniorityAssigned(guildId)[userId]);
+      const answersBefore = JSON.stringify(store.getApplicationAnswers(guildId, userId));
+      // Stage the pick (RSN on file), then confirm with the failing member.
+      const pickTap = ticketInteraction('member:pick:ironman', HELD);
+      pickTap.guild.id = guildId; pickTap.member.id = userId; pickTap.user.id = userId;
+      await tickets.handleMemberButton(pickTap);
+      const confirm = ticketInteraction('member:confirm', HELD);
+      confirm.guild.id = guildId; confirm.user.id = userId; confirm.client = {};
+      confirm.member = failingMember(userId, HELD, failOn);
+      const before = readBytes();
+      ccCalls.length = 0; healthCalls.length = 0;
+      await tickets.handleMemberButton(confirm);
+      return { userId, rsn, confirm, before, after: readBytes(), markerBefore, answersBefore, guildId };
+    }
+    for (const [label, failOn] of STEPS) {
+      await t(`half-failed promotion (${label} fails): Member off, standing byte-identical, marker intact, no welcome/checklist/pick write`, async () => {
+        const r = await halfFail(label, failOn);
+        const m = r.confirm.member;
+        assert.ok(r.confirm.member.log.added.includes(R.member), 'the Member add itself went through first');
+        assert.ok(!m.roles.cache.has(R.member), 'the Member role was taken back off');
+        assert.ok(m.roles.cache.has(R.guest), 'Guest held again');
+        assert.ok(m.roles.cache.has(R.friend), 'Friend held again');
+        assert.ok(r.before && r.after && r.before.equals(r.after), 'data/membership.json is byte-identical to before the attempt');
+        assert.strictEqual(store.getMembership(r.guildId)[r.userId].at === undefined, false);
+        assert.strictEqual(JSON.stringify(store.getSeniorityAssigned(r.guildId)[r.userId]), r.markerBefore, 'seniority marker intact');
+        assert.strictEqual(JSON.stringify(store.getApplicationAnswers(r.guildId, r.userId)), r.answersBefore, 'no pick write');
+        assert.strictEqual(teams.getStatedBadge(r.userId, r.rsn) || null, null, 'no stated badge');
+        assert.strictEqual(ccCalls.length, 0, 'no CC checklist entry');
+        assert.strictEqual(r.confirm.posts.length, 0, 'no welcome in #general');
+        assert.ok(!JSON.stringify(r.confirm.replies).includes('Welcome aboard'), 'not told Welcome aboard');
+        // Bot Health is told, and the call asks for no owner ping.
+        const a = healthCalls.find((h) => h.key === `promotion-roles-failed:${r.userId}`);
+        assert.ok(a && a.text.includes(`<@${r.userId}>`), 'alert names the member');
+        assert.ok(!(a.opts && a.opts.pingOwner), 'the promotion alert asks for no owner ping');
+        // role-watch, driven for real on what is left: nothing to do.
+        const rec = store.getMembership(r.guildId)[r.userId];
+        assert.strictEqual(roleWatch.classify({ standing: rec.standing, roleIds: new Set(m.roles.cache.keys()), isBot: false }), null, 'classify: nothing');
+        const welcomes = [];
+        const guild = { id: r.guildId, members: { cache: new Map([[r.userId, m]]) }, channels: { cache: { get: () => ({ send: async (p) => { welcomes.push(p); } }) } } };
+        const oldMember = { id: r.userId, guild, user: { bot: false }, roles: { cache: new Map([[R.member, { id: R.member }], [R.friend, { id: R.friend }]]) } };
+        const newMember = { id: r.userId, guild, user: { bot: false }, roles: m.roles };
+        await roleWatch.onMemberUpdate({ channels: { fetch: async () => null } }, oldMember, newMember, { settleMs: 0 });
+        assert.strictEqual(welcomes.length, 0, 'role-watch posts no welcome');
+        assert.strictEqual(store.getMembership(r.guildId)[r.userId].standing, 'guest', 'role-watch writes no member standing');
+        assert.ok(r.before.equals(readBytes()), 'still byte-identical after role-watch ran');
+        assert.strictEqual(ccCalls.length, 0, 'role-watch queues no checklist entry');
+      });
+    }
+    await t('half-failed promotion with NO prior standing record (fresh guild): the file is byte-identical, no empty guild key left', async () => {
+      // Seed the guild-less file state first so "before" exists on disk.
+      const guildId = `g-fresh-${Date.now() % 100000}`;
+      const r = await halfFail('fresh', STEPS[2][1], { guildId, prior: false });
+      assert.ok(r.before && r.before.equals(r.after), 'byte-identical');
+      assert.strictEqual(store.getMembership(guildId)[r.userId], undefined);
+    });
+    await t('a promotion whose Member add fails changes no role and clears no seniority marker', async () => {
+      const r = await halfFail('memberadd', (id, op) => op === 'add' && id === R.member);
+      assert.deepStrictEqual(r.confirm.member.log, { added: [], removed: [] }, 'no role changed');
+      assert.ok(r.before.equals(r.after), 'byte-identical');
+      assert.strictEqual(JSON.stringify(store.getSeniorityAssigned(r.guildId)[r.userId]), r.markerBefore, 'marker intact');
+    });
+    await t('a full promotion clears the seniority marker, only after every step', async () => {
+      const userId = `u-full-${Date.now() % 100000}`;
+      store.markSeniorityAssigned('g-tix', { [userId]: 'Zealot' });
+      const i = ticketInteraction('member:pick:ironman', [R.guest]);
+      i.member.id = userId; i.user.id = userId;
+      await tickets.handleMemberButton(i);
+      assert.match(i.replies[i.replies.length - 1].content, /^Welcome aboard!/);
+      assert.strictEqual(store.getSeniorityAssigned('g-tix')[userId], undefined, 'marker cleared on success');
+    });
+  }
 
   console.log('\nGates');
   await t('bounty / bump / suggestions gates list Member + Friend, not the labels', () => {

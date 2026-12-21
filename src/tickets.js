@@ -22,6 +22,8 @@ const {
   ButtonStyle,
   PermissionFlagsBits,
 } = require('discord.js');
+const fs = require('node:fs');
+const path = require('node:path');
 const config = require('./config');
 const store = require('./store');
 const { isStaff, buildPromotionWelcome, bottomRankEntry, rankShortName, heldRankShortOf } = require('./utils');
@@ -418,6 +420,47 @@ async function recordMemberPick(client, guildId, userId, gameMode, badge) {
   }
 }
 
+// ---- Exact standing restore (fix pass, Dec 20, 2026) ---------------
+// A failed promotion must leave data/membership.json exactly as it was
+// before the attempt (session 3 ruling 8). The store's setter stamps a
+// fresh timestamp, so the snapshot/restore pair reads and writes the
+// file itself: same path, same strict read (a file that will not parse
+// throws and is left untouched, as store.loadJson does) and the same
+// atomic write the store uses.
+const MEMBERSHIP_FILE = path.join(__dirname, '..', 'data', 'membership.json');
+function readMembershipFileStrict() {
+  try {
+    return JSON.parse(fs.readFileSync(MEMBERSHIP_FILE, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return {};
+    throw err;
+  }
+}
+function snapshotMembershipRecord(guildId, userId) {
+  const data = readMembershipFileStrict();
+  const map = data[guildId];
+  const guildExisted = !!(map && typeof map === 'object');
+  const existed = guildExisted && Object.prototype.hasOwnProperty.call(map, userId);
+  return { guildExisted, existed, record: existed ? JSON.parse(JSON.stringify(map[userId])) : null };
+}
+// Puts the snapshot back, but only over the record this attempt wrote
+// (anything else changed it meanwhile: leave it). Returns true when
+// the record is back as it was.
+function restoreMembershipRecord(guildId, userId, snapshot, written) {
+  const data = readMembershipFileStrict();
+  const map = data[guildId] && typeof data[guildId] === 'object' ? data[guildId] : null;
+  const current = map ? map[userId] : undefined;
+  if (JSON.stringify(current) !== JSON.stringify(written)) return false;
+  if (snapshot.existed) {
+    map[userId] = snapshot.record;
+  } else {
+    if (map) delete map[userId];
+    if (map && !snapshot.guildExisted && !Object.keys(map).length) delete data[guildId];
+  }
+  store.atomicWrite(MEMBERSHIP_FILE, data);
+  return true;
+}
+
 // The promotion itself. The interaction is already deferred (reply or
 // update) by whichever path got here.
 async function executePromotion(interaction, choice, badge = null) {
@@ -444,25 +487,23 @@ async function executePromotion(interaction, choice, badge = null) {
   // Recorded BEFORE the first role add so role-watch's promotion path,
   // which fires on the Member role landing, sees a member and posts no
   // second welcome for this same promotion. The record it replaces is
-  // kept so a failed role swap can put it back (merge session 2,
-  // Dec 20, 2026: the standing write must never claim a promotion
-  // that did not complete).
-  let priorStanding = null;
+  // snapshotted so a failed promotion puts it back EXACTLY, timestamp
+  // included (fix pass, Dec 20, 2026, session 3 ruling 8: a failed
+  // promotion writes nothing).
+  let snapshot = null;
   try {
-    priorStanding = (store.getMembership(guild.id) || {})[member.id] || null;
-  } catch { priorStanding = null; }
-  try {
-    store.setMembershipStanding(guild.id, member.id, 'member', 'promotion');
+    snapshot = snapshotMembershipRecord(guild.id, member.id);
   } catch (e) {
-    console.error('[tickets.js] Membership record failed:', e.message);
+    console.error('[tickets.js] Membership snapshot failed:', e.message);
   }
-  // Same fresh start as a re-approval (fix pass): a returning
-  // ex-member's stale seniority-assigned marker must not make the
-  // sync skip ranking them forever.
-  try {
-    store.clearSeniorityAssigned(guild.id, member.id);
-  } catch (e) {
-    console.error('[tickets.js] Seniority marker clear failed:', e.message);
+  let written = null;
+  if (snapshot) {
+    try {
+      store.setMembershipStanding(guild.id, member.id, 'member', 'promotion');
+      written = (store.getMembership(guild.id) || {})[member.id] || null;
+    } catch (e) {
+      console.error('[tickets.js] Membership record failed:', e.message);
+    }
   }
 
   // Member on, Guest/Friend off. Member is what makes them a member; the
@@ -471,9 +512,13 @@ async function executePromotion(interaction, choice, badge = null) {
   // Oath Forsakers is deliberately not touched here (open call).
   // Every role change is checked (merge session 2, inventory: a failed
   // Member add still stripped Guest/Friend and said "Welcome aboard"):
-  // if the Member add fails nothing is removed; if any change fails the
-  // member is not welcomed, the standing record goes back to what it
-  // was, and Bot Health is told who and what.
+  // if the Member add fails nothing is removed. If any later change
+  // fails (fix pass, Dec 20, 2026, session 3 ruling 8) the Member role
+  // comes back off and any Guest/Friend this attempt removed goes back
+  // on, so the member holds no Member role and role-watch has nothing
+  // to finish; the standing record goes back byte for byte; the
+  // seniority marker is never touched; nobody is welcomed, nothing is
+  // queued or written; Bot Health is told who and what.
   const entry = bottomRankEntry();
   const heldRank = heldRankShortOf(member);
   const failed = [];
@@ -484,34 +529,77 @@ async function executePromotion(interaction, choice, badge = null) {
       return false;
     }
   };
+  const removedAccess = [];
   const memberOn = await step('add Member', () => member.roles.add(config.roles.member, 'Guest to member promotion'));
   if (memberOn) {
     if (types.guest?.roleId && member.roles.cache.has(types.guest.roleId)) {
-      await step('remove Guest', () => member.roles.remove(types.guest.roleId, 'Guest to member promotion'));
+      if (await step('remove Guest', () => member.roles.remove(types.guest.roleId, 'Guest to member promotion'))) removedAccess.push(types.guest.roleId);
     }
-    if (config.roles.friend && member.roles.cache.has(config.roles.friend)) {
-      await step('remove Friend', () => member.roles.remove(config.roles.friend, 'Friend to member promotion'));
+    if (!failed.length && config.roles.friend && member.roles.cache.has(config.roles.friend)) {
+      if (await step('remove Friend', () => member.roles.remove(config.roles.friend, 'Friend to member promotion'))) removedAccess.push(config.roles.friend);
     }
-    await step(`add ${t.label || choice} label`, () => member.roles.add(t.roleId, 'Guest to member promotion'));
+    if (!failed.length) await step(`add ${t.label || choice} label`, () => member.roles.add(t.roleId, 'Guest to member promotion'));
     const otherLabel = (choice === 'iron' ? types.main : types.iron)?.roleId;
-    if (otherLabel && otherLabel !== t.roleId && member.roles.cache.has(otherLabel)) {
+    if (!failed.length && otherLabel && otherLabel !== t.roleId && member.roles.cache.has(otherLabel)) {
       await step('remove the other label', () => member.roles.remove(otherLabel, 'Guest to member promotion: label follows the pick'));
     }
-    if (entry) await step('add the new member tenure rank', () => member.roles.add(entry.roleId, 'New member tenure rank'));
+    if (!failed.length && entry) await step('add the new member tenure rank', () => member.roles.add(entry.roleId, 'New member tenure rank'));
   }
   if (failed.length) {
-    try {
-      if (priorStanding && priorStanding.standing) {
-        store.setMembershipStanding(guild.id, member.id, priorStanding.standing, priorStanding.via);
-      } else {
-        store.clearMembershipStanding(guild.id, member.id);
+    // Roll the access roles back: Member off first, then whatever
+    // Guest/Friend this attempt took away goes back on.
+    let memberStillOn = false;
+    const rollbackFailed = [];
+    if (memberOn) {
+      try {
+        await member.roles.remove(config.roles.member, 'Become a Member did not complete: rolled back');
+      } catch (e) {
+        memberStillOn = true;
+        rollbackFailed.push(`remove Member (${e.message})`);
+        console.error(`[tickets.js] Promotion rollback failed (remove Member) for ${member.id}:`, e.message);
       }
-    } catch (e) {
-      console.error('[tickets.js] Membership record restore failed:', e.message);
+      for (const roleId of removedAccess) {
+        try {
+          await member.roles.add(roleId, 'Become a Member did not complete: rolled back');
+        } catch (e) {
+          rollbackFailed.push(`put back <@&${roleId}> (${e.message})`);
+          console.error(`[tickets.js] Promotion rollback failed (put back ${roleId}) for ${member.id}:`, e.message);
+        }
+      }
     }
-    await alertHealth(interaction.client, `promotion-roles-failed:${member.id}`, `Become a Member: the promotion for <@${member.id}> (user ${member.id}) did not complete. Failed: ${failed.join('; ')}. They were not welcomed and their standing record was put back; fix their roles by hand.`).catch(() => {});
+    // The standing record. If the Member role could not be taken back
+    // off, the 'member' record stays: it matches the role they still
+    // hold, so role-watch has nothing to finish and posts no welcome.
+    let recordNote = 'their standing record was put back exactly as it was';
+    if (memberStillOn) {
+      recordNote = 'the Member role could NOT be taken back off, so their standing record was left at member to match it';
+    } else if (snapshot && written) {
+      try {
+        if (!restoreMembershipRecord(guild.id, member.id, snapshot, written)) {
+          recordNote = 'their standing record changed during the attempt and was left as it now stands';
+        }
+      } catch (e) {
+        recordNote = `their standing record could NOT be put back (${e.message})`;
+        console.error('[tickets.js] Membership record restore failed:', e.message);
+      }
+    }
+    const rollbackNote = !memberOn
+      ? 'No role was changed.'
+      : rollbackFailed.length
+        ? `Rolling back also failed: ${rollbackFailed.join('; ')}.`
+        : 'The Member role was taken back off and any Guest/Friend role this attempt removed was put back.';
+    await alertHealth(interaction.client, `promotion-roles-failed:${member.id}`, `Become a Member: the promotion for <@${member.id}> (user ${member.id}) did not complete. Failed: ${failed.join('; ')}. ${rollbackNote} They were not welcomed and ${recordNote}; check their roles by hand.`).catch(() => {});
     await interaction.editReply({ content: 'Something went wrong. Try again.', components: [] }).catch((e) => console.error('[tickets.js] Non-fatal error:', e.message));
     return;
+  }
+  // Every step landed. Same fresh start as a re-approval (fix pass): a
+  // returning ex-member's stale seniority-assigned marker must not make
+  // the sync skip ranking them forever. Cleared only now, after every
+  // promotion step succeeded (fix pass, Dec 20, 2026).
+  try {
+    store.clearSeniorityAssigned(guild.id, member.id);
+  } catch (e) {
+    console.error('[tickets.js] Seniority marker clear failed:', e.message);
   }
   // The picker's gameMode and per-RSN badge, as recruit writes them.
   await recordMemberPick(interaction.client, guild.id, member.id, choice, badge);
