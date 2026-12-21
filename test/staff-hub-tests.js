@@ -251,6 +251,15 @@ async function runTests() {
   {
     const btnSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'buttons.js'), 'utf8');
     assert.ok(btnSrc.includes("kind === 'hub'"), 'buttons route the hub kind');
+    // Only hub:refresh is the Staff Hub's. Every other hub:* button is a
+    // /profile card button: the staff route must be limited to refresh
+    // and must come before the profile route, or members pressing
+    // profile tabs get "That button is for staff only." (Dec 21, 2026).
+    const staffRoute = btnSrc.indexOf("kind === 'hub' && roleId === 'refresh'");
+    const profileRoute = btnSrc.indexOf("kind === 'hub') return handleHubButton");
+    assert.ok(staffRoute !== -1, 'the staff hub route is limited to hub:refresh');
+    assert.ok(profileRoute !== -1, 'the profile hub route is present');
+    assert.ok(staffRoute < profileRoute, 'the refresh route is checked before the profile route');
     const idx = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
     const line = idx.split('\n').find((l) => l.includes("name: 'staff-hub'"));
     assert.ok(line && line.includes('periodMs: 30 * 60 * 1000'), `due job on 30 minutes: ${line}`);
