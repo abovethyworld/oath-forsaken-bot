@@ -250,27 +250,23 @@ const depsFor = (full, calls) => ({
   ...womStub({ list: [COMP], full, calls }),
   loadChampions: () => [{ title: 'Boss of the Week: Zulrah', endsAt: iso(NOW - DAY), winners: [{ rsn: 'Zul Champ' }] }],
   loadLinks: () => ({ 111: { rsns: ['Sam Iron'], active: 'Sam Iron' }, 222: { rsns: ['Rock Lord'] } }),
+  fetchCard: async () => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]),
   now: NOW,
   cacheMs: 0,
 });
 
-test('command handler: defers, then edits in the card with a Refresh button and no pings', async () => {
+test('command handler: defers, then edits in the drawn card with a Refresh button and no pings', async () => {
   const ix = fakeInteraction();
   await hub.handleCompCommand(ix, depsFor(FULL, []));
   assert.deepStrictEqual(ix.log.map((l) => l[0]), ['deferReply', 'editReply']);
   const payload = ix.log[1][1];
-  const embed = payload.embeds[0].toJSON();
-  assert.strictEqual(embed.title, 'Skill of the Week: Mining');
-  assert.ok(embed.description.includes('Ends in 2 days 4 hours'));
-  assert.ok(embed.description.includes('1. Rock Lord  +1,250,000'));
-  assert.ok(embed.description.includes('You: Sam_Iron, 3rd of 3 with +12,345.'));
-  assert.strictEqual(embed.fields[0].name, 'Past winners');
-  assert.strictEqual(embed.fields[0].value, 'Boss of the Week: Zulrah: won by Zul Champ');
+  assert.strictEqual(payload.files.length, 1);
+  assert.strictEqual(payload.files[0].name, 'comp.png');
+  assert.ok(!payload.embeds, 'no embed when the card service answers');
   const btn = payload.components[0].toJSON().components[0];
   assert.strictEqual(btn.custom_id, 'comphub:refresh:111');
   assert.strictEqual(btn.label, 'Refresh');
   assert.deepStrictEqual(payload.allowedMentions, { parse: [] });
-  assert.ok(!/<@|@everyone|@here/.test(JSON.stringify(embed)), 'no mentions in the card');
 });
 
 test('refresh handler: edits the same message with re-read data, keeps the original caller', async () => {
@@ -284,10 +280,10 @@ test('refresh handler: edits the same message with re-read data, keeps the origi
   await hub.handleCompHubButton(ix, depsFor(moved, calls));
   assert.deepStrictEqual(ix.log.map((l) => l[0]), ['deferUpdate', 'editReply'], 'deferUpdate + editReply = the same message, edited in place');
   assert.deepStrictEqual(calls, ['list', 'detail:77'], 're-read from WOM');
-  const embed = ix.log[1][1].embeds[0].toJSON();
-  assert.ok(embed.description.includes('1. Sam Iron  +2,000,000'), 'fresh standings');
-  assert.ok(embed.description.includes('You: Sam Iron, 1st of 2 with +2,000,000.'), 'original caller line');
-  assert.strictEqual(ix.log[1][1].components[0].toJSON().components[0].custom_id, 'comphub:refresh:111');
+  const payload = ix.log[1][1];
+  assert.strictEqual(payload.files.length, 1, 'the refreshed reply is the drawn card');
+  assert.strictEqual(payload.files[0].name, 'comp.png');
+  assert.strictEqual(payload.components[0].toJSON().components[0].custom_id, 'comphub:refresh:111');
 });
 
 test('refresh handler: an unknown action does nothing', async () => {

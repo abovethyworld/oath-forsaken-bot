@@ -952,23 +952,57 @@ async function closeConversation(client, userId, closedBy, threadId = null) {
 // staff embed (reference-bot style). Delete first: if the delete
 // fails, the original stays and NO mirror is posted, so a message
 // is never doubled. Returns 'replaced' or 'kept'.
+// Attachments are downloaded BEFORE the delete and re-uploaded
+// with the mirror (Dec 21, 2026): the mirror used to link to the
+// original message's files, and those links die with the delete,
+// leaving staff a dead picture. A file that will not download
+// keeps the old link, which is better than dropping it.
 async function replaceWithStaffEmbed(message) {
+  const attachments = [...(message.attachments ? message.attachments.values() : [])];
+  const files = [];
+  const mirrored = [];
+  for (const a of attachments) {
+    let buf = null;
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10000);
+      const res = await fetch(a.url, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (res.ok) buf = Buffer.from(await res.arrayBuffer());
+    } catch { /* keep the link form for this one */ }
+    if (buf) {
+      const name = a.name || 'file';
+      files.push(new AttachmentBuilder(buf, { name }));
+      mirrored.push({ url: `attachment://${name}`, contentType: a.contentType, name });
+    } else {
+      mirrored.push(a);
+    }
+  }
   try {
     await message.delete();
   } catch (err) {
     console.error(`${TAG} staff message delete failed, keeping original:`, err.message);
     return 'kept';
   }
-  const attachments = [...(message.attachments ? message.attachments.values() : [])];
   try {
+    const embed = buildStaffThreadEmbed({
+      staffName: message.author.username,
+      staffAvatar: typeof message.author.displayAvatarURL === 'function'
+        ? message.author.displayAvatarURL() : undefined,
+      text: message.content,
+      attachments: mirrored,
+    });
+    // The re-uploaded files ride under the embed; their
+    // attachment:// links do not belong in the words.
+    const data = embed.toJSON();
+    if (data.description) {
+      const kept = data.description.split('\n').filter((l) => !l.trim().startsWith('attachment://'));
+      if (kept.join('\n').trim()) embed.setDescription(clampDesc(kept.join('\n')));
+      else embed.setDescription(undefined);
+    }
     await message.channel.send({
-      embeds: [buildStaffThreadEmbed({
-        staffName: message.author.username,
-        staffAvatar: typeof message.author.displayAvatarURL === 'function'
-          ? message.author.displayAvatarURL() : undefined,
-        text: message.content,
-        attachments,
-      })],
+      embeds: [embed],
+      ...(files.length ? { files } : {}),
       allowedMentions: { parse: [] },
     });
   } catch (err) {
@@ -981,6 +1015,7 @@ async function replaceWithStaffEmbed(message) {
     const words = relayText(message.content, attachments);
     await message.channel.send({
       content: `**${message.author.username}:** ${words}`.slice(0, 2000),
+      ...(files.length ? { files } : {}),
       allowedMentions: { parse: [] },
     }).catch((e) => console.error(`${TAG} staff mirror fallback post failed:`, e.message));
     return 'fallback';

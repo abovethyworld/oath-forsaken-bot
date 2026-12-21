@@ -3,10 +3,10 @@
 // (code + portal toggle).
 const { AttachmentBuilder, EmbedBuilder, SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const womMod = require('./wom');
-const { getStats, getCachedStats, statsFetchedAt, combatLevel, kcStandings, mergedPlayers, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, beginWriteBatch, endWriteBatch } = require('./wom');
+const { getStats, getCachedStats, statsFetchedAt, kcStandings, mergedPlayers, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, beginWriteBatch, endWriteBatch } = require('./wom');
 const { runRefresh, peekRefresh } = require('./refresh');
 const { getClogPageWithItems, getClogPages, getClogTotal, getClogSummary, getProfile, getCachedClogTotal, getCachedClogPage, getCachedClogPageItems, seedCollectionLog, hasCachedClogPages } = require('./runeprofile');
-const { ACTIVITIES, kcColumnsForTeam, getRsn, clogPageForActivity, loadRsnLinks, rsnLinkRow, getRsnEntry, getStatedBadge, setStatedBadge, womBadgeFor, badgeForAccount, BADGE_WORDS } = require('./teams');
+const { ACTIVITIES, kcColumnsForTeam, getRsn, clogPageForActivity, loadRsnLinks, rsnLinkRow, getRsnEntry, getStatedBadge, setStatedBadge, womBadgeFor, badgeForAccount } = require('./teams');
 const { decodePng } = require('./party-board');
 const { getItemIcon } = require('./item-icons');
 const { luckForPage, itemLuckScores, dryReport, scoredCounters, pluginCountersFor, inDryView } = require('./luck');
@@ -377,7 +377,98 @@ function bridgeRow(target, key, rsn) {
 // note so the press never just does nothing (ruling 2026-11-21).
 const STALE_CARD_NOTE = 'That card is too old to update. Run the command again for a fresh one.';
 async function staleCardNote(interaction) {
-  await interaction.reply({ content: STALE_CARD_NOTE, ephemeral: true }).catch(() => {});
+  const note = { content: STALE_CARD_NOTE, ephemeral: true };
+  if (interaction.deferred || interaction.replied) await interaction.followUp(note).catch(() => {});
+  else await interaction.reply(note).catch(() => {});
+}
+
+// ---- Card presses (Dec 21, 2026) ---------------------------------------
+// Every press on a posted card answers Discord first and draws second:
+// Discord allows 3 seconds, and a first look or a slow card takes longer.
+// Only a finished picture ever replaces the card. Anything else (card
+// service down, a gate, an empty board, a crash) goes to the presser
+// privately, and the card everyone else is looking at stays as it was.
+const CARD_FAILED_NOTE = 'That card could not be made. Try again in a bit, and tell staff if it keeps happening.';
+
+// A member's own typing, safe to repeat back: no markdown, no mentions.
+function echoed(text) {
+  return String(text || '').replace(/[^\w '’:.-]/g, '').replace(/_/g, ' ').trim().slice(0, 40) || 'that';
+}
+// Puts a line above a card, before anything the card already says.
+function withNote(payload, line) {
+  return { ...payload, content: payload.content ? `${line}\n${payload.content}` : line };
+}
+
+async function pressAck(interaction) {
+  if (interaction.deferred || interaction.replied) return;
+  await interaction.deferUpdate().catch(() => {});
+}
+
+function idOf(comp) {
+  return String((comp && (comp.customId || (comp.data && comp.data.custom_id))) || '');
+}
+function rowHas(row, prefix) {
+  return ((row && row.components) || []).some((c) => idOf(c).startsWith(prefix));
+}
+
+// The private half of a press. Setup buttons (Link RSN, Account Type)
+// stay on the note; a card's own view controls do not, because they
+// belong to the card that is still in the channel. keepRows is for a
+// profile opened from another card, whose buttons are not there yet.
+async function pressNote(interaction, payload, keepRows = false) {
+  const note = { ephemeral: true };
+  if (payload && payload.content) note.content = payload.content;
+  if (payload && payload.embeds && payload.embeds.length) note.embeds = payload.embeds;
+  if (!note.content && !note.embeds) note.content = STALE_CARD_NOTE;
+  const rows = ((payload && payload.components) || [])
+    .filter((r) => keepRows || rowHas(r, 'team:'));
+  if (rows.length) note.components = rows;
+  await interaction.followUp(note).catch(() => {});
+}
+
+// build: async () => payload. Returns true when the card was swapped.
+async function pressSwap(interaction, build, { keepRows = false } = {}) {
+  await pressAck(interaction);
+  let payload;
+  try {
+    payload = await build();
+  } catch (e) {
+    console.error('[showoff] card press failed:', e && e.stack ? e.stack : e);
+    payload = { content: CARD_FAILED_NOTE };
+  }
+  if (payload && payload.files && payload.files.length) {
+    await interaction.editReply(hubMsg(payload)).catch(() => {});
+    return true;
+  }
+  // A message with no picture on it (a profile whose card is not ready,
+  // an empty board) has nothing to lose: its own controls keep working
+  // on it, in place.
+  const pics = interaction.message && interaction.message.attachments;
+  const textOnly = !!pics && pics.size === 0;
+  if (textOnly && payload && payload.content
+    && (payload.components || []).some((r) => !rowHas(r, 'team:'))) {
+    await interaction.editReply(hubMsg(payload)).catch(() => {});
+    return true;
+  }
+  await pressNote(interaction, payload, keepRows);
+  return false;
+}
+
+// Discord allows five rows on a message. A return button takes its own
+// row while there is room; on a full message it joins a button row that
+// has space (the board's Open profile row first).
+function attachBack(rows, backRow, max = 5) {
+  if (!backRow) return rows;
+  if (rows.length < max) return [...rows, backRow];
+  const extra = backRow.components.length;
+  const fits = (r) => r.components.every((c) => (c.data || c).type === 2) && r.components.length + extra <= 5;
+  let i = rows.findIndex((r) => rowHas(r, 'lbprof:') && fits(r));
+  if (i < 0) for (let k = rows.length - 1; k >= 0 && i < 0; k--) if (fits(rows[k])) i = k;
+  if (i < 0) return [...rows, backRow];
+  return rows.map((r, k) => (k === i ? joinRows(r, backRow) : r));
+}
+function joinRows(a, b) {
+  return new ActionRowBuilder().addComponents(...a.components, ...b.components);
 }
 
 async function handleBridgeButton(interaction) {
@@ -386,15 +477,13 @@ async function handleBridgeButton(interaction) {
   const key = parts[2];
   const rsn = String(parts.slice(3).join(':') || '').replace(/_/g, ' ');
   if (!rsn) return staleCardNote(interaction);
-  let payload = null;
-  if (target === 'kc') payload = await kcPayload(key, rsn, interaction.user.id);
-  else if (target === 'dry') payload = await dryPayload(key, rsn, interaction.user.id);
-  else if (target === 'dryc') {
-    payload = key === 'all'
-      ? await dryCluesAllPayload(rsn, interaction.user.id)
-      : await dryCluePayload(key, rsn, interaction.user.id);
-  } else if (target === 'clues') {
-    payload = await clogPayload('clues', rsn, interaction.user.id);
+  if (!['kc', 'dry', 'dryc', 'clues'].includes(target)) return staleCardNote(interaction);
+  const uid = interaction.user.id;
+  await pressSwap(interaction, async () => {
+    if (target === 'kc') return kcPayload(key, rsn, uid);
+    if (target === 'dry') return dryPayload(key, rsn, uid);
+    if (target === 'dryc') return key === 'all' ? dryCluesAllPayload(rsn, uid) : dryCluePayload(key, rsn, uid);
+    const payload = await clogPayload('clues', rsn, uid);
     // The summary has no buttons of its own, so landing here
     // from a dry card would dead-end. Give it the way back: a
     // Dry card button for the exact dry card the presser came
@@ -402,7 +491,7 @@ async function handleBridgeButton(interaction) {
     // '-' marks buttons posted before origins were recorded;
     // those still land clean, with nothing attached.
     if (payload && payload.files && key && key !== '-') {
-      payload = {
+      return {
         ...payload,
         components: [new ActionRowBuilder().addComponents(
           new ButtonBuilder()
@@ -412,16 +501,8 @@ async function handleBridgeButton(interaction) {
         )],
       };
     }
-  }
-  else return;
-  if (payload && payload.files) {
-    // A target with no buttons of its own must land clean:
-    // omitting components leaves the old row in place (the
-    // clue summary kept the Clues card button this way).
-    await interaction.update({ ...payload, components: payload.components || [] }).catch(() => {});
-  } else if (payload) {
-    await interaction.reply({ ...payload, ephemeral: true }).catch(() => {});
-  }
+    return payload;
+  });
 }
 
 // Card Refresh: force one player's Wise Old Man update now,
@@ -475,6 +556,7 @@ async function handleRefreshButton(interaction, deps = {}) {
   if (res.outcome === 'empty') return edit('You are out of refreshes for today. Cards keep working off the saved numbers.');
   if (res.outcome !== 'ok') return edit('The update did not go through. Nothing was spent, try again in a bit.');
   const payload = await rebuild().catch(() => null);
+  const left = `${res.remaining} refresh${res.remaining === 1 ? '' : 'es'}`;
   if (payload && payload.files) {
     if (isHub) {
       await interaction.message.edit(hubMsg(payload)).catch(() => {});
@@ -486,10 +568,12 @@ async function handleRefreshButton(interaction, deps = {}) {
         components: payload.components || [],
       }).catch(() => {});
     }
-  } else if (payload && payload.content) {
-    await interaction.followUp({ content: payload.content, ephemeral: true }).catch(() => {});
+    return edit(`Refreshed. You have ${left} left today.`);
   }
-  return edit(`Refreshed. You have ${res.remaining} refresh${res.remaining === 1 ? '' : 'es'} left today.`);
+  // No new picture: the card stays, and the presser gets the plain
+  // version (or the reason) instead of a "Refreshed" that changed nothing.
+  if (payload) await pressNote(interaction, payload);
+  return edit(`The numbers are refreshed, but the card could not be redrawn. You have ${left} left today.`);
 }
 
 async function handleLbSwapButton(interaction) {
@@ -498,41 +582,33 @@ async function handleLbSwapButton(interaction) {
   let backSegs;
   if (parts[1] === 'overall') { boardArg = 'overall'; backSegs = parts.slice(2); }
   else { boardArg = `${parts[1]}:${parts[2]}`; backSegs = parts.slice(3); }
-  const payload = await leaderboardPayload(interaction.user.id, boardArg, true);
-  const components = [...(payload.components || []), lbBackRow(backSegs.join(':'))];
-  await interaction.update({
-    content: payload.content || '',
-    files: payload.files || [],
-    attachments: [],
-    components,
-  }).catch(() => {});
+  await pressSwap(interaction, async () => {
+    const payload = await leaderboardPayload(interaction.user.id, boardArg, true);
+    return { ...payload, components: attachBack(payload.components || [], lbBackRow(backSegs.join(':'))) };
+  });
 }
 
 async function handleLbBackButton(interaction) {
   const parts = interaction.customId.split(':');
   const kind = parts[1];
   const un = (s) => String(s || '').replace(/_/g, ' ');
-  let payload = null;
-  if (kind === 'kc') {
-    payload = await kcPayload(parts[2], un(parts[3]), interaction.user.id);
-  } else if (kind === 'skills') {
-    payload = await skillsPayload(un(parts[2]), interaction.user.id);
-  } else if (kind === 'skill') {
-    payload = await skillPayload(un(parts[3]), parts[2], interaction.user.id);
+  const uid = interaction.user.id;
+  let build = null;
+  if (kind === 'kc' && parts[3]) {
+    build = () => kcPayload(parts[2], un(parts[3]), uid);
+  } else if (kind === 'skills' && parts[2]) {
+    build = () => skillsPayload(un(parts[2]), uid);
+  } else if (kind === 'skill' && parts[3]) {
+    build = () => skillPayload(un(parts[3]), parts[2], uid);
   } else if (kind === 'cmpboss') {
     const pair = decodePair(parts[3]);
-    if (pair) payload = await compareViewRender('boss', parts[2], pair.a, pair.b, pair.owner);
+    if (pair) build = () => compareViewRender('boss', parts[2], pair.a, pair.b, pair.owner);
   } else if (kind === 'cmpskill') {
     const pair = decodePair(parts[3]);
-    if (pair) payload = await compareSkillsPayload(pair.a, pair.b, interaction.user.id, pair.owner, { skill: parts[2] });
+    if (pair) build = () => compareSkillsPayload(pair.a, pair.b, uid, pair.owner, { skill: parts[2] });
   }
-  if (!payload) return staleCardNote(interaction);
-  await interaction.update({
-    content: payload.content || '',
-    files: payload.files || [],
-    attachments: [],
-    components: payload.components || [],
-  }).catch(() => {});
+  if (!build) return staleCardNote(interaction);
+  await pressSwap(interaction, build);
 }
 
 // Load a clog page's obtained items with their icons (decoded for the
@@ -788,7 +864,9 @@ async function kcPayload(activity, rsn, userId) {
   if (gate) return gate;
   const entry = activity ? kcEntry(activity) : null;
   if (!entry) {
-    return { content: `Pick an activity: \`!kc <activity> [name]\`\nActivities: ${Object.keys(KC_KEYS).join(', ')}` };
+    return { content: activity
+      ? `There is no boss or activity called **${echoed(activity)}**. Type /kc and pick one from the list.`
+      : 'Pick a boss or activity first. Type /kc and choose one from the list.' };
   }
   if (userId) noteUse(userId, 'kc'); // a real lookup fires: start the cooldown
   await ensureSynced(rsn);
@@ -875,7 +953,7 @@ async function dryPayload(activity, rsn, userId) {
   if (gate) return gate;
   const entry = activity ? kcEntry(activity) : null;
   if (!entry) {
-    return { content: `Pick a scored boss: \`!dry <boss> [name]\`\nScored: ${dryScoredKeys().join(', ')}` };
+    return { content: `There is no boss called **${echoed(activity)}** to check. Type /dry and pick one from the list, or leave the boss empty for the driest drops overall.` };
   }
   if (userId) noteUse(userId, 'dry');
   await ensureSynced(rsn);
@@ -901,9 +979,9 @@ async function dryPayload(activity, rsn, userId) {
   if (!res || res.notFound) {
     const prof = await getProfile(rsn).catch(() => null);
     if (prof && !prof.notFound && prof.account) {
-      return { content: `The ${entry.name} page is not synced for **${rsn}** yet. Their collection log total is in, but this page has not been read. Open the Collection Log in game, go to the ${entry.name} page, then press the RuneProfile button in the top-left.` };
+      return { content: pageNotSyncedText(rsn, userId, `${page[1]} page`, `the ${page[1]} page`) };
     }
-    return { content: `The collection log is not synced for **${rsn}** yet, so there is nothing to score. ${CLOG_SYNC_STEPS}` };
+    return { content: `The collection log is not synced for **${rsn}** yet, so there is nothing to score. ${syncSteps(rsn, userId)}` };
   }
   const report = dryReport(countersFor(st, rsn),
     (res.items || []).map((it) => ({ id: it.id, qty: it.quantity || 0 })));
@@ -912,7 +990,7 @@ async function dryPayload(activity, rsn, userId) {
     if (!entry.cols.some((c) => scored.has(c.metric))) {
       return { content: `No luck scoring for ${entry.name}. Raids and the wilderness boss pairs are not scored.` };
     }
-    return { content: `No scored drops could be checked for ${entry.name} on **${rsn}** yet.` };
+    return { content: pageNotSyncedText(rsn, userId, `${page[1]} page`, `the ${page[1]} page`) };
   }
   const withIcons = async (list) => Promise.all(list.map(async (e) => ({
     ...e, icon: e.id ? await petIconB64(e.id, e.name) : null,
@@ -981,12 +1059,12 @@ async function dryCluesAllPayload(rsn, userId) {
   if (!anyPage) {
     const prof = await getProfile(rsn).catch(() => null);
     if (prof && !prof.notFound && prof.account) {
-      return { content: `The Clue Scrolls pages are not synced for **${rsn}** yet. Their collection log total is in, but the clue pages have not been read. Open the Collection Log in game, go to a Clue Scrolls page, then press the RuneProfile button in the top-left.` };
+      return { content: pageNotSyncedText(rsn, userId, 'Clues section', 'each clue page') };
     }
-    return { content: `The collection log is not synced for **${rsn}** yet, so there is nothing to score. ${CLOG_SYNC_STEPS}` };
+    return { content: `The collection log is not synced for **${rsn}** yet, so there is nothing to score. ${syncSteps(rsn, userId)}` };
   }
   const report = dryReport(countersFor(st, rsn), items);
-  if (!report) return { content: `No scored drops could be checked for Clue Scrolls on **${rsn}** yet.` };
+  if (!report) return { content: pageNotSyncedText(rsn, userId, 'Clues section', 'each clue page') };
   const withIcons = async (list) => Promise.all(list.map(async (e) => ({
     ...e,
     name: `${e.name} (${tierOf[e.id] || '?'})`,
@@ -1182,7 +1260,9 @@ async function dryListPayload(rsn, userId, view = 'uniques', cat = 'all') {
   if (!DRY_LIST_CATS.includes(cat)) cat = 'all';
   const units = dryListUnitsMemo(rsn, st);
   if (!units.length) {
-    return { content: `Nothing to rank for **${rsn}** yet: no scored drops are missing, or the log is not synced.` };
+    return { content: hasCachedClogPages(rsn)
+      ? `There are no missing drops to rank for **${rsn}** yet. To check one boss, type /dry and pick it from the list.`
+      : `The collection log is not synced for **${rsn}** yet, so there is nothing to rank. ${syncSteps(rsn, userId)}` };
   }
   const viewUnits = units.filter((u) => inDryView(u.cls, view));
   const filtered = view === 'full' && cat !== 'all'
@@ -1216,24 +1296,12 @@ async function dryListPayload(rsn, userId, view = 'uniques', cat = 'all') {
   };
 }
 
-async function drySwapUpdate(interaction, payload) {
-  if (!payload) {
-    await interaction.followUp({ content: STALE_CARD_NOTE, ephemeral: true }).catch(() => {});
-    return;
-  }
-  const msg = { content: payload.content || '', components: payload.components || [] };
-  if (payload.files) { msg.files = payload.files; msg.attachments = []; }
-  else { msg.files = []; msg.attachments = []; }
-  await interaction.editReply(msg).catch(() => {});
-}
-
 async function handleDryCatButton(interaction) {
   const parts = String(interaction.customId || '').split(':');
   const cat = parts[1];
   const rsn = String(parts.slice(2).join(':') || '').replace(/_/g, ' ');
   if (!rsn || !DRY_LIST_CATS.includes(cat)) return staleCardNote(interaction);
-  await interaction.deferUpdate().catch(() => {});
-  await drySwapUpdate(interaction, await dryListPayload(rsn, interaction.user.id, 'full', cat));
+  await pressSwap(interaction, () => dryListPayload(rsn, interaction.user.id, 'full', cat));
 }
 
 async function handleDryViewButton(interaction) {
@@ -1241,8 +1309,7 @@ async function handleDryViewButton(interaction) {
   const view = parts[1];
   const rsn = String(parts.slice(2).join(':') || '').replace(/_/g, ' ');
   if (!rsn || !DRY_VIEWS.includes(view)) return staleCardNote(interaction);
-  await interaction.deferUpdate().catch(() => {});
-  await drySwapUpdate(interaction, await dryListPayload(rsn, interaction.user.id, view, 'all'));
+  await pressSwap(interaction, () => dryListPayload(rsn, interaction.user.id, view, 'all'));
 }
 
 async function handleDryPickSelect(interaction) {
@@ -1251,25 +1318,17 @@ async function handleDryPickSelect(interaction) {
   const rsn = String(parts.slice(2).join(':') || '').replace(/_/g, ' ');
   const value = String((interaction.values || [])[0] || '');
   if (!rsn || !value) return staleCardNote(interaction);
-  await interaction.deferUpdate().catch(() => {});
-  let payload = null;
-  if (value.startsWith('b:')) payload = await dryPayload(value.slice(2), rsn, interaction.user.id);
-  else if (value.startsWith('c:')) payload = await dryCluePayload(value.slice(2), rsn, interaction.user.id);
-  if (!payload) {
-    await interaction.followUp({ content: STALE_CARD_NOTE, ephemeral: true }).catch(() => {});
-    return;
-  }
-  if (payload.files) {
+  await pressSwap(interaction, async () => {
+    let payload = null;
+    if (value.startsWith('b:')) payload = await dryPayload(value.slice(2), rsn, interaction.user.id);
+    else if (value.startsWith('c:')) payload = await dryCluePayload(value.slice(2), rsn, interaction.user.id);
+    if (!payload || !payload.files) return payload;
     // The return row goes back to the list the picker sat
     // on: a Full clog category, or the view itself.
     const back = DRY_LIST_CATS.includes(cat) ? dryHubReturnRow(cat, rsn)
       : DRY_VIEWS.includes(cat) ? dryViewReturnRow(cat, rsn) : null;
-    payload = {
-      ...payload,
-      components: [...(payload.components || []), ...(back ? [back] : [])],
-    };
-  }
-  await drySwapUpdate(interaction, payload);
+    return { ...payload, components: attachBack(payload.components || [], back) };
+  });
 }
 
 // !dry hard clues: one tier of the clue log, scored like a
@@ -1278,7 +1337,7 @@ async function handleDryPickSelect(interaction) {
 // dry report for a single tier.
 async function dryCluePayload(tierKey, rsn, userId) {
   const t = CLUE_TIERS.find((x) => x[2] === tierKey);
-  if (!t) return { content: 'Pick a tier: `!dry beginner clues`, `!dry easy clues`, `!dry medium clues`, `!dry hard clues`, `!dry elite clues`, or `!dry master clues`.' };
+  if (!t) return { content: 'Pick a clue tier from beginner to master. Type /dry and choose it from the list.' };
   const [label, title, , metric] = t;
   const name = `${label} Clue Scrolls`;
   const gate = await ownAccountGate(userId, rsn);
@@ -1299,13 +1358,13 @@ async function dryCluePayload(tierKey, rsn, userId) {
   if (!res || res.notFound) {
     const prof = await getProfile(rsn).catch(() => null);
     if (prof && !prof.notFound && prof.account) {
-      return { content: `The ${name} page is not synced for **${rsn}** yet. Their collection log total is in, but this page has not been read. Open the Collection Log in game, go to the ${title} page, then press the RuneProfile button in the top-left.` };
+      return { content: pageNotSyncedText(rsn, userId, `${title} page`, `the ${title} page`) };
     }
-    return { content: `The collection log is not synced for **${rsn}** yet, so there is nothing to score. ${CLOG_SYNC_STEPS}` };
+    return { content: `The collection log is not synced for **${rsn}** yet, so there is nothing to score. ${syncSteps(rsn, userId)}` };
   }
   const report = dryReport(countersFor(st, rsn),
     (res.items || []).map((it) => ({ id: it.id, qty: it.quantity || 0 })));
-  if (!report) return { content: `No scored drops could be checked for ${name} on **${rsn}** yet.` };
+  if (!report) return { content: pageNotSyncedText(rsn, userId, `${title} page`, `the ${title} page`) };
   const withIcons = async (list) => Promise.all(list.map(async (e) => ({
     ...e, icon: e.id ? await petIconB64(e.id, e.name) : null,
   })));
@@ -1401,7 +1460,7 @@ async function gainsPayload(rsn, periodIn, userId) {
   if (!st) return { content: 'Could not reach the stats service right now. Try again in a bit.' };
   if (st.notFound) return { content: `Could not find the RuneScape name **${rsn}**. Check the spelling and try again.` };
   const g = await getPlayerGains(rsn, period);
-  if (!g) return { content: `Wise Old Man has no gains history for **${rsn}** yet.` };
+  if (!g) return { content: `There are no gains to show for **${rsn}** yet. A new name needs a day or two before numbers show.` };
   const card = await fetchCard('/gains', {
     rsn, badge: cardBadgeFor(rsn, st.accountType), spanDays: GAINS_PERIOD_DAYS[period],
     totalXp: g.totalXp, totalKc: g.totalKc,
@@ -1425,13 +1484,8 @@ async function handleGainsButton(interaction) {
   const parts = String(interaction.customId || '').split(':');
   const period = gainsPeriod(parts[1]);
   const rsn = String(parts.slice(2).join(':') || '').replace(/_/g, ' ');
-  if (!rsn) return;
-  const payload = await gainsPayload(rsn, period, interaction.user.id);
-  if (payload && payload.files) {
-    await interaction.update(payload).catch(() => {});
-  } else if (payload) {
-    await interaction.reply({ ...payload, ephemeral: true }).catch(() => {});
-  }
+  if (!rsn) return staleCardNote(interaction);
+  await pressSwap(interaction, () => gainsPayload(rsn, period, interaction.user.id));
 }
 
 async function handleGainsCommand(message, args) {
@@ -1470,7 +1524,27 @@ function progressBar(obtained, total) {
 }
 
 const CLOG_SYNC_STEPS = 'To sync it: install the RuneProfile plugin in RuneLite, log in on that account, open your Collection Log, then press the RuneProfile button in the top-left. There is no RSN to type in; it reads the account you\'re on.';
-const RP_GUIDE = 'No RuneProfile profile found for that name. ' + CLOG_SYNC_STEPS;
+// Only the person who plays an account can sync it, so a lookup of
+// someone else says that instead of handing out steps that cannot work.
+const CLOG_SYNC_OTHER = 'Only they can sync it, with the RuneProfile plugin in RuneLite.';
+function isOwnRsn(userId, rsn) {
+  const entry = userId ? getRsnEntry(userId) : null;
+  return !!entry && (entry.rsns || []).some((r) => r.toLowerCase() === String(rsn).toLowerCase());
+}
+function syncSteps(rsn, userId) {
+  return isOwnRsn(userId, rsn) ? CLOG_SYNC_STEPS : CLOG_SYNC_OTHER;
+}
+function noProfileText(rsn, userId) {
+  return isOwnRsn(userId, rsn)
+    ? `**${rsn}** has not been synced to RuneProfile yet. ${CLOG_SYNC_STEPS}`
+    : `**${rsn}** has no RuneProfile profile, so there is no collection log to show. ${CLOG_SYNC_OTHER}`;
+}
+// One page missing from a log that is otherwise synced.
+function pageNotSyncedText(rsn, userId, what, open) {
+  return isOwnRsn(userId, rsn)
+    ? `The ${what} is not synced for **${rsn}** yet. Open the Collection Log in game, go to ${open}, then press the RuneProfile button in the top-left.`
+    : `The ${what} is not synced for **${rsn}** yet. They need to open that page in game, then press the RuneProfile button in the top-left of the Collection Log.`;
+}
 
 // !clog covers the whole collection log: every RuneProfile page,
 // grouped by tab. Keys are the short names members type; common
@@ -1775,7 +1849,7 @@ async function clueSummaryPayload(rsn, userId) {
     anyPage = true;
     rows.push({ tier: 'Shared Rewards', completed: null, obtained: shared.obtained, total: shared.total, items: [] });
   }
-  if (!anyPage) return { content: RP_GUIDE };
+  if (!anyPage) return { content: noProfileText(rsn, userId) };
   const card = await fetchCard('/clue-summary', {
     rsn, badge: cardBadgeFor(rsn, null),
     totalCompleted: typeof kc.clue_scrolls_all === 'number' ? kc.clue_scrolls_all : null,
@@ -1788,7 +1862,7 @@ async function clueSummaryPayload(rsn, userId) {
 async function clogPayload(key, rsn, userId) {
   const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
-  if (!key) return { content: 'Usage: `!clog <activity|total> [name]`' };
+  if (!key) return { content: 'Add a page name, like `!clog zulrah`, or use `!clog total` for the whole log.' };
   await ensureSynced(rsn);
   if (key === 'clues' || key === 'scrolls') {
     return withProfileButton(await clueSummaryPayload(rsn, userId), 'clogs', 'clues', rsn);
@@ -1797,7 +1871,7 @@ async function clogPayload(key, rsn, userId) {
     if (userId) noteUse(userId, 'clog'); // a real lookup fires: start the cooldown
     const res = await getClogSummary(rsn).catch(() => null);
     if (!res) return { content: 'Could not reach the collection log service right now. Try again in a bit.' };
-    if (res.notFound) return { content: RP_GUIDE };
+    if (res.notFound) return { content: noProfileText(rsn, userId) };
     // Spruced total card extras: the player's rank on the clogs
     // board and every cached page sitting one item from complete.
     // Both read local caches only, never a fetch.
@@ -1838,12 +1912,12 @@ async function clogPayload(key, rsn, userId) {
     const wag = key === 'wag';
     return { content: wag
       ? 'Wilderness Agility has no collection log page to show.'
-      : `No collection log page for \`${key}\`. Every boss, raid, clue, minigame, and other page works: try the boss or page name, or \`total\` for the whole log.` };
+      : `There is no collection log page called **${echoed(key)}**. Type /clog and pick one from the list, or pick Total for the whole log.` };
   }
   if (userId) noteUse(userId, 'clog'); // a real lookup fires: start the cooldown
   const res = await getClogPageWithItems(rsn, page[0], page[1]).catch(() => null);
   if (!res) return { content: 'Could not reach the collection log service right now. Try again in a bit.' };
-  if (res.notFound) return { content: RP_GUIDE };
+  if (res.notFound) return { content: noProfileText(rsn, userId) };
   const drawn = await loadClogItems(res);
   // A boss page and its KC are one combined card: when this page's
   // activity has kill counts, post the KC card with this page as its
@@ -2000,16 +2074,19 @@ function cardDownEmbed(fields) {
   }
 }
 
-// The website builds a share card for every tracked member: the same
-// numbers as the RuneProfile card below, in house style, with clan
-// standing. When a card exists for the name, the profile command posts
-// it (with a quiet link to the full page) and that is the one card.
-// Names the site does not track yet fall through to the RuneProfile
-// card. Slug rule mirrors the site builder's slugify.
+// The website builds a share card for every tracked member, in house
+// style, with clan standing. It is the one profile card: /profile posts
+// it, and a name without one gets a line saying so (Dec 21, 2026; the
+// old RuneProfile card is gone). Slug rule mirrors the site builder's
+// slugify.
 function siteSlug(rsn) {
   return String(rsn).toLowerCase().replace(/[^a-z0-9]+/g, '-');
 }
 
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+// The card payload, or null when the site has none for this name.
+// Throws when the site cannot be asked, which is a different answer.
 async function siteCardPayload(rsn) {
   const slug = siteSlug(rsn);
   const ctrl = new AbortController();
@@ -2019,15 +2096,16 @@ async function siteCardPayload(rsn) {
       headers: { 'User-Agent': 'OathForsaken-Bot/1.0 (https://oathforsaken.cc)' },
       signal: ctrl.signal,
     });
+    if (res.status >= 500 || res.status === 429) throw new Error(`site card HTTP ${res.status}`);
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
-    if (!buf.length) return null;
+    // The site can answer 200 with a web page for a card it has not
+    // built, so the bytes must be a real picture.
+    if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIGNATURE)) return null;
     return {
       content: `<${SITE_BASE}/members/${slug}.html>`,
       files: [new AttachmentBuilder(buf, { name: 'profile.png' })],
     };
-  } catch (e) {
-    return null;
   } finally {
     clearTimeout(timer);
   }
@@ -2172,7 +2250,9 @@ async function replyPayload(message, rsn, payloadPromise) {
   const loading = await message.reply(loadingText(cold)).catch(() => null);
   const payload = await payloadPromise;
   if (loading) {
-    const edited = await loading.edit(payload).then(() => true).catch(() => false);
+    // An edit keeps the old text unless it is replaced, so a card with
+    // no line of its own clears the loading line.
+    const edited = await loading.edit({ ...payload, content: payload.content || '' }).then(() => true).catch(() => false);
     if (edited) return;
   }
   await message.reply(payload).catch(() => {});
@@ -2199,61 +2279,31 @@ async function refreshProfileLuck() {
   require('./store').atomicWrite(path.join(__dirname, '..', 'data', 'profile-luck-units.json'), units);
 }
 
+// The three "no picture" answers. The hub keeps its tabs on all of
+// them (PROFILE_TEXTS), so Skills, PvM and the rest still open.
+const PROFILE_NOT_READY = "That player's card isn't ready yet. Cards are built automatically, so try again in a bit.";
+const PROFILE_NOT_TRACKED = 'Profile cards are only made for clan members and friends of the clan. The other tabs work for any player.';
+const PROFILE_SITE_DOWN = 'Could not reach the website for that profile card. Try again in a bit.';
+const PROFILE_TEXTS = [PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN];
+
 async function profilePayload(rsn, userId) {
   const gate = await ownAccountGate(userId, rsn);
   if (gate) return gate;
   if (userId) noteUse(userId, 'profile'); // a real lookup fires: start the cooldown
   await ensureSynced(rsn);
-  const site = await siteCardPayload(rsn);
-  if (site) return site;
-  const prof = await getProfile(rsn).catch(() => null);
-  if (!prof) return { content: 'Could not reach the profile service right now. Try again in a bit.' };
-  if (prof.notFound) return { content: RP_GUIDE };
-  const a = prof.account;
-  const fields = {
-    name: a.username || rsn,
-    accountLabel: a.accountType && a.accountType.name ? String(a.accountType.name).toUpperCase() : null,
-    combat: prof.skills ? combatLevel(prof.skills.levels) : null,
-    totalLevel: a.skills ? a.skills.totalLevel : null,
-    totalXp: a.skills ? a.skills.totalXp : null,
-    quests: { done: a.quests ? a.quests.completed : 0, total: a.quests ? a.quests.total : 0 },
-    achievements: prof.diaries || { done: 0, total: 0 },
-    combatTasks: prof.ca || { done: 0, total: 0 },
-    clog: { done: a.collectionLog ? a.collectionLog.obtained : 0, total: a.collectionLog ? a.collectionLog.total : 0 },
-    clan: a.clan && a.clan.name ? a.clan.name : null,
-  };
-  // House-style card from the card service. If it is down the
-  // command says so; there is no old-style fallback.
-  const pBadgeId = badgeForAccount(fields.name, null);
-  const stL = await getStats(fields.name).catch(() => null);
-  const luckUnitRaw = driestItemUnit(fields.name, stL);
-  const luckLine = luckUnitRaw ? `${luckUnitRaw.name} (${luckUnitRaw.dryness}% would have this by now)` : null;
-  const luckUnit = luckUnitRaw
-    ? { ...luckUnitRaw, icon: await petIconB64(luckUnitRaw.id, luckUnitRaw.name) }
-    : null;
-  // Overview redesign inputs: the clues tile count, the pets bar
-  // from the synced All Pets page (its total moves as the game
-  // adds pets), and the 99s bar against the live skill count.
-  const cluesTotal = stL && stL.kc && typeof stL.kc.clue_scrolls_all === 'number'
-    ? stL.kc.clue_scrolls_all : null;
-  let n99 = null;
-  let skillsTotal = null;
-  if (stL && stL.skills) {
-    const levels = SKILL_ORDER.map((k) => {
-      const e = stL.skills[k] || stL.skills[k === 'runecraft' ? 'runecrafting' : k];
-      return e && typeof e.level === 'number' ? e.level : null;
-    });
-    if (levels.every((v) => v !== null)) {
-      skillsTotal = levels.length;
-      n99 = levels.filter((v) => v === 99).length;
-    }
+  let site;
+  try {
+    site = await siteCardPayload(rsn);
+  } catch (e) {
+    console.error('[profile] site card fetch failed:', e.message);
+    return { content: PROFILE_SITE_DOWN };
   }
-  const petsPage = getCachedClogPageItems(fields.name, 'Other', 'All Pets');
-  const pets = petsPage && petsPage.total
-    ? { done: petsPage.obtained || 0, total: petsPage.total } : null;
-  const card = await fetchCard('/profile', { rsn: fields.name, ...fields, badge: lbBadgeIconById(pBadgeId), badgeWord: pBadgeId && !fields.accountLabel ? BADGE_WORDS[pBadgeId] : null, luckLine, luckUnit, cluesTotal, n99, skillsTotal, pets });
-  if (card) return { files: [new AttachmentBuilder(card, { name: 'profile.png' })] };
-  return CARD_DOWN;
+  if (site) return site;
+  // No card. A misspelled name has none either: say that first.
+  const st = await getStats(rsn).catch(() => null);
+  if (st && st.notFound) return { content: `Could not find the RuneScape name **${rsn}**. Check the spelling and try again.` };
+  const tracked = (await rankedNames()).some((n) => normName(n) === normName(rsn));
+  return { content: tracked ? PROFILE_NOT_READY : PROFILE_NOT_TRACKED };
 }
 
 async function handleProfileCommand(message, args) {
@@ -2755,7 +2805,7 @@ async function lbView(st, userId, scoped = false) {
   if (board.unavailable) return { content: board.unavailable, components };
   const rows = board.rows;
   if (!rows.length) {
-    return { content: 'No ranked members have numbers for this board yet.', components };
+    return { content: 'Nobody in the clan has numbers on this board yet. Pick another board.', components };
   }
   const top = rows[0].value;
   for (const r of rows) if (r.frac == null) r.frac = top > 0 ? r.value / top : 0;
@@ -2788,8 +2838,14 @@ function lbStateForArg(arg) {
   if (!arg) return st;
   const raw = String(arg).trim();
   const q = raw.toLowerCase();
-  if (q.startsWith('boss:')) { st.v = 'pvm'; st.k = q.slice(5); return st; }
-  if (q.startsWith('skill:')) { st.v = 'skills'; st.k = q.slice(6); return st; }
+  if (q.startsWith('boss:')) {
+    if (!kcEntry(q.slice(5))) return { ...st, unknown: raw.slice(5) };
+    st.v = 'pvm'; st.k = q.slice(5); return st;
+  }
+  if (q.startsWith('skill:')) {
+    if (!SKILL_ORDER.includes(q.slice(6))) return { ...st, unknown: raw.slice(6) };
+    st.v = 'skills'; st.k = q.slice(6); return st;
+  }
   if (q.startsWith('clog:')) { st.v = 'clogs'; st.k = raw.slice(5); return st; }
   if (q === 'clogtotal') { st.v = 'clogs'; st.k = 'total'; return st; }
   if (q === 'overall' || q === 'total xp' || q === 'xp') return st;
@@ -2806,7 +2862,7 @@ function lbStateForArg(arg) {
   if (page) { st.v = 'clogs'; st.k = page[1]; return st; }
   const byTitle = Object.values(CLOG_PAGES).find((p) => p[1].toLowerCase() === q);
   if (byTitle) { st.v = 'clogs'; st.k = byTitle[1]; return st; }
-  return st;
+  return { ...st, unknown: raw };
 }
 
 async function leaderboardPayload(userId, boardArg, scoped = false) {
@@ -2814,9 +2870,12 @@ async function leaderboardPayload(userId, boardArg, scoped = false) {
   // counts as a use like the other commands.
   if (userId) noteUse(userId, 'leaderboard');
   if (!(await rankedNames()).length) {
-    return { content: 'No ranked profiles yet. The roster syncs from the website list; try again in a bit.' };
+    return { content: 'The clan member list has not loaded yet. Try again in a few minutes.' };
   }
-  return lbView(lbStateForArg(boardArg), userId, scoped);
+  const st = lbStateForArg(boardArg);
+  const view = await lbView(st, userId, scoped);
+  if (!st.unknown || !view.files) return view;
+  return withNote(view, `There is no board called **${echoed(st.unknown)}**, so this is Total XP. Type /leaderboard and pick one from the list.`);
 }
 
 // A board swapped in from a card carries that card's return
@@ -2849,13 +2908,10 @@ async function lbUpdate(interaction, st) {
   // A hub return row keeps the board unscoped instead.
   const found = findBackRow(interaction.message);
   const scoped = !!(found && found.kind === 'lb');
-  const payload = await lbView(st, interaction.user.id, scoped);
-  const msg = { content: payload.content || '', components: payload.components || [] };
-  if (payload.files) { msg.files = payload.files; msg.attachments = []; }
-  else { msg.files = []; msg.attachments = []; }
-  const back = backRowFor(found);
-  if (back) msg.components = [...msg.components, back].slice(0, 5);
-  await interaction.update(msg).catch(() => {});
+  await pressSwap(interaction, async () => {
+    const payload = await lbView(st, interaction.user.id, scoped);
+    return { ...payload, components: attachBack(payload.components || [], backRowFor(found)) };
+  });
 }
 
 async function handleLeaderboardButton(interaction) {
@@ -2886,8 +2942,8 @@ async function handleLeaderboardButton(interaction) {
   } else if (kind === 'lbpage') {
     if (parts[1] === 'prev') st.p = Math.max(0, (st.p || 0) - 1);
     else if (parts[1] === 'next') st.p = (st.p || 0) + 1;
-    else return;
-  } else return;
+    else return staleCardNote(interaction);
+  } else return staleCardNote(interaction);
   await lbUpdate(interaction, st);
 }
 
@@ -3207,7 +3263,7 @@ async function skillPayload(rsn, skillKey, userId) {
   // posting an empty card.
   if (pageList.length && !sections.length) {
     const total = await getClogTotal(rsn).catch(() => null);
-    if (!total || total.notFound) return { content: RP_GUIDE };
+    if (!total || total.notFound) return { content: noProfileText(rsn, userId) };
   }
   let pets = [];
   const petNames = SKILL_PETS[skillKey] || [];
@@ -3296,7 +3352,7 @@ async function totalPayload(rsn, userId) {
     ? overall.level
     : levels.reduce((s, lv) => s + lv, 0);
   const card = await fetchCard('/total', { levels, total });
-  if (card) return { files: [new AttachmentBuilder(card, { name: 'total.png' })] };
+  if (card) return withProfileButton({ files: [new AttachmentBuilder(card, { name: 'total.png' })] }, 'skills', '-', rsn);
   return CARD_DOWN;
 }
 
@@ -3326,6 +3382,17 @@ const NON_KC_SCORES = new Set([
   'clue_scrolls_master', 'last_man_standing', 'pvp_arena',
   'soul_wars_zeal', 'colosseum_glory', 'collections_logged',
 ]);
+
+// Why a pair cannot be compared, or null when it can: a name Wise Old
+// Man does not know, or no answer from the stats service. Every view
+// asks here, so a misspelled name reads the same in all of them.
+function comparePairProblem(aName, bName, a, b) {
+  for (const [name, st] of [[aName, a], [bName, b]]) {
+    if (st && st.notFound) return { content: `Could not find the RuneScape name **${name}**. Check the spelling and try again.` };
+  }
+  if (!a || !b) return { content: 'Could not reach the stats service right now. Try again in a bit.' };
+  return null;
+}
 
 async function compareSnapshot(rsn) {
   const st = await getStats(rsn);
@@ -3384,10 +3451,9 @@ function abbrXp(n) {
 async function compareOverallPayload(aName, bName, userId, ownerId, ui = {}) {
   if (userId) noteUse(userId, 'compare');
   await Promise.all([ensureSynced(aName), ensureSynced(bName)]);
-  const [sa, sb] = await Promise.all([compareSnapshot(aName), compareSnapshot(bName)]).catch(() => [null, null]);
-  if (!sa || !sb) return { content: 'Could not reach the stats service right now. Try again in a bit.' };
-  if (!sa.st) return { content: `Could not find the RuneScape name **${aName}**.` };
-  if (!sb.st) return { content: `Could not find the RuneScape name **${bName}**.` };
+  const [sa, sb] = await Promise.all([aName, bName].map((n) => compareSnapshot(n).catch(() => ({ st: null }))));
+  const problem = comparePairProblem(aName, bName, sa.st, sb.st);
+  if (problem) return problem;
   const [clogA, clogB] = await Promise.all([
     getClogTotal(aName).catch(() => null), getClogTotal(bName).catch(() => null),
   ]);
@@ -3414,8 +3480,10 @@ async function compareOverallPayload(aName, bName, userId, ownerId, ui = {}) {
   const tally = wa === wb ? `ALL SQUARE AT ${wa} - ${wb}`
     : `${(wa > wb ? aName : bName).toUpperCase()} LEADS ${wa} - ${wb}`;
   const card = await fetchCard('/compare', { a: { rsn: aName, badge: cardBadgeFor(aName, sa && sa.st ? sa.st.accountType : null) }, b: { rsn: bName, badge: cardBadgeFor(bName, sb && sb.st ? sb.st.accountType : null) }, rows, tally });
-  if (card) return { files: [new AttachmentBuilder(card, { name: 'compare.png' })], components: await compareComponents('overall', aName, bName, ui.bossKey || null, ownerId ?? userId, ui) };
-  return { content: `**${aName}** vs **${bName}** - ${tally.charAt(0) + tally.slice(1).toLowerCase()}. The card service is down right now.` };
+  const components = await compareComponents('overall', aName, bName, ui.bossKey || null, ownerId ?? userId, ui);
+  if (card) return { files: [new AttachmentBuilder(card, { name: 'compare.png' })], components };
+  const tallyLine = wa === wb ? `All square at ${wa} - ${wb}` : `${wa > wb ? aName : bName} leads ${wa} - ${wb}`;
+  return { content: `**${aName}** vs **${bName}** - ${tallyLine}. The card service is down right now.`, components };
 }
 
 // Which collection log pages belong to a skill, for the single-
@@ -3516,10 +3584,9 @@ async function skillDiffSections(aName, bName, skillKey, kcMapA, kcMapB) {
 async function compareSkillsPayload(aName, bName, userId, ownerId, ui = {}) {
   if (userId) noteUse(userId, 'compare');
   await Promise.all([ensureSynced(aName), ensureSynced(bName)]);
-  const [sa, sb] = await Promise.all([compareSnapshot(aName), compareSnapshot(bName)]).catch(() => [null, null]);
-  if (!sa || !sb) return { content: 'Could not reach the stats service right now. Try again in a bit.' };
-  if (!sa.st) return { content: `Could not find the RuneScape name **${aName}**.` };
-  if (!sb.st) return { content: `Could not find the RuneScape name **${bName}**.` };
+  const [sa, sb] = await Promise.all([aName, bName].map((n) => compareSnapshot(n).catch(() => ({ st: null }))));
+  const problem = comparePairProblem(aName, bName, sa.st, sb.st);
+  if (problem) return problem;
   const picked = ui.skill && SKILL_ORDER.includes(ui.skill) ? ui.skill : null;
   if (picked) {
     // Single-skill inspect: the skill big, plus its clog sections.
@@ -3568,11 +3635,11 @@ async function compareSkillsPayload(aName, bName, userId, ownerId, ui = {}) {
       noSync: !noMap && sections.length === 0,
       leader, note, pets: skillPets,
     });
-    const components = await compareComponents('skills', aName, bName,
-      ui.bossKey || null, ownerId ?? userId, ui);
-    components.push(lbSwapRow(`skill:${picked}`, `cmpskill:${picked}:${encodePair(aName, bName, ownerId ?? userId)}`));
+    const components = withCompareBoard(
+      await compareComponents('skills', aName, bName, ui.bossKey || null, ownerId ?? userId, ui),
+      lbSwapRow(`skill:${picked}`, `cmpskill:${picked}:${encodePair(aName, bName, ownerId ?? userId)}`));
     if (card) return { files: [new AttachmentBuilder(card, { name: 'compare-skill.png' })], components };
-    return { content: `**${ai ? ai.name : picked}** - ${aName}: ${ai ? ai.level ?? '-' : '-'} · ${bName}: ${bi ? bi.level ?? '-' : '-'}`, components };
+    return { content: `**${ai ? ai.name : picked}** - ${aName}: ${ai ? ai.level ?? '-' : '-'} · ${bName}: ${bi ? bi.level ?? '-' : '-'}. The card service is down right now.`, components };
   }
   const led = skillsLed(sa.skills, sb.skills);
   const tied = 24 - led.a - led.b;
@@ -3581,8 +3648,9 @@ async function compareSkillsPayload(aName, bName, userId, ownerId, ui = {}) {
     a: { rsn: aName, badge: cardBadgeFor(aName, sa && sa.st ? sa.st.accountType : null) }, b: { rsn: bName, badge: cardBadgeFor(bName, sb && sb.st ? sb.st.accountType : null) }, summary, cells: led.cells,
     highlight: null, focusLine: '',
   });
-  if (card) return { files: [new AttachmentBuilder(card, { name: 'compare-skills.png' })], components: await compareComponents('skills', aName, bName, ui.bossKey || null, ownerId ?? userId, ui) };
-  return { content: summary };
+  const components = await compareComponents('skills', aName, bName, ui.bossKey || null, ownerId ?? userId, ui);
+  if (card) return { files: [new AttachmentBuilder(card, { name: 'compare-skills.png' })], components };
+  return { content: `${summary}. The card service is down right now.`, components };
 }
 
 // Combined raid compare (toa / cox / tob from the Raids menu):
@@ -3648,12 +3716,10 @@ async function compareRaidCombinedPayload(key, entry, aName, bName, sa, sb, owne
     b: { rsn: bName, badge: cardBadgeFor(bName, sb && sb.st ? sb.st.accountType : null), kc: kcB, rank: rankOf(bName), cols: sideCols(sb), clog: cb.clog, luck: null, pets: null },
     leader, note: parts.join(' · '),
   });
-  if (card) {
-    const components = await compareComponents('boss', aName, bName, key, ownerId, { cat: raidDef && raidDef.cat ? raidDef.cat : 'raids', catPage: 0 });
-    components.push(lbSwapRow(`boss:${key}`, `cmpboss:${key}:${encodePair(aName, bName, ownerId)}`));
-    return { files: [new AttachmentBuilder(card, { name: 'compare-boss.png' })], components };
-  }
-  return { content: `**${bossName}** - ${aName}: ${kcA == null ? '-' : fmt(kcA)} · ${bName}: ${kcB == null ? '-' : fmt(kcB)}${parts.length ? ` (${parts.join(' · ')})` : ''}` };
+  let components = await compareComponents('boss', aName, bName, key, ownerId, { cat: raidDef && raidDef.cat ? raidDef.cat : 'raids', catPage: 0 });
+  components = withCompareBoard(components, lbSwapRow(`boss:${key}`, `cmpboss:${key}:${encodePair(aName, bName, ownerId)}`));
+  if (card) return { files: [new AttachmentBuilder(card, { name: 'compare-boss.png' })], components };
+  return { content: `**${bossName}** - ${aName}: ${kcA == null ? '-' : fmt(kcA)} · ${bName}: ${kcB == null ? '-' : fmt(kcB)}${parts.length ? ` (${parts.join(' · ')})` : ''}. The card service is down right now.`, components };
 }
 
 async function compareBossPayload(key, aName, bName, userId, ownerId, ui = {}) {
@@ -3675,9 +3741,8 @@ async function compareBossPayload(key, aName, bName, userId, ownerId, ui = {}) {
   const bossName = key === 'cg' ? 'The Corrupted Gauntlet' : entry.name;
   let standings = null;
   try { standings = kcStandings(metric); } catch { standings = null; }
-  if (!sa || !sb) return { content: 'Could not reach the stats service right now. Try again in a bit.' };
-  if (sa.notFound) return { content: `Could not find the RuneScape name **${aName}**.` };
-  if (sb.notFound) return { content: `Could not find the RuneScape name **${bName}**.` };
+  const problem = comparePairProblem(aName, bName, sa, sb);
+  if (problem) return problem;
   // Combined entries (raids from the Raids menu, plus the
   // folded Gauntlet and wilderness pairs): one card over every
   // variant column instead of a separate card per variant.
@@ -3704,12 +3769,10 @@ async function compareBossPayload(key, aName, bName, userId, ownerId, ui = {}) {
     b: { rsn: bName, badge: cardBadgeFor(bName, sb && sb.st ? sb.st.accountType : null), kc: kcB, rank: rankOf(bName), clog: cb.clog, luck: cb.luck, pets: null },
     leader, note,
   });
-  if (card) {
-    const components = await compareComponents('boss', aName, bName, key, ownerId ?? userId, { cat: ui.cat === undefined ? compareCategoryOf(key) : ui.cat, catPage: ui.catPage || 0 });
-    components.push(lbSwapRow(`boss:${key}`, `cmpboss:${key}:${encodePair(aName, bName, ownerId ?? userId)}`));
-    return { files: [new AttachmentBuilder(card, { name: 'compare-boss.png' })], components };
-  }
-  return { content: `**${bossName}** - ${aName}: ${kcA == null ? '-' : fmt(kcA)} · ${bName}: ${kcB == null ? '-' : fmt(kcB)}${note ? ` (${note})` : ''}` };
+  let components = await compareComponents('boss', aName, bName, key, ownerId ?? userId, { cat: ui.cat === undefined ? compareCategoryOf(key) : ui.cat, catPage: ui.catPage || 0 });
+  components = withCompareBoard(components, lbSwapRow(`boss:${key}`, `cmpboss:${key}:${encodePair(aName, bName, ownerId ?? userId)}`));
+  if (card) return { files: [new AttachmentBuilder(card, { name: 'compare-boss.png' })], components };
+  return { content: `**${bossName}** - ${aName}: ${kcA == null ? '-' : fmt(kcA)} · ${bName}: ${kcB == null ? '-' : fmt(kcB)}${note ? ` (${note})` : ''}. The card service is down right now.`, components };
 }
 
 // ---- Boss base page: totals before a boss is picked ----
@@ -3730,10 +3793,9 @@ const SKILLING_METRICS = ['wintertodt', 'tempoross', 'guardians_of_the_rift', 'z
 
 async function compareBossBasePayload(aName, bName, userId, ownerId, ui = {}) {
   if (userId) noteUse(userId, 'compare');
-  const [sa, sb] = await Promise.all([compareSnapshot(aName), compareSnapshot(bName)]).catch(() => [null, null]);
-  if (!sa || !sb) return { content: 'Could not reach the stats service right now. Try again in a bit.' };
-  if (!sa.st) return { content: `Could not find the RuneScape name **${aName}**.` };
-  if (!sb.st) return { content: `Could not find the RuneScape name **${bName}**.` };
+  const [sa, sb] = await Promise.all([aName, bName].map((n) => compareSnapshot(n).catch(() => ({ st: null }))));
+  const problem = comparePairProblem(aName, bName, sa.st, sb.st);
+  if (problem) return problem;
   const kcOf = (st, metric) => (st.kc && typeof st.kc[metric] === 'number' ? st.kc[metric] : 0);
   // One unit per boss page: dedupe metrics across activity keys,
   // then fold grouped metrics into their merged unit.
@@ -3855,11 +3917,15 @@ function resolveNameFor(userId, named) {
   return { rsn: linked };
 }
 
-async function slashReply(interaction, payloadPromise) {
+async function slashReply(interaction, payloadPromise, names = []) {
   const deferred = await interaction.deferReply().then(() => true).catch((e) => {
     console.error('[slashReply] defer failed:', e && e.message);
     return false;
   });
+  // First look at a name: say so while the sync runs, the same line
+  // the typed commands give. The card replaces it below.
+  const cold = deferred ? names.find((n) => n && isCold(n)) : null;
+  if (cold) await interaction.editReply({ content: loadingText(cold) }).catch(() => {});
   // A thunk defers the payload build itself until after the
   // defer lands, so a heavy build can never starve the
   // interaction's 3-second acknowledgement window.
@@ -3873,7 +3939,7 @@ async function slashReply(interaction, payloadPromise) {
   // Defer failed (usually an expired interaction): editReply would fail
   // too, so bail instead of answering into the void.
   if (!deferred) return;
-  await interaction.editReply(payload).catch((e) => {
+  await interaction.editReply(cold ? { ...payload, content: payload.content || '' } : payload).catch((e) => {
     console.error('[slashReply] edit failed:', e && e.message);
   });
 }
@@ -4060,9 +4126,12 @@ async function compareClogsPayload(aName, bName, userId, ownerId, ui = {}) {
   const components = await compareComponents('clogs', aName, bName,
     ui.page || ui.bossKey || null, owner, ui);
   if (!pa || !pb) {
+    // A misspelled name has no log either: say that first.
+    const [na, nb] = await Promise.all([aName, bName].map((n) => getStats(n).catch(() => null)));
+    if ((na && na.notFound) || (nb && nb.notFound)) return comparePairProblem(aName, bName, na, nb);
     const missing = !pa ? aName : bName;
     return {
-      content: `The collection log is not synced for **${missing}** yet, so there is nothing to compare. ${CLOG_SYNC_STEPS}`,
+      content: `The collection log is not synced for **${missing}** yet, so there is nothing to compare. ${syncSteps(missing, owner)}`,
       components,
     };
   }
@@ -4204,7 +4273,7 @@ async function compareClogsPayload(aName, bName, userId, ownerId, ui = {}) {
       counterB: counterLine(stb),
     });
     if (card) return { files: [new AttachmentBuilder(card, { name: 'compare-clog.png' })], components };
-    return { content: `${pageTitle}: ${aName} ${gap.obtained || 0} - ${gbp.obtained || 0} ${bName}`, components };
+    return { content: `${pageTitle}: ${aName} ${gap.obtained || 0} - ${gbp.obtained || 0} ${bName}. The card service is down right now.`, components };
   }
   const raidTitles = new Set();
   const bossTitles = new Set();
@@ -4266,7 +4335,9 @@ async function compareClogsPayload(aName, bName, userId, ownerId, ui = {}) {
     mode: 'totals', a: { rsn: aName, badge: cardBadgeFor(aName, staT ? staT.accountType : null) }, b: { rsn: bName, badge: cardBadgeFor(bName, stbT ? stbT.accountType : null) }, rows, tally,
   });
   if (card) return { files: [new AttachmentBuilder(card, { name: 'compare-clog.png' })], components };
-  return { content: tally, components };
+  const tallyLine = diff === 0 ? 'Tied on the collection log'
+    : `${diff > 0 ? aName : bName} leads by ${num(Math.abs(diff))} items`;
+  return { content: `${tallyLine}. The card service is down right now.`, components };
 }
 
 // Compare menus group bosses by type, alphabetical inside each type
@@ -4581,7 +4652,28 @@ async function compareComponents(view, a, b, bossKey, ownerId, ui = {}) {
         .setStyle(ButtonStyle.Secondary))));
     }
   }
+  rows.push(compareProfileRow(view, a, b, bossKey, ui));
   return rows;
+}
+
+// One Profile button per player, opening on the tab that matches the
+// compare view, the way Profile works on every other card.
+function compareProfileRow(view, a, b, bossKey, ui = {}) {
+  let to = 'overview:-';
+  if (view === 'skills') to = `skills:${ui.skill && SKILL_ORDER.includes(ui.skill) ? ui.skill : '-'}`;
+  else if (view === 'boss' && bossKey) to = `pvm:${bossKey}`;
+  else if (view === 'bossbase') to = 'pvm:-';
+  else if (view === 'clogs') to = 'clogs:total';
+  return new ActionRowBuilder().addComponents([a, b].map((n) => new ButtonBuilder()
+    .setCustomId(`prof:${to}:${encName(n)}`)
+    .setLabel(`${n}'s profile`.slice(0, 80))
+    .setStyle(ButtonStyle.Secondary)));
+}
+
+// Leaderboard joins the profile buttons on the last row, so a compare
+// opened from a profile still has a row left for its way back.
+function withCompareBoard(rows, boardRow) {
+  return [...rows.slice(0, -1), joinRows(boardRow, rows[rows.length - 1])];
 }
 
 function savedRsnsFor(userId) {
@@ -4655,12 +4747,8 @@ async function handleCompareSwapModal(interaction) {
     return;
   }
   await interaction.deferUpdate().catch(() => {});
-  const payload = await compareViewRender(view, bossKey === '-' ? null : bossKey, na, nb, pair.owner);
-  if (!payload || !payload.files) {
-    await interaction.followUp({ content: (payload && payload.content) || 'Could not load those players.', ephemeral: true }).catch(() => {});
-    return;
-  }
-  await editCompareMessage(interaction, payload);
+  await editCompareMessage(interaction,
+    compareViewRender(view, bossKey === '-' ? null : bossKey, na, nb, pair.owner));
 }
 
 async function handleCompareAltButton(interaction) {
@@ -4688,26 +4776,25 @@ async function handleCompareAltButton(interaction) {
     return;
   }
   await interaction.deferUpdate().catch(() => {});
-  const payload = await compareViewRender(view, bossKey === '-' ? null : bossKey, a, b, pair.owner);
-  await editCompareMessage(interaction, payload);
+  await editCompareMessage(interaction,
+    compareViewRender(view, bossKey === '-' ? null : bossKey, a, b, pair.owner));
 }
 
-async function editCompareMessage(interaction, payload) {
-  if (!payload || (!payload.files && !payload.content)) {
-    await interaction.followUp({ content: 'That view is not available right now. Run the command again.', ephemeral: true }).catch(() => {});
-    return;
-  }
-  const edit = { ...payload, attachments: [] };
-  if (!payload.components) edit.components = [];
-  delete edit.ephemeral;
-  // A compare opened from the profile hub carries the hub's
-  // return row; compare rebuilds its own rows on every press,
-  // so carry the row over like the scoped-board back rows.
-  const found = findBackRow(interaction.message);
-  if (found && found.kind === 'hub') {
-    edit.components = [...edit.components, backRowFor(found)].slice(0, 5);
-  }
-  await interaction.editReply(edit).catch(() => {});
+// Takes the payload or the promise of one, so a failed build is
+// answered here instead of blanking the card.
+async function editCompareMessage(interaction, built) {
+  await pressSwap(interaction, async () => {
+    const payload = await built;
+    if (!payload || (!payload.files && !payload.content)) {
+      return { content: 'That view is not available right now. Run the command again.' };
+    }
+    // A compare opened from the profile hub carries the hub's
+    // return row; compare rebuilds its own rows on every press,
+    // so carry the row over like the scoped-board back rows.
+    const found = findBackRow(interaction.message);
+    if (!found || found.kind !== 'hub') return payload;
+    return { ...payload, components: attachBack(payload.components || [], backRowFor(found)) };
+  });
 }
 
 // View controls on a compare card are open to everyone:
@@ -4746,9 +4833,14 @@ async function handleCompareMineButton(interaction) {
     await interaction.reply({ content: 'That compare card has expired. Run the command again.', ephemeral: true }).catch(() => {});
     return;
   }
-  const payload = await compareViewRender(view, bossKey === '-' ? null : bossKey, pair.a, pair.b, interaction.user.id);
+  await pressAck(interaction);
+  const payload = await compareViewRender(view, bossKey === '-' ? null : bossKey, pair.a, pair.b, interaction.user.id)
+    .catch((e) => {
+      console.error('[showoff] make my own compare failed:', e && e.message);
+      return { content: CARD_FAILED_NOTE };
+    });
   if (!payload || !payload.files) {
-    await interaction.update({ content: (payload && payload.content) || 'Could not load those players.', components: [] }).catch(() => {});
+    await interaction.editReply({ content: (payload && payload.content) || 'Could not load those players.', components: [] }).catch(() => {});
     return;
   }
   const post = { files: payload.files, components: payload.components || [] };
@@ -4756,9 +4848,9 @@ async function handleCompareMineButton(interaction) {
   const sent = interaction.channel
     ? await interaction.channel.send(post).catch(() => null) : null;
   if (sent) {
-    await interaction.update({ content: 'Your card is posted in the channel.', components: [] }).catch(() => {});
+    await interaction.editReply({ content: 'Your card is posted in the channel.', components: [] }).catch(() => {});
   } else {
-    await interaction.update({ ...post, attachments: [] }).catch(() => {});
+    await interaction.editReply({ ...post, attachments: [] }).catch(() => {});
   }
 }
 
@@ -4774,7 +4866,7 @@ async function handleCompareButton(interaction) {
   await interaction.deferUpdate().catch(() => {});
   const bossKey = bossSeg && bossSeg !== '-' && KC_KEYS[bossSeg] ? bossSeg : null;
   await editCompareMessage(interaction,
-    await compareViewRender(view, bossKey, pair.a, pair.b, pair.owner));
+    compareViewRender(view, bossKey, pair.a, pair.b, pair.owner));
 }
 
 async function handleCompareBossSelect(interaction) {
@@ -4787,9 +4879,9 @@ async function handleCompareBossSelect(interaction) {
       await interaction.reply({ content: 'That compare card has expired. Run the command again.', ephemeral: true }).catch(() => {});
       return;
     }
-    if (!value || !KC_KEYS[value]) return;
+    if (!value || !KC_KEYS[value]) return staleCardNote(interaction);
     await interaction.deferUpdate().catch(() => {});
-    await editCompareMessage(interaction, await compareBossPayload(
+    await editCompareMessage(interaction, compareBossPayload(
       value, pair.a, pair.b, null, pair.owner, { cat: compareCategoryOf(value) }));
     return;
   }
@@ -4806,12 +4898,12 @@ async function handleCompareBossSelect(interaction) {
   if (parts[1] === 'menu') {
     const cat = value.startsWith('cat:') ? value.slice(4) : null;
     if (onBase) {
-      await editCompareMessage(interaction, await compareBossBasePayload(
+      await editCompareMessage(interaction, compareBossBasePayload(
         pair.a, pair.b, null, pair.owner,
         { cat: cat || null, catPage: 0, bossKey: state.bossKey }));
       return;
     }
-    await editCompareMessage(interaction, await compareBossPayload(
+    await editCompareMessage(interaction, compareBossPayload(
       current, pair.a, pair.b, null, pair.owner,
       { cat: cat || compareCategoryOf(current), catPage: 0 }));
     return;
@@ -4821,27 +4913,27 @@ async function handleCompareBossSelect(interaction) {
   const page = parseInt(parts[3], 10) || 0;
   if (value === 'back') {
     if (onBase) {
-      await editCompareMessage(interaction, await compareBossBasePayload(
+      await editCompareMessage(interaction, compareBossBasePayload(
         pair.a, pair.b, null, pair.owner, { cat: null, bossKey: state.bossKey }));
     } else {
-      await editCompareMessage(interaction, await compareBossPayload(
+      await editCompareMessage(interaction, compareBossPayload(
         current, pair.a, pair.b, null, pair.owner, { cat: null }));
     }
   } else if (value.startsWith('page:')) {
     const nextPage = parseInt(value.slice(5), 10) || 0;
     if (onBase) {
-      await editCompareMessage(interaction, await compareBossBasePayload(
+      await editCompareMessage(interaction, compareBossBasePayload(
         pair.a, pair.b, null, pair.owner,
         { cat, catPage: nextPage, bossKey: state.bossKey }));
     } else {
-      await editCompareMessage(interaction, await compareBossPayload(
+      await editCompareMessage(interaction, compareBossPayload(
         current, pair.a, pair.b, null, pair.owner,
         { cat, catPage: nextPage }));
     }
   } else if (KC_KEYS[value]) {
-    await editCompareMessage(interaction, await compareBossPayload(
+    await editCompareMessage(interaction, compareBossPayload(
       value, pair.a, pair.b, null, pair.owner, { cat, catPage: page }));
-  }
+  } else await staleCardNote(interaction);
 }
 
 async function handleCompareSkillSelect(interaction) {
@@ -4854,7 +4946,7 @@ async function handleCompareSkillSelect(interaction) {
   if (!value) return;
   const state = compareStateOf(interaction);
   await interaction.deferUpdate().catch(() => {});
-  await editCompareMessage(interaction, await compareSkillsPayload(
+  await editCompareMessage(interaction, compareSkillsPayload(
     pair.a, pair.b, null, pair.owner,
     { bossKey: state.bossKey, skill: value === 'all' ? null : value }));
 }
@@ -4876,7 +4968,7 @@ async function handleCompareClogSelect(interaction) {
   await interaction.deferUpdate().catch(() => {});
   if (kind === 'menu') {
     const tab = value.startsWith('tab:') ? value.slice(4) : null;
-    await editCompareMessage(interaction, await compareClogsPayload(
+    await editCompareMessage(interaction, compareClogsPayload(
       pair.a, pair.b, null, pair.owner,
       { bossKey: state.bossKey, clogTab: tab, clogPage: 0 }));
     return;
@@ -4885,24 +4977,24 @@ async function handleCompareClogSelect(interaction) {
     const tab = parts[2];
     const menuPage = parseInt(parts[3], 10) || 0;
     if (value === 'back') {
-      await editCompareMessage(interaction, await compareClogsPayload(
+      await editCompareMessage(interaction, compareClogsPayload(
         pair.a, pair.b, null, pair.owner,
         { bossKey: state.bossKey, clogTab: null, clogPage: 0 }));
     } else if (value.startsWith('page:')) {
       // Menu page flip inside the tab: same card, new slice.
-      await editCompareMessage(interaction, await compareClogsPayload(
+      await editCompareMessage(interaction, compareClogsPayload(
         pair.a, pair.b, null, pair.owner,
         { bossKey: state.bossKey, clogTab: tab,
           clogPage: parseInt(value.slice(5), 10) || 0 }));
     } else {
-      await editCompareMessage(interaction, await compareClogsPayload(
+      await editCompareMessage(interaction, compareClogsPayload(
         pair.a, pair.b, null, pair.owner,
         { bossKey: state.bossKey, page: value,
           clogTab: tab, clogPage: menuPage }));
     }
     return;
   }
-  await editCompareMessage(interaction, await compareClogsPayload(
+  await editCompareMessage(interaction, compareClogsPayload(
     pair.a, pair.b, null, pair.owner, { bossKey: state.bossKey, page: value }));
 }
 
@@ -4914,6 +5006,10 @@ async function resolveComparePair(interaction) {
   const uid = interaction.user.id;
   const aOpt = interaction.options.getString('player_a');
   const bOpt = interaction.options.getString('player_b');
+  if (!aOpt && !bOpt) {
+    await interaction.reply({ content: 'Type at least one name to compare. A box left empty uses your own RSN.', ephemeral: true }).catch(() => {});
+    return null;
+  }
   const aRes = resolveNameFor(uid, aOpt);
   if (aRes.error) { await interaction.reply({ content: aRes.error, ephemeral: true }).catch(() => {}); return null; }
   if (aRes.payload) { await interaction.reply({ ...aRes.payload, ephemeral: true }).catch(() => {}); return null; }
@@ -4941,7 +5037,7 @@ const commands = [
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
       if (await slashCooldown(interaction, 'player')) return;
-      await slashReply(interaction, () => kcPayload(interaction.options.getString('activity'), rsn, interaction.user.id));
+      await slashReply(interaction, () => kcPayload(interaction.options.getString('activity'), rsn, interaction.user.id), [rsn]);
     },
   },
   {
@@ -4955,7 +5051,7 @@ const commands = [
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
       if (await slashCooldown(interaction, 'player')) return;
-      await slashReply(interaction, () => clogPayload(interaction.options.getString('activity'), rsn, interaction.user.id));
+      await slashReply(interaction, () => clogPayload(interaction.options.getString('activity'), rsn, interaction.user.id), [rsn]);
     },
   },
   {
@@ -4977,7 +5073,7 @@ const commands = [
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
       if (await slashCooldown(interaction, 'player')) return;
       await slashReply(interaction, () => hubPayload(rsn, interaction.user.id,
-        { tab: interaction.options.getString('tab') || 'overview' }));
+        { tab: interaction.options.getString('tab') || 'overview' }), [rsn]);
     },
   },
   {
@@ -4990,7 +5086,7 @@ const commands = [
       const pair = await resolveComparePair(interaction);
       if (!pair) return;
       if (await slashCooldown(interaction, 'player_b')) return;
-      await slashReply(interaction, () => compareOverallPayload(pair.a, pair.b, interaction.user.id));
+      await slashReply(interaction, () => compareOverallPayload(pair.a, pair.b, interaction.user.id), [pair.a, pair.b]);
     },
   },
   {
@@ -5006,9 +5102,12 @@ const commands = [
       if (await slashCooldown(interaction, 'skill')) return;
       const skFold = String(interaction.options.getString('skill') || '').toLowerCase().replace(/[^a-z]/g, '');
       const skill = skFold ? (SKILL_ALIASES[skFold] || (SKILL_ORDER.includes(skFold) ? skFold : null)) : null;
-      await slashReply(interaction, () => (skill
-        ? skillPayload(rsn, skill, interaction.user.id)
-        : skillsPayload(rsn, interaction.user.id)));
+      await slashReply(interaction, async () => {
+        if (skill) return skillPayload(rsn, skill, interaction.user.id);
+        const all = await skillsPayload(rsn, interaction.user.id);
+        const asked = interaction.options.getString('skill');
+        return asked && all.files ? withNote(all, `There is no skill called **${echoed(asked)}**, so this is every skill. To see one, type /skills and pick it from the list.`) : all;
+      }, [rsn]);
     },
   },
   {
@@ -5021,7 +5120,7 @@ const commands = [
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
       if (await slashCooldown(interaction, 'total')) return;
-      await slashReply(interaction, () => totalPayload(rsn, interaction.user.id));
+      await slashReply(interaction, () => totalPayload(rsn, interaction.user.id), [rsn]);
     },
   },
   {
@@ -5040,7 +5139,7 @@ const commands = [
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
       if (await slashCooldown(interaction, 'period')) return;
-      await slashReply(interaction, () => gainsPayload(rsn, interaction.options.getString('period') || 'week', interaction.user.id));
+      await slashReply(interaction, () => gainsPayload(rsn, interaction.options.getString('period') || 'week', interaction.user.id), [rsn]);
     },
   },
   {
@@ -5057,7 +5156,7 @@ const commands = [
       const act = interaction.options.getString('activity');
       await slashReply(interaction, () => (act
         ? dryPayload(act, rsn, interaction.user.id)
-        : dryListPayload(rsn, interaction.user.id)));
+        : dryListPayload(rsn, interaction.user.id)), [rsn]);
     },
   },
   {
@@ -5423,7 +5522,13 @@ async function hubTabCard(st, userId) {
       let sub = st.sub;
       if (!sub || !kcEntry(sub)) {
         sub = await hubTopBoss(rsn);
-        if (!sub) return pass(await kcPayload(null, rsn, userId));
+        if (!sub) {
+          const stats = await getStats(rsn).catch(() => null);
+          const content = !stats ? 'Could not reach the stats service right now. Try again in a bit.'
+            : stats.notFound ? `Could not find the RuneScape name **${rsn}**. Check the spelling and try again.`
+              : `**${rsn}** has no boss kills on the hiscores yet.`;
+          return pass({ content });
+        }
         st.sub = sub;
       }
       const p = await kcPayload(sub, rsn, userId);
@@ -5502,6 +5607,7 @@ async function hubTabCard(st, userId) {
     case 'overview':
     default: {
       const p = await profilePayload(rsn, userId);
+      if (PROFILE_TEXTS.includes(p.content)) return { content: p.content, rows: [] };
       if (!p.files) return pass(p);
       return { files: p.files, rows: [] };
     }
@@ -5680,6 +5786,16 @@ async function hubRender(st, userId) {
     rows = [...hubTabRows(st), ...hubComparePickerRows(st, userId)];
   } else {
     rows = [...(card.rows || []), ...hubTabRows(st), hubBranchRow(st, userId)];
+    // The Full clog view is one row over the limit. Its three view
+    // buttons sit beside Dry and Gains so the bottom row stays.
+    if (rows.length > 5) {
+      const views = rows.findIndex((r) => rowHas(r, 'hub:dryview:'));
+      const tabs = rows.findIndex((r) => rowHas(r, 'hub:tab:dry:'));
+      if (views >= 0 && tabs >= 0) {
+        rows[tabs] = joinRows(rows[tabs], rows[views]);
+        rows.splice(views, 1);
+      }
+    }
   }
   const out = { components: rows.slice(0, 5) };
   if (card.files) out.files = card.files;
@@ -5717,29 +5833,14 @@ async function hubUpdate(interaction, st) {
   // Ack first (Dec 15, 2026, deep review B4): the render below can
   // fetch from the card service, and building it before acking
   // could pass Discord's 3-second window - the view changed but
-  // the tapper saw "interaction failed". Delivery then mirrors
-  // hubEditReply: editReply for the in-place views, an ephemeral
-  // followUp for the rest.
-  await interaction.deferUpdate().catch(() => {});
-  const payload = await hubRender(st, interaction.user.id);
-  if (!payload) return;
-  if (payload.files) {
-    await interaction.editReply(hubMsg(payload)).catch(() => {});
-  } else {
-    await interaction.followUp({ ...payload, ephemeral: true }).catch(() => {});
-  }
+  // the tapper saw "interaction failed".
+  await pressSwap(interaction, () => hubRender(st, interaction.user.id));
 }
 
 // Select/modal flow on a posted hub: the interaction was already
 // deferred, so the new view goes through editReply.
 async function hubEditReply(interaction, st) {
-  const payload = await hubRender(st, interaction.user.id);
-  if (!payload) return;
-  if (payload.files) {
-    await interaction.editReply(hubMsg(payload)).catch(() => {});
-  } else {
-    await interaction.followUp({ ...payload, ephemeral: true }).catch(() => {});
-  }
+  await pressSwap(interaction, () => hubRender(st, interaction.user.id));
 }
 
 // The board matching the hub's tab: Overview -> Overall,
@@ -5771,13 +5872,10 @@ function hubBoardStateFor(st) {
 }
 
 async function hubLbBranch(interaction, st) {
-  const payload = await lbView(hubBoardStateFor(st), interaction.user.id, false);
-  if (!payload) return;
-  if (payload.files) {
-    await interaction.update(hubMsg({ ...payload, components: [...(payload.components || []), hubBackRow(st)] })).catch(() => {});
-  } else {
-    await interaction.reply({ ...payload, ephemeral: true }).catch(() => {});
-  }
+  await pressSwap(interaction, async () => {
+    const payload = await lbView(hubBoardStateFor(st), interaction.user.id, false);
+    return { ...payload, components: attachBack(payload.components || [], hubBackRow(st)) };
+  });
 }
 
 // A compare opened from the hub: the presser's main linked
@@ -5798,27 +5896,13 @@ async function hubCmpBranch(interaction, st) {
 
 async function hubCmpRender(interaction, st, other) {
   const uid = interaction.user.id;
-  const deferred = !!(interaction.deferred || interaction.replied);
-  const priv = (msg) => (deferred
-    ? interaction.followUp(msg).catch(() => {})
-    : interaction.reply(msg).catch(() => {}));
-  if (normName(other) === normName(st.rsn)) {
-    await priv({ content: 'Pick two different players to compare.', ephemeral: true });
-    return;
-  }
-  const gate = await ownAccountGate(uid, st.rsn) || await ownAccountGate(uid, other);
-  if (gate) {
-    await priv({ ...gate, ephemeral: true });
-    return;
-  }
-  const payload = await compareOverallPayload(st.rsn, other, uid, uid);
-  if (!payload || !payload.files) {
-    if (payload && payload.content) await priv({ content: payload.content, ephemeral: true });
-    return;
-  }
-  const msg = hubMsg({ ...payload, components: [...(payload.components || []), hubBackRow(st)] });
-  if (deferred) await interaction.editReply(msg).catch(() => {});
-  else await interaction.update(msg).catch(() => {});
+  await pressSwap(interaction, async () => {
+    if (normName(other) === normName(st.rsn)) return { content: 'Pick two different players to compare.' };
+    const gate = await ownAccountGate(uid, st.rsn) || await ownAccountGate(uid, other);
+    if (gate) return gate;
+    const payload = await compareOverallPayload(st.rsn, other, uid, uid);
+    return { ...payload, components: attachBack(payload.components || [], hubBackRow(st)) };
+  });
 }
 
 async function handleHubButton(interaction) {
@@ -5851,7 +5935,7 @@ async function handleHubButton(interaction) {
       const alts = savedRsnsFor(uid)
         .filter((r) => normName(r) !== normName(st.rsn)).slice(0, 3);
       const alt = alts[idx];
-      if (!alt) return;
+      if (!alt) return staleCardNote(interaction);
       await hubUpdate(interaction, { ...st, rsn: alt, mode: '' });
       return;
     }
@@ -5911,9 +5995,9 @@ async function handleHubButton(interaction) {
     case 'gain': await hubUpdate(interaction, { ...st, ui: gainsPeriod(parts[2]) }); return;
     case 'var': {
       const fam = hubVariantFamily(st.sub);
-      if (!fam) return;
+      if (!fam) return staleCardNote(interaction);
       const sub = parts[2] === '-' ? fam.keys[0] : fam.keys[parseInt(parts[2], 10) + 1];
-      if (!sub) return;
+      if (!sub) return staleCardNote(interaction);
       await hubUpdate(interaction, { ...st, sub });
       return;
     }
@@ -5944,24 +6028,24 @@ async function handleHubButton(interaction) {
       }).catch(() => {});
       return;
     }
+    // The answer replaces the question, so its buttons go with it.
     case 'unlinkyes': {
-      if (!savedRsnsFor(uid).some((r) => normName(r) === normName(st.rsn))) {
-        await interaction.reply({ content: 'That is not one of your linked RSNs.', ephemeral: true }).catch(() => {});
-        return;
-      }
+      await pressAck(interaction);
       const { unlinkOwnRsn, unlinkResultText } = require('./plugin-connect');
-      const res = await unlinkOwnRsn(interaction.client, uid, st.rsn);
-      await interaction.reply({
-        content: res ? unlinkResultText(res) : `**${st.rsn}** is not on your link list.`,
-        ephemeral: true,
+      const res = savedRsnsFor(uid).some((r) => normName(r) === normName(st.rsn))
+        ? await unlinkOwnRsn(interaction.client, uid, st.rsn) : null;
+      await interaction.editReply({
+        content: res ? unlinkResultText(res) : `**${st.rsn}** is not one of your linked RSNs, so there is nothing to unlink.`,
+        components: [],
       }).catch(() => {});
       return;
     }
     case 'unlinkno': {
-      await interaction.reply({ content: 'Unlink cancelled.', ephemeral: true }).catch(() => {});
+      await pressAck(interaction);
+      await interaction.editReply({ content: `Nothing changed. **${st.rsn}** is still linked.`, components: [] }).catch(() => {});
       return;
     }
-    default: return;
+    default: return staleCardNote(interaction);
   }
 }
 
@@ -5973,7 +6057,7 @@ async function handleHubSelect(interaction) {
   if (!st.rsn || !value) return staleCardNote(interaction);
   await interaction.deferUpdate().catch(() => {});
   if (kind === 'skillpick') {
-    if (!SKILL_ORDER.includes(value)) return;
+    if (!SKILL_ORDER.includes(value)) return staleCardNote(interaction);
     await hubEditReply(interaction, { ...st, sub: value, mode: '' });
   } else if (kind === 'bosscat') {
     await hubEditReply(interaction, { ...st, ui: `P:${value}:0` });
@@ -5983,7 +6067,7 @@ async function handleHubSelect(interaction) {
       await hubEditReply(interaction, { ...st, ui: `P:${cat}:${value.slice(5)}` });
     } else if (value !== 'none' && kcEntry(value)) {
       await hubEditReply(interaction, { ...st, sub: value, ui: '', mode: '' });
-    }
+    } else await staleCardNote(interaction);
   } else if (kind === 'clogpage') {
     if (value.startsWith('pg:')) {
       const cat = String(st.ui || '').split(':')[1] || 'Bosses';
@@ -5996,6 +6080,7 @@ async function handleHubSelect(interaction) {
   } else if (kind === 'drypick') {
     if (value.startsWith('b:')) await hubEditReply(interaction, { ...st, sub: value.slice(2), mode: '' });
     else if (value.startsWith('c:')) await hubEditReply(interaction, { ...st, sub: `clue:${value.slice(2)}`, mode: '' });
+    else await staleCardNote(interaction);
   } else if (kind === 'clanpick') {
     if (st.owner && interaction.user.id !== st.owner) {
       await interaction.followUp({
@@ -6008,14 +6093,14 @@ async function handleHubSelect(interaction) {
     await hubEditReply(interaction, { ...st, rsn: value, mode: '' });
   } else if (kind === 'cmppick') {
     await hubCmpRender(interaction, st, value);
-  }
+  } else await staleCardNote(interaction);
 }
 
 async function handleHubModal(interaction) {
   const parts = String(interaction.customId || '').split(':');
   const purpose = parts[1];
   const st = hubDecode(parts.slice(2).join(':'));
-  if (!st.rsn) return;
+  if (!st.rsn) return staleCardNote(interaction);
   const name = String(interaction.fields.getTextInputValue('name') || '').trim().replace(/\s+/g, ' ');
   if (!RSN_RE.test(name)) {
     await interaction.reply({ content: 'That name has characters RuneScape does not allow. Try again.', ephemeral: true }).catch(() => {});
@@ -6042,7 +6127,7 @@ async function handleHubModal(interaction) {
 
 async function handleHubBackButton(interaction) {
   const st = hubDecode(String(interaction.customId || '').slice('hubback:'.length));
-  if (!st.rsn) return;
+  if (!st.rsn) return staleCardNote(interaction);
   if (interaction.deferred || interaction.replied) {
     await hubEditReply(interaction, { ...st, mode: '' });
   } else {
@@ -6055,18 +6140,25 @@ async function handleHubBackButton(interaction) {
 async function handleHubMineButton(interaction) {
   const st = hubDecode(String(interaction.customId || '').slice('hubmine:'.length));
   if (!st.rsn) return staleCardNote(interaction);
+  await pressAck(interaction);
   const payload = await hubPayload(st.rsn, interaction.user.id, {
     tab: st.tab, sub: st.sub, ui: st.tab === 'gains' ? st.ui : '',
+  }).catch((e) => {
+    console.error('[showoff] make my own failed:', e && e.message);
+    return { content: CARD_FAILED_NOTE };
   });
-  if (!payload) return staleCardNote(interaction);
+  if (!payload) return pressNote(interaction, null);
   const sent = interaction.channel && payload.files
     ? await interaction.channel.send(hubMsg(payload)).catch(() => null) : null;
+  // The note being edited is the presser's own private one.
   if (sent) {
-    await interaction.update({ content: 'Your card is posted in the channel.', components: [] }).catch(() => {});
+    await interaction.editReply({ content: 'Your card is posted in the channel.', components: [] }).catch(() => {});
   } else if (payload.files) {
-    await interaction.update({ ...hubMsg(payload) }).catch(() => {});
+    await interaction.editReply(hubMsg(payload)).catch(() => {});
   } else {
-    await interaction.update({ content: payload.content || 'Could not load that player.', components: [] }).catch(() => {});
+    await interaction.editReply({
+      content: payload.content || '', embeds: payload.embeds || [], components: payload.components || [],
+    }).catch(() => {});
   }
 }
 
@@ -6084,13 +6176,7 @@ async function handleProfileButton(interaction) {
   else if (tab === 'clogs') init.sub = !sub || sub === '-' ? 'total' : sub;
   else if (tab === 'dry') init.sub = !sub || sub === '-' ? 'list' : sub;
   else if (tab === 'gains') init.ui = gainsPeriod(sub);
-  const payload = await hubPayload(rsn, interaction.user.id, init);
-  if (!payload) return staleCardNote(interaction);
-  if (payload.files) {
-    await interaction.update(hubMsg(payload)).catch(() => {});
-  } else {
-    await interaction.reply({ ...payload, ephemeral: true }).catch(() => {});
-  }
+  await pressSwap(interaction, () => hubPayload(rsn, interaction.user.id, init), { keepRows: true });
 }
 
 // The Open profile button on a leaderboard: a picker listing the
@@ -6098,43 +6184,43 @@ async function handleProfileButton(interaction) {
 // hub on the matching tab.
 async function handleLbProfileButton(interaction) {
   const st = lbDecode(String(interaction.customId || '').slice('lbprof:'.length));
-  const board = lbBuildBoard(st, await rankedNames());
-  if (board.unavailable || !board.rows.length) {
-    await interaction.reply({
-      content: board.unavailable || 'No ranked members have numbers for this board yet.',
-      ephemeral: true,
-    }).catch(() => {});
-    return;
-  }
-  const pages = Math.max(1, Math.ceil(board.rows.length / LB_PAGE_SIZE));
-  const page = Math.min(st.p || 0, pages - 1);
-  const slice = board.rows.slice(page * LB_PAGE_SIZE, page * LB_PAGE_SIZE + LB_PAGE_SIZE);
-  const payload = await lbView(st, interaction.user.id, false);
-  if (!payload || !payload.files) {
-    if (payload && payload.content) {
-      await interaction.reply({ content: payload.content, ephemeral: true }).catch(() => {});
+  await pressSwap(interaction, async () => {
+    const board = lbBuildBoard(st, await rankedNames());
+    const payload = await lbView(st, interaction.user.id, false);
+    if (!payload.files) return payload;
+    const pages = Math.max(1, Math.ceil(board.rows.length / LB_PAGE_SIZE));
+    const page = Math.min(st.p || 0, pages - 1);
+    const slice = board.rows.slice(page * LB_PAGE_SIZE, page * LB_PAGE_SIZE + LB_PAGE_SIZE);
+    let tab = 'overview';
+    let sub = '-';
+    if (st.v === 'skills') { tab = 'skills'; sub = st.k && SKILL_ORDER.includes(st.k) ? st.k : '-'; }
+    else if (st.v === 'pvm') { tab = 'pvm'; sub = st.k || '-'; }
+    else if (st.v === 'clogs') {
+      tab = 'clogs';
+      sub = !st.k || st.k === 'total' ? 'total'
+        : (Object.keys(CLOG_PAGES).find((k) => CLOG_PAGES[k][1] === st.k) || 'total');
+    } else if (st.v === 'gains') tab = 'gains';
+    else if (st.v === 'driest') tab = 'dry';
+    const sel = new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
+      .setCustomId(`lbprofpick:${tab}:${sub}`)
+      .setPlaceholder('Pick a player')
+      .addOptions(slice.map((r) => ({ label: String(r.name).slice(0, 100), value: String(r.name) }))));
+    // The player picker needs a whole row, so the board's own rows
+    // get four. On the two full boards something has to give: Gains
+    // puts XP / KC beside the page flips, and a boss board swaps its
+    // boss menu for the player menu (any press brings it back).
+    let rows = attachBack(payload.components || [], backRowFor(findBackRow(interaction.message)), 4);
+    if (rows.length > 4 && st.v === 'gains') {
+      const kind = rows.findIndex((r) => rowHas(r, 'lbg:xp:'));
+      const flips = rows.findIndex((r) => rowHas(r, 'lbpage:'));
+      if (kind >= 0 && flips >= 0) {
+        rows[flips] = joinRows(rows[kind], rows[flips]);
+        rows = rows.filter((_, i) => i !== kind);
+      }
     }
-    return;
-  }
-  let tab = 'overview';
-  let sub = '-';
-  if (st.v === 'skills') { tab = 'skills'; sub = st.k && SKILL_ORDER.includes(st.k) ? st.k : '-'; }
-  else if (st.v === 'pvm') { tab = 'pvm'; sub = st.k || '-'; }
-  else if (st.v === 'clogs') {
-    tab = 'clogs';
-    sub = !st.k || st.k === 'total' ? 'total'
-      : (Object.keys(CLOG_PAGES).find((k) => CLOG_PAGES[k][1] === st.k) || 'total');
-  } else if (st.v === 'gains') tab = 'gains';
-  else if (st.v === 'driest') tab = 'dry';
-  const sel = new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
-    .setCustomId(`lbprofpick:${tab}:${sub}`)
-    .setPlaceholder('Pick a player')
-    .addOptions(slice.map((r) => ({ label: String(r.name).slice(0, 100), value: String(r.name) }))));
-  const components = [...(payload.components || [])];
-  const back = backRowFor(findBackRow(interaction.message));
-  if (back) components.push(back);
-  components.push(sel);
-  await interaction.update(hubMsg({ ...payload, components: components.slice(0, 5) })).catch(() => {});
+    if (rows.length > 4) rows = rows.filter((r) => !rowHas(r, 'lbpick:'));
+    return { ...payload, components: [...rows, sel] };
+  });
 }
 
 async function handleLbProfileSelect(interaction) {
@@ -6143,18 +6229,12 @@ async function handleLbProfileSelect(interaction) {
   const sub = parts.slice(2).join(':');
   const rsn = String((interaction.values || [])[0] || '');
   if (!rsn || !HUB_TABS.includes(tab)) return staleCardNote(interaction);
-  await interaction.deferUpdate().catch(() => {});
   const init = { tab, sub: '', ui: '' };
   if (tab === 'skills') init.sub = sub !== '-' ? sub : '';
   else if (tab === 'pvm') init.sub = sub !== '-' ? sub : '';
   else if (tab === 'clogs') init.sub = sub || 'total';
   else if (tab === 'dry') init.sub = 'list';
-  const payload = await hubPayload(rsn, interaction.user.id, init);
-  if (!payload) {
-    await interaction.followUp({ content: STALE_CARD_NOTE, ephemeral: true }).catch(() => {});
-    return;
-  }
-  await interaction.editReply(hubMsg(payload)).catch(() => {});
+  await pressSwap(interaction, () => hubPayload(rsn, interaction.user.id, init), { keepRows: true });
 }
 
 // Daily Wise Old Man sync (Nov 2, 2026): ask WOM to refresh
@@ -6186,4 +6266,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { fetchCard, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };

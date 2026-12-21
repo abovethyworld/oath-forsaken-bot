@@ -342,7 +342,7 @@ async function unlinkOwnRsn(client, userId, wanted) {
 }
 
 function unlinkResultText(res) {
-  return `**${res.rsn}** is unlinked.` + (res.wasVerified ? ' Its saved plugin data is cleared, so a new owner can claim the name.' : '');
+  return `**${res.rsn}** is unlinked.` + (res.wasVerified ? ' The name is free for someone else to link now.' : '');
 }
 
 // Staff clear of a member's RSN link + record claim. Returns

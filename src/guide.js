@@ -93,23 +93,29 @@ function mention(name) {
   return id ? `</${name}:${id}>` : `\`/${name}\``;
 }
 
-// One plain sentence per command. These lines are member-facing
-// copy: short, direct, no flavor, and they end with periods.
+// One plain sentence per command, grouped the way members think
+// about them (Dec 21, 2026). These lines are member-facing copy:
+// short, direct, no flavor, and they end with periods. /note is
+// staff-only and stays off this menu. A test walks the registered
+// commands against this list so a new member command cannot be
+// missed here again.
 const MEMBER_GROUPS = [
-  ['Cards', [
-    ['kc', 'Posts the kill count and collection log card for a boss.'],
-    ['clog', 'Posts your collection log card, or one page of it.'],
-    ['dry', 'Posts what you are dry on at a boss, and your luck.'],
+  ['Look up a player', [
+    ['profile', 'Posts the profile card for you or another player.'],
     ['skills', 'Posts the skill levels card for you or another player.'],
     ['total', 'Posts the in-game skills tab card for you or another player.'],
     ['gains', 'Posts the XP and KC gained over the last day, week, month, or year.'],
-    ['profile', 'Posts the profile card for you or another player.'],
-    ['leaderboard', 'Posts the clan leaderboards.'],
     ['compare', 'Compares two players on one card.'],
-    ['activity', 'Pulls up your activity card: messages, voice time, clan chat.'],
   ]],
-  ['Clan', [
-    ['help', 'Opens this help menu.'],
+  ['Bosses and drops', [
+    ['kc', 'Posts the kill count and collection log card for a boss.'],
+    ['clog', 'Posts your collection log card, or one page of it.'],
+    ['dry', 'Posts what you are dry on at a boss, and your luck.'],
+  ]],
+  ['The clan', [
+    ['comp', 'Shows the running clan comp and where you place in it.'],
+    ['leaderboard', 'Posts the clan leaderboards.'],
+    ['activity', 'Pulls up your activity card: messages, voice time, clan chat.'],
   ]],
 ];
 
@@ -146,15 +152,20 @@ function menuButtons() {
   return [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
-        .setStyle(ButtonStyle.Link)
-        .setLabel('Bot Guide ↗')
-        .setURL(guideUrl())
-    ),
-    new ActionRowBuilder().addComponents(
+        .setStyle(ButtonStyle.Danger)
+        .setCustomId('team:rsn')
+        .setLabel('Link RSN')
+        .setEmoji('🔗'),
       new ButtonBuilder()
         .setStyle(ButtonStyle.Secondary)
         .setCustomId('help:setup')
         .setLabel('🙋 View Setup Guide')
+    ),
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Link)
+        .setLabel('Bot Guide ↗')
+        .setURL(guideUrl())
     ),
   ];
 }
@@ -228,8 +239,26 @@ function setupButtons() {
   );
 }
 
+// The menu's banner picture (Dec 21, 2026): drawn by the card
+// service, posted above the tappable text list. Best effort only:
+// /help must answer fast, so a slow or down card service just
+// means no picture.
+async function helpBannerFile() {
+  try {
+    const { fetchCard } = require('./showoff');
+    const { AttachmentBuilder } = require('discord.js');
+    const slow = new Promise((resolve) => setTimeout(() => resolve(null), 3500));
+    const buf = await Promise.race([fetchCard('/help-banner', {}), slow]);
+    return buf ? [new AttachmentBuilder(buf, { name: 'help.png' })] : null;
+  } catch {
+    return null;
+  }
+}
+
 async function helpCommand(interaction) {
+  const files = await helpBannerFile();
   await interaction.reply({
+    ...(files ? { files } : {}),
     embeds: [menuEmbed()],
     components: menuButtons(),
     ephemeral: true,
@@ -256,4 +285,4 @@ const commands = [
   },
 ];
 
-module.exports = { commands, handleHelpButton, setCommandIds };
+module.exports = { commands, handleHelpButton, setCommandIds, menuEmbed, menuButtons, MEMBER_GROUPS };

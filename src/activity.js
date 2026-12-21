@@ -1289,7 +1289,9 @@ function buttonsFor(userId, state) {
     VIEWS.map((v) => new ButtonBuilder()
       .setCustomId(`act:v:${userId}:${v}:${metric}:${periodDays}`)
       .setLabel(VIEW_LABEL[v])
-      .setStyle(v === view ? ButtonStyle.Primary : ButtonStyle.Secondary)),
+      // The open view is red and locked, the same as every game card.
+      .setStyle(v === view ? ButtonStyle.Danger : ButtonStyle.Secondary)
+      .setDisabled(v === view)),
   );
   const row2 = [];
   if (view === 'mine') {
@@ -1334,8 +1336,8 @@ function parseButtonState(parts) {
 // card draws its own copy): the floor, and the relay honesty rule.
 function ccCoverageLine(ccSinceLabel) {
   return ccSinceLabel
-    ? `Clan chat counted since ${ccSinceLabel} — relayed lines; a zero means not heard, not inactive.`
-    : 'Clan chat: no relayed lines counted yet.';
+    ? `Clan chat counted since ${ccSinceLabel}. A zero means the bot has not heard you in clan chat yet.`
+    : 'Clan chat: nothing counted yet.';
 }
 
 // The plain-embed fallback for a card-service outage: the same
@@ -1417,13 +1419,24 @@ async function handleActivityCommand(interaction) {
 
 async function handleActivityButton(interaction) {
   const { userId, state } = parseButtonState(interaction.customId.split(':'));
+  // Answer first: the avatar, emoji and card fetches can pass
+  // Discord's 3-second window.
+  await interaction.deferUpdate().catch(() => {});
+  const note = (content) => interaction.followUp({ content, ephemeral: true }).catch(() => {});
   const user = await interaction.client.users.fetch(userId).catch(() => null);
   if (!user) {
-    await interaction.reply({ content: 'That member could not be loaded anymore.', ephemeral: true });
+    await note('That member could not be found. They may have left the server. Run /activity to see your own card.');
     return;
   }
-  const payload = await activityPayload(interaction.client, interaction.guild, user, state);
-  await interaction.update(payload);
+  let payload;
+  try {
+    payload = await activityPayload(interaction.client, interaction.guild, user, state);
+  } catch (e) {
+    console.error('[activity] card press failed:', e && e.stack ? e.stack : e);
+    await note('That card could not be made. Try again in a bit, and tell staff if it keeps happening.');
+    return;
+  }
+  await interaction.editReply(payload).catch((e) => console.error('[activity] card edit failed:', e.message));
 }
 
 const commands = [

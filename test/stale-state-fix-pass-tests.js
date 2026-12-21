@@ -239,6 +239,41 @@ test('restore: a newer case opened mid-restore is not deleted by the restore', a
   assert.strictEqual(still.openedAt, t1 + 4000, 'and it is the newer one');
 });
 
+// ---- The Restore button answers first (Dec 21, 2026) ----------------------------
+test('Restore button: answers before the fetch and the restore, then edits in the result', async () => {
+  reset();
+  const at = Date.now() - 5000;
+  membershipFixture = { rb1: { standing: 'left', at } };
+  casesFixture = {
+    rb1: { openedAt: at, openedBy: 'leave', leaveKind: 'voluntary', by: null, name: 'Back', rsns: [], priorStanding: 'member', priorLink: null, priorRank: null, priorRoleIds: [] },
+  };
+  lc.saveCases(casesFixture);
+  const log = [];
+  const member = memberObj('rb1');
+  const guild = fakeGuild({ present: [member] });
+  member.guild = guild;
+  const realFetch = guild.members.fetch;
+  guild.members.fetch = async (...a) => { log.push('fetch'); return realFetch(...a); };
+  const ix = {
+    customId: 'cleanup:restore:rb1', client: fakeClient(guild), guild, user: { id: 'staff' },
+    member: { permissions: { has: () => true }, roles: { cache: new Collection() } },
+    memberPermissions: { has: () => true },
+    deferReply: async (o) => { assert.strictEqual(o.ephemeral, true); log.push('ack'); },
+    editReply: async (m) => { log.push('edit'); ix.said = m; },
+    reply: async () => { throw new Error('answered late'); },
+  };
+  await lc.handleCleanupButton(ix);
+  assert.strictEqual(log[0], 'ack', 'answered before any work');
+  assert.strictEqual(log[log.length - 1], 'edit');
+  assert.match(ix.said.content, /is restored/);
+  // Someone who is not in the server: same order, case kept.
+  casesFixture = { rb2: { ...casesFixture.rb1, openedAt: at, openedBy: 'leave', rsns: [], priorRoleIds: [] } };
+  log.length = 0;
+  await lc.handleCleanupButton({ ...ix, customId: 'cleanup:restore:rb2', editReply: async (m) => { log.push('edit'); ix.said = m; } });
+  assert.strictEqual(log[0], 'ack');
+  assert.match(ix.said.content, /not in the server right now/);
+});
+
 // ---- Restore re-files swept entries --------------------------------------------
 test('restore: a rank-up entry swept at leave is re-filed on restore', async () => {
   reset();

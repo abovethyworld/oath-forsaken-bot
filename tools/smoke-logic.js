@@ -161,6 +161,10 @@ if (process.env.SMOKE_OFFLINE === '1') {
   global.fetch = (url, opts) => {
     const u = String(url && url.url ? url.url : url);
     if (/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u)) return realFetch(url, opts);
+    // /profile shows the website's own card, so the offline run serves a real picture for it.
+    if (/\/members\/[^/]+-card\.png$/.test(u)) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13]).buffer });
+    }
     return Promise.reject(new TypeError('smoke offline: blocked ' + u.slice(0, 80)));
   };
 }
@@ -1635,12 +1639,12 @@ function sec(name) {
       && menuEmbedData.title === 'Help Menu'
       && menuEmbedData.thumbnail && menuEmbedData.thumbnail.url === 'https://oathforsaken.cc/assets/server-icon-helm.gif'
       && menuDesc.startsWith('Guides for everything are in the [Bot Guide](https://oathforsaken.cc/guide/).')
-      && menuDesc.includes('**Cards**') && menuDesc.includes('**Clan**')
+      && menuDesc.includes('**Look up a player**') && menuDesc.includes('**Bosses and drops**') && menuDesc.includes('**The clan**')
       // (no '**Your account**' group since Dec 14, 2026: its only entry was /unlink,
       // removed in the restructure - unlink lives on the /profile card now)
       && menuDesc.includes('</kc:103> - Posts the kill count and collection log card for a boss.')
       && menuDesc.includes('</compare:111> - Compares two players on one card.')
-      && menuDesc.includes('</help:116> - Opens this help menu.'),
+      && !menuDesc.includes('Opens this help menu.'),
     menuDesc ? menuDesc.slice(0, 120) : 'no reply');
   ok('help: menu has no events row (command does not exist)',
     !!menuDesc && !menuDesc.includes('Lists the events coming up in the server.')
@@ -1655,14 +1659,16 @@ function sec(name) {
     menuDesc ? menuDesc.slice(0, 120) : 'no reply');
   const menuRows = menuPayload ? compsOf(menuPayload) : [];
   const menuBtns = menuRows.flat();
-  const menuLinkUrl = menuPayload && menuPayload.components && menuPayload.components[0]
-    && menuPayload.components[0].toJSON().components[0].url;
-  ok('help: menu buttons are the guide link row + one gray setup button',
+  const menuLinkUrl = menuPayload && menuPayload.components && menuPayload.components[1]
+    && menuPayload.components[1].toJSON().components[0].url;
+  ok('help: menu buttons are Link RSN + setup first, then the guide link row',
     menuRows.length === 2
-      && menuRows[0].length === 1 && menuRows[0][0].label === 'Bot Guide ↗' && menuRows[0][0].style === 5
+      && menuRows[0].length === 2 && menuRows[0][0].id === 'team:rsn'
+      && menuRows[0][0].label === 'Link RSN' && menuRows[0][0].style === 4
+      && menuRows[0][1].id === 'help:setup'
+      && menuRows[0][1].label === '🙋 View Setup Guide' && menuRows[0][1].style === 2
+      && menuRows[1].length === 1 && menuRows[1][0].label === 'Bot Guide ↗' && menuRows[1][0].style === 5
       && menuLinkUrl === 'https://oathforsaken.cc/guide/'
-      && menuRows[1].length === 1 && menuRows[1][0].id === 'help:setup'
-      && menuRows[1][0].label === '🙋 View Setup Guide' && menuRows[1][0].style === 2
       && !menuBtns.some((b) => /github|ko-fi/i.test(b.label)),
     JSON.stringify(menuBtns));
 
@@ -3333,8 +3339,9 @@ function sec(name) {
 
       const tp = await S.totalPayload(fxName, null);
       const files = (tp && tp.files) || [];
-      ok('total: reply is one total.png and nothing else',
-        files.length === 1 && files[0].name === 'total.png' && !tp.content && !(tp.components || []).length,
+      ok('total: reply is one total.png with a Profile button',
+        files.length === 1 && files[0].name === 'total.png' && !tp.content
+          && JSON.stringify(tp.components || []).includes('prof:skills:-:Total_Fixture'),
         JSON.stringify(Object.keys(tp || {})));
       let captured = null;
       if (process.env.CARD_API_URL) {

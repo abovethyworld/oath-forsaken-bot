@@ -127,7 +127,7 @@ const SIGNED = {
 const REUSED = {
   alreadyOpening: 'Your ticket is already being opened.',
   channelMissing: 'Tickets channel not found. Tell staff.',
-  createFailed: 'Could not create the ticket thread. Make sure I have the **Create Private Threads** permission.',
+  createFailed: 'Could not create the ticket thread. Tell staff.',
   staffOnlyButton: 'That button is for staff only.',
 };
 

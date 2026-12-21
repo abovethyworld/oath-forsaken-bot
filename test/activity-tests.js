@@ -614,11 +614,16 @@ async function run() {
     };
     const client = { users: { fetch: async () => user } };
     let updated = null;
+    let acked = false;
+    let noted = null;
     const interaction = {
       customId: `act:m:${U1}:mine:both:7`,
       client, guild,
-      update: async (p) => { updated = p; },
-      reply: async () => { throw new Error('button should update, not reply'); },
+      deferUpdate: async () => { acked = true; },
+      editReply: async (p) => { assert.ok(acked, 'the press is answered before the card is drawn'); updated = p; },
+      followUp: async (p) => { noted = p; },
+      update: async () => { throw new Error('button should answer first, then edit'); },
+      reply: async () => { throw new Error('button should answer first, then edit'); },
     };
     await activity.handleActivityButton(interaction);
     assert.ok(updated && updated.files.length === 1, 'button re-renders the card');
@@ -627,18 +632,26 @@ async function run() {
     assert.strictEqual(metricBtn.data.label, 'Chart: Messages', 'metric label follows');
     const viewBtns = updated.components[0].components;
     assert.strictEqual(viewBtns.length, 3, 'three view buttons ride the card');
-    assert.strictEqual(viewBtns[0].data.style, 1, 'the current view button is primary (Mine)');
+    assert.strictEqual(viewBtns[0].data.style, 4, 'the open view is red (Mine)');
+    assert.strictEqual(viewBtns[0].data.disabled, true, 'the open view is locked');
+    assert.ok(!viewBtns[1].data.disabled && viewBtns[1].data.style === 2, 'the other views stay pressable');
 
-    const viewBtn = { ...interaction, customId: `act:v:${U1}:top:both:7`, update: async (p) => { updated = p; } };
+    const viewBtn = { ...interaction, customId: `act:v:${U1}:top:both:7` };
     await activity.handleActivityButton(viewBtn);
-    assert.strictEqual(updated.components[0].components[1].data.style, 1, 'Top becomes the primary view button');
+    assert.strictEqual(updated.components[0].components[1].data.style, 4, 'Top becomes the red view button');
     assert.strictEqual(updated.components[1].components.length, 2, 'Top view drops the chart-metric button');
 
-    const periodBtn = { ...interaction, customId: `act:p:${U1}:mine:both:7`, update: async (p) => { updated = p; } };
+    const periodBtn = { ...interaction, customId: `act:p:${U1}:mine:both:7` };
     await activity.handleActivityButton(periodBtn);
     const pBtn = updated.components[1].components[1];
     assert.ok(pBtn.data.custom_id.endsWith(':14'), 'period button flips 7d -> 14d');
     assert.strictEqual(pBtn.data.label, 'Last 14 days');
+
+    // A member who cannot be fetched: a private note, the card stays.
+    updated = null;
+    await activity.handleActivityButton({ ...interaction, client: { users: { fetch: async () => { throw new Error('gone'); } } } });
+    assert.strictEqual(updated, null, 'the card is left alone');
+    assert.ok(noted && noted.ephemeral && /Run \/activity/.test(noted.content), 'the note says what to do next');
   }
 
   // ---- Command shape -------------------------------------------------------

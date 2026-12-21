@@ -903,7 +903,10 @@ async function handleDone(interaction, threadId) {
     postedAt: bounty.createdAt,
     feedLines,
     dropsTrusted: dropsTrustedFor(claim.claimerId, rsn),
-  }).catch((err) => ({ status: 'unknown', lines: [`Checker failed: ${err.message}`] }));
+  }).catch((err) => {
+    console.error('Bounty proof check failed:', err.message);
+    return { status: 'unknown', lines: ['The drop check could not run. Post the screenshot again, or ask staff to check it.'] };
+  });
   const header =
     result.status === 'proven'
       ? '✅ **Proof check: the bot believes this is good.**'

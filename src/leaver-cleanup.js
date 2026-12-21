@@ -831,23 +831,25 @@ async function handleCleanupButton(interaction) {
     await interaction.reply({ content: 'That cleanup case is already closed.', ephemeral: true });
     return;
   }
+  // Answer first: the fetch and the restore together can pass
+  // Discord's 3-second window, and a restore that worked must not
+  // read as "interaction failed".
+  await interaction.deferReply({ ephemeral: true });
   let member = null;
   try {
     member = await safeFetch(interaction.guild.members.fetch(targetId), 'leaver-cleanup restore fetch');
   } catch { /* handled below */ }
   if (!member) {
-    await interaction.reply({
+    await interaction.editReply({
       content: `<@${targetId}> is not in the server right now, so their roles cannot be put back. The case stays open.`,
-      ephemeral: true,
     });
     return;
   }
   const restored = await restoreCase(interaction.client, interaction.guild, targetId, member);
-  await interaction.reply({
+  await interaction.editReply({
     content: restored
       ? `<@${targetId}> is restored - record, link, roles and rank eligibility are back.`
       : 'The restore did not finish. The case is still open; check the log.',
-    ephemeral: true,
   });
 }
 

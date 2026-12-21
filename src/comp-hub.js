@@ -20,6 +20,7 @@
 //    archive the champions sweep keeps).
 const {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
@@ -103,6 +104,7 @@ function buildCompCardData(input) {
     top3: [],
     boardLine: null,
     callerLine: null,
+    callerLinked: caller != null,
     pastWinners: [],
     pastWinnersLine: null,
   };
@@ -286,13 +288,63 @@ function buildCardPayload(data, userId) {
   return { embeds: [embed], components: [row], allowedMentions: NO_PINGS };
 }
 
+// The headline lines the plain fallback carries (the same words
+// the embed shows, minus its field split).
+function fallbackLines(data) {
+  const lines = [];
+  if (data.status === 'running') {
+    lines.push(data.timeLeft);
+    if (data.top3.length) {
+      for (const r of data.top3) lines.push(`${r.place}. ${r.rsn}  ${r.gained}`);
+    } else {
+      lines.push(data.boardLine);
+    }
+    lines.push(data.callerLine);
+  } else {
+    lines.push(data.statusLine);
+  }
+  const past = data.pastWinners.length
+    ? data.pastWinners.map((p) => `${p.title}: won by ${p.winner}`).join('\n')
+    : data.pastWinnersLine;
+  if (past) lines.push('', 'Past winners', past);
+  return lines.filter((l) => typeof l === 'string');
+}
+
+// The /comp reply (Dec 21, 2026): a drawn card from the card
+// service, the same data the embed carried. Card down: the plain
+// fallback embed with the headline lines, the shape the other
+// card commands use. An unlinked caller on a running comp also
+// gets the Link RSN button under the card.
+async function compCardPayload(data, userId, deps = {}) {
+  const showoff = require('./showoff');
+  const fetchCard = deps.fetchCard || showoff.fetchCard;
+  const cardDownEmbed = deps.cardDownEmbed || showoff.cardDownEmbed;
+  const rows = [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(refreshId(userId)).setLabel('Refresh').setStyle(ButtonStyle.Secondary),
+  )];
+  if (data.status === 'running' && !data.callerLinked) {
+    const { rsnLinkRow } = require('./teams');
+    rows.push(...rsnLinkRow());
+  }
+  const buf = await fetchCard('/comp', data).catch(() => null);
+  if (buf) {
+    return {
+      files: [new AttachmentBuilder(buf, { name: 'comp.png' })],
+      components: rows,
+      allowedMentions: NO_PINGS,
+    };
+  }
+  const down = cardDownEmbed({ title: data.title, lines: fallbackLines(data) });
+  return { ...down, files: [], attachments: [], components: rows, allowedMentions: NO_PINGS };
+}
+
 // ---- Handlers ------------------------------------------------------
 
 async function handleCompCommand(interaction, deps = {}) {
   await interaction.deferReply();
   const userId = interaction.user.id;
   const data = await gatherCardData(userId, deps);
-  await interaction.editReply(buildCardPayload(data, userId));
+  await interaction.editReply(await compCardPayload(data, userId, deps));
 }
 
 // Refresh: anyone may tap it (the data is public on the website). The
@@ -304,7 +356,7 @@ async function handleCompHubButton(interaction, deps = {}) {
   await interaction.deferUpdate();
   const userId = ownerId || interaction.user.id;
   const data = await gatherCardData(userId, deps);
-  await interaction.editReply(buildCardPayload(data, userId));
+  await interaction.editReply(await compCardPayload(data, userId, deps));
 }
 
 const commands = [
@@ -322,6 +374,8 @@ module.exports = {
   commands,
   buildCompCardData,
   buildCardPayload,
+  compCardPayload,
+  fallbackLines,
   callerRowFor,
   readLive,
   readPastWinners,

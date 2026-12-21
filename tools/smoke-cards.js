@@ -128,8 +128,13 @@ function fakeIx(customId, messageComponents, userId) {
   const ix = {
     customId, user: { id: userId || OWNER },
     message: { components: messageComponents || [] },
-    last: null, replied: null,
-    update: async (msg) => { ix.last = msg; },
+    last: null, replied: null, deferred: false,
+    // Card presses answer first (deferUpdate) and edit after, so a
+    // plain update() is a failure here.
+    deferUpdate: async () => { ix.deferred = true; },
+    editReply: async (msg) => { ix.last = msg; },
+    followUp: async (msg) => { ix.followedUp = msg; },
+    update: async () => { throw new Error('press drew before answering'); },
     reply: async (msg) => { ix.replied = msg; },
   };
   return ix;
@@ -159,6 +164,10 @@ if (process.env.SMOKE_OFFLINE === '1') {
   global.fetch = (url, opts) => {
     const u = String(url && url.url ? url.url : url);
     if (/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u)) return realFetch(url, opts);
+    // /profile shows the website's own card, so the offline run serves a real picture for it.
+    if (/\/members\/[^/]+-card\.png$/.test(u)) {
+      return Promise.resolve({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13]).buffer });
+    }
     return Promise.reject(new TypeError('smoke offline: blocked ' + u.slice(0, 80)));
   };
 }
@@ -399,7 +408,7 @@ function sec(name) {
     JSON.stringify(gBtns.map((b) => b.id)));
   let flipped = null;
   await S.handleGainsButton({ customId: 'gains:year:' + PRIMARY, user: { id: OWNER },
-    update: async (p) => { flipped = p; }, reply: async (p) => { flipped = p; } });
+    deferUpdate: async () => {}, editReply: async (p) => { flipped = p; }, followUp: async (p) => { flipped = p; } });
   ok('gains period flip swaps the card', !!(flipped && flipped.files));
   const gb = await S.leaderboardPayload(OWNER, 'gains');
   const pyBtn = flat(gb).find((c) => c.id.startsWith('lbg:py:'));
@@ -420,11 +429,11 @@ function sec(name) {
   ok('dry card has the KC bridge', flat(dryZulrah).some((c) => c.id.startsWith('bridge:kc:zulrah:')));
   let bridged = null;
   await S.handleBridgeButton({ customId: 'bridge:dry:zulrah:' + PRIMARY, user: { id: OWNER },
-    update: async (p) => { bridged = p; }, reply: async (p) => { bridged = p; } });
+    deferUpdate: async () => {}, editReply: async (p) => { bridged = p; }, followUp: async (p) => { bridged = p; } });
   ok('bridge press swaps KC into dry', !!(bridged && bridged.files));
   let toClues = null;
   await S.handleBridgeButton({ customId: 'bridge:clues:-:' + PRIMARY, user: { id: OWNER },
-    update: async (p) => { toClues = p; }, reply: async (p) => { toClues = p; } });
+    deferUpdate: async () => {}, editReply: async (p) => { toClues = p; }, followUp: async (p) => { toClues = p; } });
   // The summary carries its own Profile button now (hub wave);
   // the landing must show that, never the stale bridge row.
   ok('bridge to clues lands with its Profile button, no stale bridge row',
@@ -443,17 +452,17 @@ function sec(name) {
     !!(dryAll && dryAll.components) && flat(dryAll).some((c) => c.id.startsWith('bridge:clues:')));
   let toSummary = null;
   await S.handleBridgeButton({ customId: 'bridge:clues:hard:' + PRIMARY, user: { id: OWNER },
-    update: async (p) => { toSummary = p; }, reply: async (p) => { toSummary = p; } });
+    deferUpdate: async () => {}, editReply: async (p) => { toSummary = p; }, followUp: async (p) => { toSummary = p; } });
   ok('summary landing from a dry card carries the way back',
     !!(toSummary && toSummary.files)
       && JSON.stringify(toSummary.components || []).includes('bridge:dryc:hard'));
   let backToDry = null;
   await S.handleBridgeButton({ customId: 'bridge:dryc:hard:' + PRIMARY, user: { id: OWNER },
-    update: async (p) => { backToDry = p; }, reply: async (p) => { backToDry = p; } });
+    deferUpdate: async () => {}, editReply: async (p) => { backToDry = p; }, followUp: async (p) => { backToDry = p; } });
   ok('way-back press returns the tier dry card', !!(backToDry && backToDry.files));
   let oldLanding = null;
   await S.handleBridgeButton({ customId: 'bridge:clues:-:' + PRIMARY, user: { id: OWNER },
-    update: async (p) => { oldLanding = p; }, reply: async (p) => { oldLanding = p; } });
+    deferUpdate: async () => {}, editReply: async (p) => { oldLanding = p; }, followUp: async (p) => { oldLanding = p; } });
   ok('pre-origin Clues buttons still land clean',
     !!(oldLanding && oldLanding.files)
       && flat(oldLanding).some((c) => c.id.startsWith('prof:clogs:clues:'))

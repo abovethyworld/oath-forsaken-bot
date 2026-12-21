@@ -355,7 +355,7 @@ async function handleModalSubmit(interaction) {
   const rc = config.recruit;
   const forum = interaction.guild.channels.cache.get(rc.applicationsChannelId);
   if (!forum || forum.type !== ChannelType.GuildForum) {
-    await interaction.editReply('Applications forum is not set up. Tell staff.');
+    await interaction.editReply('Applications are not open right now. Tell staff.');
     return;
   }
 
@@ -481,7 +481,7 @@ async function finalizeApplication(interaction, p) {
   const rc = config.recruit;
   const forum = guild.channels.cache.get(rc.applicationsChannelId);
   if (!forum || forum.type !== ChannelType.GuildForum) {
-    await interaction.editReply({ content: 'Applications forum is not set up. Tell staff.', components: [] }).catch(() => {});
+    await interaction.editReply({ content: 'Applications are not open right now. Tell staff.', components: [] }).catch(() => {});
     return false;
   }
 

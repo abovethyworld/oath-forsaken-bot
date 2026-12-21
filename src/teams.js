@@ -2167,7 +2167,7 @@ async function handleStepButton(interaction, stepId, value) {
   }
   const step = creation.steps[creation.idx];
   if (!step || step.id !== stepId || step.kind !== 'buttons') {
-    await interaction.reply({ content: 'Out of sync. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That team setup is out of date. Start over with Create Team.', ephemeral: true }).catch(() => {});
     return;
   }
   const valid = (step.options || []).some((o) => o.id === value);
@@ -2191,7 +2191,7 @@ async function handleStepSelect(interaction) {
   }
   const step = creation.steps[creation.idx];
   if (!step || step.id !== stepId || step.kind !== 'select' || !value) {
-    await interaction.reply({ content: 'Out of sync. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That team setup is out of date. Start over with Create Team.', ephemeral: true }).catch(() => {});
     return;
   }
   const valid = (step.options || []).some((o) => o.id === value);
@@ -2211,7 +2211,7 @@ async function handleStepTypeOpen(interaction, stepId) {
   }
   const step = creation.steps[creation.idx];
   if (!step || step.id !== stepId || step.kind !== 'optionalText') {
-    await interaction.reply({ content: 'Out of sync. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That team setup is out of date. Start over with Create Team.', ephemeral: true }).catch(() => {});
     return;
   }
   const modal = new ModalBuilder()
@@ -2239,7 +2239,7 @@ async function handleStepSkip(interaction, stepId) {
   }
   const step = creation.steps[creation.idx];
   if (!step || step.id !== stepId || step.kind !== 'optionalText') {
-    await interaction.reply({ content: 'Out of sync. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That team setup is out of date. Start over with Create Team.', ephemeral: true }).catch(() => {});
     return;
   }
   creation.data[stepId] = null;
@@ -2256,7 +2256,7 @@ async function handleStepModal(interaction) {
   }
   const step = creation.steps[creation.idx];
   if (!step || step.id !== stepId || step.kind !== 'optionalText') {
-    await interaction.reply({ content: 'Out of sync. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That team setup is out of date. Start over with Create Team.', ephemeral: true }).catch(() => {});
     return;
   }
   let value;

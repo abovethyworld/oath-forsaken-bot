@@ -129,7 +129,7 @@ async function routeButton(interaction) {
   // #1 gotcha with role bots: the bot's own role must sit ABOVE every role it hands out.
   if (botMember && role.position >= botMember.roles.highest.position) {
     await interaction.reply({
-      content: `I can't assign **${role.name}**. My bot role sits below it. Move my role above **${role.name}** in Server Settings, under Roles.`,
+      content: `I can't assign **${role.name}**. Tell staff.`,
       ephemeral: true,
     });
     return;
