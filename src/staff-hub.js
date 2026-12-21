@@ -219,7 +219,7 @@ function recordedMessageId(channelId) {
   return rec && rec.channelId === channelId ? rec.messageId || null : null;
 }
 
-async function doRefresh(client, { files = na.FILES, now = Date.now(), fetchCard: get = null } = {}) {
+async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows = null, fetchCard: get = null } = {}) {
   try {
     const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
     if (!guild) return false;
@@ -231,6 +231,7 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), fetchCard
     const channel = await client.channels.fetch(channelId).catch(() => null);
     if (!channel || typeof channel.send !== 'function' || channel.id !== channelId) return false;
     const stores = na.readStores(files);
+    stores.reminderRows = await na.loadReminderRows(client, loadRows);
     const queueRows = na.computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
     const model = buildModel({ queueRows, now });
 

@@ -57,6 +57,14 @@ function queueRows() {
   ];
 }
 
+function reminderRows() {
+  return {
+    notApplied: [{ userId: 'u-grub', name: 'Grub', days: 1 }],
+    guests: [{ userId: 'u-gamma', name: 'Gamma', rsn: 'Bud Curzon', days: 14 }],
+    quiet: [{ userId: 'u-huddy', name: 'Huddy', rsn: 'HooliganHud', days: 43, never: true }],
+  };
+}
+
 async function runTests() {
   // ---- 1. tones -------------------------------------------------------------
   {
@@ -211,11 +219,12 @@ async function runTests() {
       users: { cache: new Map() },
       channels: { fetch: async (id) => { fetched.push(id); return id === homeId ? channel : null; } },
     };
+    const loadRows = async () => ({ guild, members: new Map(), rows: reminderRows() });
     const png = Buffer.from([137, 80, 78, 71]);
     let cardCalls = 0;
     const goodCard = async () => { cardCalls += 1; return png; };
 
-    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, fetchCard: goodCard }), true);
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard }), true);
     assert.strictEqual(sent.length, 1, 'first run posts');
     assert.deepStrictEqual(pins, ['m1'], 'and pins');
     assert.deepStrictEqual(fetched, [homeId], 'only Bot-Commands-Staff is touched');
@@ -223,7 +232,7 @@ async function runTests() {
     assert.strictEqual(cardCalls, 1);
 
     const deadCard = async () => { throw new Error('card service down'); };
-    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + HOUR, fetchCard: deadCard }), true);
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows, fetchCard: deadCard }), true);
     assert.strictEqual(sent.length, 1, 'second run posts nothing new');
     assert.strictEqual(edits.length, 1, 'it edits in place');
     assert.strictEqual(edits[0].p.embeds.length, 1, 'a dead card service falls back to the embed');

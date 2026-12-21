@@ -893,8 +893,17 @@
     "winnerEmoji": "<:botwwinner:1559070945400987740>"
   },
   "wrappedRecap": {
-    "_comment": "Comp recap deck (Dec 19, 2026): the two achievement gallery channels the recap reads. Loot-Tracker feeds the drops slide, Sacrifices feeds the toll. null leaves that slide out of every deck. Fill with the real channel ids before the ship.",
+    "_comment": "Comp recap deck (Dec 19, 2026): the three achievement gallery channels the recap reads. Loot-Tracker feeds the drops slide, Sacrifices feeds the toll, Personal-Best feeds the PB slide. null leaves that slide out of every deck.",
     "lootTrackerChannelId": "1568449226361536543",
-    "sacrificesChannelId": "1558460747275833434"
+    "sacrificesChannelId": "1558460747275833434",
+    "personalBestChannelId": "1568449239242248277",
+    "dropNotes": {
+      "_comment": "Clog luck shown on the recap drop slide (the owner, Dec 20, 2026), keyed by the Loot-Tracker post id. The feed carries no luck score, KC or icon; each note is read off the player's own drop screenshot on that post.",
+      "1582894495731556593": {
+        "score": 95,
+        "kcLine": "AT 25 KC",
+        "icon": "iVBORw0KGgoAAAANSUhEUgAAAH4AAACECAYAAABWKp/3AAADAUlEQVR4nO3dMW8TQRBAYRsHJxGRIuGGhoIy//8npXGFKAxHznZMk3ImYqM5n9fvfeUCZ8PTSrOny7Fc4CxP8fpped7vMa9Pc38BzcPwUIaHMjyU4aE+MMlmU3EfHh6+h+u73XPRJ/RxOnDHQxkeyvBQhocyPNQ7E2g8vW82T+HvfnnZlXyhuRyP+5LrDMO25Dq5mlODOx7K8FCGhzI8lOGhlq3Te5VeTgFV036V/NTQNu2746EMD2V4KMNDGR7qZq4Pvr19KLnO1KeD1epzyXUu7XTgjocyPJThoQwPZXio2ab6VofD33B9vf4Sro/j7ym/TrOq00EVdzyU4aEMD2V4KMNDdTPVZ47Hl3C9l2k/M/W9fXc8lOGhDA9leCjDQ3U/1Weqpv1sup7ryZz1+mu4Po4/m97Y6Y6HMjyU4aEMD2V4qKud6jOt0/4w/Cr53NUq/qee63l7dzyU4aEMD2V4KMNDXe1Uv1zGf7XT6RCuZ9P+3d1juL7f/wnXs+l9HIdwvdVqtS65jjseyvBQhocyPJThobqf6rPpvcrr6xiu5/fe41PDpXHHQxkeyvBQhocyPFT3U312731qVffeq9zffwvXh2EbPm/vjocyPJThoQwPZXio7qf6qWXTe+tPy/q+el0Ew0MZHsrwUIaHcqp/UzW9Z7Lr+NOyOivDQxkeyvBQhocK33r49kvhkxubzdNU3+VDsv+dKjP19F6latofhm247o6HMjyU4aEMD2V4qKu9V9/L9J6Z+t6+Ox7K8FCGhzI8lOGhup/qb27uwvVe3kXTqmrad8dDGR7K8FCGhzI81DtP4KR/ZJYnc1qftGl1raeA3e45XHfHQxkeyvBQhocyPNTF3aufenrPZO+fbzXXGy+z5+cXi1N4cnPHQxkeyvBQhocyPNQH7tWnlwrv4T8+/qj7iAtyae+rd6rXfzE8lOGhDA9leKjCqT79iHDabzXX6aD36T3jjocyPJThoQwPZXioM0z1VWpOB/1rm94z7ngow0MZHsrwUIaH+gfWNLNC8RjjGgAAAABJRU5ErkJggg=="
+      }
+    }
   }
 }

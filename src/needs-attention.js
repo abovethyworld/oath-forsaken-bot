@@ -644,6 +644,7 @@ module.exports = {
   readStore,
   readStores,
   computeCounts,
+  loadReminderRows,
   render,
   renderCard,
   plainLineFor,
