@@ -125,46 +125,66 @@ async function postRankUpStory(guild, member, rankName, isRecordedMemberFn) {
   }
 }
 
-// Mass rank-up story (Dec 22, 2026): when several members rise to the
-// same rank in one sync, ONE message names them all - the rank's own
-// header, one tagline per member, the rank's story once. Initiate
-// reuses the single welcome's framing with a plural line. The same
-// gates as the single story apply per member (recorded standing, no
-// open leaver case); a group that filters down to one member falls
-// back to the single story.
-async function postMassRankUpStory(guild, members, rankName, isRecordedMemberFn) {
+// One rank's section of the promotion digest: the rank's own header
+// and promotion line with every member who rose to it tagged in the
+// one line (the owner, Dec 22, 2026), plus the rank's story. Initiate's
+// section is the welcome itself (it carries its own framing and has
+// no separate story).
+function promotionSectionFor(members, rankName) {
+  const key = storyKey(rankName);
+  const mentions = members.map((m) => `<@${m.id}>`);
+  const list = mentions.length === 1
+    ? mentions[0]
+    : mentions.length === 2
+      ? mentions.join(' and ')
+      : `${mentions.slice(0, -1).join(', ')} and ${mentions[mentions.length - 1]}`;
+  if (key === 'initiate') {
+    const text = members.length === 1
+      ? buildPromotionWelcome(members[0].id)
+      : buildPromotionWelcome(members[0].id)
+        .replace(`<@${members[0].id}> has now become a member`, `${list} have now become members`);
+    return { text, story: null };
+  }
+  const ann = RANK_ANNOUNCEMENTS[key];
+  if (!ann) return null;
+  let line = ann.tagline(members[0].id).replace(`<@${members[0].id}>`, list);
+  if (members.length > 1) line = line.replace(' has risen', ' have risen');
+  return { text: `${ann.header}\n${ann.divider}\n${line}`, story: ann.story };
+}
+
+// Promotion digest (Dec 22, 2026): a sync that promotes more than one
+// member posts ONE message for the whole check, pinging everyone who
+// rose at once - a section per rank, each rank's story once. A lone
+// promotion keeps the single story (the caller routes it there). The
+// single story's gates apply per member (recorded standing, no open
+// leaver case). If the day's sections plus stories would overflow a
+// Discord message, the stories drop and the lines still post as one.
+async function postPromotionDigest(guild, groups, isRecordedMemberFn) {
   try {
     const recordedMember = (id) => {
       if (typeof isRecordedMemberFn === 'function') return isRecordedMemberFn(id);
       const rec = store.getMembership(guild.id)[id];
       return !!rec && rec.standing === 'member';
     };
-    const eligible = members.filter((m) => {
-      if (!recordedMember(m.id)) return false;
-      try { if (require('./leaver-cleanup').getCase(m.id)) return false; } catch { /* standing decides */ }
-      return true;
-    });
-    if (!eligible.length) return;
-    if (eligible.length === 1) return postRankUpStory(guild, eligible[0], rankName, isRecordedMemberFn);
+    const sections = [];
+    for (const g of groups) {
+      const eligible = g.members.filter((m) => {
+        if (!recordedMember(m.id)) return false;
+        try { if (require('./leaver-cleanup').getCase(m.id)) return false; } catch { /* standing decides */ }
+        return true;
+      });
+      if (!eligible.length) continue;
+      const section = promotionSectionFor(eligible, g.rankName);
+      if (section) sections.push(section);
+    }
+    if (!sections.length) return;
     const channel = guild.channels.cache.get(GENERAL_CHANNEL_ID);
     if (!channel) return;
-    const key = storyKey(rankName);
-    let message;
-    if (key === 'initiate') {
-      const mentions = eligible.map((m) => `<@${m.id}>`);
-      const list = mentions.length === 2
-        ? mentions.join(' and ')
-        : `${mentions.slice(0, -1).join(', ')} and ${mentions[mentions.length - 1]}`;
-      message = buildPromotionWelcome(eligible[0].id)
-        .replace(`<@${eligible[0].id}> has now become a member`, `${list} have now become members`);
-    } else {
-      const ann = RANK_ANNOUNCEMENTS[key];
-      if (!ann) return;
-      message = `${ann.header}\n${ann.divider}\n${eligible.map((m) => ann.tagline(m.id)).join('\n')}\n\n${ann.story}`;
-    }
+    let message = sections.map((s) => (s.story ? `${s.text}\n\n${s.story}` : s.text)).join('\n\n');
+    if (message.length > 1900) message = sections.map((s) => s.text).join('\n\n');
     await channel.send({ content: message, allowedMentions: { parse: ['users'] } }).catch((e) => console.error('[seniority.js] Non-fatal error:', e.message));
   } catch (err) {
-    console.error('Mass rank-up story failed:', err.message);
+    console.error('Promotion digest failed:', err.message);
   }
 }
 
@@ -428,9 +448,10 @@ async function syncSeniority(client, { dryRun = false } = {}) {
         .catch((e) => console.error('[seniority.js] Non-fatal error:', e.message));
     };
 
-    // Second pass: stories + CC checklist entries, paced. Stories
-    // group by rank (Dec 22, 2026): a mass promotion posts ONE message
-    // per rank naming everyone who rose to it, not one per member.
+    // Second pass: stories + CC checklist entries, paced. The check
+    // posts ONE message for everyone it promotes (Dec 22, 2026): a
+    // lone promotion keeps the single story; two or more go out as
+    // one digest pinging them all at once.
     const storyGroups = new Map();
     for (const ru of rankUps) {
       if (!stillMember(ru.member.id)) {
@@ -441,12 +462,14 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       if (!storyGroups.has(key)) storyGroups.set(key, []);
       storyGroups.get(key).push(ru);
     }
+    const totalUps = [...storyGroups.values()].reduce((n, g) => n + g.length, 0);
+    if (totalUps === 1) {
+      const only = [...storyGroups.values()][0][0];
+      await postRankUpStory(guild, only.member, only.rankName, freshRecordedMember);
+    } else if (totalUps > 1) {
+      await postPromotionDigest(guild, [...storyGroups.values()].map((g) => ({ rankName: g[0].rankName, members: g.map((x) => x.member) })), freshRecordedMember);
+    }
     for (const group of storyGroups.values()) {
-      if (group.length === 1) {
-        await postRankUpStory(guild, group[0].member, group[0].rankName, freshRecordedMember);
-      } else {
-        await postMassRankUpStory(guild, group.map((g) => g.member), group[0].rankName, freshRecordedMember);
-      }
       for (const ru of group) {
         await fileCcEntry(ru.member, ru.oldRankName, ru.newRankName);
         await new Promise((r) => setTimeout(r, 2000));
@@ -546,4 +569,4 @@ function holdResultText(tag, hold) {
 // sync's skip logic are untouched.
 const commands = [];
 
-module.exports = { commands, syncSeniority, seedMembership, rankForMonths, RANK_ANNOUNCEMENTS, postRankUpStory, postMassRankUpStory, holdsText, holdResultText, setHold, isHeld };
+module.exports = { commands, syncSeniority, seedMembership, rankForMonths, RANK_ANNOUNCEMENTS, postRankUpStory, postPromotionDigest, holdsText, holdResultText, setHold, isHeld };

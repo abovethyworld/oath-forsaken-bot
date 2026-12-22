@@ -49,7 +49,8 @@ stubModule('../src/cc-checklist', {
 });
 stubModule('../src/champions', { hasLiveTitle: () => liveTitle });
 stubModule('../src/guild-cache', { getMembers: async () => senMembers });
-stubModule('../src/tenure', { accruedMs: () => 2 * MONTH_MS, getRecord: () => ({}) });
+const monthsById = {};
+stubModule('../src/tenure', { accruedMs: (rec) => (monthsById[rec && rec.uid] ?? 2) * MONTH_MS, getRecord: (id) => ({ uid: id }) });
 stubModule('../src/leaver-cleanup', { getCase: () => null });
 stubModule('../src/membership', { loadLinks: () => ({}), entryRsns: () => [] });
 
@@ -78,6 +79,7 @@ function senClient() {
 }
 function senSetup(entries) {
   ccCalls.length = 0; generalSends.length = 0; retargetResult = false; liveTitle = false;
+  for (const k of Object.keys(monthsById)) delete monthsById[k];
   senAssigned = {};
   for (const k of Object.keys(senMembership)) delete senMembership[k];
   senMembers = new Collection(entries.map(([id, m]) => {
@@ -131,6 +133,30 @@ test('mass promotion: two members, ONE story message naming both', async () => {
   assert.ok(text.includes('<@u-a>') && text.includes('<@u-b>'), 'both members named');
   assert.ok(text.includes('Chaos altar'), 'the rank story runs once');
   assert.strictEqual(ccCalls.length, 2, 'each member still gets their own CC entry');
+});
+
+test('mass promotion: the one promotion line tags everyone (the owner, Dec 22, 2026)', async () => {
+  const a = senMember('u-a', [INITIATE]);
+  const b = senMember('u-b', [INITIATE]);
+  senSetup([['u-a', a], ['u-b', b]]);
+  await seniority.syncSeniority(senClient());
+  const text = generalSends[0].content;
+  assert.ok(text.includes('<@u-a> and <@u-b> have risen to Acolyte.'), `one line tags all, got: ${text.split('\n')[2]}`);
+  assert.strictEqual((text.match(/risen to Acolyte/g) || []).length, 1, 'the promotion line runs once, not once per member');
+});
+
+test('mixed ranks in one check still post ONE message pinging everyone', async () => {
+  const a = senMember('u-a', [INITIATE]);
+  const b = senMember('u-b', [INITIATE]);
+  const c = senMember('u-c', [INITIATE]);
+  senSetup([['u-a', a], ['u-b', b], ['u-c', c]]);
+  monthsById['u-c'] = 4; // Devout territory while the others cross to Acolyte
+  await seniority.syncSeniority(senClient());
+  assert.strictEqual(generalSends.length, 1, 'one message for the whole check');
+  const text = generalSends[0].content;
+  assert.ok(text.includes('<@u-a> and <@u-b> have risen to Acolyte.'), 'acolyte line tags both');
+  assert.ok(text.includes('<@u-c> has risen to Devout.'), 'devout line in the same message');
+  assert.strictEqual(ccCalls.length, 3, 'each member still gets their own CC entry');
 });
 
 (async () => { for (const f of queue) await f(); console.log(`Results: ${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0); })();
