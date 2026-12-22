@@ -243,9 +243,33 @@ async function main() {
   assert.strictEqual(body.discordId, '111111111111111111', 'discordId comes from the interaction user');
   assert.strictEqual(body.name, 'Tester D', 'display name rides along for a first save');
   assert.strictEqual(body.pet, 13178);
-  assert.deepStrictEqual(body.outfit, {}, 'empty outfit sends no worn slots');
+  assert.deepStrictEqual(body.outfit, [], 'empty outfit sends an empty id list (the Worker validates an array of item ids)');
   assert.strictEqual(body.design, null, 'default design sends null');
   assert.ok(updated && /Saved/.test(updated.content), 'save confirms in place');
+
+  // --- the outfit wire shape: an array of the worn item ids, nothing else ---
+  // The Worker's normaliseOutfit accepts ONLY an array of known item ids:
+  // a {slot: id} object, or an 8-array padded with 0s, is bad_outfit and
+  // every save fails. draftOutfit must send the worn ids alone.
+  const s5 = character.newSession('111111111111111111', { outfit: [1050, 0, 0, 4151, 0, 0, 0, 0], design: null, pet: null }, cat);
+  assert.deepStrictEqual(character.draftOutfit(s5), [1050, 4151], 'draft outfit = worn ids in slot order, no slot keys, no zeroes');
+  fetchCalls.length = 0;
+  await character.handleCharacterButton({
+    customId: `char:save:${s5.token}`,
+    user: { id: '111111111111111111', username: 'tester' },
+    member: { displayName: 'Tester D' },
+    update: async () => {},
+    reply: async () => { throw new Error('save should update, not reply'); },
+  });
+  const body5 = JSON.parse(fetchCalls.find((c) => c.url.endsWith('/api/bot/character/save')).opts.body);
+  assert.deepStrictEqual(body5.outfit, [1050, 4151], 'save posts the worn id list for a worn outfit');
+
+  // --- the read-back shape: the Worker returns the outfit as its canonical
+  // key string ('1050-0-0-4151-0-0-0-0'), never an array; the editor seed
+  // must parse it back or a saved look reopens as an empty outfit ---
+  assert.deepStrictEqual(character.outfitFromApi('1050-0-0-4151-0-0-0-0'), [1050, 0, 0, 4151, 0, 0, 0, 0], 'outfit key string parses to the 8-slot draft');
+  assert.strictEqual(character.outfitFromApi(null), undefined, 'no saved outfit = no seed');
+  assert.strictEqual(character.outfitFromApi('not-a-key'), undefined, 'a malformed key seeds nothing');
 
   // --- cancel writes nothing ---
   fetchCalls.length = 0;

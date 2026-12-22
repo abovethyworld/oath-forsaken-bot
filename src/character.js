@@ -380,10 +380,24 @@ function getSession(token, userId) {
   return s;
 }
 
+// The Worker's outfit contract (packages/game/data/looks normaliseOutfit):
+// an ARRAY of the worn item ids, nothing else. A {slot: id} object, or the
+// 8-slot draft padded with 0s, is not an array of known ids and the Worker
+// answers bad_outfit — every save (and every preview enqueue, which shares
+// this shape) failed until the draft was sent as the id list.
 function draftOutfit(s) {
-  const out = {};
-  LOOK_SLOTS.forEach((slot, i) => { if (s.outfit[i]) out[slot] = s.outfit[i]; });
-  return out;
+  return s.outfit.filter((n) => n);
+}
+
+// The other direction: the Worker's character read returns the outfit as
+// its canonical key string ('25322-0-0-0-0-0-0-0'), or null when no look
+// is stored. Parse it back into the 8-slot draft; anything else seeds
+// nothing, so a saved look reopens in the editor as it was saved.
+function outfitFromApi(value) {
+  if (Array.isArray(value)) return value.length === 8 ? [...value] : undefined;
+  if (typeof value !== 'string') return undefined;
+  const ids = value.split('-').map(Number);
+  return ids.length === 8 && ids.every((n) => Number.isInteger(n) && n >= 0) ? ids : undefined;
 }
 
 async function refreshPortrait(s, catalogue) {
@@ -545,7 +559,7 @@ async function openEditor(interaction) {
   await syncPetsFor(interaction.user.id).catch(() => {});
   const data = await api(`/api/bot/character/${interaction.user.id}`);
   const seed = {
-    outfit: data && Array.isArray(data.outfit) ? data.outfit : undefined,
+    outfit: data ? outfitFromApi(data.outfit) : undefined,
     design: data ? data.design : null,
     pet: data ? data.pet : null,
     portrait: portraitUrlFor(data),
@@ -667,6 +681,8 @@ module.exports = {
   handleCharacterSelect,
   syncAllPets,
   // exported for tests
+  draftOutfit,
+  outfitFromApi,
   normalizeCatalogue,
   normalizeDesign,
   designFromApi,
