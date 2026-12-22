@@ -604,9 +604,13 @@ async function fileWinnerChecklist(client, entry, deps = {}) {
 // linked (now or then) else by RSN. One batch, one message, one ping.
 // Guards ccTitleOff (userIds) / ccTitleOffRsns (normalised RSNs) are
 // written only for removals that really happened. A winner whose title
-// was renewed by a newer win of the same kind (that comp's 14 days still
-// open) is deferred, and one removal covers all of that person's lapsed
-// wins of the kind. Returns true when any entry gained guard ids.
+// was renewed by a newer win (that comp's 14 days still open) is
+// deferred, and one removal covers all of that person's lapsed wins.
+// The renewal check is cross-kind (Dec 22, 2026): the in-game title is
+// ONE slot, so a newer win of any kind is the title the person is
+// actually wearing. The old same-kind-only check filed an SOTW removal
+// against a live BOTW title (Bax Da Boy / Ben Lad Iron). Returns true
+// when any entry gained guard ids.
 async function fileTitleOffs(client, recorded, deps = {}) {
   try {
     const guild = guildOf(client);
@@ -618,6 +622,37 @@ async function fileTitleOffs(client, recorded, deps = {}) {
     const staff = await staffUserIds(guild, deps);
     const gone = goneIndex(deps);
     const keyOf = (userId, rsn) => (userId ? `u:${userId}` : owners.get(norm(rsn)) ? `u:${owners.get(norm(rsn))}` : `r:${norm(rsn)}`);
+    // Cross-kind title state, collected once over every kind: who holds
+    // any title still inside its 14 days, every title-filed win each
+    // person holds (the one removal guards them all), and the kind of
+    // each person's newest win (the title they are actually wearing,
+    // which the removal entry names).
+    const liveKeys = new Set();
+    const winsByKey = new Map();
+    const latestKindByKey = new Map();
+    for (const wkAny of winnerKinds()) {
+      for (const entry of entriesOfKind(recorded, wkAny)) {
+        const end = endMs(entry);
+        const ids = new Set(entry.ccFiled || []);
+        const rsns = new Set((entry.ccFiledRsns || []).map(norm));
+        const seen = new Set();
+        const collect = (userId, rsn) => {
+          const k = keyOf(userId, rsn);
+          seen.add(k);
+          if (!winsByKey.has(k)) winsByKey.set(k, []);
+          winsByKey.get(k).push({ entry, end, userId, rsn });
+          const cur = latestKindByKey.get(k);
+          if (!cur || end >= cur.end) latestKindByKey.set(k, { end, name: wkAny.name });
+          if (now < end + TITLE_DAYS * DAY) liveKeys.add(k);
+        };
+        for (const t of titleTargets(entry, owners, norm)) {
+          if (!(ids.has(t.userId) || rsns.has(norm(t.rsn)))) continue;
+          collect(t.userId, t.rsn);
+        }
+        for (const id of ids) if (!seen.has(`u:${id}`)) collect(id, null);
+      }
+    }
+    const filedPersons = new Set(); // one removal per person per sweep
     const items = [];
     for (const wk of winnerKinds()) {
       // person key -> title-filed wins of this kind
@@ -638,6 +673,8 @@ async function fileTitleOffs(client, recorded, deps = {}) {
       }
       for (const [k, wins] of filedWins) {
         if (wins.some((w) => now < w.end + TITLE_DAYS * DAY)) continue; // renewed by a newer win, or not lapsed yet
+        if (liveKeys.has(k)) continue; // a newer title of ANY kind is still live (Dec 22, 2026)
+        if (filedPersons.has(k)) continue; // one removal per person per sweep
         const userId = k.startsWith('u:') ? k.slice(2) : null;
         const pending = wins.filter((w) => {
           const e = w.entry;
@@ -654,7 +691,13 @@ async function fileTitleOffs(client, recorded, deps = {}) {
         // entry is dead work (Dec 9, 2026). No guard is written, so
         // a restored winner's title-off still files later.
         if (goneUser(gone, userId) || (!userId && goneRsn(gone, norm, rsn))) continue;
-        items.push({ wins, userId, rsn, oldRank: wk.name, newRank: 'Remove', what: `title off (${wk.name}: remove CC rank)` });
+        filedPersons.add(k);
+        // The removal names the person's newest win (the title they are
+        // actually wearing) and guards every lapsed win they hold, of
+        // every kind, so no second removal files for the covered wins.
+        const allWins = winsByKey.get(k) || wins;
+        const latest = latestKindByKey.get(k);
+        items.push({ wins: allWins, userId, rsn: (allWins.find((w) => w.rsn) || {}).rsn || rsn, oldRank: latest ? latest.name : wk.name, newRank: 'Remove', what: `title off (${latest ? latest.name : wk.name}: remove CC rank)` });
       }
     }
     if (!items.length) return false;

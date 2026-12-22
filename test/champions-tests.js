@@ -352,6 +352,25 @@ test('title-off defers while a newer win of the same kind keeps the title open',
   assert.deepStrictEqual([e1.ccTitleOff, e2.ccTitleOff], [['1'], ['1']]);
 }));
 
+test('title-off defers while a newer win of ANY kind keeps the title open, then files one removal', async () => {
+  // Needs both winner kinds configured; withConfig pins SOTW only.
+  const saved = config.winnerRoles;
+  config.winnerRoles = [{ name: 'SOTW Winner', roleId: 'r-sotw' }, { name: 'BOTW Winner', roleId: 'r-botw' }];
+  try {
+    const { client, deps } = setup([], ['1']);
+    const e1 = mk(1, END, ['Foo'], { ccFiled: ['1'] }); // SOTW: title lapses at END+14d
+    const e2 = mk(2, END + 10 * D, ['Foo'], { ccFiled: ['1'], title: 'Week 2 BOTW' }); // BOTW: title open until END+24d
+    const b = batchStub();
+    await champions.fileTitleOffs(client, [e1, e2], { ...deps, ...b, now: END + 15 * D });
+    assert.strictEqual(b.log.length, 0, 'no removal while the BOTW title is still live');
+    await champions.fileTitleOffs(client, [e1, e2], { ...deps, ...b, now: END + 24 * D });
+    assert.strictEqual(b.log.length, 1, 'one push once every title has lapsed');
+    assert.strictEqual(b.log[0].length, 1, 'one removal covers both lapsed wins');
+    assert.strictEqual(b.log[0][0].o, 'BOTW Winner', 'the removal names the newest title');
+    assert.deepStrictEqual([e1.ccTitleOff, e2.ccTitleOff], [['1'], ['1']], 'the one removal guards both wins');
+  } finally { config.winnerRoles = saved; }
+});
+
 test('regression: launch-shaped state at end+1d changes nothing', withConfig(async () => {
   const { members, client, deps, sent } = setup(['1', '2'], ['1', '2', '3']);
   const e = mk(1, END, ['Foo', 'Bar'], { ccFiled: ['1', '2'] });
