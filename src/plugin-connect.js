@@ -143,10 +143,28 @@ async function reconcileVerifiedLinks() {
       const ident = await getPlayerIdentity(record.rsn).catch(() => null);
       if (ident) {
         womId = ident.id;
-        record.womId = womId;
+        // The site plugin API writes this same record on every sync,
+        // and a sync can land while the identity lookup is away.
+        // Re-read the record and stamp the fresh copy: writing the
+        // pre-lookup copy back would erase whatever the sync wrote.
+        let fresh = null;
         try {
-          atomicWrite(path.join(MEMBERS_DIR, file), record);
-        } catch { /* the stamp lands on a later sweep */ }
+          fresh = JSON.parse(fs.readFileSync(path.join(MEMBERS_DIR, file), 'utf8'));
+        } catch { /* unreadable: stamp the copy we have */ }
+        if (fresh && typeof fresh === 'object') {
+          if (fresh.rsn !== record.rsn || fresh.discordId !== record.discordId) {
+            continue; // the record changed hands mid-lookup; the next sweep settles it
+          }
+          record = fresh;
+        }
+        if (typeof record.womId === 'number') {
+          womId = record.womId; // someone else stamped it meanwhile
+        } else {
+          record.womId = womId;
+          try {
+            atomicWrite(path.join(MEMBERS_DIR, file), record);
+          } catch { /* the stamp lands on a later sweep */ }
+        }
       }
     }
     // B-1 gate (Dec 16, 2026): the stamp alone no longer verifies.

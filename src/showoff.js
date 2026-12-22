@@ -5036,7 +5036,7 @@ const commands = [
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
-      if (await slashCooldown(interaction, 'player')) return;
+      if (await slashCooldown(interaction, 'kc')) return;
       await slashReply(interaction, () => kcPayload(interaction.options.getString('activity'), rsn, interaction.user.id), [rsn]);
     },
   },
@@ -5050,7 +5050,7 @@ const commands = [
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
-      if (await slashCooldown(interaction, 'player')) return;
+      if (await slashCooldown(interaction, 'clog')) return;
       await slashReply(interaction, () => clogPayload(interaction.options.getString('activity'), rsn, interaction.user.id), [rsn]);
     },
   },
@@ -5071,7 +5071,7 @@ const commands = [
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
-      if (await slashCooldown(interaction, 'player')) return;
+      if (await slashCooldown(interaction, 'profile')) return;
       await slashReply(interaction, () => hubPayload(rsn, interaction.user.id,
         { tab: interaction.options.getString('tab') || 'overview' }), [rsn]);
     },
@@ -5085,7 +5085,7 @@ const commands = [
     run: async (interaction) => {
       const pair = await resolveComparePair(interaction);
       if (!pair) return;
-      if (await slashCooldown(interaction, 'player_b')) return;
+      if (await slashCooldown(interaction, 'compare')) return;
       await slashReply(interaction, () => compareOverallPayload(pair.a, pair.b, interaction.user.id), [pair.a, pair.b]);
     },
   },
@@ -5099,7 +5099,7 @@ const commands = [
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
-      if (await slashCooldown(interaction, 'skill')) return;
+      if (await slashCooldown(interaction, 'skills')) return;
       const skFold = String(interaction.options.getString('skill') || '').toLowerCase().replace(/[^a-z]/g, '');
       const skill = skFold ? (SKILL_ALIASES[skFold] || (SKILL_ORDER.includes(skFold) ? skFold : null)) : null;
       await slashReply(interaction, async () => {
@@ -5138,7 +5138,7 @@ const commands = [
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
-      if (await slashCooldown(interaction, 'period')) return;
+      if (await slashCooldown(interaction, 'gains')) return;
       await slashReply(interaction, () => gainsPayload(rsn, interaction.options.getString('period') || 'week', interaction.user.id), [rsn]);
     },
   },
@@ -5152,7 +5152,7 @@ const commands = [
       const { rsn, error, payload } = resolveNameFor(interaction.user.id, interaction.options.getString('player'));
       if (error) { await interaction.reply({ content: error, ephemeral: true }).catch(() => {}); return; }
       if (payload) { await interaction.reply({ ...payload, ephemeral: true }).catch(() => {}); return; }
-      if (await slashCooldown(interaction, 'player')) return;
+      if (await slashCooldown(interaction, 'dry')) return;
       const act = interaction.options.getString('activity');
       await slashReply(interaction, () => (act
         ? dryPayload(act, rsn, interaction.user.id)
@@ -5168,7 +5168,7 @@ const commands = [
         .setAutocomplete(true)
         .setRequired(false)),
     run: async (interaction) => {
-      if (await slashCooldown(interaction, 'board')) return;
+      if (await slashCooldown(interaction, 'leaderboard')) return;
       await slashReply(interaction, () => leaderboardPayload(interaction.user.id,
         interaction.options.getString('board')));
     },

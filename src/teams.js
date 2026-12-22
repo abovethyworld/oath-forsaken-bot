@@ -3957,16 +3957,30 @@ async function sweepExpiredTeams(client) {
   // Delete expired teams' messages before dropping their state (same
   // order as handleDelete). If a delete fails, the state entry survives
   // and the next sweep retries instead of orphaning the message.
+  const deleted = new Set();
   for (const id of toDelete) {
     const team = state.teams[id];
     if (!team) continue;
+    // One message delete: true only when the message is gone (deleted
+    // here, or Discord says it is already gone). Any other failure
+    // keeps the team's state, per the rule above.
+    const del = async (channel, mid, label) => channel.messages.delete(mid)
+      .then(() => true)
+      .catch((err) => {
+        if (err && err.code === 10008) return true; // Unknown Message: already gone
+        console.warn(`${label}:`, err.message);
+        return false;
+      });
     try {
-      const channel = await client.channels.fetch(team.channelId).catch(() => null);
+      const channel = await client.channels.fetch(team.channelId).catch((err) => {
+        if (err && err.code === 10003) deleted.add(id); // Unknown Channel: the listing went with it
+        else console.warn('Team sweep delete failed:', err.message);
+        return null;
+      });
       if (channel && channel.isTextBased()) {
-        await channel.messages.delete(id).catch((err) => console.warn('Team sweep delete failed:', err.message));
-        if (team.fillPingMsgId) {
-          await channel.messages.delete(team.fillPingMsgId).catch((err) => console.warn('Fill ping sweep delete failed:', err.message));
-        }
+        let ok = await del(channel, id, 'Team sweep delete failed');
+        if (ok && team.fillPingMsgId) ok = await del(channel, team.fillPingMsgId, 'Fill ping sweep delete failed');
+        if (ok) deleted.add(id);
       }
     } catch (err) {
       console.warn('Team sweep delete failed:', err.message);
@@ -3980,7 +3994,7 @@ async function sweepExpiredTeams(client) {
         t.closedAt = now;
       }
     }
-    for (const id of toDelete) delete s.teams[id];
+    for (const id of toDelete) if (deleted.has(id)) delete s.teams[id];
   }).catch((err) => console.warn('Team sweep mutation failed:', err.message));
   const fresh = loadState();
   for (const id of toClose) {
