@@ -17,6 +17,10 @@
 //    their handlers run from these buttons. /staff-help was removed
 //    the same day; its command list folded into this panel's lines
 //    (the Force unlink line above is its wording).
+//  - Find a transcript (BOT-6, Dec 21, 2026): opens the transcript
+//    finder (src/transcript-finder.js openFinderPicker; this module
+//    adds only the button). Staff pick a member, see their past
+//    Contact Staff conversations, and read one in this thread.
 //
 // Posting a bounty contract is NOT here: the button lived here for a
 // day after the /bounty slash command was removed (Dec 10, 2026),
@@ -69,6 +73,7 @@ const TEXT = {
     'Comp roster - Rebuilds the competition roster and sends the current files.',
     'Force unlink - Clears an RSN link for a member.',
     'Member 360 - One private card with everything on a member: standing, RSNs, rank, notes, modmails, status and activity.',
+    'Find a transcript - Look up a member\'s past Contact Staff conversations and read one here.',
   ],
   buttons: {
     pool: 'Reload bounties',
@@ -78,6 +83,7 @@ const TEXT = {
     comproster: 'Comp roster',
     forceunlink: 'Force unlink',
     member360: 'Member 360',
+    transcripts: 'Find a transcript',
   },
   staffOnly: 'That button is for staff only.',
   poolDone: 'Bounty pool synced from the sheet.',
@@ -131,6 +137,7 @@ function buildButtons() {
       btn('sctl:comproster', TEXT.buttons.comproster, ButtonStyle.Primary),
       btn('sctl:forceunlink', TEXT.buttons.forceunlink, ButtonStyle.Danger),
       btn('m360:open', TEXT.buttons.member360, ButtonStyle.Primary),
+      btn('sctl:transcripts', TEXT.buttons.transcripts, ButtonStyle.Primary),
     ),
   ];
 }
@@ -304,6 +311,11 @@ async function handleStaffControlsButton(interaction) {
     // restructure; the flow keeps its own Administrator gate.
     const { openForceUnlink } = require('./plugin-connect');
     await openForceUnlink(interaction);
+  }
+
+  if (action === 'transcripts') {
+    const { openFinderPicker } = require('./transcript-finder');
+    await openFinderPicker(interaction);
   }
 }
 

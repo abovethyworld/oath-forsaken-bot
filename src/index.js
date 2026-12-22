@@ -610,6 +610,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleLbProfileSelect(interaction);
       } else if (interaction.customId.startsWith('drypick:')) {
         await handleDryPickSelect(interaction);
+      } else if (interaction.customId.startsWith('tfinder:conv:')) {
+        await require('./transcript-finder').handleFinderConvSelect(interaction);
       } else if (interaction.customId.startsWith('char:')) {
         await handleCharacterSelect(interaction);
       } else if (interaction.customId.startsWith('cmpboss:')) {
@@ -642,6 +644,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
     } else if (interaction.isUserSelectMenu()) {
       if (interaction.customId === 'note:pickmember') {
         await handleNoteMemberSelect(interaction);
+      } else if (interaction.customId === 'tfinder:pick') {
+        await require('./transcript-finder').handleFinderMemberSelect(interaction);
       } else if (interaction.customId === 'stafflink:member') {
         await handleStaffLinkSelect(interaction);
       } else if (interaction.customId === 'forceunlink:member') {

@@ -398,6 +398,8 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
     'Force unlink - Clears an RSN link for a member.',
     '',
     'Member 360 - One private card with everything on a member: standing, RSNs, rank, notes, modmails, status and activity.',
+    '',
+    'Find a transcript - Look up a member\'s past Contact Staff conversations and read one here.',
   ].join('\n'));
   assert.strictEqual(embed.footer, undefined);
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
@@ -405,7 +407,7 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
   assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
     [['sctl:pool', 'Reload bounties', 1], ['stafflink:open', 'Link an RSN', 4], ['sctl:calendar', 'Calendar sync', 1], ['sctl:notes', 'Notes', 1]]);
   assert.deepStrictEqual(rows[1].components.map((c) => [c.custom_id, c.label, c.style]),
-    [['sctl:comproster', 'Comp roster', 1], ['sctl:forceunlink', 'Force unlink', 4], ['m360:open', 'Member 360', 1]]);
+    [['sctl:comproster', 'Comp roster', 1], ['sctl:forceunlink', 'Force unlink', 4], ['m360:open', 'Member 360', 1], ['sctl:transcripts', 'Find a transcript', 1]]);
 });
 test('Owner Controls panel: exact copy, buttons and styles', () => {
   const embed = ownerControls.buildEmbed().toJSON();
