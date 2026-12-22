@@ -547,14 +547,13 @@ test('class 15: a close with no openedAt derives it from the log and scopes the 
 });
 
 // ─── Classes 17-19: archive, fail-closed parent, badUser ─────────
-test('class 17: the dead slash handler and resolver are out of the live module and in the archive', () => {
+test('class 17: the dead slash handler and resolver are out of the live module and boxed off main', () => {
   assert.strictEqual(modmail.modmailCommand, undefined, 'modmailCommand is not exported by the live module');
   assert.strictEqual(modmail.resolveStartTarget, undefined, 'resolveStartTarget is not exported by the live module');
   assert.deepStrictEqual(modmail.commands, [], 'the command list is still empty');
-  const archive = fs.readFileSync(path.join(__dirname, '..', 'src', 'modmail-archive.js'), 'utf8');
-  assert.ok(archive.includes('async function modmailCommand'), 'the handler survives in the archive');
-  assert.ok(archive.includes('function resolveStartTarget'), 'the resolver survives in the archive');
-  assert.ok(archive.includes('ARCHIVE - NOT WIRED'), 'the archive is marked as archived');
+  // Dec 22, 2026 cleanup: the archive file moved to the box (the
+  // archive/scrapped-2026-12 branch); main keeps only live code.
+  assert.ok(!fs.existsSync(path.join(__dirname, '..', 'src', 'modmail-archive.js')), 'the archive handler is not in src/');
 });
 
 test('class 18: the parent lookup has no Mod-And-Notes fallback left in code', () => {

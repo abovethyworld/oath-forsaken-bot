@@ -1170,14 +1170,14 @@ test('config: the dead ticket panel keys and categoryId are gone; the keys other
   assert.ok(!/categoryId: t\.categoryId/.test(cfgSrc), 'categoryId no longer validated');
 });
 
-test('retired ticket engine: archived with an ARCHIVE header, required by nothing', async () => {
-  const arc = fs.readFileSync(path.join(__dirname, '..', 'src', 'tickets-archive.js'), 'utf8');
-  assert.ok(arc.startsWith('// ARCHIVE - NOT WIRED, NOT LOADED'));
-  assert.ok(arc.includes('async function createTicketInner('));
+test('retired ticket engine: boxed off main (Dec 22, 2026), required by nothing', async () => {
+  // The engine itself lives in the box now (the archive/scrapped-2026-12
+  // branch), per the owner's cleanup: inactive pieces leave main entirely.
+  assert.ok(!fs.existsSync(path.join(__dirname, '..', 'src', 'tickets-archive.js')), 'the retired engine is not in src/');
   const live = fs.readFileSync(path.join(__dirname, '..', 'src', 'tickets.js'), 'utf8');
   assert.ok(!live.includes('function createTicketInner(') && !live.includes('store.setTicket('), 'no ticket creation or ticket store write left live');
   for (const f of fs.readdirSync(path.join(__dirname, '..', 'src'))) {
-    if (!f.endsWith('.js') || f === 'tickets-archive.js') continue;
+    if (!f.endsWith('.js')) continue;
     assert.ok(!fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8').includes("require('./tickets-archive')"), `${f} does not require the archive`);
   }
 });

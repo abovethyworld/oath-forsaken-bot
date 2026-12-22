@@ -266,23 +266,14 @@ client.once(Events.ClientReady, async (c) => {
     { name: 'thread-keepawake', fn: () => keepThreadAwake(client) },
     { name: 'rename-watch', fn: () => watchRenames(client), label: 'Rename watch failed' },
     { name: 'pet-sync', fn: () => syncAllPets(), label: 'Pet ownership sync failed' },
-    // Needs Attention panel (Dec 19, 2026): re-counts the staff queues
-    // and edits the pinned panel in place every 30 minutes.
-    { name: 'needs-attention', fn: () => refreshNeedsAttention(), periodMs: 30 * 60 * 1000 },
+    // The Needs Attention job slot was removed in the Dec 22, 2026
+    // cleanup: the panel retired Dec 19, 2026 and the slot only ever
+    // reported a successful no-op. The module stays - the Staff Hub
+    // reads its queue math.
     // Staff Hub card (Dec 19, 2026): the one-card merge, refreshed on
     // the same 30-minute cadence as Needs Attention.
     { name: 'staff-hub', fn: () => refreshStaffHub(), periodMs: 30 * 60 * 1000 },
   ].map((j) => ({ periodMs: jobs.DAY_MS, ...j }));
-  const refreshNeedsAttention = async () => {
-    const na = require('./needs-attention');
-    // Retired Dec 19, 2026: refresh() returns false on purpose when the
-    // panel is not live. That skip is a success, not a failure - the
-    // Staff Hub holds these queues now.
-    if (!na.PANEL_LIVE) return true;
-    const ok = await na.refresh(client);
-    if (!ok) throw new Error('Needs Attention refresh skipped: panel channel or guild unavailable');
-    return ok;
-  };
   const refreshStaffHub = async () => {
     const ok = await require('./staff-hub').refresh(client);
     if (!ok) throw new Error('Staff Hub refresh skipped: panel channel or guild unavailable');
@@ -411,7 +402,6 @@ client.once(Events.ClientReady, async (c) => {
         return ok;
       });
       await step('panel:modmail', () => ensureModmailPanel(client));
-      await step('needs-attention', () => refreshNeedsAttention());
       await step('staff-hub', () => refreshStaffHub());
       // Thread-notification sweep (standing rule, Dec 10, 2026): clear
       // any "started a thread" system messages (type 18 only) left in

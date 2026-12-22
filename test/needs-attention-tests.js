@@ -492,11 +492,12 @@ async function runTests() {
     const btnSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'buttons.js'), 'utf8');
     assert.ok(btnSrc.includes("kind === 'needs'"), 'buttons route the needs kind');
     const idx = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
-    const line = idx.split('\n').find((l) => l.includes("name: 'needs-attention'"));
-    assert.ok(line && line.includes('periodMs: 30 * 60 * 1000'), `due job on 30 minutes: ${line}`);
-    assert.ok(idx.includes("step('needs-attention'"), 'ensured at boot');
+    // Dec 22, 2026 cleanup: the empty job slot came off main with the
+    // retired panel; the module stays for the Staff Hub's queue math.
+    assert.ok(!idx.includes("name: 'needs-attention'"), 'no due job registered for the retired panel');
+    assert.ok(!idx.includes("step('needs-attention'"), 'not ensured at boot');
     assert.strictEqual(na.REFRESH_MS, 30 * 60 * 1000);
-    ok('registrations: Refresh routed, due job every 30 minutes, ensure at boot');
+    ok('registrations: Refresh routed; job slot removed in the Dec 22 cleanup');
   }
 
   // ---- 9. the open-application rule (the owner, Dec 19, 2026) ---------------
