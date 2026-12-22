@@ -346,6 +346,10 @@ client.once(Events.ClientReady, async (c) => {
       // Application decisions the bot died in the middle of are
       // re-opened for staff (Dec 9, 2026) - no stranded records.
       await step('application-recovery', () => require('./recruit').recoverIncompleteDecisions(client));
+      // One-time forum tag backfill (Dec 22, 2026): existing
+      // application threads get their New / Approved / Denied tag
+      // from the store; the run stamps itself off in the store.
+      await step('application-tag-backfill', () => require('./app-tags').reconcileApplicationTags(client));
       await step('seniority', () => syncSeniority(client));
       // Other one-time checks (don't need member list)
       await step('drift', () => syncDrift(client));

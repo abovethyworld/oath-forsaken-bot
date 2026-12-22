@@ -543,6 +543,10 @@ async function finalizeApplication(interaction, p) {
     // can tell the live one from the stale one instead of both
     // threads silently sharing one answers record.
     store.setApplicationChannel(interaction.guildId, interaction.user.id, thread.id);
+    // Auto-mark (Dec 22, 2026): a fresh application post carries the
+    // forum's New tag; the decision swaps it when it completes.
+    // Never throws, never blocks the application.
+    await require('./app-tags').applyApplicationTag(thread, 'new');
     // Staff ping on new applications: the Doorman role mention
     // notifies whoever holds door duty (the first staff role is
     // the fallback when no ping role is configured).
@@ -637,15 +641,22 @@ function markThreadDecided(guildId, thread, decision, byId) {
 // the bot died in the middle of, and re-opens it for staff.
 function markThreadDecisionDone(guildId, thread) {
   if (!thread || !thread.isThread()) return;
+  let decision = null;
   try {
     const data = readAppsData();
     const mark = data[guildId] && data[guildId].__decided && data[guildId].__decided[thread.id];
     if (!mark) return;
     mark.done = true;
+    decision = mark.decision;
     store.atomicWrite(APPS_DATA_FILE, data);
   } catch (err) {
     console.error('[recruit] could not complete the decision mark:', err.message);
   }
+  // Auto-mark (Dec 22, 2026): every decision path completes here, so
+  // this is the one place the forum tag swaps to match the verdict
+  // (approve -> Approved, deny -> Denied; superseded has no tag).
+  // Fire-and-forget: the helper never throws and never blocks.
+  if (decision) require('./app-tags').applyApplicationTag(thread, decision);
 }
 
 // Two threads, one record (Dec 9, 2026): an application record now
