@@ -32,8 +32,7 @@ const { handleWrappedButton } = require('./wrapped-demo');
 const { handleRecapButton } = require('./wrapped-recap');
 const { handleMember360Button } = require('./member-360');
 const { handleCompHubButton } = require('./comp-hub');
-// No 'char' button route: /character is unregistered (Dec 14, 2026)
-// and its Edit picker buttons go inert with it.
+const { handleCharacterButton } = require('./character');
 const config = require('./config');
 
 function panelRoleIds() {
@@ -70,6 +69,7 @@ async function routeButton(interaction) {
   if (kind === 'remind') return handleReminderButton(interaction);
   if (kind === 'act') return handleActivityButton(interaction);
   if (kind === 'quiet') return handleQuietRosterButton(interaction);
+  if (kind === 'char') return handleCharacterButton(interaction);
   if (kind === 'needs') return handleNeedsAttentionButton(interaction);
   // Only hub:refresh belongs to the Staff Hub. Every other hub:* button
   // is a /profile card button and falls through to handleHubButton

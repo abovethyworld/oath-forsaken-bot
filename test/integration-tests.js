@@ -282,8 +282,10 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
       // lives on a button now (Staff Controls, Owner Controls, the
       // /profile card, the /leaderboard Roster view). /note was on
       // this list until Dec 19, 2026, when the owner ordered it back.
+      // /character was on this list until Dec 21, 2026, when it
+      // returned on the Dec 19, 2026 ruling (the maker is ready).
       'setup', 'panel-text', 'comp-roster', 'modmail', 'seniority-hold',
-      'unlink', 'force-unlink', 'roster', 'staff-help', 'character']) {
+      'unlink', 'force-unlink', 'roster', 'staff-help']) {
       assert.ok(!names.includes(gone), `${gone} must not be registered`);
     }
   });

@@ -206,7 +206,7 @@ test('/comp registers once and dispatches to src/comp-hub.js', async () => {
   const { commands, handleCommand } = require('../src/commands');
   const names = commands.map((c) => c.data.name);
   assert.strictEqual(names.filter((n) => n === 'comp').length, 1);
-  assert.strictEqual(commands.length, 13, 'twelve before, /comp is the thirteenth');
+  assert.strictEqual(commands.length, 14, 'thirteen before, /character is the fourteenth after its Dec 21, 2026 return');
   assert.ok(commands.includes(hub.commands[0]), 'the registered entry is the comp-hub module\'s');
   const json = hub.commands[0].data.toJSON();
   assert.strictEqual(json.name, 'comp');

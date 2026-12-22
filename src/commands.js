@@ -31,11 +31,11 @@ const notes = require('./notes');
 const activity = require('./activity');
 const commandUsage = require('./command-usage');
 const compHub = require('./comp-hub');
-// /character is NOT registered (Dec 14, 2026, owner order: "remove
-// character command its not ready"). src/character.js stays in place
-// - its pet-ownership sync still runs from index.js and the shared
-// character record/portraits are untouched - only the slash command,
-// its Edit picker flow, and its button/select dispatch are off.
+const character = require('./character');
+// /character returned on the Dec 19, 2026 ruling ("the maker is
+// ready, launch it"), reversing the Dec 14, 2026 removal. The module,
+// the shared character record, the portraits, and the pet-ownership
+// sync stayed in place the whole time.
 
 
 const STYLE_MAP = {
@@ -163,6 +163,9 @@ const commands = [
   // /comp (Dec 19, 2026, betterment scan item 4): the live comp card,
   // read-only (src/comp-hub.js). The thirteenth command.
   ...compHub.commands,
+  // /character (returned Dec 21, 2026 on the Dec 19, 2026 ruling):
+  // the character card and maker. The fourteenth command.
+  ...character.commands,
 ];
 
 async function handleCommand(interaction) {
