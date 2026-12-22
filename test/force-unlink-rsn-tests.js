@@ -11,7 +11,7 @@ const assert = require('node:assert');
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
-const pc = require('../src/plugin-connect');
+const pc = require('../src/website/plugin-connect');
 const teams = require('../src/teams');
 
 const ADMIN = { has: () => true };

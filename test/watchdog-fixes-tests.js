@@ -51,7 +51,7 @@ test('the watchdog period map names no retired job', () => {
 });
 
 test('a failed bump panel edit is not stamped as rendered', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'bump-tool.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'bump-tool.js'), 'utf8');
   assert.ok(src.includes('if (!edited) return;'), 'the rendered stamp is gated on a confirmed edit');
   assert.ok(!src.includes("refreshPublicPanel(client, loadState()).catch(() => {})"), 'the job path no longer swallows the refresh');
 });

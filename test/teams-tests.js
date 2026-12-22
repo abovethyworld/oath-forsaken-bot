@@ -53,10 +53,10 @@ const {
   setStatedBadge,
   mutateTeams,
 } = require('../src/teams');
-const { combatLevel, parseStats, cacheLookup, CACHE_MS } = require('../src/wom');
-const { parseClogPage, parseClogTotal, clogCacheKey } = require('../src/runeprofile');
-const { progressBar, prettyMetric } = require('../src/showoff');
-const { shortDisplayName, bossIconKey } = require('../src/party-board');
+const { combatLevel, parseStats, cacheLookup, CACHE_MS } = require('../src/cards/wom');
+const { parseClogPage, parseClogTotal, clogCacheKey } = require('../src/cards/runeprofile');
+const { progressBar, prettyMetric } = require('../src/cards/showoff');
+const { shortDisplayName, bossIconKey } = require('../src/cards/party-board');
 const { ZAMORAK_RED } = require('../src/utils');
 const config = require('../src/config');
 
@@ -1147,7 +1147,7 @@ test('Yama listing has Set Contract button, others do not', () => {
 });
 
 test('decodePng handles palette (type 3) PNGs', () => {
-  const { decodePng, encodePng } = require('../src/party-board');
+  const { decodePng, encodePng } = require('../src/cards/party-board');
   const zlib = require('zlib');
   // Build a 2x2 palette PNG by hand: palette [red, green], pixels [0,1,1,0]
   const crcTable = [];
@@ -1167,7 +1167,7 @@ test('decodePng handles palette (type 3) PNGs', () => {
 });
 
 test('profile card / leaderboard / clog card render PNGs', () => {
-  const { renderProfileCard, renderClogLeaderboard, renderClogCard } = require('../src/party-board');
+  const { renderProfileCard, renderClogLeaderboard, renderClogCard } = require('../src/cards/party-board');
   const isPng = (b) => Buffer.isBuffer(b) && b.toString('ascii', 1, 4) === 'PNG';
   assert.ok(isPng(renderProfileCard({
     name: 'Test', accountLabel: 'IRONMAN', combat: 100, totalLevel: 1500, totalXp: 50000000,
@@ -1183,7 +1183,7 @@ test('profile card / leaderboard / clog card render PNGs', () => {
 });
 
 test('!clog command pages cover all clog activities', () => {
-  const { clogPageForCommand } = require('../src/showoff');
+  const { clogPageForCommand } = require('../src/cards/showoff');
   assert.deepStrictEqual(clogPageForCommand('cox'), ['Raids', 'Chambers of Xeric']);
   assert.deepStrictEqual(clogPageForCommand('yama'), ['Bosses', 'Yama']);
   // RuneProfile merged the paired wildy bosses into combined pages.
@@ -1196,7 +1196,7 @@ test('!clog command pages cover all clog activities', () => {
 
 test('kc coverage: every Wise Old Man kill-count metric is reachable', () => {
   const { ACTIVITIES, kcColumnsForTeam } = require('../src/teams');
-  const { KC_KEYS } = require('../src/showoff');
+  const { KC_KEYS } = require('../src/cards/showoff');
   // Reference list: a live Wise Old Man snapshot, 2026-10-30 (all metrics
   // except collections_logged, which is a count, not a kill count).
   const WOM_METRICS = ["abyssal_sire", "alchemical_hydra", "amoxliatl", "araxxor", "artio", "barrows_chests", "bounty_hunter_hunter", "bounty_hunter_rogue", "brutus", "bryophyta", "callisto", "calvarion", "cerberus", "chambers_of_xeric", "chambers_of_xeric_challenge_mode", "chaos_elemental", "chaos_fanatic", "clue_scrolls_all", "clue_scrolls_beginner", "clue_scrolls_easy", "clue_scrolls_elite", "clue_scrolls_hard", "clue_scrolls_master", "clue_scrolls_medium", "colosseum_glory", "commander_zilyana", "corporeal_beast", "crazy_archaeologist", "dagannoth_prime", "dagannoth_rex", "dagannoth_supreme", "deranged_archaeologist", "doom_of_mokhaiotl", "duke_sucellus", "general_graardor", "giant_mole", "grotesque_guardians", "guardians_of_the_rift", "hespori", "kalphite_queen", "king_black_dragon", "kraken", "kreearra", "kril_tsutsaroth", "last_man_standing", "lunar_chests", "mad_angel", "maggot_king", "mimic", "nex", "nightmare", "obor", "phantom_muspah", "phosanis_nightmare", "pvp_arena", "sarachnis", "scorpia", "scurrius", "shellbane_gryphon", "skotizo", "sol_heredit", "soul_wars_zeal", "spindel", "tempoross", "the_corrupted_gauntlet", "the_fractured_archive", "the_gauntlet", "the_hueycoatl", "the_leviathan", "the_royal_titans", "the_whisperer", "theatre_of_blood", "theatre_of_blood_hard_mode", "thermonuclear_smoke_devil", "tombs_of_amascut", "tombs_of_amascut_expert", "tzkal_zuk", "tztok_jad", "vardorvis", "venenatis", "vetion", "vorkath", "wintertodt", "yama", "zalcano", "zulrah"];
@@ -1210,7 +1210,7 @@ test('kc coverage: every Wise Old Man kill-count metric is reachable', () => {
 });
 
 test('clog coverage: every RuneProfile collection log page is reachable', () => {
-  const { CLOG_PAGES } = require('../src/showoff');
+  const { CLOG_PAGES } = require('../src/cards/showoff');
   // Reference list: the live RuneProfile collection-log index, 2026-10-30.
   const RP_PAGES = ["Bosses :: Abyssal Sire", "Bosses :: Alchemical Hydra", "Bosses :: Amoxliatl", "Bosses :: Araxxor", "Bosses :: Barrows Chests", "Bosses :: Brutus", "Bosses :: Bryophyta", "Bosses :: Callisto and Artio", "Bosses :: Cerberus", "Bosses :: Chaos Elemental", "Bosses :: Chaos Fanatic", "Bosses :: Commander Zilyana", "Bosses :: Corporeal Beast", "Bosses :: Crazy Archaeologist", "Bosses :: Dagannoth Kings", "Bosses :: Deranged Archaeologist", "Bosses :: Doom of Mokhaiotl", "Bosses :: Duke Sucellus", "Bosses :: The Fight Caves", "Bosses :: Fortis Colosseum", "Bosses :: The Gauntlet", "Bosses :: General Graardor", "Bosses :: Giant Mole", "Bosses :: Grotesque Guardians", "Bosses :: Hespori", "Bosses :: The Hueycoatl", "Bosses :: The Inferno", "Bosses :: Kalphite Queen", "Bosses :: King Black Dragon", "Bosses :: Kraken", "Bosses :: Kree'arra", "Bosses :: K'ril Tsutsaroth", "Bosses :: The Leviathan", "Bosses :: The Mad Angel", "Bosses :: Maggot King", "Bosses :: Moons of Peril", "Bosses :: Nex", "Bosses :: The Nightmare", "Bosses :: Obor", "Bosses :: Phantom Muspah", "Bosses :: Royal Titans", "Bosses :: Sarachnis", "Bosses :: Scorpia", "Bosses :: Scurrius", "Bosses :: Shellbane Gryphon", "Bosses :: Skotizo", "Bosses :: Tempoross", "Bosses :: Thermonuclear Smoke Devil", "Bosses :: Vardorvis", "Bosses :: Venenatis and Spindel", "Bosses :: Vet'ion and Calvar'ion", "Bosses :: Vorkath", "Bosses :: The Whisperer", "Bosses :: Wintertodt", "Bosses :: Yama", "Bosses :: Zalcano", "Bosses :: Zulrah", "Raids :: Chambers of Xeric", "Raids :: The Fractured Archive", "Raids :: Theatre of Blood", "Raids :: Tombs of Amascut", "Clues :: Beginner Treasure Trails", "Clues :: Easy Treasure Trails", "Clues :: Medium Treasure Trails", "Clues :: Hard Treasure Trails", "Clues :: Elite Treasure Trails", "Clues :: Master Treasure Trails", "Clues :: Hard Treasure Trails (Rare)", "Clues :: Elite Treasure Trails (Rare)", "Clues :: Master Treasure Trails (Rare)", "Clues :: Shared Treasure Trail Rewards", "Clues :: Scroll Cases", "Minigames :: Barbarian Assault", "Minigames :: Barracuda Trials", "Minigames :: Brimhaven Agility Arena", "Minigames :: Castle Wars", "Minigames :: Fishing Trawler", "Minigames :: Giants' Foundry", "Minigames :: Gnome Restaurant", "Minigames :: Guardians of the Rift", "Minigames :: Hallowed Sepulchre", "Minigames :: Last Man Standing", "Minigames :: Magic Training Arena", "Minigames :: Mahogany Homes", "Minigames :: Mastering Mixology", "Minigames :: Pest Control", "Minigames :: Rogues' Den", "Minigames :: Shades of Mort'ton", "Minigames :: Soul Wars", "Minigames :: Temple Trekking", "Minigames :: Tithe Farm", "Minigames :: Trouble Brewing", "Minigames :: Vale Totems", "Minigames :: Volcanic Mine", "Other :: Aerial Fishing", "Other :: All Pets", "Other :: Boat Paints", "Other :: Camdozaal", "Other :: Champion's Challenge", "Other :: Chompy Bird Hunting", "Other :: Colossal Wyrm Agility", "Other :: Creature Creation", "Other :: Cyclopes", "Other :: Elder Chaos Druids", "Other :: Forestry", "Other :: Fossil Island Notes", "Other :: Glough's Experiments", "Other :: Hunter Guild", "Other :: Lost Schematics", "Other :: Monkey Backpacks", "Other :: Motherlode Mine", "Other :: My Notes", "Other :: Ocean Encounters", "Other :: Random Events", "Other :: Revenants", "Other :: Rooftop Agility", "Other :: Sailing Miscellaneous", "Other :: Sea Treasures", "Other :: Shayzien Armour", "Other :: Shooting Stars", "Other :: Skilling Pets", "Other :: Slayer", "Other :: Tormented Demons", "Other :: TzHaar", "Other :: Miscellaneous"];
   const have = new Set(Object.values(CLOG_PAGES).map((p) => p[0] + ' :: ' + p[1]));
@@ -1221,7 +1221,7 @@ test('clog coverage: every RuneProfile collection log page is reachable', () => 
 });
 
 test('slash autocomplete filters kc and clog choices', () => {
-  const { kcAutocompleteChoices, clogAutocompleteChoices } = require('../src/showoff');
+  const { kcAutocompleteChoices, clogAutocompleteChoices } = require('../src/cards/showoff');
   assert.deepStrictEqual(kcAutocompleteChoices('zulrah'), [{ name: 'Zulrah', value: 'zulrah' }]);
   assert.ok(kcAutocompleteChoices('').length <= 25, 'kc autocomplete respects the 25 cap');
   assert.deepStrictEqual(clogAutocompleteChoices('venenatis'), [{ name: 'Venenatis and Spindel', value: 'venenatis' }]);
@@ -1229,7 +1229,7 @@ test('slash autocomplete filters kc and clog choices', () => {
 });
 
 test('RuneProfile parsers: skills, CA, diaries, clog items', () => {
-  const rp = require('../src/runeprofile');
+  const rp = require('../src/cards/runeprofile');
   const sk = rp.parseSkills({ data: [{ name: 'Attack', level: 99 }, { name: 'Hitpoints', level: 92 }] });
   assert.strictEqual(sk.levels.attack, 99);
   assert.strictEqual(sk.levels.hitpoints, 92);
@@ -1242,7 +1242,7 @@ test('RuneProfile parsers: skills, CA, diaries, clog items', () => {
 });
 
 test('KC card renders with WOM boss icon', () => {
-  const { renderKcCard, getBossIcon } = require('../src/party-board');
+  const { renderKcCard, getBossIcon } = require('../src/cards/party-board');
   const icon = getBossIcon('yama');
   assert.ok(icon && icon.w > 0, 'yama WOM icon loads');
   const buf = renderKcCard({ title: 'T: Yama', entries: [{ icon, label: 'Yama', value: '438 KC' }] });
@@ -1252,11 +1252,11 @@ test('KC card renders with WOM boss icon', () => {
 });
 
 test('takeActivity folds two-word activities, !kc title clamps', () => {
-  const { takeActivity } = require('../src/showoff');
+  const { takeActivity } = require('../src/cards/showoff');
   const args = ['TOA', 'expert', 'TestUser'];
   assert.strictEqual(takeActivity(args, { toa_expert: 1 }), 'toa_expert');
   assert.deepStrictEqual(args, ['TestUser'], 'consumes both words');
-  const { fitTitle } = require('../src/party-board');
+  const { fitTitle } = require('../src/cards/party-board');
   const long = 'A very long name here: Tombs of Amascut Normal';
   const out = fitTitle(long, 700);
   assert.ok(out.endsWith('...') && out.length < long.length, 'long title trims');
@@ -1264,7 +1264,7 @@ test('takeActivity folds two-word activities, !kc title clamps', () => {
 });
 
 test('wom parseStats leaves missing minigame skills null (not 1)', () => {
-  const { parseStats } = require('../src/wom');
+  const { parseStats } = require('../src/cards/wom');
   const playerJson = { username: 'x', latestSnapshot: { data: { skills: { attack: { level: 70 }, defence: { level: 65 }, strength: { level: 80 }, ranged: { level: 75 }, prayer: { level: 60 }, magic: { level: 78 }, hitpoints: { level: 70 }, firemaking: { level: 90 } } } } };
   const st = parseStats(playerJson);
   assert.strictEqual(st.firemaking, 90);
@@ -1272,7 +1272,7 @@ test('wom parseStats leaves missing minigame skills null (not 1)', () => {
 });
 
 test('clog index parser dedupes items by id', () => {
-  const { parseClogIndex } = require('../src/runeprofile');
+  const { parseClogIndex } = require('../src/cards/runeprofile');
   const json = { tabs: [
     { name: 'Bosses', pages: [{ name: 'Yama', items: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }] }] },
     { name: 'Other', pages: [{ name: 'Dup', items: [{ id: 2, name: 'B' }, { id: 3, name: 'C' }] }] },
@@ -1286,8 +1286,8 @@ test('clog index parser dedupes items by id', () => {
 
 test('showoff lookups are cache-first: repeats within 24h make no HTTP call', async () => {
   const fs = require('node:fs');
-  const wom = require('../src/wom');
-  const rp = require('../src/runeprofile');
+  const wom = require('../src/cards/wom');
+  const rp = require('../src/cards/runeprofile');
   const realFetch = globalThis.fetch;
   let calls = 0;
   const skills = { attack: { level: 50 }, defence: { level: 45 }, strength: { level: 55 }, ranged: { level: 40 }, prayer: { level: 44 }, magic: { level: 52 }, hitpoints: { level: 48 } };
@@ -1318,8 +1318,8 @@ test('showoff lookups are cache-first: repeats within 24h make no HTTP call', as
 
 test('item icon fetcher tries RuneLite static cache by id first', async () => {
   const fs = require('node:fs');
-  const { getItemIcon, iconPath } = require('../src/item-icons');
-  const { encodePng } = require('../src/party-board');
+  const { getItemIcon, iconPath } = require('../src/cards/item-icons');
+  const { encodePng } = require('../src/cards/party-board');
   const id = 999999001;
   fs.rmSync(iconPath(id), { force: true });
   const tiny = encodePng(2, 2, Buffer.from(new Uint8Array(2 * 2 * 4).fill(255)));
@@ -1342,7 +1342,7 @@ test('item icon fetcher tries RuneLite static cache by id first', async () => {
 
 test('/kc slash payload renders a card; slash commands register', async () => {
   const fs = require('node:fs');
-  const so = require('../src/showoff');
+  const so = require('../src/cards/showoff');
   assert.deepStrictEqual(so.commands.map((c) => c.data.name), ['kc', 'clog', 'profile', 'compare', 'skills', 'total', 'gains', 'dry', 'leaderboard']);
   const { commands } = require('../src/commands');
   assert.strictEqual(commands.length, 14, '5 non-showoff commands (27 before the Dec 10, 2026 cleanup retired the ten /setup-* commands into /setup + Repost panels, /poll-close and /calendar-sync into buttons, and merged /strikes + /clear-strikes into /modrecord; /reset-application was retired Dec 9, 2026; /connect and /lore were removed Dec 10, 2026; /modmail was added Dec 10, 2026; /poll was removed entirely Dec 10, 2026; /bounty was removed Dec 10, 2026, contract posting moved to Staff Controls then Owner Controls Dec 11, 2026; /warn and /modrecord were removed Dec 11, 2026 with the strike system; /note was added Dec 11, 2026 — staff notes replace strikes; /activity was added Dec 11, 2026 — the member activity card; /character was added Dec 13, 2026 — the character card + maker, moved here from the OSRS Fitness bot; /character was removed Dec 14, 2026 — owner order, not ready; its module and pet sync stay; the Dec 14, 2026 restructure then removed /setup, /panel-text, /comp-roster, /note, /modmail, /seniority-hold, /unlink, /force-unlink, /roster and /staff-help — every one lives on a button now: Staff Controls, Owner Controls, the /profile card, the /leaderboard Roster view; /pb was retired Dec 16, 2026 - it could never answer, no clan plugin and its flag file never existed; /note returned Dec 19, 2026 at the owner\'s order, rebuilt on the person picker; /comp was added Dec 19, 2026 — the live comp hub; /character returned Dec 21, 2026 on the Dec 19, 2026 ruling — the maker is ready) + 9 showoff commands');
@@ -1372,7 +1372,7 @@ test('/kc slash payload renders a card; slash commands register', async () => {
 console.log(`Results: ${passed} passed, ${failed} failed`);
 
 test('showoff unlinked payload is one short line plus the Link RSN button', () => {
-  const so = require('../src/showoff');
+  const so = require('../src/cards/showoff');
   const p = so.unlinkedPayload();
   assert.strictEqual(p.content, 'No RSN linked yet. Press below to link yours.');
   assert.strictEqual(p.components.length, 1, 'one action row');
@@ -1380,7 +1380,7 @@ test('showoff unlinked payload is one short line plus the Link RSN button', () =
 });
 
 test('showoff cooldown: one notice per window, shared !/slash bucket', () => {
-  const so = require('../src/showoff');
+  const so = require('../src/cards/showoff');
   const uid = 'cooldown-tester';
   assert.strictEqual(so.checkCooldown(uid, 'kc', 1_000_000).wait, 0, 'first use is free');
   so.noteUse(uid, 'kc', 1_000_000);
@@ -1393,7 +1393,7 @@ test('showoff cooldown: one notice per window, shared !/slash bucket', () => {
 });
 
 test('wom parseStats drops the -1 unranked sentinel from KC', () => {
-  const wom = require('../src/wom');
+  const wom = require('../src/cards/wom');
   const skills = {};
   for (const sk of ['attack','defence','strength','hitpoints','ranged','prayer','magic']) skills[sk] = { level: 99 };
   const player = {
@@ -1411,7 +1411,7 @@ test('wom parseStats drops the -1 unranked sentinel from KC', () => {
 });
 
 test('wom parseStats retains EHB, EHP and lastChangedAt from the payload', () => {
-  const wom = require('../src/wom');
+  const wom = require('../src/cards/wom');
   const skills = {};
   for (const sk of ['attack','defence','strength','hitpoints','ranged','prayer','magic']) skills[sk] = { level: 99, experience: 13034431, ehp: 100.5 };
   skills.fishing = { level: 80, experience: 1986068 };
@@ -1440,7 +1440,7 @@ test('wom parseStats retains EHB, EHP and lastChangedAt from the payload', () =>
 });
 
 test('wom cacheLookup: notFound entries go stale on the short TTL', () => {
-  const wom = require('../src/wom');
+  const wom = require('../src/cards/wom');
   const now = Date.now();
   const cache = {
     ghost: { fetchedAt: now - 7 * 3600 * 1000, stats: { notFound: true } },
@@ -1460,7 +1460,7 @@ test('utils clampDesc caps at the Discord embed limit', () => {
 });
 
 test('party-board decodePng rejects oversized dimensions', () => {
-  const { decodePng } = require('../src/party-board');
+  const { decodePng } = require('../src/cards/party-board');
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(99999, 0);
   ihdr.writeUInt32BE(10, 4);
@@ -1475,7 +1475,7 @@ test('party-board decodePng rejects oversized dimensions', () => {
 });
 
 test('seniority rank headers interpolate the role id (no literal placeholders)', () => {
-  const sen = require('../src/seniority');
+  const sen = require('../src/ranks/seniority');
   for (const [key, ann] of Object.entries(sen.RANK_ANNOUNCEMENTS)) {
     assert.ok(!ann.header.includes('${'), key + ' header must not contain a literal placeholder');
     assert.ok(/<@&\d+>/.test(ann.header), key + ' header carries a role mention');

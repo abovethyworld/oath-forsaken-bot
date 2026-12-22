@@ -15,7 +15,7 @@ let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
 const config = require('../src/config');
-const pc = require('../src/plugin-connect');
+const pc = require('../src/website/plugin-connect');
 
 const MOD_LOG_ID = '1558881164452696105'; // the real Mod-Log channel
 const NOTES_ID = '1558605266294018078'; // Mod-And-Notes
@@ -56,14 +56,14 @@ test('staffLog still reports failure when the channel cannot be fetched', async 
 });
 
 test('rename notices ride the same staffLog path', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'rename-watch.js'), 'utf8');
-  assert.ok(src.includes("require('./plugin-connect')") && src.includes('staffLog'),
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'wom-sync', 'rename-watch.js'), 'utf8');
+  assert.ok(src.includes("require('../website/plugin-connect')") && src.includes('staffLog'),
     'rename-watch imports staffLog from plugin-connect');
   assert.ok(!src.includes('channels.modLog'), 'rename-watch never reads the notes channel key');
 });
 
 test('note posts still resolve through config.channels.modLog', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'notes.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'staff', 'notes.js'), 'utf8');
   assert.ok(src.includes('config.channels.modLog'), 'notes.js keeps the notes-channel key');
 });
 
@@ -72,8 +72,8 @@ test('note posts still resolve through config.channels.modLog', () => {
 // audit lines and suggestions' anonymous-author record. Both now
 // resolve through their own section-scoped logChannelId keys to the
 // real Mod-Log, on the same precedent. Note posts still stay.
-const wc = require('../src/website-controls');
-const sugg = require('../src/suggestions');
+const wc = require('../src/staff/website-controls');
+const sugg = require('../src/community/suggestions');
 
 test('website-controls audit lines resolve to the real Mod-Log', () => {
   assert.strictEqual(wc.modLogChannelId(), MOD_LOG_ID);
@@ -91,7 +91,7 @@ test('postModLog sends the audit line to Mod-Log, never the notes channel', asyn
 });
 
 test('website-controls no longer reads the notes channel for its audit log', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'website-controls.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'staff', 'website-controls.js'), 'utf8');
   assert.ok(!src.includes('cache.get(config.channels.modLog)'), 'postModLog must not fetch via channels.modLog');
   assert.ok(src.includes('config.websiteControls.logChannelId') || src.includes('websiteControls && config.websiteControls'),
     'the accessor reads the websiteControls key');
@@ -104,7 +104,7 @@ test('suggestions author record resolves to the real Mod-Log', () => {
 });
 
 test('suggestions no longer reads the notes channel for the author record', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'suggestions.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'suggestions.js'), 'utf8');
   assert.ok(src.includes('const logId = anonLogChannelId();'), 'the anon block resolves through the accessor');
   assert.ok(!src.includes('const logId = config.channels'), 'the old channels.modLog read is gone');
 });

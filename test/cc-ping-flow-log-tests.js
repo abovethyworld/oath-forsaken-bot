@@ -29,7 +29,7 @@ const thread = {
 const utilsPath = require.resolve('../src/utils');
 const realUtils = require('../src/utils');
 require.cache[utilsPath].exports = { ...realUtils, needChannel: async () => thread };
-const womPath = require.resolve('../src/wom');
+const womPath = require.resolve('../src/cards/wom');
 require.cache[womPath] = { id: womPath, filename: womPath, loaded: true, exports: { getGroupCompetitions: async () => [], getCompetition: async () => null } };
 
 const cc = require('../src/cc-checklist');

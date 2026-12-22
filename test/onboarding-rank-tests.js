@@ -46,7 +46,7 @@ test('heldRankShortOf reads the held rung, highest wins, none is null', () => {
 });
 
 test('no onboarding path files the literal None -> Initiate pair', () => {
-  for (const f of ['recruit.js', 'tickets.js', 'role-watch.js']) {
+  for (const f of ['applications/recruit.js', 'conversations/tickets.js', 'staff/role-watch.js']) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
     assert.ok(!/addCcEntry\([^)]*'None',\s*'Initiate'\)/.test(src), `${f} still files the hardcoded pair`);
     assert.ok(src.includes('bottomRankEntry()'), `${f} does not resolve the bottom rung through the shared helper`);

@@ -203,7 +203,7 @@ console.log('\nrun async tests...');
 
   // ─── permissions.js (regression) ───
   console.log('\npermissions.js (regression)');
-  const perms = require('../src/permissions');
+  const perms = require('../src/staff/permissions');
 
   await atest('everyoneCanView: channel deny wins', async () => {
     const { PermissionFlagsBits } = require('discord.js');
@@ -303,7 +303,7 @@ console.log('\nrun async tests...');
   });
 
   // ─── Staff Controls panel ───
-  const staffControls = require('../src/staff-controls');
+  const staffControls = require('../src/staff/staff-controls');
 
   test('staff-controls: registers no slash commands (setup command retired)', () => {
     // /setup-staff-controls was retired in the Dec 10, 2026 command
@@ -353,11 +353,11 @@ console.log('\nrun async tests...');
 
   test('staff-controls: commands.js exports buildBotStatusEmbed; recruit exports buildApplyStatsEmbed', () => {
     assert.strictEqual(typeof require('../src/commands').buildBotStatusEmbed, 'function');
-    assert.strictEqual(typeof require('../src/recruit').buildApplyStatsEmbed, 'function');
+    assert.strictEqual(typeof require('../src/applications/recruit').buildApplyStatsEmbed, 'function');
   });
 
   test('staff-controls: apply stats embed is null when there are no decisions', () => {
-    const { buildApplyStatsEmbed } = require('../src/recruit');
+    const { buildApplyStatsEmbed } = require('../src/applications/recruit');
     assert.strictEqual(buildApplyStatsEmbed('no-such-guild', 30), null);
   });
 

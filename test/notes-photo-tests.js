@@ -1,4 +1,4 @@
-// Tests for staff-note photos (src/notes.js, Dec 11, 2026): a note
+// Tests for staff-note photos (src/staff/notes.js, Dec 11, 2026): a note
 // can carry one photo on BOTH doors. Slash door: the optional photo
 // attachment on /note add is stashed when the modal opens and
 // consumed by the modal submit. Button door: after the note saves,
@@ -31,7 +31,7 @@ require.cache[storePath].exports = {
 };
 
 const { Collection } = require('discord.js');
-const notes = require('../src/notes');
+const notes = require('../src/staff/notes');
 const config = require('../src/config');
 
 const STAFF_ROLE = config.roles.staff[0];

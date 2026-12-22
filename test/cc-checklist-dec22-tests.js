@@ -41,7 +41,7 @@ const realMembership = require('../src/membership');
 require.cache[membershipPath].exports = { ...realMembership, loadLinks: () => linksFixture };
 
 const cc = require('../src/cc-checklist');
-require('../src/showoff').fetchCard = async () => null;
+require('../src/cards/showoff').fetchCard = async () => null;
 const guild = { id: 'g', client: {} };
 const reset = () => { disk = { entries: [], messageId: null, page: 0 }; sends.length = 0; posted.clear(); linksFixture = {}; membershipFixture = {}; };
 const pingSends = () => sends.filter((m) => typeof m.content === 'string' && m.content.includes('<@&'));

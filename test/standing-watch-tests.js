@@ -1,4 +1,4 @@
-// Tests for the standing watcher (Dec 11, 2026): src/standing-watch.js
+// Tests for the standing watcher (Dec 11, 2026): src/leavers/standing-watch.js
 // tracks standing-role changes made by hand in Discord - audit-log
 // attribution, Bot Health entries with Record / Dismiss buttons,
 // dismissal signatures, departed and settled skips, and event
@@ -76,21 +76,21 @@ const stub = (rel, exports) => {
   if (!require.cache[p]) require.cache[p] = { exports: {} };
   require.cache[p].exports = exports;
 };
-stub('../src/role-sync-panel', {
+stub('../src/ranks/role-sync-panel', {
   loadState: () => ({ recent: recentActions }),
   clearFlag: (action, userId) => { clearFlagCalls.push([action, userId]); return true; },
 });
 stub('../src/actionable', { isDepartedUser: (id) => departedIds.has(String(id)) });
-stub('../src/sync-settled', {
+stub('../src/wom-sync/sync-settled', {
   loadSettled: () => ({ userIds: settledIds }),
   isUserSettled: (s, id) => s.userIds.has(String(id)),
 });
-stub('../src/standing-reconcile', {
+stub('../src/leavers/standing-reconcile', {
   reconcileStandingSwap: async (c, g, id, to) => { reconcileCalls.push([id, to]); return {}; },
   summaryLine: () => '',
 });
-stub('../src/comp-roster', { scheduleRefresh: () => { refreshCount++; } });
-stub('../src/leaver-cleanup', { getCase: (id) => cleanupCases.get(String(id)) || null });
+stub('../src/competitions/comp-roster', { scheduleRefresh: () => { refreshCount++; } });
+stub('../src/leavers/leaver-cleanup', { getCase: (id) => cleanupCases.get(String(id)) || null });
 
 // ---- Fake Discord ----------------------------------------------------------
 const healthMsgs = new Map();
@@ -154,7 +154,7 @@ const auditEmpty = async () => ({ entries: new Map() });
 const humanAudit = (targetId, roleId) => auditWith(targetId, { id: HUMAN, bot: false }, roleId);
 const botAudit = (targetId, roleId) => auditWith(targetId, { id: BOT, bot: true }, roleId);
 
-const sw = require('../src/standing-watch');
+const sw = require('../src/leavers/standing-watch');
 
 function resetAll() {
   resetWorld();
@@ -501,7 +501,7 @@ async function run() {
     const fs = require('node:fs');
     const indexSrc = fs.readFileSync(require.resolve('../src/index.js'), 'utf8');
     const buttonsSrc = fs.readFileSync(require.resolve('../src/buttons.js'), 'utf8');
-    assert.ok(indexSrc.includes("require('./standing-watch')")
+    assert.ok(indexSrc.includes("require('./leavers/standing-watch')")
       && indexSrc.includes('onStandingWatchUpdate(client, oldMember, newMember)'),
       'index hooks the watcher into GuildMemberUpdate');
     assert.ok(buttonsSrc.includes("kind === 'swatch'"), 'buttons route the swatch kind');

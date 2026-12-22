@@ -77,14 +77,14 @@ stubModule('../src/cc-checklist', {
   dropWomEntries: async () => 0,
   refreshChecklist: async () => {},
 });
-stubModule('../src/plugin-connect', { revokeCodeFor: () => {}, archiveRecordsFor: () => {} });
-stubModule('../src/comp-roster', { scheduleRefresh: () => {} });
-stubModule('../src/role-watch', {
+stubModule('../src/website/plugin-connect', { revokeCodeFor: () => {}, archiveRecordsFor: () => {} });
+stubModule('../src/competitions/comp-roster', { scheduleRefresh: () => {} });
+stubModule('../src/staff/role-watch', {
   ACCESS_ROLE_IDS: [],
   roleIdsOf: (member) => new Set(member && member.roles && member.roles.cache ? [...member.roles.cache.keys()] : []),
 });
 
-const lc = require('../src/leaver-cleanup');
+const lc = require('../src/leavers/leaver-cleanup');
 
 const guild = {
   id: GID,

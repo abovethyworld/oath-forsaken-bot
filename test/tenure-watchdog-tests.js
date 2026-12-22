@@ -28,19 +28,19 @@ stubModule('../src/membership', {
   ...realMembership,
   loadLinks: () => ({ u1: { rsns: ['In Name'], active: 'In Name' } }),
 });
-stubModule('../src/wom', {
+stubModule('../src/cards/wom', {
   getGroupMembers: async () => ['In Name'],
   getGroupMemberships: async () => [{ name: 'In Name', createdAt: '2026-11-07T00:00:00Z', clientSyncJoinedAt: null }],
 });
 let recordFixture = { bankedMs: 5, stretchStart: null, stretches: [] };
-stubModule('../src/tenure', {
+stubModule('../src/ranks/tenure', {
   isSeeded: () => true,
   seedFromMemberships: () => 0,
   reconcileAll: () => { throw new Error('reconcile unavailable'); },
   getRecord: () => recordFixture,
 });
 
-const friends = require('../src/friends');
+const friends = require('../src/website/friends');
 const watchdogAlerts = () => realStore._pendingHealthAlerts.filter((a) => a.key === 'tenure-watchdog');
 
 test('a stalled clock after a failed reconcile queues one watchdog alert', async () => {

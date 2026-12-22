@@ -24,7 +24,7 @@ function stubModule(rel, exports) {
 }
 
 let REGISTRY = {};
-stubModule('../src/departed', {
+stubModule('../src/leavers/departed', {
   loadDeparted: () => clone(REGISTRY),
   saveDeparted: (m) => { REGISTRY = clone(m); },
   recordDeparture: () => {},
@@ -38,7 +38,7 @@ let GROUP_ROWS = [
   { name: 'PTstud', playerId: 101 },
   { name: 'Some Member', playerId: 102 },
 ];
-stubModule('../src/wom', {
+stubModule('../src/cards/wom', {
   getGroupMemberIds: async () => GROUP_ROWS,
   getGroupMembers: async () => GROUP_ROWS.map((r) => r.name),
   getGroupCompetitions: async () => [],
@@ -57,11 +57,11 @@ stubModule('../src/membership', {
   entryRsns: (e) => (e && Array.isArray(e.rsns) ? e.rsns : []),
   loadLinks: () => ({}),
 });
-stubModule('../src/sync-settled', {
+stubModule('../src/wom-sync/sync-settled', {
   loadSettled: () => ({ userIds: new Set(), rsns: new Set() }),
   settleRsns: () => {},
 });
-stubModule('../src/role-watch', { runSweep: async () => {} });
+stubModule('../src/staff/role-watch', { runSweep: async () => {} });
 stubModule('../src/cc-checklist', {
   load: () => ({ entries: [], messageId: null, page: 0 }),
   addEntry: async () => {},
@@ -79,7 +79,7 @@ stubModule('../src/guild-cache', {
   getLastMembersFetchError: () => (fetchFails ? 'boom' : null),
 });
 
-const womSync = require('../src/wom-sync-alerts');
+const womSync = require('../src/wom-sync/wom-sync-alerts');
 const guild = { id: GID };
 const client = { guilds: { cache: new Collection([[GID, guild]]) } };
 

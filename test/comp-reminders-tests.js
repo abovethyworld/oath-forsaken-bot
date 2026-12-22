@@ -1,10 +1,10 @@
-// Tests for the comp-cycle reminder job (src/comp-reminders.js,
+// Tests for the comp-cycle reminder job (src/competitions/comp-reminders.js,
 // Dec 16, 2026: moved off the Muse cron onto the bot). The wording
 // assertions pin the owner's ruled texts byte-for-byte. Run with:
 // node test/comp-reminders-tests.js
 'use strict';
 const assert = require('node:assert');
-const { _internals } = require('../src/comp-reminders');
+const { _internals } = require('../src/competitions/comp-reminders');
 const { duePosts, fallbackComp } = _internals;
 
 const STAFF_TAIL = 'will be starting this Friday at 10am ET. Make sure you put up polls today and have the Wise Old Man comp created.';

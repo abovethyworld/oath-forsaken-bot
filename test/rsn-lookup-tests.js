@@ -1,4 +1,4 @@
-// Pure-core and handler-guard tests for src/rsn-lookup.js.
+// Pure-core and handler-guard tests for src/staff/rsn-lookup.js.
 // Run with: node test/rsn-lookup-tests.js
 const assert = require('node:assert');
 
@@ -27,7 +27,7 @@ const MEMBERS = new Map([
 ]);
 require.cache[gcPath] = { id: gcPath, filename: gcPath, loaded: true, exports: { getMembers: async () => MEMBERS } };
 
-const { findMatches, replyFor, handleLookupMessage, handleThreadUpdate, buildResultEmbed } = require('../src/rsn-lookup');
+const { findMatches, replyFor, handleLookupMessage, handleThreadUpdate, buildResultEmbed } = require('../src/staff/rsn-lookup');
 const byId = {};
 for (const [id, m] of MEMBERS) byId[id] = { username: m.user.username, displayName: m.displayName };
 
@@ -154,7 +154,7 @@ test('result embed: reply text, search-again line, same title/colour as panel, n
   assert.ok(e.description.includes(replyFor('hollowguy', matches)));
   assert.ok(e.description.endsWith('\n\nType another name to search again.'));
   assert.ok(!e.description.includes('<@'));
-  const panel = require('../src/rsn-lookup').buildPanelEmbed().data;
+  const panel = require('../src/staff/rsn-lookup').buildPanelEmbed().data;
   assert.strictEqual(e.title, panel.title); assert.strictEqual(e.color, panel.color);
 });
 test('delete failure is logged and the lookup still completes; archived thread is reopened', async () => {

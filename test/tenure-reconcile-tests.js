@@ -28,7 +28,7 @@ const membershipPath = require.resolve('../src/membership');
 let linksRead = {};
 require.cache[membershipPath].exports = { ...membership, loadLinks: () => linksRead };
 
-const tenure = require('../src/tenure');
+const tenure = require('../src/ranks/tenure');
 
 const T0 = Date.parse('2026-11-23T05:51:08.875Z');
 const DAY = 86400000;

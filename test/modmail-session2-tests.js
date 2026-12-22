@@ -16,7 +16,7 @@ const utilsPath = require.resolve('../src/utils');
 const realUtils = require('../src/utils');
 require.cache[utilsPath].exports = { ...realUtils, deleteThreadNotification: async () => {} };
 
-const modmail = require('../src/modmail');
+const modmail = require('../src/conversations/modmail');
 const config = require('../src/config');
 const { TEXT } = modmail;
 
@@ -557,7 +557,7 @@ test('class 17: the dead slash handler and resolver are out of the live module a
 });
 
 test('class 18: the parent lookup has no Mod-And-Notes fallback left in code', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'modmail.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'conversations', 'modmail.js'), 'utf8');
   assert.ok(!src.includes('|| (config.channels && config.channels.modLog)'), 'the fallback expression is gone');
 });
 

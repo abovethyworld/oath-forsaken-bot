@@ -11,7 +11,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const wom = require('../src/wom');
+const wom = require('../src/cards/wom');
 const FILE = path.join(__dirname, '..', 'data', 'wom-group-size.json');
 const list = (n) => Array.from({ length: n }, (_, i) => ({ player: { displayName: `p${i}` } }));
 

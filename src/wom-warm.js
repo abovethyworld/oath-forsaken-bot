@@ -16,7 +16,7 @@ const path = require('path');
 const config = require('./config');
 const store = require('./store');
 const { safeFetch } = require('./utils');
-const { getStats, getCachedStats } = require('./wom');
+const { getStats, getCachedStats } = require('./cards/wom');
 const { loadLinks, entryRsns, loadGroupNames, normName } = require('./membership');
 
 const RANKS_FILE = path.join(__dirname, '..', 'data', 'rank-holders.json');

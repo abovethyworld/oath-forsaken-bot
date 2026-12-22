@@ -12,7 +12,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const dep = require('../src/departed');
+const dep = require('../src/leavers/departed');
 const FILE = dep.DEPARTED_FILE;
 
 let passed = 0; let failed = 0; const queue = [];

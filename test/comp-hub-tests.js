@@ -1,4 +1,4 @@
-// Tests for the live comp hub (src/comp-hub.js, Dec 19, 2026, betterment
+// Tests for the live comp hub (src/competitions/comp-hub.js, Dec 19, 2026, betterment
 // scan item 4): the pure card-data builder over fixtures (caller placed,
 // linked but not placed, no link, no comp running, empty board, past
 // winners capped at 3 newest first, standings read failed), the reads
@@ -11,7 +11,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const hub = require('../src/comp-hub');
+const hub = require('../src/competitions/comp-hub');
 
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
@@ -202,7 +202,7 @@ test('readPastWinners: champions archive entries, ended only, first winner', () 
 
 // ---- Registration and dispatch ---------------------------------------
 
-test('/comp registers once and dispatches to src/comp-hub.js', async () => {
+test('/comp registers once and dispatches to src/competitions/comp-hub.js', async () => {
   const { commands, handleCommand } = require('../src/commands');
   const names = commands.map((c) => c.data.name);
   assert.strictEqual(names.filter((n) => n === 'comp').length, 1);
@@ -226,7 +226,7 @@ test('/comp registers once and dispatches to src/comp-hub.js', async () => {
 
 test('buttons.js routes the comphub prefix to the refresh handler', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'buttons.js'), 'utf8');
-  assert.ok(src.includes("const { handleCompHubButton } = require('./comp-hub');"));
+  assert.ok(src.includes("const { handleCompHubButton } = require('./competitions/comp-hub');"));
   assert.ok(src.includes("if (kind === 'comphub') return handleCompHubButton(interaction);"));
 });
 
@@ -301,7 +301,7 @@ test('customId shape: comphub:refresh:<userId>, inside the 100-char limit', () =
 // ---- Read-only, asserted by reading the module ------------------------
 
 test('the module never posts to a channel, pings, or writes a file', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'comp-hub.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'competitions', 'comp-hub.js'), 'utf8');
   const code = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   assert.ok(!/\.send\s*\(/.test(code), 'no .send(');
   assert.ok(!/\b(writeFile|writeFileSync|appendFile|appendFileSync|atomicWrite|createWriteStream|unlink|rename|mkdir)\b/.test(code), 'no write calls');

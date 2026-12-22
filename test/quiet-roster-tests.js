@@ -1,5 +1,5 @@
-// Tests for the quiet roster (src/quiet-roster.js + the rosterStats
-// aggregation in src/activity.js): standing read from the membership
+// Tests for the quiet roster (src/staff/quiet-roster.js + the rosterStats
+// aggregation in src/cards/activity.js): standing read from the membership
 // record (Friend = no record + Friend role), quietest-first sort,
 // last-active derivation, coverage floors, window math, paging, card
 // body shape, button state, and the owner gate on both doors.
@@ -10,8 +10,8 @@
 const assert = require('node:assert');
 const { Collection } = require('discord.js');
 const config = require('../src/config');
-const qr = require('../src/quiet-roster');
-const activity = require('../src/activity');
+const qr = require('../src/staff/quiet-roster');
+const activity = require('../src/cards/activity');
 const T = activity._test;
 
 let passed = 0; let failed = 0; const queue = [];
@@ -515,14 +515,14 @@ test('post door: an owner tap posts the card into the thread', async () => {
 // gains the Quiet roster line in the panel's style and the button
 // rides the second row, routed to the wired handler.
 test('the panel carries the Quiet roster line and the octl:quiet button', () => {
-  const ownerControls = require('../src/owner-controls');
+  const ownerControls = require('../src/staff/owner-controls');
   assert.ok(ownerControls.TEXT.lines.some((l) => l.startsWith('**Quiet roster**')), 'panel line present');
   const ids = ownerControls.buildButtons()
     .flatMap((r) => r.toJSON().components.map((c) => c.custom_id));
   assert.ok(ids.includes('octl:quiet'), 'panel button present');
 });
 test('the wired handler branch routes an owner octl:quiet tap to the roster post', async () => {
-  const ownerControls = require('../src/owner-controls');
+  const ownerControls = require('../src/staff/owner-controls');
   const before = qr.postQuietRoster;
   let routed = 0;
   qr.postQuietRoster = async () => { routed++; };

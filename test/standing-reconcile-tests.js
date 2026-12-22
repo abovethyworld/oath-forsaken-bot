@@ -1,6 +1,6 @@
 // Tests for the standing-swap propagation (Dec 11, 2026):
 // src/cc-checklist.js closeGrantEntriesForUser /
-// closeRemoveEntriesForUser, and src/standing-reconcile.js
+// closeRemoveEntriesForUser, and src/leavers/standing-reconcile.js
 // reconcileStandingSwap - a Set standing swap closes the checklist
 // work and WOM cases the new standing makes stale, in the same
 // action. Run with: node test/standing-reconcile-tests.js
@@ -107,15 +107,15 @@ function ccFake() {
 let heldRank = null;
 const siblingStubs = {
   '../src/cc-checklist': () => ccFake(),
-  '../src/leaver-cleanup': () => ({
+  '../src/leavers/leaver-cleanup': () => ({
     rsnsOf: () => ['Some Name'],
     heldRankName: () => heldRank,
   }),
-  '../src/wom-sync-alerts': () => ({
+  '../src/wom-sync/wom-sync-alerts': () => ({
     refreshPanel: async () => { calls.push('refreshPanel'); return true; },
     clearApplicantNameCase: async () => { calls.push('clearApplicant'); return true; },
   }),
-  '../src/champions': () => ({
+  '../src/competitions/champions': () => ({
     clearFiledGuardsForRemoved: (removed) => { calls.push(`championsClear:${removed.length}`); },
   }),
 };
@@ -123,8 +123,8 @@ for (const [rel, make] of Object.entries(siblingStubs)) {
   const p = require.resolve(rel);
   require.cache[p] = { id: p, filename: p, loaded: true, exports: make() };
 }
-delete require.cache[require.resolve('../src/standing-reconcile')];
-const reconcile = require('../src/standing-reconcile');
+delete require.cache[require.resolve('../src/leavers/standing-reconcile')];
+const reconcile = require('../src/leavers/standing-reconcile');
 const guildB = { members: { fetch: async (id) => ({ id }) } };
 const clientB = { user: { id: 'bot' } };
 

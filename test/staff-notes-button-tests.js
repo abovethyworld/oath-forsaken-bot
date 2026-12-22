@@ -30,8 +30,8 @@ require.cache[storePath].exports = {
 };
 
 const { Collection } = require('discord.js');
-const notes = require('../src/notes');
-const staffControls = require('../src/staff-controls');
+const notes = require('../src/staff/notes');
+const staffControls = require('../src/staff/staff-controls');
 const config = require('../src/config');
 
 const STAFF_ROLE = config.roles.staff[0];

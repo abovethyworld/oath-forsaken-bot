@@ -8,7 +8,7 @@
 // fake data set in the same shapes the bot writes at runtime:
 // invented display names, invented Discord ids, invented numbers.
 // The only real values are game facts (item ids, item names, boss
-// metrics) read out of src/luck-data.json, which is source data,
+// metrics) read out of src/cards/luck-data.json, which is source data,
 // not member data.
 //
 // Run before the suite:  node tools/smoke-fixtures.js
@@ -22,7 +22,7 @@ const ROOT = path.join(__dirname, '..');
 const DATA = path.join(ROOT, 'data');
 const NOW = Date.now();
 
-const LUCK = require(path.join(ROOT, 'src', 'luck-data.json'));
+const LUCK = require(path.join(ROOT, 'src', 'cards', 'luck-data.json'));
 
 // ── Fake people ─────────────────────────────────────────────
 // One owner with two stated accounts (the suite's primary + alt),
@@ -214,7 +214,7 @@ const PAGES = [
 // the skill-card page map). Read as text so the generator never
 // loads the bot.
 const ALL_CLOG_PAGES = (() => {
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'showoff.js'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'cards', 'showoff.js'), 'utf8');
   const seen = new Map();
   for (const [tab, title] of PAGES) seen.set(`${tab}|${title}`, [tab, title]);
   const re = /\[\s*'(Bosses|Raids|Clues|Minigames|Other)'\s*,\s*(?:'((?:[^'\\]|\\.)*)'|"([^"]*)")\s*\]/g;
@@ -439,7 +439,7 @@ function main() {
   write('teams.json', {});
 
   // Luck tuning: the deploy copy is the source of truth (see
-  // src/luck.js), so mirror it rather than inventing values.
+  // src/cards/luck.js), so mirror it rather than inventing values.
   const tuningSrc = path.join(ROOT, 'deploy', 'luck-tuning.json');
   if (fs.existsSync(tuningSrc)) {
     fs.copyFileSync(tuningSrc, path.join(DATA, 'luck-tuning.json'));

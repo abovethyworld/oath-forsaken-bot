@@ -1,4 +1,4 @@
-// Tests for the staff notes system (src/notes.js, Dec 11, 2026):
+// Tests for the staff notes system (src/staff/notes.js, Dec 11, 2026):
 // private per-member notes built to the Dec 3, 2026 design — /note
 // add/view/remove, staff-only both ways, notes keyed to Discord ID,
 // every note saved with author + timestamp in the bot's own data
@@ -28,7 +28,7 @@ require.cache[storePath].exports = {
 };
 
 const { Collection } = require('discord.js');
-const notes = require('../src/notes');
+const notes = require('../src/staff/notes');
 const config = require('../src/config');
 
 const STAFF_ROLE = config.roles.staff[0];

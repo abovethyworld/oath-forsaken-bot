@@ -16,16 +16,16 @@ test('exactly the fourteen commands register', () => {
 });
 
 test('removed modules export no slash commands', () => {
-  for (const m of ['modmail', 'seniority', 'plugin-connect', 'roster']) {
+  for (const m of ['conversations/modmail', 'ranks/seniority', 'website/plugin-connect', 'community/roster']) {
     assert.deepStrictEqual(require(`../src/${m}`).commands, [], `${m}.commands must be empty`);
   }
-  assert.deepStrictEqual(require('../src/notes').commands.map((c) => c.data.name), ['note'], 'notes registers /note again (Dec 19, 2026)');
-  const guide = require('../src/guide');
+  assert.deepStrictEqual(require('../src/staff/notes').commands.map((c) => c.data.name), ['note'], 'notes registers /note again (Dec 19, 2026)');
+  const guide = require('../src/guide/guide');
   assert.deepStrictEqual(guide.commands.map((c) => c.data.name), ['help'], 'guide registers only /help');
 });
 
 test('staff controls carry comp roster + force unlink buttons and lines', () => {
-  const sc = require('../src/staff-controls');
+  const sc = require('../src/staff/staff-controls');
   const ids = sc.buildButtons().flatMap((r) => r.components.map((b) => b.data.custom_id));
   assert.ok(ids.includes('sctl:comproster'), 'comp roster button');
   assert.ok(ids.includes('sctl:forceunlink'), 'force unlink button');
@@ -35,7 +35,7 @@ test('staff controls carry comp roster + force unlink buttons and lines', () => 
 });
 
 test('owner controls carry seniority hold + panel text buttons and lines', () => {
-  const oc = require('../src/owner-controls');
+  const oc = require('../src/staff/owner-controls');
   const ids = oc.buildButtons().flatMap((r) => r.components.map((b) => b.data.custom_id));
   assert.ok(ids.includes('octl:hold'), 'hold button');
   assert.ok(ids.includes('octl:paneltext'), 'panel text button');
@@ -46,8 +46,8 @@ test('owner controls carry seniority hold + panel text buttons and lines', () =>
 });
 
 test('panel text groups cover the whole registry at 25 options or fewer', () => {
-  const oc = require('../src/owner-controls');
-  const panelText = require('../src/panel-text').createPanelText();
+  const oc = require('../src/staff/owner-controls');
+  const panelText = require('../src/guide/panel-text').createPanelText();
   const groups = oc.panelTextGroups(panelText);
   const covered = groups.flatMap((g) => g.keys);
   const reg = panelText.registry();
@@ -57,20 +57,20 @@ test('panel text groups cover the whole registry at 25 options or fewer', () => 
 });
 
 test('leaderboard state round-trips the roster view', () => {
-  const so = require('../src/showoff');
+  const so = require('../src/cards/showoff');
   const st = so.lbDecode(so.lbEncode({ v: 'roster', k: null, p: 0, cat: null, cp: 0, ctab: null, cpg: 0, gk: 'xp', gd: 'week', var: null }));
   assert.strictEqual(st.v, 'roster');
 });
 
 test('roster board lists every name alphabetically', () => {
-  const so = require('../src/showoff');
+  const so = require('../src/cards/showoff');
   const board = so.lbBuildBoard({ v: 'roster', k: null }, ['Zebra', 'apple', 'Mango']);
   assert.strictEqual(board.title, 'Clan Roster');
   assert.deepStrictEqual(board.rows.map((r) => r.name), ['apple', 'Mango', 'Zebra']);
 });
 
 test('unlink button shows only on the viewer\'s own profile', () => {
-  const so = require('../src/showoff');
+  const so = require('../src/cards/showoff');
   // A user id with no links anywhere: no unlink button.
   const row = so.hubBranchRow({ tab: 'overview', rsn: 'Somebody Else', sub: '', ui: '', owner: '1', mode: '' }, '999999999999999999');
   const ids = row.components.map((b) => b.data.custom_id);
@@ -78,7 +78,7 @@ test('unlink button shows only on the viewer\'s own profile', () => {
 });
 
 test('force unlink gate is the old slash gate (Administrator)', async () => {
-  const pc = require('../src/plugin-connect');
+  const pc = require('../src/website/plugin-connect');
   let replied = null;
   await pc.openForceUnlink({
     memberPermissions: { has: () => false },
@@ -96,7 +96,7 @@ test('force unlink gate is the old slash gate (Administrator)', async () => {
 });
 
 test('seniority hold helpers: empty list text and result wording', async () => {
-  const sen = require('../src/seniority');
+  const sen = require('../src/ranks/seniority');
   const text = await sen.holdsText({ id: '000000000000000000', members: { fetch: async () => { throw new Error('x'); } }, client: { users: { fetch: async () => { throw new Error('x'); } } } });
   assert.strictEqual(text, 'No seniority holds right now.');
   assert.strictEqual(sen.holdResultText('a@b', true), "a@b's seniority rank is now held. Sync will skip them.");

@@ -11,12 +11,12 @@ const http = require('node:http');
 const config = require('../src/config');
 const refresh = require('../src/refresh');
 const health = require('../src/bot-health');
-const reminderPanel = require('../src/reminder-panel');
-const eventCalendar = require('../src/event-calendar');
-const notes = require('../src/notes');
+const reminderPanel = require('../src/reminders/reminder-panel');
+const eventCalendar = require('../src/community/event-calendar');
+const notes = require('../src/staff/notes');
 const totalRoles = require('../src/total-roles');
-const wom = require('../src/wom');
-const recap = require('../src/wrapped-recap');
+const wom = require('../src/cards/wom');
+const recap = require('../src/competitions/wrapped-recap');
 
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
@@ -179,8 +179,8 @@ test('character: the reply is deferred before the character service is read', as
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   process.env.CHARACTER_API_URL = `http://127.0.0.1:${server.address().port}`;
   try {
-    delete require.cache[require.resolve('../src/character')];
-    const character = require('../src/character');
+    delete require.cache[require.resolve('../src/character/character')];
+    const character = require('../src/character/character');
     const cmd = character.commands.find((c) => c.data && c.data.name === 'character');
     const interaction = {
       user: { id: '9002' },
@@ -195,7 +195,7 @@ test('character: the reply is deferred before the character service is read', as
   } finally {
     server.close();
     delete process.env.CHARACTER_API_URL;
-    delete require.cache[require.resolve('../src/character')];
+    delete require.cache[require.resolve('../src/character/character')];
   }
 });
 

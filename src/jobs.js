@@ -208,7 +208,7 @@ function formatProbe(result) {
 // stays quiet; deleting the file is the fix either way.
 function guideShadowReport() {
   try {
-    return require('./panel-text').createPanelText().shadowReport();
+    return require('./guide/panel-text').createPanelText().shadowReport();
   } catch (e) {
     console.error('[config-probe] guide shadow check failed:', e.message);
     return null;

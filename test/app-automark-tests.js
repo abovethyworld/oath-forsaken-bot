@@ -6,7 +6,7 @@
 // Run with: node test/app-automark-tests.js
 const assert = require('node:assert');
 
-const appTags = require('../src/app-tags');
+const appTags = require('../src/applications/app-tags');
 
 const TAGS = [
   { id: 't-new', name: 'New' },

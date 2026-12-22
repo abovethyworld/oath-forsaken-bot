@@ -7,7 +7,7 @@
 // down. These tests pin the payload shaping and the fallback merge.
 
 const assert = require('node:assert');
-const staffCard = require('../src/staff-card');
+const staffCard = require('../src/staff/staff-card');
 const cc = require('../src/cc-checklist');
 
 let passed = 0;

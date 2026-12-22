@@ -1,4 +1,4 @@
-// Tests for the one conversation engine (src/conversations.js, merge
+// Tests for the one conversation engine (src/conversations/conversations.js, merge
 // session 2, Dec 20, 2026): two doors (the Contact Staff panel and a
 // DM to the bot) and the staff start door into ONE thread shape, one
 // store, one close path; the signed wording byte for byte; the
@@ -112,9 +112,9 @@ require.cache[ccPath].exports = { ...realCc, addEntry: async (...a) => { ccEntri
 
 const { ChannelType, Collection, PermissionFlagsBits } = require('discord.js');
 const config = require('../src/config');
-const conversations = require('../src/conversations');
-const modmail = require('../src/modmail');
-const tickets = require('../src/tickets');
+const conversations = require('../src/conversations/conversations');
+const modmail = require('../src/conversations/modmail');
+const tickets = require('../src/conversations/tickets');
 const { SIGNED } = conversations;
 
 const GUILD_ID = config.guildId;
@@ -368,7 +368,7 @@ test('signed wording: the built payloads carry the signed strings (panel, cards,
   assert.strictEqual(modmail.TEXT.openFailedDmBody, SIGNED_LITERAL.failureNotice, 'the old path sends the same signed text');
   // No DRAFT comments left on the signed texts.
   for (const f of ['modmail.js', 'conversations.js', 'tickets.js']) {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'conversations', f), 'utf8');
     for (const line of src.split('\n')) {
       if (/openedDmBody|openFailedDmBody/.test(line)) assert.ok(!/DRAFT/.test(line), `${f}: ${line.trim()}`);
     }
@@ -584,7 +584,7 @@ test('panel door with closed DMs: the conversation opens, staff are told in the 
 });
 
 test('source: the engine never adds the member to a thread', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'conversations.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'conversations', 'conversations.js'), 'utf8');
   const adds = src.split('\n').filter((l) => /members\.add\(/.test(l));
   assert.strictEqual(adds.length, 1, 'one add, inside ensureStaffInThread');
   assert.ok(/members\.add\(id\)/.test(adds[0]), 'the add is the staff loop variable, never user.id');
@@ -952,13 +952,13 @@ test('per-member alert keys: two members failing inside the hour each alert (the
   t.send = realSend;
   assert.ok(keyIs(`conversations-relay-failed:${a.id}`));
   // And the old path's keys carry the id as well.
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'modmail.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'conversations', 'modmail.js'), 'utf8');
   assert.ok(!/alertKey: 'modmail-(open|relay)-failed'/.test(src) && !/alertHealth\([^,]+, 'modmail-open-failed'/.test(src), 'no shared per-kind key left on the old path');
 });
 
 test('transcript log: load -> push -> write with no await between (the synchronous discipline)', async () => {
   for (const [f, fn] of [['conversations.js', 'function logLine('], ['modmail.js', 'function logLine(']]) {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'conversations', f), 'utf8');
     const start = src.indexOf(fn);
     const body = src.slice(start, src.indexOf('\n}\n', start));
     assert.ok(start > 0 && body.includes('loadLog()') && body.includes('atomicWrite('), `${f}: logLine found`);
@@ -1018,7 +1018,7 @@ test('header failure: the conversation stays open and the alert says it CANNOT b
   const a = keyIs(`conversations-header-failed:${m.id}`);
   assert.ok(a && /CANNOT be closed/.test(a.text) && a.text.includes(`<@${m.id}>`));
   // The old path's header alert says the same now.
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'modmail.js'), 'utf8'), /CANNOT be closed from the thread/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'conversations', 'modmail.js'), 'utf8'), /CANNOT be closed from the thread/);
 });
 
 test('header shape: standing, past count across both logs with the most recent close', async () => {
@@ -1153,9 +1153,9 @@ test('wiring: buttons route conv:*, the router owns MessageCreate DMs, the start
   assert.ok(idx.includes("await handleConversationMessage(message, { viaRouter: true });"));
   assert.ok(!/handleModmailMessage\(/.test(idx), 'index.js never calls the old handler directly');
   assert.ok(idx.includes('await handleStartSelect(interaction);') && idx.includes('await handleStartModal(interaction);'));
-  const m360 = fs.readFileSync(path.join(__dirname, '..', 'src', 'member-360.js'), 'utf8');
-  assert.ok(m360.includes("require('./conversations').historyFor(userId)"));
-  assert.ok(m360.includes("const { handleStartSelect } = require('./conversations');"));
+  const m360 = fs.readFileSync(path.join(__dirname, '..', 'src', 'staff', 'member-360.js'), 'utf8');
+  assert.ok(m360.includes("require('../conversations/conversations').historyFor(userId)"));
+  assert.ok(m360.includes("const { handleStartSelect } = require('../conversations/conversations');"));
 });
 
 test('config: the dead ticket panel keys and categoryId are gone; the keys other systems read stay', async () => {
@@ -1174,11 +1174,11 @@ test('retired ticket engine: boxed off main (Dec 22, 2026), required by nothing'
   // The engine itself lives in the box now (the archive/scrapped-2026-12
   // branch), per the owner's cleanup: inactive pieces leave main entirely.
   assert.ok(!fs.existsSync(path.join(__dirname, '..', 'src', 'tickets-archive.js')), 'the retired engine is not in src/');
-  const live = fs.readFileSync(path.join(__dirname, '..', 'src', 'tickets.js'), 'utf8');
+  const live = fs.readFileSync(path.join(__dirname, '..', 'src', 'conversations', 'tickets.js'), 'utf8');
   assert.ok(!live.includes('function createTicketInner(') && !live.includes('store.setTicket('), 'no ticket creation or ticket store write left live');
-  for (const f of fs.readdirSync(path.join(__dirname, '..', 'src'))) {
-    if (!f.endsWith('.js')) continue;
-    assert.ok(!fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8').includes("require('./tickets-archive')"), `${f} does not require the archive`);
+  const walkSrc = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walkSrc(path.join(dir, e.name)) : (e.name.endsWith('.js') ? [path.join(dir, e.name)] : []));
+  for (const f of walkSrc(path.join(__dirname, '..', 'src'))) {
+    assert.ok(!/require\([^)]*tickets-archive/.test(fs.readFileSync(f, 'utf8')), `${path.relative(path.join(__dirname, '..'), f)} does not require the archive`);
   }
 });
 
@@ -1316,7 +1316,7 @@ test('S6: a corrupt conversation store is quarantined and Bot Health is told (be
     const alerts = [];
     const hp = require.resolve('./src/bot-health');
     require.cache[hp] = { id: hp, filename: hp, loaded: true, exports: { ...require('./src/bot-health'), alertHealth: async (c, key, text, opts) => { alerts.push({ key, text: String(text), opts: opts === undefined ? null : opts }); return true; } } };
-    const conv = require('./src/conversations');
+    const conv = require('./src/conversations/conversations');
     fs.writeFileSync(conv.STORE_FILE, '{ not json');
     const state = conv.loadStore({ fake: true });
     setImmediate(() => {
@@ -1352,7 +1352,7 @@ test('alert sites: the opening ping failing and the Mod-Log transcript failing e
   assert.ok(alerts.some((a) => a.key === `conversations-open-failed:${n.id}` && /staff-started/.test(a.text)));
 });
 
-// Every alert site in src/conversations.js and src/tickets.js, each
+// Every alert site in src/conversations/conversations.js and src/conversations/tickets.js, each
 // identified by its key and text. Session 3 ruling 10: the per-site
 // ping must be guarded, so every site has to have fired at least once
 // in this run, and no call may ask for an owner ping (main's default:
@@ -1568,7 +1568,7 @@ test('alert sites (ruling 10): every alert site fired in this run with its optio
   // two files; notDelivered is one call carrying two of the listed
   // sites (DM open failed, DM relay failed), hence one fewer call.
   const calls = ['conversations.js', 'tickets.js']
-    .map((f) => (fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8').match(/\balertHealth\(/g) || []).length)
+    .map((f) => (fs.readFileSync(path.join(__dirname, '..', 'src', 'conversations', f), 'utf8').match(/\balertHealth\(/g) || []).length)
     .reduce((x, y) => x + y, 0);
   assert.strictEqual(calls, ALERT_SITES.length - 1, `alertHealth call count (${calls}) matches the site list`);
 });

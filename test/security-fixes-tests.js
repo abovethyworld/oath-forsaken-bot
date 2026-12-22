@@ -37,7 +37,7 @@ function restoreFile(file, orig) {
   // ---- B-2: bounty feed lines only from the DropTracker relay ----
   console.log('\nB-2 bounty proof feed gate');
   {
-    const bounty = require('../src/bounty');
+    const bounty = require('../src/community/bounty');
     const fetchFeedLines = bounty._internals.fetchFeedLines;
     const relayId = config.droptrackerUserId;
     const chatId = config.channels.clanChat;
@@ -72,7 +72,7 @@ function restoreFile(file, orig) {
   // ---- Activity: system messages + prototype-named speakers -------
   console.log('\nActivity counting guards');
   {
-    const activity = require('../src/activity');
+    const activity = require('../src/cards/activity');
     const T = activity._test;
     await t('system messages are not counted as member activity', async () => {
       T.wipe();
@@ -112,7 +112,7 @@ function restoreFile(file, orig) {
   console.log('\nB-9 reversal: staff-moved Friend completes Become a Member');
   {
     const store = require('../src/store');
-    const tickets = require('../src/tickets');
+    const tickets = require('../src/conversations/tickets');
     const G = config.guildId;
     const U = 'user-b9-regression';
     await t('block store API is gone from the store', async () => {
@@ -251,7 +251,7 @@ function restoreFile(file, orig) {
   // ---- B-5: a failed modmail open tells the member -----------------
   console.log('\nB-5 modmail open failure');
   {
-    const modmail = require('../src/modmail');
+    const modmail = require('../src/conversations/modmail');
     await t("member is told when their DM can't open a thread", async () => {
       const sentToUser = [];
       const parent = {
@@ -287,7 +287,7 @@ function restoreFile(file, orig) {
   // ---- B-1: claim squatting - the bot-side trust gate --------------
   console.log('\nB-1 plugin link verification');
   {
-    const pluginConnect = require('../src/plugin-connect');
+    const pluginConnect = require('../src/website/plugin-connect');
     const teams = require('../src/teams');
     const { recordHasSyncData } = pluginConnect._internals;
     const syncDir = path.join(DATA, 'plugin-sync');

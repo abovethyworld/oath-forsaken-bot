@@ -1,4 +1,4 @@
-// Tests for the modmail start-flow rework (src/modmail.js, Dec 11,
+// Tests for the modmail start-flow rework (src/conversations/modmail.js, Dec 11,
 // 2026): staff never type a name or an ID. The panel Start button
 // answers with an ephemeral CARD (house-style embed) carrying
 // Discord's user select menu (modmail:pick); the pick opens a modal
@@ -25,7 +25,7 @@ require.cache[utilsPath].exports = {
   deleteThreadNotification: async () => {},
 };
 
-const modmail = require('../src/modmail');
+const modmail = require('../src/conversations/modmail');
 const config = require('../src/config');
 const {
   TEXT,

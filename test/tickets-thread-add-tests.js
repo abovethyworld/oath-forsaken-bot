@@ -1,6 +1,6 @@
 // Tests for the Contact Staff staff auto-add. Since merge session 2
 // (Dec 20, 2026) a panel tap opens a conversation on the one engine
-// (src/conversations.js), which holds the ONE thread-add copy
+// (src/conversations/conversations.js), which holds the ONE thread-add copy
 // (ensureStaffInThread; tickets.ensureStaffInTicketThread is a thin
 // name for it). The thread is private, so the opening ping only
 // notifies thread members: at creation every holder of the five
@@ -45,8 +45,8 @@ require.cache[utilsPath].exports = {
   deleteThreadNotification: async () => { events.push('delnotify'); },
 };
 
-const tickets = require('../src/tickets');
-const conversations = require('../src/conversations');
+const tickets = require('../src/conversations/tickets');
+const conversations = require('../src/conversations/conversations');
 const config = require('../src/config');
 // The engine's record for a thread (in-memory store above).
 const convRecord = (threadId) => {
@@ -297,7 +297,7 @@ test('exclusion: both of Nick\'s accounts are skipped even as Chaos Machinist ho
 
 test('one copy: tickets and modmail both use the engine\'s thread-add and its exclusion list', async () => {
   reset();
-  const modmail = require('../src/modmail');
+  const modmail = require('../src/conversations/modmail');
   assert.strictEqual(tickets.THREAD_ADD_EXCLUDED_USER_IDS, conversations.THREAD_ADD_EXCLUDED_USER_IDS, 'tickets: the same Set object');
   assert.strictEqual(modmail.THREAD_ADD_EXCLUDED_USER_IDS, conversations.THREAD_ADD_EXCLUDED_USER_IDS, 'modmail: the same Set object');
   const roleMembers = new Map([[STAFF[0], new Map([['owner1', {}]])]]);

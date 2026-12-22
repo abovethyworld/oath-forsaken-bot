@@ -47,14 +47,14 @@ stubModule('../src/cc-checklist', {
   updateOpenEntryRank: async () => retargetResult,
   load: () => ({ entries: [] }),
 });
-stubModule('../src/champions', { hasLiveTitle: () => liveTitle });
+stubModule('../src/competitions/champions', { hasLiveTitle: () => liveTitle });
 stubModule('../src/guild-cache', { getMembers: async () => senMembers });
 const monthsById = {};
-stubModule('../src/tenure', { accruedMs: (rec) => (monthsById[rec && rec.uid] ?? 2) * MONTH_MS, getRecord: (id) => ({ uid: id }) });
-stubModule('../src/leaver-cleanup', { getCase: () => null });
+stubModule('../src/ranks/tenure', { accruedMs: (rec) => (monthsById[rec && rec.uid] ?? 2) * MONTH_MS, getRecord: (id) => ({ uid: id }) });
+stubModule('../src/leavers/leaver-cleanup', { getCase: () => null });
 stubModule('../src/membership', { loadLinks: () => ({}), entryRsns: () => [] });
 
-const seniority = require('../src/seniority');
+const seniority = require('../src/ranks/seniority');
 
 function senMember(id, heldIds) {
   const cache = new Collection(heldIds.map((r) => [r, { id: r }]));

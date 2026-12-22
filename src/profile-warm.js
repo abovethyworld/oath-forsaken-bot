@@ -10,7 +10,7 @@
 // layer. On a warm cache the sweep costs no requests at all.
 const fs = require('fs');
 const path = require('path');
-const { getProfile, getClogSummary, getClogPages } = require('./runeprofile');
+const { getProfile, getClogSummary, getClogPages } = require('./cards/runeprofile');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 

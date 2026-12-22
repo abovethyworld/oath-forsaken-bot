@@ -1,4 +1,4 @@
-// Tests for the /profile rank progress line (src/showoff.js, Dec 19,
+// Tests for the /profile rank progress line (src/cards/showoff.js, Dec 19,
 // 2026, betterment scan item 5): the pure rankProgress helper over
 // fixture banked times (just joined, mid-ladder, exactly on a
 // threshold, top rank, far past the top), the reach date moving
@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { AttachmentBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 
-const showoff = require('../src/showoff');
+const showoff = require('../src/cards/showoff');
 const config = require('../src/config');
 const { MONTH_MS, DAY_MS } = require('../src/utils');
 
@@ -77,7 +77,7 @@ test('far past the top threshold: still Godslayer, next null', () => {
 });
 
 test('rank pick agrees with the seniority sync (rankForMonths) across the ladder', () => {
-  const { rankForMonths } = require('../src/seniority');
+  const { rankForMonths } = require('../src/ranks/seniority');
   for (let d = 0; d <= 420; d += 3) {
     const ms = d * DAY_MS;
     assert.strictEqual(rankProgress(ms, LADDER, NOW).current, rankForMonths(ms / MONTH_MS), `day ${d}`);
@@ -253,7 +253,7 @@ test('with a record and no updated line: content is the progress text alone', ()
 });
 
 test('wiring: hubRender adds the line on the Overview tab only, after the existing content', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'showoff.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'cards', 'showoff.js'), 'utf8');
   const body = src.slice(src.indexOf('async function hubRender('), src.indexOf('async function hubPayload('));
   assert.ok(body.includes("if ((st.tab || 'overview') === 'overview') return withRankProgress(out, rankProgressForRsn(st.rsn));"));
   assert.ok(body.indexOf('updatedLineFor(st.rsn)') < body.indexOf('withRankProgress('));

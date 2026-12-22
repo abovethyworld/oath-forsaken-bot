@@ -1,4 +1,4 @@
-// Tests for presses on posted game cards (src/showoff.js, Dec 21, 2026,
+// Tests for presses on posted game cards (src/cards/showoff.js, Dec 21, 2026,
 // member commands pass): every press answers Discord before it draws,
 // nothing but a finished picture replaces a card, every message stays
 // inside Discord's five rows with its way back, and compare names a
@@ -9,10 +9,10 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 
 // ---- Stubs, in place before showoff.js is loaded ----------------------
-const wom = require('../src/wom');
-const rp = require('../src/runeprofile');
+const wom = require('../src/cards/wom');
+const rp = require('../src/cards/runeprofile');
 const teams = require('../src/teams');
-const icons = require('../src/item-icons');
+const icons = require('../src/cards/item-icons');
 const OWNER = '111';
 const STRANGER = '222';
 const NAMES = Array.from({ length: 60 }, (_, i) => `Player ${i + 1}`);
@@ -91,7 +91,7 @@ global.fetch = async (url) => {
   return answer(true, PNG);
 };
 
-const S = require('../src/showoff');
+const S = require('../src/cards/showoff');
 
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => {

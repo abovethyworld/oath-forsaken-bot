@@ -8,7 +8,7 @@
 // chests total, Ben Lad Iron 6, nobody else scored.
 
 const assert = require('assert');
-const wd = require('../src/wrapped-demo');
+const wd = require('../src/competitions/wrapped-demo');
 
 // One roster of 32: the same people were in both tiers, most with 0.
 const ROSTER = ['Bax Da Boy', 'Ptstud', 'Ben Lad Iron'];

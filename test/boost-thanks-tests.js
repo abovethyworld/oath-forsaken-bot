@@ -3,7 +3,7 @@
 const assert = require('node:assert');
 const { MessageType } = require('discord.js');
 const config = require('../src/config');
-const { handleBoostMessage, boostThanksText } = require('../src/boost-thanks');
+const { handleBoostMessage, boostThanksText } = require('../src/community/boost-thanks');
 
 const GENERAL_ID = config.channels.general;
 let passed = 0;

@@ -1,4 +1,4 @@
-// Tests for Member 360 (src/member-360.js, Dec 19, 2026): the pure
+// Tests for Member 360 (src/staff/member-360.js, Dec 19, 2026): the pure
 // card builder against fixture readers, the staff gate on every
 // handler, and the card's two buttons carrying the picked ID into
 // the notes view and the modmail start modal.
@@ -24,8 +24,8 @@ require.cache[storePath].exports = {
 
 const { Collection } = require('discord.js');
 const config = require('../src/config');
-const m360 = require('../src/member-360');
-const notes = require('../src/notes');
+const m360 = require('../src/staff/member-360');
+const notes = require('../src/staff/notes');
 const { MONTH_MS } = require('../src/utils');
 
 const STAFF_ROLE = config.roles.staff[0];
@@ -305,7 +305,7 @@ async function runHandlers() {
     // conversation engine's one reader, which covers both transcript
     // logs and THROWS when either is quarantined - so the field says
     // unavailable, never a false "None".
-    const conversations = require('../src/conversations');
+    const conversations = require('../src/conversations/conversations');
     const real = conversations.historyFor;
     try {
       conversations.historyFor = (id) => { assert.strictEqual(id, TARGET.id); return { count: 3, lastClosedAt: Date.parse('2026-12-01T15:00:00Z') }; };
@@ -331,9 +331,9 @@ async function runHandlers() {
     // S4: the engine log counts, alongside the old modmail log.
     let out = runInScratch(`
       const fs = require('fs');
-      const conv = require('./src/conversations');
-      const mm = require('./src/modmail');
-      const m360 = require('./src/member-360');
+      const conv = require('./src/conversations/conversations');
+      const mm = require('./src/conversations/modmail');
+      const m360 = require('./src/staff/member-360');
       fs.writeFileSync(mm.LOG_FILE || require('path').join(__dirname, 'data', 'modmail-log.json'), JSON.stringify({ '${TARGET.id}': [${JSON.stringify(closed(D1))}] }));
       fs.writeFileSync(conv.LOG_FILE, JSON.stringify({
         '${TARGET.id}': [{ at: ${D2 - 5000}, from: 'user', text: 'hi', threadId: 't1' }, ${JSON.stringify({ ...closed(D2), threadId: 't1' })}, ${JSON.stringify({ ...closed(D3), threadId: 't2' })}],
@@ -352,8 +352,8 @@ async function runHandlers() {
     // number), and nothing throws to the caller - also on a second read.
     out = runInScratch(`
       const fs = require('fs'); const path = require('path');
-      const conv = require('./src/conversations');
-      const m360 = require('./src/member-360');
+      const conv = require('./src/conversations/conversations');
+      const m360 = require('./src/staff/member-360');
       fs.writeFileSync(conv.LOG_FILE, '{ "${TARGET.id}": [ not json');
       const res = {};
       try {
@@ -387,7 +387,7 @@ async function runHandlers() {
     const i = ix({ user: STAFF, staff: true, customId: 'm360:open' });
     await routeButton(i);
     assert.strictEqual(i.replies[0].components[0].components[0].toJSON().custom_id, 'm360:pick');
-    const sc = require('../src/staff-controls');
+    const sc = require('../src/staff/staff-controls');
     const ids = sc.buildButtons().flatMap((r) => r.components.map((c) => c.toJSON()));
     const btn = ids.find((c) => c.custom_id === 'm360:open');
     assert.ok(btn, 'Staff Controls carries the Member 360 button');

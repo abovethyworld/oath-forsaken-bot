@@ -14,8 +14,8 @@
 // Prints one summary line; exits 1 only on a hard failure.
 
 const fs = require('node:fs');
-const { getClogIndex } = require('../src/runeprofile');
-const { getItemIcon, iconPath } = require('../src/item-icons');
+const { getClogIndex } = require('../src/cards/runeprofile');
+const { getItemIcon, iconPath } = require('../src/cards/item-icons');
 
 const USER = process.env.WARM_USER || 'pgn';
 const LIMIT = Number(process.env.WARM_LIMIT || 40);

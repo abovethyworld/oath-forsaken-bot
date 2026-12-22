@@ -3,7 +3,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { verifyProof, _internals } = require('../src/bounty-verify');
+const { verifyProof, _internals } = require('../src/community/bounty-verify');
 const { itemIdsForName, slugFor, findDropSince, findFeedHit } = _internals;
 
 // Item resolution: a real scored item resolves to at least one id.

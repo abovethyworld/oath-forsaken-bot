@@ -2,7 +2,7 @@
 // Membership rule (set Nov 5, 2026): nobody is a member until they are in the
 // clan chat. The clan chat roster is mirrored by the Wise Old Man
 // group, whose membership the bot publishes to data/wom-group.json
-// (src/friends.js). A Discord account is a member when any RSN linked
+// (src/website/friends.js). A Discord account is a member when any RSN linked
 // to it (data/rsn-links.json) is on that list. Account-type roles
 // (Iron Sworn / Unbound) are labels granted on application approval;
 // they say nothing about membership and gate nothing here.

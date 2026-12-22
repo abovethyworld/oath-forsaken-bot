@@ -5,7 +5,7 @@
 // Built 2026-10-13 (bot idea #12).
 //
 // WOM entries retired (Dec 3, 2026): the WOM sync cases live on their
-// own panel (src/wom-sync-alerts.js). This checklist keeps rank
+// own panel (src/wom-sync/wom-sync-alerts.js). This checklist keeps rank
 // entries only; dropWomEntries below clears any leftover WOM-kind
 // entries once, from the sync module's first run.
 const {
@@ -23,7 +23,7 @@ const config = require('./config');
 const { safeFetch, safeFetchResult, ZAMORAK_RED, isStaff, needChannel } = require('./utils');
 const { atomicWrite } = require('./store');
 const { isActionable, buildGoneIndex } = require('./actionable');
-const staffCard = require('./staff-card');
+const staffCard = require('./staff/staff-card');
 
 // ---- Fire-time guard (Dec 9, 2026, stale-state batch) ----------------
 // Every entry filed here is staff work ordered against a person.

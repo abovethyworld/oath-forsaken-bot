@@ -52,31 +52,31 @@ branch quietly reading or writing one of these without saying so.
 ### 1. Cards and stats (member-facing)
 Commands: /kc /clog /profile /skills /total /compare /dry /gains
 /leaderboard /activity, plus the same by text command and boss
-shortcuts. Files: `showoff.js`, `gains.js`, `luck.js`, `activity.js`,
-`wom.js`, `runeprofile.js`, `item-icons.js`. Data: WOM cache,
+shortcuts. Files: `src/cards/showoff.js`, `src/cards/gains.js`, `src/cards/luck.js`, `src/cards/activity.js`,
+`src/cards/wom.js`, `src/cards/runeprofile.js`, `src/cards/item-icons.js`. Data: WOM cache,
 RuneProfile cache, gains snapshots, luck files, per-user card
 defaults. Connects to: WOM API, RuneProfile API, the website card
 service (draws the pictures; plain embeds if it is down).
 
 ### 2. Character
-Command: /character (card + maker). Files: `character.js`. Pet sets
+Command: /character (card + maker). Files: `src/character/character.js`. Pet sets
 sync from RuneProfile (`pet-sync` job). Connects to: the OSRS Fitness
 Worker, which holds the character records.
 
 ### 3. Guide
-Command: /help. Files: `guide.js`, `panel-text.js`. Wording source is
-the bundled `src/guide-content.json` plus panel-text overrides.
+Command: /help. Files: `src/guide/guide.js`, `src/guide/panel-text.js`. Wording source is
+the bundled `src/guide/guide-content.json` plus panel-text overrides.
 
 ### 4. Applications
-Panel: Join as Member / Join as Guest. Files: `recruit.js`,
-`app-tags.js` (New / Approved / Denied tags), `application-open.js`
+Panel: Join as Member / Join as Guest. Files: `src/applications/recruit.js`,
+`src/applications/app-tags.js` (New / Approved / Denied tags), `src/applications/application-open.js`
 (the one rule for "still waiting" - the Staff Hub, the leave handler,
 and WOM Sync all read it). Writes the membership record and pre-links
 RSNs on approval. Data: `applications.json`, `application-stats.json`,
 `badges.json`.
 
 ### 5. Tenure and seniority (ranks)
-Files: `tenure.js`, `seniority.js`, `role-sync-panel.js`. The clock
+Files: `src/ranks/tenure.js`, `src/ranks/seniority.js`, `src/ranks/role-sync-panel.js`. The clock
 (branch root: tenure.json) runs while a linked name is on the WOM
 group list, seeded from the recorded membership date. The daily sync
 advances Discord rank roles, publishes `seniority.json` (the site and
@@ -86,67 +86,67 @@ the CC grant - never for staff, never on hold
 Ascendant, the top rank, is hand-picked: no bot path, on purpose.
 
 ### 6. Competitions
-Files: `competitions.js` (standings every 3h to the site and /comp),
-`champions.js` (hourly: ended comps archived to `champions.json` and
+Files: `src/competitions/competitions.js` (standings every 3h to the site and /comp),
+`src/competitions/champions.js` (hourly: ended comps archived to `champions.json` and
 `comp-results.json`, winner roles, title entries, the title-off pass,
-the off-group checklist sweep), `comp-hub.js` (/comp), `comp-roster.js`
-(the name list staff build comps from), `comp-reminders.js` (Tuesday
-and Friday comp-week posts), `wrapped-recap.js` (the recap deck).
+the off-group checklist sweep), `src/competitions/comp-hub.js` (/comp), `src/competitions/comp-roster.js`
+(the name list staff build comps from), `src/competitions/comp-reminders.js` (Tuesday
+and Friday comp-week posts), `src/competitions/wrapped-recap.js` (the recap deck).
 Comps are created by hand on Wise Old Man; the bot has no WOM write
-access. *Cleanup note: `wrapped-recap.js` borrows its comp reader from
-`wrapped-demo.js`, a one-week demo. Extracting the reader is the
+access. *Cleanup note: `src/competitions/wrapped-recap.js` borrows its comp reader from
+`src/competitions/wrapped-demo.js`, a one-week demo. Extracting the reader is the
 second untangle; the demo then goes to the box.*
 
 ### 7. Conversations (Contact Staff + modmail, one engine)
-Files: `conversations.js` (the engine), `tickets.js` (the Contact
-Staff panel door), `modmail.js` (panel door + the legacy lane),
-`transcript-finder.js` (searches both transcript logs). One open
+Files: `src/conversations/conversations.js` (the engine), `src/conversations/tickets.js` (the Contact
+Staff panel door), `src/conversations/modmail.js` (panel door + the legacy lane),
+`src/conversations/transcript-finder.js` (searches both transcript logs). One open
 conversation per person; the member talks in DMs, staff in a private
 thread. Conversations opened before the Dec 20, 2026 merge finish on
 the old modules - a draining lane, not a second system.
 
 ### 8. Leavers and restores
-Files: `leaver-cleanup.js`, `departed.js`, `standing-reconcile.js`,
-`standing-watch.js`. A leave or a removal opens a case with a full
+Files: `src/leavers/leaver-cleanup.js`, `src/leavers/departed.js`, `src/leavers/standing-reconcile.js`,
+`src/leavers/standing-watch.js`. A leave or a removal opens a case with a full
 snapshot; the link parks inside the case; rejoining restores
 standing, link, roles, and rank eligibility. Jobs: leaver-close (6h),
 leaver-reconcile (daily).
 
 ### 9. WOM Sync (drift watch)
-Files: `wom-sync-alerts.js`. Daily sweep plus join/leave triggers.
+Files: `src/wom-sync/wom-sync-alerts.js`. Daily sweep plus join/leave triggers.
 Four case kinds: missing, rename, removal, applicant. Staff settle
 cases on the panel; settled names live in `sync-settled.json`. The
 bot never edits the WOM group.
 
 ### 10. Reminders
-Files: `reminder-panel.js`, `not-in-clan.js`. Three tracked groups
+Files: `src/reminders/reminder-panel.js`, `src/reminders/not-in-clan.js`. Three tracked groups
 (not applied, guests, gone quiet), staged pings to the owner alone from
 the panel thread. Nothing is ever sent to the tracked people. The
 gone-quiet math is shared with the Quiet Roster (Owner Controls).
 
 ### 11. Staff surfaces
-Panels: Staff Controls (`staff-controls.js`: bounty reload, RSN link,
+Panels: Staff Controls (`src/staff/staff-controls.js`: bounty reload, RSN link,
 calendar sync, notes, comp roster, force unlink, Member 360,
-transcript finder), Owner Controls (`owner-controls.js` +
-`website-controls.js`: seniority sync, bot status, permission check,
+transcript finder), Owner Controls (`src/staff/owner-controls.js` +
+`src/staff/website-controls.js`: seniority sync, bot status, permission check,
 apply stats, set standing, bounty, quiet roster, seniority hold,
-panel text, repost panels), Staff Hub (`staff-hub.js`: one dashboard
+panel text, repost panels), Staff Hub (`src/staff/staff-hub.js`: one dashboard
 card reading every queue, including the retired Needs Attention
-math in `needs-attention.js`). Also: /note and `notes.js`,
-`member-360.js`, `rsn-lookup.js`, `wipe.js`, `permissions.js` (drift).
+math in `src/staff/needs-attention.js`). Also: /note and `src/staff/notes.js`,
+`src/staff/member-360.js`, `src/staff/rsn-lookup.js`, `src/staff/wipe.js`, `src/staff/permissions.js` (drift).
 
 ### 12. Community extras
-Bounties (`bounty.js`, `bounty-sync.js` - the sheet-fed pool,
-`bounty-verify.js` - proof checks), suggestions (`suggestions.js`),
-bump tool (`bump-tool.js`), event rosters (`roster.js`), self-serve
-role panels (config-driven), boost thanks (`boost-thanks.js`), the
-event calendar (`event-calendar.js`, Google Calendar).
+Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,
+`src/community/bounty-verify.js` - proof checks), suggestions (`src/community/suggestions.js`),
+bump tool (`src/community/bump-tool.js`), event rosters (`src/community/roster.js`), self-serve
+role panels (config-driven), boost thanks (`src/community/boost-thanks.js`), the
+event calendar (`src/community/event-calendar.js`, Google Calendar).
 
 ### 13. Website outputs
 There is no exporter: the website reads the bot's data folder
 directly (roster, ranks, champions, comp history, live comps, plugin
-codes, roles snapshot). Files: `friends.js` publishes `friends.json`
-and `rank-holders.json`; `plugin-connect.js` keeps the connect-code
+codes, roles snapshot). Files: `src/website/friends.js` publishes `friends.json`
+and `rank-holders.json`; `src/website/plugin-connect.js` keeps the connect-code
 store the site API reads. **Plugin connect is OFF** (`pluginLive`
 flag, default false) and no plugin is released: the store is live
 infrastructure, the member feature is not. Website RSN-link requests
@@ -166,6 +166,16 @@ Removed from the trunk Dec 22, 2026:
 Dormant on main, named so nobody mistakes them for live doors:
 - Find-A-Team's panel (`teams.postTeamPanel`) - retired Dec 12, 2026.
   The listings and the link store in the same file are live.
-- `src/wrapped-demo.js` - one finished comp week; see branch 6.
+- `src/competitions/wrapped-demo.js` - one finished comp week; see branch 6.
 - Comp Week in a Box - not in this repo's main at all; it lives on
   the `draft/comp-week-box` branch, draft only by the owner's ruling.
+
+## Keeping it clean (the owner, Dec 22, 2026)
+
+- A new feature gets its branch entry here and its folder before it ships.
+- Every file has one home. Something shared on purpose lives in the
+  trunk or the roots and is named as shared.
+- Dead code goes to the box (the archive branch). Never deleted,
+  never left sitting in the live tree.
+- `test/structure-guard-tests.js` enforces this shape in the suite:
+  a loose file with no decided home fails the build.

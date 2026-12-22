@@ -24,10 +24,10 @@ require.cache[healthPath].exports = {
   },
 };
 const config = require('../src/config');
-const recruit = require('../src/recruit');
-const roleWatch = require('../src/role-watch');
-const notInClan = require('../src/not-in-clan');
-const tickets = require('../src/tickets');
+const recruit = require('../src/applications/recruit');
+const roleWatch = require('../src/staff/role-watch');
+const notInClan = require('../src/reminders/not-in-clan');
+const tickets = require('../src/conversations/tickets');
 
 const R = config.roles;
 let passed = 0;
@@ -412,7 +412,7 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     assert.strictEqual(rec && rec.standing, 'member');
   });
   await t('all three Become-a-Member gates read the Guest-or-Friend helper', () => {
-    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'tickets.js'), 'utf8');
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'conversations', 'tickets.js'), 'utf8');
     assert.strictEqual((src.match(/!holdsGuestOrFriend\(member, types\)/g) || []).length, 3);
     assert.ok(!/!member\.roles\.cache\.has\(types\.guest\.roleId\)/.test(src), 'no raw guest-only gate left');
   });
@@ -422,7 +422,7 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     await tickets.handleMemberButton(i);
     const rec = store.getMembership('g-tix')[i.member.id];
     assert.strictEqual(rec && rec.standing, 'member');
-    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'tickets.js'), 'utf8');
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'conversations', 'tickets.js'), 'utf8');
     // Session 2 (classes 2/6): the entry resolves both ranks - the
     // held rank and the ladder's real bottom rung - instead of the
     // old hardcoded 'None' -> 'Initiate' literals.
@@ -642,7 +642,7 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
   await t('bounty / bump / suggestions gates list Member + Friend, not the labels', () => {
     const fs = require('fs');
     const read = (f) => fs.readFileSync(require('path').join(__dirname, '..', 'src', f), 'utf8');
-    for (const f of ['bounty.js', 'bump-tool.js', 'suggestions.js']) {
+    for (const f of ['community/bounty.js', 'community/bump-tool.js', 'community/suggestions.js']) {
       const src = read(f);
       assert.ok(/config\.roles\.member, config\.roles\.friend/.test(src), f);
       assert.ok(!/config\.roles\.(iron|main)\b/.test(src), `${f} still reads a label`);

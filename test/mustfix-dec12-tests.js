@@ -58,10 +58,10 @@ stubModule('../src/store', {
 });
 stubModule('../src/cc-checklist', { addEntry: async () => {}, addRsEntry: async () => {}, load: () => ({ entries: [] }) });
 stubModule('../src/guild-cache', { getMembers: async () => senMembers });
-stubModule('../src/tenure', { accruedMs: () => 2 * MONTH_MS, getRecord: () => ({}) });
-stubModule('../src/leaver-cleanup', { getCase: () => null });
+stubModule('../src/ranks/tenure', { accruedMs: () => 2 * MONTH_MS, getRecord: () => ({}) });
+stubModule('../src/leavers/leaver-cleanup', { getCase: () => null });
 
-const seniority = require('../src/seniority');
+const seniority = require('../src/ranks/seniority');
 
 function senMember(id, heldIds, hooks) {
   const cache = new Collection(heldIds.map((r) => [r, { id: r }]));
@@ -170,16 +170,16 @@ stubModule('../src/cc-checklist', {
   dropWomEntries: async () => 0,
   refreshChecklist: async () => {},
 });
-const realChampions = require('../src/champions');
-stubModule('../src/champions', { ...realChampions, clearFiledGuardsForRemoved: () => 0 });
-stubModule('../src/plugin-connect', { revokeCodeFor: () => {}, archiveRecordsFor: () => {} });
-stubModule('../src/comp-roster', { scheduleRefresh: () => {} });
-stubModule('../src/wom', {
+const realChampions = require('../src/competitions/champions');
+stubModule('../src/competitions/champions', { ...realChampions, clearFiledGuardsForRemoved: () => 0 });
+stubModule('../src/website/plugin-connect', { revokeCodeFor: () => {}, archiveRecordsFor: () => {} });
+stubModule('../src/competitions/comp-roster', { scheduleRefresh: () => {} });
+stubModule('../src/cards/wom', {
   getGroupCompetitions: async () => [], getCompetition: async () => null,
   getGroupMembers: async () => [], getStats: async () => null,
 });
-restoreModule('../src/leaver-cleanup');
-const lc = require('../src/leaver-cleanup');
+restoreModule('../src/leavers/leaver-cleanup');
+const lc = require('../src/leavers/leaver-cleanup');
 
 const lcGuild = {
   id: GID,

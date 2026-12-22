@@ -169,7 +169,7 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
   // ─── Contact staff / tickets ───
   console.log('\nContact staff (tickets.js)');
 
-  const tickets = require('../src/tickets');
+  const tickets = require('../src/conversations/tickets');
   const config = require('../src/config');
 
   await atest('ticket button: non-staff cannot use staff-only actions', async () => {
@@ -196,7 +196,7 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
   // ─── Apply-here / recruit ───
   console.log('\nApply-here (recruit.js)');
 
-  const recruit = require('../src/recruit');
+  const recruit = require('../src/applications/recruit');
 
   await atest('recruit module: exports expected functions', async () => {
     assert.strictEqual(typeof recruit.handleApplyButton, 'function');
@@ -297,7 +297,7 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     // applications and tickets refresh through these guild-based
     // doors (the interaction-based setup handlers stay exported).
     assert.strictEqual(typeof recruit.repostApplicationPanel, 'function', 'repostApplicationPanel exported');
-    const tickets = require('../src/tickets');
+    const tickets = require('../src/conversations/tickets');
     assert.strictEqual(typeof tickets.repostTicketPanel, 'function', 'repostTicketPanel exported');
     assert.strictEqual(typeof tickets.postTicketPanel, 'function', 'postTicketPanel exported');
     // A guild with no resolvable home channel: both doors decline

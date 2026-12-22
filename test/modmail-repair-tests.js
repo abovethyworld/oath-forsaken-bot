@@ -51,8 +51,8 @@ require.cache[storePath].exports = {
 };
 // The card commands the router dispatches to: recorded, not run.
 const kcCalls = [];
-const showoffPath = require.resolve('../src/showoff');
-const realShowoff = require('../src/showoff');
+const showoffPath = require.resolve('../src/cards/showoff');
+const realShowoff = require('../src/cards/showoff');
 require.cache[showoffPath].exports = { ...realShowoff, handleKcCommand: async (message, args) => { kcCalls.push({ content: message.content, args }); } };
 // A fake gateway client for src/index.js: records listeners, never logs in.
 const djsPath = require.resolve('discord.js');
@@ -65,7 +65,7 @@ class FakeGatewayClient extends EventEmitter {
 require.cache[djsPath].exports = { ...djs, Client: FakeGatewayClient };
 const { ChannelType, Collection, Events } = djs;
 
-const modmail = require('../src/modmail');
+const modmail = require('../src/conversations/modmail');
 const config = require('../src/config');
 const { TEXT } = modmail;
 

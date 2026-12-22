@@ -1,4 +1,4 @@
-// Tests for the Staff Hub card (src/staff-hub.js, Dec 19, 2026;
+// Tests for the Staff Hub card (src/staff/staff-hub.js, Dec 19, 2026;
 // summary-only shape Dec 20, 2026): the pure model over fixture
 // queue rows (verdict math, START HERE pick across the six queues,
 // urgency tones, calm lines for empty queues, one summary section
@@ -31,8 +31,8 @@ require.cache[storePath].exports = {
 };
 
 const { Collection } = require('discord.js');
-const hub = require('../src/staff-hub');
-const na = require('../src/needs-attention');
+const hub = require('../src/staff/staff-hub');
+const na = require('../src/staff/needs-attention');
 const config = require('../src/config');
 
 const GUILD = config.guildId;

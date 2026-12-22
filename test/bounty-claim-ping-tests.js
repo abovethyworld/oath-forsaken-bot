@@ -12,7 +12,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const bounty = require('../src/bounty');
+const bounty = require('../src/community/bounty');
 const config = require('../src/config');
 
 function main() {
@@ -22,9 +22,9 @@ function main() {
   assert.strictEqual(bounty._internals.claimPingRoleId(), config.bounty.claimPingRoleId,
     'the bounty claim ping role matches its own config key');
 
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'bounty.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'bounty.js'), 'utf8');
   // Staff are added to the proof thread at creation.
-  assert.ok(src.includes("require('./tickets').ensureStaffInTicketThread(interaction.guild, thread, interaction.user.id)"),
+  assert.ok(src.includes("require('../conversations/tickets').ensureStaffInTicketThread(interaction.guild, thread, interaction.user.id)"),
     'the claim flow runs the staff ensure pass');
   // The role is mentioned in the claim message and the proof-check ping.
   assert.ok(src.includes('`<@&${pingRoleId}>`') || src.includes('<@&${pingRoleId}>'),

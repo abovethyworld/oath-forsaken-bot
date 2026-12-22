@@ -56,7 +56,7 @@ const thread = {
 const utilsPath = require.resolve('../src/utils');
 const realUtils = require('../src/utils');
 require.cache[utilsPath].exports = { ...realUtils, needChannel: async () => thread };
-const womPath = require.resolve('../src/wom');
+const womPath = require.resolve('../src/cards/wom');
 require.cache[womPath] = {
   id: womPath, filename: womPath, loaded: true,
   exports: { getGroupCompetitions: async () => [], getCompetition: async () => null, getGroupMembers: async () => [], getStats: async () => null },
@@ -64,7 +64,7 @@ require.cache[womPath] = {
 
 const actionable = require('../src/actionable');
 const cc = require('../src/cc-checklist');
-const lc = require('../src/leaver-cleanup');
+const lc = require('../src/leavers/leaver-cleanup');
 
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });

@@ -1,5 +1,5 @@
 // Tests for per-metric champions, winner-set roles and checklist filing
-// (src/champions.js). Run with: node test/champions-tests.js
+// (src/competitions/champions.js). Run with: node test/champions-tests.js
 // Pure logic + stubs. No WOM, no Discord, no real data/ writes.
 
 const assert = require('node:assert');
@@ -8,7 +8,7 @@ const config = require('../src/config');
 
 // Stub the WOM module before champions.js loads, and keep every write
 // away from data/ by stubbing the store.
-const womPath = require.resolve('../src/wom');
+const womPath = require.resolve('../src/cards/wom');
 let compsList = [];
 const fetched = [];
 let details = {};
@@ -28,7 +28,7 @@ require.cache[storePath].exports = {
   loadJsonSafe: () => [],
   setHealthClient: () => {},
 };
-const champions = require('../src/champions');
+const champions = require('../src/competitions/champions');
 const { perMetricWinnersOf, winnerRsnsOf, winnersOf, syncWinnerRoles, fileWinnerChecklist } = champions;
 
 let passed = 0;
@@ -187,7 +187,7 @@ test('backfill repairs perMetric from payload, files once, never refetches', wit
   const rec = [entry];
   for (const e of rec) {
     if (!e.perMetric) {
-      const full = await require('../src/wom').getCompetition(e.id);
+      const full = await require('../src/cards/wom').getCompetition(e.id);
       e.metrics = full.metrics;
       e.perMetric = perMetricWinnersOf(full.participations, champions.metricKeysOf(e, full));
     }
@@ -212,8 +212,8 @@ test('syncChampions sweep: repairs once, files once, second sweep refetches noth
   const { client, deps } = setup([], ['1', '2']);
   const stored = [{ id: 5, title: 'Launch: SOTW', metric: 'fishing', endsAt: '2026-01-02T00:00:00Z', winners: [{ rsn: 'Foo', gained: 3 }] }];
   require.cache[storePath].exports.loadJsonSafe = (f) => (String(f).includes('champions') ? stored : [{ id: 5 }]);
-  delete require.cache[require.resolve('../src/champions')];
-  const fresh = require('../src/champions');
+  delete require.cache[require.resolve('../src/competitions/champions')];
+  const fresh = require('../src/competitions/champions');
   // route filing/links through stubs via the same require-cache seam
   const membershipPath = require.resolve('../src/membership');
   const realMembership = require('../src/membership');

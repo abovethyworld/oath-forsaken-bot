@@ -32,7 +32,7 @@
 // tab not lighting).
 const fs = require('fs');
 const path = require('path');
-const S = require(path.join(__dirname, '..', 'src', 'showoff.js'));
+const S = require(path.join(__dirname, '..', 'src', 'cards', 'showoff.js'));
 const DATA = path.join(__dirname, '..', 'data');
 // Fixtures are derived from the bot's own data files at runtime:
 // the smoke runs against live caches, and the repo carries no real
@@ -43,7 +43,7 @@ const DATA = path.join(__dirname, '..', 'data');
 // partner and name-lookup target); SPACED is an account whose name
 // contains a space.
 const T = require(path.join(__dirname, '..', 'src', 'teams.js'));
-const GD = require(path.join(__dirname, '..', 'src', 'guide.js'));
+const GD = require(path.join(__dirname, '..', 'src', 'guide', 'guide.js'));
 function readDataJson(name) {
   try { return JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); } catch { return null; }
 }
@@ -310,7 +310,7 @@ function sec(name) {
     // The gate now heals from WOM's account type; these cases pin the
     // prompt itself, so WOM cannot settle the name here (the healing
     // path is covered in smoke-logic section Z).
-    const womE = require(path.join(__dirname, '..', 'src', 'wom.js'));
+    const womE = require(path.join(__dirname, '..', 'src', 'cards', 'wom.js'));
     const realGetStatsE = womE.getStats;
     womE.getStats = async () => ({ notFound: true });
     const g1 = await S.kcPayload('zulrah', unstated.rsn, unstated.uid);
@@ -813,7 +813,7 @@ function sec(name) {
   // activity count and rate of their main source group; a
   // name after !dry opens the list, a boss opens its card
   // (takeActivity used to eat the name whole).
-  const L = require(path.join(__dirname, '..', 'src', 'luck.js'));
+  const L = require(path.join(__dirname, '..', 'src', 'cards', 'luck.js'));
   const blud = L.dryReport({ abyssal_sire: 1077 },
     [{ id: 13274, quantity: 0 }, { id: 13275, quantity: 0 }, { id: 13276, quantity: 0 }]);
   const bludRow = blud && blud.missing.find((m) => m.name === 'Abyssal bludgeon');
@@ -992,7 +992,7 @@ function sec(name) {
   // in code over the published solo table. Pets roll flat
   // per player and keep their listed rates.
   {
-    const RAW = require(path.join(__dirname, '..', 'src', 'luck-data.json'));
+    const RAW = require(path.join(__dirname, '..', 'src', 'cards', 'luck-data.json'));
     const rawRate = (id) => RAW.items[String(id)].sources[0].rate;
     const row = (rep, name) => rep && rep.missing.find((m) => m.name === name);
     const helm = row(L.dryReport({ yama: 438 }, [{ id: 30750, quantity: 0 }], 'full'),

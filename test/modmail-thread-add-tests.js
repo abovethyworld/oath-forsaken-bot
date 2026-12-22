@@ -1,4 +1,4 @@
-// Tests for the modmail staff notification fix (src/modmail.js
+// Tests for the modmail staff notification fix (src/conversations/modmail.js
 // ensureStaffInModmailThread + the Doorman opening ping, Dec 11,
 // 2026): at thread creation every holder of the five staff roles
 // (config.roles.staff) is added as a thread member, and the opening
@@ -19,7 +19,7 @@ require.cache[utilsPath].exports = {
   deleteThreadNotification: async () => { events.push('delnotify'); },
 };
 
-const modmail = require('../src/modmail');
+const modmail = require('../src/conversations/modmail');
 const config = require('../src/config');
 const STAFF = config.roles.staff; // [Lord of Chaos, Warmonger, Ritualist, Inquisitor, Chaos Machinist]
 const DOORMAN = config.tickets.applyPingRoleId;

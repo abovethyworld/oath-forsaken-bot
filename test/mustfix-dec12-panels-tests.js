@@ -28,7 +28,7 @@ const errWith = (code, msg) => { const e = new Error(msg || `error ${code}`); e.
 // =====================================================================
 // 2. Modmail
 // =====================================================================
-const mm = require('../src/modmail');
+const mm = require('../src/conversations/modmail');
 const MM_PARENT = config.modmail.parentChannelId;
 const MM_STATE = path.join(__dirname, '..', 'data', 'modmail.json');
 const writeMmState = (s) => fs.writeFileSync(MM_STATE, JSON.stringify(s));
@@ -173,9 +173,9 @@ test('modmail panel: a proven-gone panel (10008) is reposted', async () => {
 // =====================================================================
 // 3. Panels class fix: wom-sync, reminder-panel, rsn-lookup, calendar
 // =====================================================================
-const womSync = require('../src/wom-sync-alerts');
-const reminderPanel = require('../src/reminder-panel');
-const rsnLookup = require('../src/rsn-lookup');
+const womSync = require('../src/wom-sync/wom-sync-alerts');
+const reminderPanel = require('../src/reminders/reminder-panel');
+const rsnLookup = require('../src/staff/rsn-lookup');
 
 test('wom-sync panel thread: a transient fetch error keeps every stored id', async () => {
   const state = { threadId: 'ws-t1', messageId: 'ws-m1', sig: 'sig', pings: { k1: 'p1' } };
@@ -284,7 +284,7 @@ process.env.GCAL_CALENDAR_ID = 'test-calendar';
 process.env.GCAL_API_KEY = 'test-key';
 const realFetch = global.fetch;
 global.fetch = async () => ({ ok: true, json: async () => ({ items: [] }) });
-const eventCalendar = require('../src/event-calendar');
+const eventCalendar = require('../src/community/event-calendar');
 const CAL_FILE = path.join(__dirname, '..', 'data', 'event-calendar.json');
 const CAL_CHAN = config.eventCalendar.channelId;
 

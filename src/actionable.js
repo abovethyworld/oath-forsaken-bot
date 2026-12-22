@@ -56,13 +56,13 @@ function buildGoneIndex(deps) {
     }
   } catch { /* unreadable record set: the departed sources below still gate */ }
   try {
-    for (const [id, dep] of Object.entries(require('./departed').loadDeparted())) {
+    for (const [id, dep] of Object.entries(require('./leavers/departed').loadDeparted())) {
       userIds.add(String(id));
       for (const r of (dep && dep.rsns) || []) addRsn(r);
     }
   } catch { /* no registry yet */ }
   try {
-    const lc = require('./leaver-cleanup');
+    const lc = require('./leavers/leaver-cleanup');
     for (const [id, c] of Object.entries(lc.loadCases())) {
       userIds.add(String(id));
       for (const r of (c && c.rsns) || []) addRsn(r);

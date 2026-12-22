@@ -38,7 +38,7 @@ const B = () => ({ vulnerable: false });
 
   // 1. Username with Discord markdown injection in ticket thread name
   await attack('Ticket thread name markdown injection', async () => {
-    const tickets = require('../src/tickets');
+    const tickets = require('../src/conversations/tickets');
     // Username: "**@everyone**" sanitized to "everyone" — but what about:
     const evilNames = [
       '**@everyone**',
@@ -61,7 +61,7 @@ const B = () => ({ vulnerable: false });
   await attack('Oversized application answers break embeds', async () => {
     // Discord embed field limit is 1024 chars. If answers aren't truncated, embed fails.
     const fs = require('fs');
-    const src = fs.readFileSync( './src/recruit.js', 'utf8');
+    const src = fs.readFileSync( './src/applications/recruit.js', 'utf8');
     // Check if answers are truncated before embed
     const hasTruncation = src.includes('.slice(0, 500)') || src.includes('slice(0, 1024)') || src.includes('slice(0, 1000)');
     if (!hasTruncation) {
@@ -74,7 +74,7 @@ const B = () => ({ vulnerable: false });
   await attack('Application spam via rapid button clicks', async () => {
     // Button cooldown is 2s, but what about the modal submit path?
     const fs = require('fs');
-    const src = fs.readFileSync( './src/recruit.js', 'utf8');
+    const src = fs.readFileSync( './src/applications/recruit.js', 'utf8');
     const hasSubmitCooldown = src.includes('cooldown') || src.includes('rateLimit') || src.includes('submitLocks');
     // The isApplicationSubmitted check prevents dupes, but rapid clicks before first completes?
     if (hasSubmitCooldown) return B();
@@ -85,7 +85,7 @@ const B = () => ({ vulnerable: false });
 
   // 6. Roster spam
   await attack('Roster join/leave spam (no per-user cooldown)', async () => {
-    const roster = require('../src/roster');
+    const roster = require('../src/community/roster');
     const store = require('../src/store');
     const rosterId = 'spam-test';
     store.saveRoster(rosterId, { eventName: 'X', roster: {}, channelId: 'c', messageId: 'm' });
@@ -125,7 +125,7 @@ const B = () => ({ vulnerable: false });
   // 8. Decision locks leak on crash
   await attack('Decision locks leak if handler throws', async () => {
     const fs = require('fs');
-    const src = fs.readFileSync( './src/recruit.js', 'utf8');
+    const src = fs.readFileSync( './src/applications/recruit.js', 'utf8');
     // Check if lock is released in finally block
     const hasFinally = src.includes('finally') && src.includes('decisionLocks.delete');
     if (!hasFinally) {
@@ -150,7 +150,7 @@ const B = () => ({ vulnerable: false });
   await attack('Impersonate staff via display name', async () => {
     // Bot checks roles, not names — but do any messages display usernames that could confuse?
     const fs = require('fs');
-    const recruitSrc = fs.readFileSync( './src/recruit.js', 'utf8');
+    const recruitSrc = fs.readFileSync( './src/applications/recruit.js', 'utf8');
     // Application threads are named after the applicant — could someone name themselves "Staff"?
     // Thread: "Iron App from Staff" — confusing but not a security issue since decisions require isStaff()
     return B(); // isStaff checks roles, not names
@@ -161,7 +161,7 @@ const B = () => ({ vulnerable: false });
     // If username is "Staff" or "Staff", thread becomes "Iron App from Staff"
     // Staff might confuse it with a real staff member's application
     const fs = require('fs');
-    const src = fs.readFileSync( './src/recruit.js', 'utf8');
+    const src = fs.readFileSync( './src/applications/recruit.js', 'utf8');
     // Check if thread names include user ID (unspoofable)
     if (src.includes('interaction.user.id') && src.match(/name.*user\.id/)) {
       return B();
@@ -174,7 +174,7 @@ const B = () => ({ vulnerable: false });
   // 12. Seniority rank with future join date
   await attack('Future join date breaks rank calculation', async () => {
     const fs = require('fs');
-    const src = fs.readFileSync('./src/seniority.js', 'utf8');
+    const src = fs.readFileSync('./src/ranks/seniority.js', 'utf8');
     // Fix lives in syncSeniority (the caller): clamp negative months + log warning
     if (src.includes('clamping to 0 months') && src.includes('months < 0')) {
       return B();

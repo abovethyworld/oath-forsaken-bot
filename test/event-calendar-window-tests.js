@@ -7,8 +7,8 @@ const path = require('node:path');
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
-const { buildEmbed } = require('../src/event-calendar');
-const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'event-calendar.js'), 'utf8');
+const { buildEmbed } = require('../src/community/event-calendar');
+const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'event-calendar.js'), 'utf8');
 
 test('the fetch window is 30 days', () => {
   assert.ok(src.includes('30 * 24 * 3600 * 1000'), 'fetch window uses 30 days');

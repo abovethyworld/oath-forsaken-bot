@@ -22,7 +22,7 @@ test('the shared pattern accepts the real name alphabet', () => {
 });
 
 test('staff-link shape gate lets an underscore name through to the lookup', async () => {
-  const { checkStaffLink } = require('../src/staff-link');
+  const { checkStaffLink } = require('../src/staff/staff-link');
   const res = await checkStaffLink({
     targetId: '999999999999999999',
     rawRsn: 'Dake_st_farm',

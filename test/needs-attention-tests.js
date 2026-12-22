@@ -1,4 +1,4 @@
-// Tests for the Needs Attention panel (src/needs-attention.js, Dec 19,
+// Tests for the Needs Attention panel (src/staff/needs-attention.js, Dec 19,
 // 2026): the pure counts function over fixture stores (every built
 // queue including Reminders and Gone Quiet over hand-built rows, an empty queue, a missing store, a corrupt store), the
 // render (one line and one Link button per queue plus Refresh, no
@@ -29,7 +29,7 @@ require.cache[storePath].exports = {
 };
 
 const { Collection, ButtonStyle } = require('discord.js');
-const na = require('../src/needs-attention');
+const na = require('../src/staff/needs-attention');
 const config = require('../src/config');
 
 const GUILD = config.guildId;
@@ -251,7 +251,7 @@ async function runTests() {
     // Against the Reminders panel's REAL row builders (the shapes
     // loadRows returns): the fields this panel reads are the ones
     // those builders emit.
-    const rp = require('../src/reminder-panel');
+    const rp = require('../src/reminders/reminder-panel');
     const realRows = rp.computeRows({
       members: [{ id: U1, bot: false, roleIds: [], joinedAtMs: NOW - 10 * DAY, displayName: 'Sam' }],
       membership: { [U1]: { standing: 'guest', at: NOW - 10 * DAY } },

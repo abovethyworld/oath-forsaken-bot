@@ -1,4 +1,4 @@
-// Tests for member activity (Dec 11, 2026): src/activity.js counting
+// Tests for member activity (Dec 11, 2026): src/cards/activity.js counting
 // engine (messages, voice sessions, buckets, ranks, rollup, backfill
 // merge), the card render, the /activity payload and its buttons, and
 // the index/buttons/commands wiring. Run with:
@@ -9,7 +9,7 @@
 const assert = require('node:assert');
 
 const config = require('../src/config');
-const activity = require('../src/activity');
+const activity = require('../src/cards/activity');
 const T = activity._test;
 
 const NOW = Date.UTC(2026, 11, 11, 15, 0, 0); // Dec 11, 2026 15:00 UTC
@@ -681,10 +681,10 @@ async function run() {
     const commandsSrc = fs.readFileSync(require.resolve('../src/commands.js'), 'utf8');
     assert.ok(indexSrc.includes('GatewayIntentBits.GuildVoiceStates'), 'voice intent is on');
     assert.ok(indexSrc.includes('GatewayIntentBits.GuildMessageReactions'), 'reaction intent is on for emoji counting');
-    assert.ok(indexSrc.includes("require('./activity').onReaction(reaction, user)"), 'index hooks reaction counting');
-    assert.ok(indexSrc.includes("require('./activity').onMessage(message)"), 'index hooks message counting');
-    assert.ok(indexSrc.includes("require('./activity').onVoiceStateUpdate(oldState, newState)"), 'index hooks voice states');
-    assert.ok(indexSrc.includes("require('./activity').start(client)"), 'index starts the engine');
+    assert.ok(indexSrc.includes("require('./cards/activity').onReaction(reaction, user)"), 'index hooks reaction counting');
+    assert.ok(indexSrc.includes("require('./cards/activity').onMessage(message)"), 'index hooks message counting');
+    assert.ok(indexSrc.includes("require('./cards/activity').onVoiceStateUpdate(oldState, newState)"), 'index hooks voice states');
+    assert.ok(indexSrc.includes("require('./cards/activity').start(client)"), 'index starts the engine');
     assert.ok(buttonsSrc.includes("kind === 'act'"), 'buttons route the act kind');
     assert.ok(commandsSrc.includes('...activity.commands'), 'commands register /activity');
   }

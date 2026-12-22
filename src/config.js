@@ -126,7 +126,7 @@ if (problems.length > 0) {
 // Officer-edited panel wording (data/panel-text.json) overlays the baked
 // config. Re-read when the file changes, so edits land without a restart.
 try {
-  const panelText = require('./panel-text').createPanelText();
+  const panelText = require('./guide/panel-text').createPanelText();
   panelText.refresh(config);
   setInterval(() => {
     try { panelText.refresh(config); } catch (e) { console.error('[panel-text] refresh failed:', e.message); }

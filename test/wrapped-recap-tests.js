@@ -10,10 +10,10 @@
 
 const assert = require('assert');
 const config = require('../src/config');
-const wom = require('../src/wom');
-const staffCard = require('../src/staff-card');
-const demo = require('../src/wrapped-demo');
-const wr = require('../src/wrapped-recap');
+const wom = require('../src/cards/wom');
+const staffCard = require('../src/staff/staff-card');
+const demo = require('../src/competitions/wrapped-demo');
+const wr = require('../src/competitions/wrapped-recap');
 
 const START = '2026-12-11T15:00:00.000Z';
 const END = '2026-12-18T15:00:00.000Z';

@@ -1,0 +1,895 @@
+// Reminder panel (owner ruling, Dec 10, 2026): one standing panel in
+// its own "Reminders" thread under Bot-Commands-Staff
+// (config.reminders.panelChannelId), modelled on the WOM Sync panel
+// (src/wom-sync/wom-sync-alerts.js). It tracks two groups and pings when
+// someone crosses a stage. The pings go to the clan owner alone
+// (config.reminders.pingUserId). A pingRoleId repoint to Inquisitor
+// ran for one day (Dec 16, 2026) and was removed at the owner's
+// ruling on Dec 17, 2026 - reminders never ping a role. The repoint
+// switch itself was deleted on Dec 22, 2026, so no config change
+// can point these pings at a role again:
+//
+//  - Not applied: members holding the "Not in the Clan Yet" marker
+//    role (src/reminders/not-in-clan.js) with no standing record in
+//    data/membership.json. Stages: Day 1, Day 3, Day 7 after the
+//    server join date (data/join-dates.json first-ever date when
+//    known, else member.joinedAt).
+//  - Guests: members whose recorded standing is "guest". Stages:
+//    Day 3, Day 7, Day 14 after the guest approval timestamp (the
+//    membership record's `at`).
+//
+//  - Gone quiet (Dec 15, 2026, owner ruling): a third section
+//    listing Members, Guests and Friends of the Clan who have gone
+//    quiet — no counted activity (Discord messages, voice, clan
+//    chat) for 30, 60 or 90 days. The numbers come from the SAME
+//    computation as the Owner Controls quiet roster
+//    (activity.rosterStats + quiet-roster's buildRoster fold); this
+//    panel builds no second counter. A person who has never been
+//    counted runs from their approval date (the membership
+//    record's `at`; a Friend holds no record — Friend state is the
+//    role — so a never-counted Friend runs from their first-ever
+//    server join date instead). Crossing a mark pings the owner
+//    once per quiet spell; any activity starts a new spell and the
+//    marks can ping again.
+//
+// The bot sends NOTHING to the tracked people: no DMs, no kicks, no
+// auto messages of any kind. The only ping is a short post in the
+// panel thread mentioning the ping target. A row clears on its own
+// once the person gains standing (not applied) or stops being a
+// guest / leaves the server (guests). Sent stages live in
+// data/reminder-panel.json so a restart never re-pings a stage.
+//
+// Panel wording is DRAFT (Dec 10, 2026), not yet ruled on by the
+// owner; it is a private owner-only surface, kept plain and short.
+//
+// Name-first rows (Dec 14, 2026, owner order): a row renders the
+// person's recorded server display name as bold plain text
+// alongside the mention, exactly like the CC Rank Checklist
+// (src/cc-checklist.js whoOf). A phone client that cannot resolve
+// the mention shows a raw ID, but the line still names the person.
+// The name and RSN are captured onto the row when it is computed
+// (the member's live display name; the active RSN from the link
+// store), so the panel and the stage pings read from the same
+// snapshot and can never disagree about who a row is. Fallback
+// chain: recorded name -> RSN as the name -> the raw ID as text.
+// A bare mention with no name never renders.
+//
+// Mark contacted (Dec 11, 2026, owner order): every grouped ping and
+// the standing panel carry a "Mark contacted" button per tracked
+// person. Only the owner can tap one. A tap records { stage, at } in
+// the state file under `contacted`: the stage current at tap time is
+// treated as handled and never pings, the panel row gains a
+// "Contacted <date>" note, and later stages still ping as normal.
+// Tapping again refreshes the record to the newest stage and date.
+//
+// Presentation (Dec 10, 2026 spruce; Dec 11, 2026 restyle to the
+// CC Updater standard; Dec 15, 2026 rebuilt to the checklist's
+// exact shape, owner order "Make it like cc updater"): the panel is
+// built like the CC Rank Checklist panel (src/cc-checklist.js) -
+// Zamorak red, one description (no fields), section headings as
+// bold lines inside the description, the empty state as one ⛧
+// line, NO footer and NO timestamp. Each person is ONE numbered
+// line in the checklist format - **N.** **Name** <@id> [RSN] -
+// with every fact folded into that line (day count, joined / guest
+// since, contacted state). Entry numbers run continuously across
+// the Not applied and Guests sections, the two sections the buttons
+// belong to, and each "Mark contacted" button carries the number of
+// the entry it marks ("Mark contacted 1", "Mark contacted 2"), so
+// a button can never be mistaken for another person's. The Gone
+// quiet section numbers its own rows from 1 and carries no buttons.
+// Stage pings are grouped: one message per sweep mentions the
+// owner once and lists each crossing compactly, instead of one
+// full restatement per person.
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  EmbedBuilder,
+} = require('discord.js');
+const fs = require('node:fs');
+const path = require('node:path');
+const config = require('../config');
+const store = require('../store');
+const { atomicWrite } = require('../store');
+const { needChannel, deleteThreadNotification, safeFetchResult, ZAMORAK_RED } = require('../utils');
+const { markerRoleId } = require('./not-in-clan');
+const { getOriginalJoinDate } = require('../join-dates');
+const staffCard = require('../staff/staff-card');
+
+const TAG = '[reminder-panel]';
+const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'reminder-panel.json');
+const PANEL_THREAD_NAME = 'Reminders';
+const PANEL_TITLE = '⛧ Reminders ⛧';
+const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
+const STYLE_VERSION = 8; // in the panel signature: a restyle re-renders once (8: the card form)
+const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
+const DAY_MS = 24 * 3600 * 1000;
+const NOT_APPLIED_STAGES = [1, 3, 7];
+const GUEST_STAGES = [3, 7, 14];
+const GONE_QUIET_MARKS = [30, 60, 90];
+
+const TEXT = {
+  // DRAFT strings (Dec 10, 2026), not yet ruled on by the owner.
+  notAppliedHeading: 'Not applied yet',
+  guestsHeading: 'Guests to check in with',
+  empty: '⛧ All caught up. Nobody is waiting on a check-in.',
+  notAppliedRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? ` · joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  guestRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? ` · guest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  pingLead: (lead) => `${lead} New reminders:`,
+  pingItem: (name, kind, stage) => `${name} (${kind === 'na' ? 'not applied' : 'guest check-in'}, day ${stage})`,
+  goneQuietHeading: 'Gone quiet',
+  goneQuietRow: (n, who, row) => `**${n}.** ${who} — ${row.days} days quiet (${row.lastActive ? `last active ${fmtDayLong(row.lastActive)}` : 'never active'}) · ${row.standing}`,
+  goneQuietPingLead: (lead) => `${lead} Gone quiet:`,
+  goneQuietPingItem: (name, standing, mark) => `${name} (${standing}, ${mark} days quiet)`,
+  contactedNote: (at) => ` · contacted <t:${Math.floor(at / 1000)}:R>`,
+  contactButtonLabel: 'Mark contacted',
+  ownerOnly: 'These reminder buttons are for the clan owner only.',
+  marked: (name) => `Marked ${name} as contacted.`,
+  gone: 'They are not on the reminders list anymore. Nothing was recorded.',
+};
+
+function ownerId() {
+  return (config.reminders && config.reminders.pingUserId) || null;
+}
+
+// Who the grouped pings mention, as { lead, allowedMentions } - or
+// null when nobody is configured. The owner only, always: the old
+// role-repoint switch (a reminders pingRoleId key) was removed
+// Dec 22, 2026 so no config change can ever point these pings at
+// a role again. Mark contacted stays owner-only too
+// (canMarkContact below).
+function pingTarget() {
+  const owner = ownerId();
+  return owner ? { lead: `<@${owner}>`, allowedMentions: { users: [owner] } } : null;
+}
+
+function excludedIds() {
+  const ids = new Set((config.reminders && config.reminders.excludeUserIds) || []);
+  const owner = ownerId();
+  if (owner) ids.add(owner);
+  return ids;
+}
+
+// ---- Row identity (name-first rendering) ----------------------------------
+// The same helpers the CC Rank Checklist uses (src/cc-checklist.js):
+// a display name recorded on the row at compute time, the active
+// RSN from the link store, and a whoOf render whose fallback chain
+// never leaves a bare mention standing alone.
+
+// The display name to record for a member object, or null when the
+// object carries none. Markdown bold markers are stripped: a stray
+// ** in a nickname would corrupt every line the name appears on.
+function displayNameOf(member) {
+  if (!member) return null;
+  const raw = member.displayName || (member.user && member.user.username) || member.username || null;
+  if (typeof raw !== 'string') return null;
+  const name = raw.replace(/[*`]/g, '').trim();
+  return name || null;
+}
+
+const LINKS_FILE = path.join(__dirname, '..', '..', 'data', 'rsn-links.json');
+
+const rsnLinks = require('../rsn-links');
+function loadLinks() { return rsnLinks.loadLinksSafe(); }
+function activeRsnOf(userId, links) { return rsnLinks.activeRsnOf(userId, links); }
+
+// Who a row is about, name-first like the checklist's whoOf: the
+// recorded display name in bold alongside the mention, the active
+// RSN in brackets when one is known. Fallbacks: the RSN as the
+// name, then the raw ID as bold text - never a bare mention.
+function whoOf(row) {
+  const name = row && typeof row.name === 'string' && row.name.trim() ? row.name.trim() : null;
+  const rsn = row && typeof row.rsn === 'string' && row.rsn.trim() ? row.rsn.trim() : null;
+  if (name) return `**${name}** <@${row.userId}>${rsn ? ` [${rsn}]` : ''}`;
+  if (rsn) return `**${rsn}** <@${row.userId}>`;
+  return `**${row.userId}**`;
+}
+
+// Highest stage crossed at `now` for a start timestamp, or 0.
+// Pure: tests drive this directly.
+function stageFor(startMs, stages, now) {
+  if (!Number.isFinite(startMs) || !Number.isFinite(now)) return 0;
+  const days = Math.floor((now - startMs) / DAY_MS);
+  let stage = 0;
+  for (const s of stages) if (days >= s) stage = s;
+  return stage;
+}
+
+// 'YYYY-MM-DD' -> 'October 16, 2026' (the card family's date style,
+// same rendering as quiet-roster's fmtDay).
+function fmtDayLong(day) {
+  if (!day) return null;
+  const dt = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt.toLocaleDateString('en-US', {
+    month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+  });
+}
+
+// ---- Gone quiet -----------------------------------------------------------
+// Rows for the Gone quiet section, built from the quiet roster's
+// own sections (src/staff/quiet-roster.js buildRoster output: entries
+// carry userId, name and lastActive — the newest counted day across
+// Discord messages, voice and clan chat, or null when never
+// counted). Pure: the caller passes those sections, the membership
+// map, a join-date lookup (userId -> ms or null) and an RSN lookup.
+//
+// Days quiet: from the last active day when there is one; a person
+// never counted runs from their approval date (the membership
+// record's `at`), and a Friend — who holds no record by design —
+// from the join date the caller supplies. `spell` identifies the
+// quiet spell the row belongs to (the last active day, or the
+// approval/join start): any new activity changes it, which is what
+// lets the ping memory below tell a fresh spell from the same one
+// still running.
+const GONE_QUIET_SECTIONS = [
+  ['members', 'Member'],
+  ['guests', 'Guest'],
+  ['friends', 'Friend of the Clan'],
+];
+
+function goneQuietMark(days) {
+  let mark = 0;
+  for (const m of GONE_QUIET_MARKS) if (days >= m) mark = m;
+  return mark;
+}
+
+function computeGoneQuiet({ sections, membership, joinMsFor, rsnFor, now }) {
+  const records = membership && typeof membership === 'object' ? membership : {};
+  const excluded = excludedIds();
+  const rows = [];
+  for (const [section, standing] of GONE_QUIET_SECTIONS) {
+    for (const e of (sections && sections[section]) || []) {
+      if (!e || excluded.has(e.userId)) continue;
+      let days = null;
+      let spell = null;
+      if (e.lastActive) {
+        const dayMs = Date.parse(`${e.lastActive}T00:00:00Z`);
+        if (Number.isFinite(dayMs)) {
+          days = Math.floor(now / DAY_MS) - Math.floor(dayMs / DAY_MS);
+          spell = `l:${e.lastActive}`;
+        }
+      } else {
+        const rec = records[e.userId];
+        const start = rec && Number.isFinite(rec.at)
+          ? rec.at
+          : (typeof joinMsFor === 'function' ? joinMsFor(e.userId) : null);
+        if (Number.isFinite(start)) {
+          days = Math.floor((now - start) / DAY_MS);
+          spell = `a:${start}`;
+        }
+      }
+      if (days === null) continue;
+      const mark = goneQuietMark(days);
+      if (!mark) continue;
+      rows.push({
+        userId: e.userId,
+        name: e.name || null,
+        rsn: typeof rsnFor === 'function' ? rsnFor(e.userId) : null,
+        standing,
+        days,
+        mark,
+        lastActive: e.lastActive || null,
+        spell,
+      });
+    }
+  }
+  // Longest quiet first; name breaks ties so the order is stable.
+  rows.sort((a, b) => (b.days - a.days)
+    || String(a.name || '').toLowerCase().localeCompare(String(b.name || '').toLowerCase()));
+  return rows;
+}
+
+// Marks newly crossed in the CURRENT spell, per listed person.
+// `sent` is the persisted map { userId: { spell, marks: [...] } }:
+// an entry from an older spell (different spell id) counts as
+// nothing sent, so a fresh quiet spell pings its marks again.
+// Returns one entry per person, naming the HIGHEST newly crossed
+// mark; every crossed mark is recorded as sent once the ping lands
+// (see sweepReminders), so a person first seen at 65 days pings
+// once, for 60, not twice.
+function newGoneQuietPings(rows, sent) {
+  const out = [];
+  const state = sent && typeof sent === 'object' ? sent : {};
+  for (const row of rows || []) {
+    const rec = state[row.userId];
+    const done = rec && rec.spell === row.spell && Array.isArray(rec.marks) ? rec.marks : [];
+    const crossed = GONE_QUIET_MARKS.filter((m) => row.days >= m && !done.includes(m));
+    if (crossed.length) {
+      out.push({ userId: row.userId, standing: row.standing, mark: crossed[crossed.length - 1] });
+    }
+  }
+  return out;
+}
+
+// The ping memory rebuilt from the current rows: exactly the
+// people still listed, each with their current spell and every
+// mark they have crossed in it. Anyone no longer listed (active
+// again, left, standing changed) drops out, so a later spell
+// starts clean.
+function goneQuietSentFromRows(rows) {
+  const out = {};
+  for (const row of rows || []) {
+    out[row.userId] = {
+      spell: row.spell,
+      marks: GONE_QUIET_MARKS.filter((m) => row.days >= m),
+    };
+  }
+  return out;
+}
+
+// One grouped ping message for a sweep's gone-quiet crossings:
+// the owner mentioned once, each crossing one compact item (the
+// tracked people themselves are never mentioned). Pure.
+function buildGoneQuietPingMessage(pings, lead, nameFor) {
+  if (!pings || !pings.length || !lead) return null;
+  const items = pings.map((p) => TEXT.goneQuietPingItem(nameFor(p.userId), p.standing, p.mark));
+  return `${TEXT.goneQuietPingLead(lead)} ${items.join(' • ')}`;
+}
+
+// Build the tracked rows from plain inputs. Pure: callers pass the
+// guild member list ([{ id, bot, roleIds, joinedAtMs, displayName }]),
+// the recorded membership map for the guild, a join-date lookup
+// (userId -> ms or null), and an RSN lookup (userId -> RSN or
+// null). Each row captures the member's display name and RSN at
+// compute time (the filing-time snapshot the panel and the pings
+// both render from). Guests who left the server simply do not
+// appear in `members`, so their rows clear on their own.
+function computeRows({ members, membership, joinDateFor, rsnFor, now }) {
+  const marker = markerRoleId();
+  const excluded = excludedIds();
+  const records = membership && typeof membership === 'object' ? membership : {};
+  const notApplied = [];
+  const guests = [];
+  for (const m of members || []) {
+    if (!m || m.bot || excluded.has(m.id)) continue;
+    const rec = records[m.id];
+    const roleIds = m.roleIds instanceof Set ? m.roleIds : new Set(m.roleIds || []);
+    const name = displayNameOf(m);
+    const rsn = typeof rsnFor === 'function' ? rsnFor(m.id) : null;
+    if (rec && rec.standing === 'guest') {
+      const stage = stageFor(Number(rec.at), GUEST_STAGES, now);
+      guests.push({ userId: m.id, name, rsn, since: Number(rec.at) || null, stage });
+      continue;
+    }
+    if (rec) continue; // any other standing record: not waiting
+    if (marker && roleIds.has(marker)) {
+      const firstJoin = typeof joinDateFor === 'function' ? joinDateFor(m.id) : null;
+      const since = Number.isFinite(firstJoin) ? firstJoin : (Number.isFinite(m.joinedAtMs) ? m.joinedAtMs : null);
+      const stage = stageFor(since, NOT_APPLIED_STAGES, now);
+      notApplied.push({ userId: m.id, name, rsn, since, stage });
+    }
+  }
+  const byStageThenAge = (a, b) => (b.stage - a.stage) || ((a.since || 0) - (b.since || 0));
+  notApplied.sort(byStageThenAge);
+  guests.sort(byStageThenAge);
+  return { notApplied, guests };
+}
+
+// ---- Contacted records ----------------------------------------------------
+// State map { "na:<id>": { stage, at }, "guest:<id>": { stage, at } }:
+// the owner tapped "Mark contacted" for that person when their
+// current stage was `stage`, at time `at` (ms). Pure helpers; the
+// button handler and the tests drive these directly.
+function contactKey(kind, userId) {
+  return `${kind}:${userId}`;
+}
+
+function recordContact(contacted, kind, userId, stage, at) {
+  const base = contacted && typeof contacted === 'object' ? contacted : {};
+  return { ...base, [contactKey(kind, userId)]: { stage: Math.max(0, stage || 0), at } };
+}
+
+// The stage the owner has handled for a key, or 0 when never marked.
+function contactedStage(contacted, key) {
+  const rec = contacted && typeof contacted === 'object' ? contacted[key] : null;
+  return rec && Number.isFinite(rec.stage) ? rec.stage : 0;
+}
+
+// Drop contacted records for people no longer tracked, keep the rest.
+function pruneContacted(rows, contacted) {
+  const live = new Set();
+  for (const r of rows.notApplied) live.add(`na:${r.userId}`);
+  for (const r of rows.guests) live.add(`guest:${r.userId}`);
+  const out = {};
+  for (const [key, rec] of Object.entries(contacted || {})) {
+    if (live.has(key) && rec && Number.isFinite(rec.at)) out[key] = rec;
+  }
+  return out;
+}
+
+// Only the clan owner can mark someone contacted (unchanged by the
+// ping repoint: the Inquisitors get the pings, the mark stays his).
+function canMarkContact(userId) {
+  const owner = ownerId();
+  return !!owner && userId === owner;
+}
+
+function contactButtonId(kind, userId) {
+  return `remind:contact:${kind}:${userId}`;
+}
+
+// One "Mark contacted" button per person, in the order given
+// ([{ kind, userId, num }]), packed five to a row up to Discord's
+// cap. The label carries the person's panel entry number when the
+// caller supplies one ("Mark contacted 2"), the checklist's
+// per-entry scheme: two identical unlabelled buttons told staff
+// nothing about which guest each belonged to. Pure: callers pass
+// the people, tests inspect the built rows.
+function buildContactRows(people) {
+  const rows = [];
+  const list = (people || []).slice(0, MAX_CONTACT_BUTTONS);
+  for (let i = 0; i < list.length; i += 5) {
+    const row = new ActionRowBuilder();
+    for (const p of list.slice(i, i + 5)) {
+      row.addComponents(new ButtonBuilder()
+        .setCustomId(contactButtonId(p.kind, p.userId))
+        .setLabel(p.num ? `${TEXT.contactButtonLabel} ${p.num}` : TEXT.contactButtonLabel)
+        .setStyle(ButtonStyle.Secondary));
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+// Stages newly crossed since the last sweep, per tracked person.
+// `pinged` is the state map { "na:<id>": [stages], "guest:<id>": [stages] }.
+// `contacted` suppresses every stage at or below the stage the owner
+// marked handled for that person; later stages still ping.
+// Returns ONE item per person, for the highest newly crossed stage
+// (the Gone Quiet habit in this file): a person first tracked
+// already at day 7 is one ping naming day 7, not three pings for
+// days 1, 3 and 7. The sweep marks every stage up to the pinged one
+// as sent when the message lands, so the lower stages never follow.
+function newStagePings(rows, pinged, contacted) {
+  const out = [];
+  const sent = pinged && typeof pinged === 'object' ? pinged : {};
+  const scan = (list, kind, stages) => {
+    for (const row of list) {
+      if (!row.stage) continue;
+      const key = `${kind}:${row.userId}`;
+      const done = new Set(Array.isArray(sent[key]) ? sent[key] : []);
+      const handled = contactedStage(contacted, key);
+      let top = 0;
+      for (const s of stages) {
+        if (row.stage >= s && s > handled && !done.has(s) && s > top) top = s;
+      }
+      if (top) out.push({ key, kind, userId: row.userId, stage: top });
+    }
+  };
+  scan(rows.notApplied, 'na', NOT_APPLIED_STAGES);
+  scan(rows.guests, 'guest', GUEST_STAGES);
+  return out;
+}
+
+// Drop ping memory for people no longer tracked, keep the rest.
+function prunePinged(rows, pinged) {
+  const live = new Set();
+  for (const r of rows.notApplied) live.add(`na:${r.userId}`);
+  for (const r of rows.guests) live.add(`guest:${r.userId}`);
+  const out = {};
+  for (const [key, stages] of Object.entries(pinged || {})) {
+    if (live.has(key) && Array.isArray(stages) && stages.length) out[key] = stages;
+  }
+  return out;
+}
+
+// The CC Rank Checklist shape: one description, no fields, no
+// footer. Each section is a bold heading line followed by its
+// entries, one line per person, the lines packed tight like the
+// checklist's list; sections are separated by a blank line. Entry
+// numbers run continuously across the Not applied and Guests
+// sections so a number names exactly one person panel-wide - the
+// same numbers the Mark contacted buttons carry. The Gone quiet
+// section numbers its own rows from 1 (it has no buttons).
+function buildEmbed(rows, contacted) {
+  const embed = new EmbedBuilder()
+    .setColor(PANEL_COLOR)
+    .setTitle(PANEL_TITLE);
+  const goneQuiet = Array.isArray(rows.goneQuiet) ? rows.goneQuiet : [];
+  if (!rows.notApplied.length && !rows.guests.length && !goneQuiet.length) {
+    embed.setDescription(TEXT.empty);
+    return embed;
+  }
+  const noteFor = (kind, userId) => {
+    const rec = contacted && typeof contacted === 'object' ? contacted[contactKey(kind, userId)] : null;
+    return rec && Number.isFinite(rec.at) ? TEXT.contactedNote(rec.at) : '';
+  };
+  const sections = [];
+  let n = 0;
+  if (rows.notApplied.length) {
+    const entries = rows.notApplied.map((r) => TEXT.notAppliedRow(++n, whoOf(r), Math.max(r.stage, 1), r.since) + noteFor('na', r.userId));
+    sections.push(`**${TEXT.notAppliedHeading}**\n${entries.join('\n')}`);
+  }
+  if (rows.guests.length) {
+    const entries = rows.guests.map((r) => TEXT.guestRow(++n, whoOf(r), Math.max(r.stage, 1), r.since) + noteFor('guest', r.userId));
+    sections.push(`**${TEXT.guestsHeading}**\n${entries.join('\n')}`);
+  }
+  if (goneQuiet.length) {
+    const entries = goneQuiet.map((r, i) => TEXT.goneQuietRow(i + 1, whoOf(r), r));
+    sections.push(`**${TEXT.goneQuietHeading}**\n${entries.join('\n')}`);
+  }
+  embed.setDescription(sections.join('\n\n'));
+  return embed;
+}
+
+// One grouped ping message for a whole sweep: the ping target is
+// mentioned once, then each crossing is one compact item (display
+// names only - tracked people are never mentioned). Pure.
+function buildPingMessage(pings, lead, nameFor) {
+  if (!pings || !pings.length || !lead) return null;
+  const items = pings.map((p) => TEXT.pingItem(nameFor(p.userId), p.kind, p.stage));
+  return `${TEXT.pingLead(lead)} ${items.join(' • ')}`;
+}
+
+// ---- State --------------------------------------------------------------
+function loadState() {
+  // B20 policy (Dec 16, 2026, security hunt B-6): a corrupt state
+  // file is quarantined and Bot Health told, never read as empty -
+  // the next saveState would have wiped the ping memory and the
+  // sweep would re-ping the owner for every stage.
+  const raw = store.loadJsonSafe(STATE_FILE, () => null, (v) => v && typeof v === 'object');
+  if (raw) {
+    return {
+      threadId: raw.threadId || null,
+      messageId: raw.messageId || null,
+      sig: raw.sig || null,
+      pinged: raw.pinged && typeof raw.pinged === 'object' ? raw.pinged : {},
+      contacted: raw.contacted && typeof raw.contacted === 'object' ? raw.contacted : {},
+      goneQuiet: raw.goneQuiet && typeof raw.goneQuiet === 'object' ? raw.goneQuiet : {},
+    };
+  }
+  return { threadId: null, messageId: null, sig: null, pinged: {}, contacted: {}, goneQuiet: {} };
+}
+
+function saveState(state) {
+  fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
+  atomicWrite(STATE_FILE, {
+    threadId: state.threadId || null,
+    messageId: state.messageId || null,
+    sig: state.sig || null,
+    pinged: state.pinged || {},
+    contacted: state.contacted || {},
+    goneQuiet: state.goneQuiet || {},
+  });
+}
+
+// Everyone currently tracked, in panel order (not applied, then
+// guests): the people the standing panel shows a button for. Each
+// carries `num`, the entry number the panel prints on their line -
+// the same running count buildEmbed uses - so their button can
+// carry the number and the two can never disagree.
+function trackedPeople(rows) {
+  let n = 0;
+  return [
+    ...rows.notApplied.map((r) => ({ kind: 'na', userId: r.userId, num: ++n })),
+    ...rows.guests.map((r) => ({ kind: 'guest', userId: r.userId, num: ++n })),
+  ];
+}
+
+// The "Reminders" thread under Bot-Commands-Staff, found the same way
+// the WOM Sync panel finds its home: stored id first, then a search
+// of active and archived threads by name in that parent only, else a
+// new thread. Never Staff-Chat.
+async function findPanelThread(client, state) {
+  const parentId = (config.reminders && config.reminders.panelChannelId)
+    || (config.womSync && config.womSync.panelChannelId);
+  if (state.threadId) {
+    let existing = null;
+    let fetchErr = null;
+    try { existing = await client.channels.fetch(state.threadId); } catch (err) { fetchErr = err; }
+    if (!existing && fetchErr && fetchErr.code !== 10003 && fetchErr.code !== 10008) {
+      // Transient Discord error: keep every stored id and skip
+      // this pass. Wiping them here posted a duplicate panel
+      // (Dec 12, 2026, the panel class fix).
+      console.error(`${TAG} panel thread fetch failed (transient), stored ids kept:`, fetchErr.message);
+      return null;
+    }
+    if (existing && parentId && existing.parentId !== parentId) existing = null;
+    if (existing) return existing;
+    state.threadId = null;
+    state.messageId = null;
+    state.sig = null;
+  }
+  const parent = parentId ? await needChannel(client, parentId, 'reminder panel parent') : null;
+  if (!parent || !parent.threads) return null;
+  let found = null;
+  try {
+    const active = await parent.threads.fetchActive();
+    found = [...active.threads.values()].find((t) => t.name === PANEL_THREAD_NAME) || null;
+  } catch { /* fall through to archived */ }
+  if (!found) {
+    try {
+      const archived = await parent.threads.fetchArchived({ limit: 100 });
+      found = [...archived.threads.values()].find((t) => t.name === PANEL_THREAD_NAME) || null;
+    } catch { /* fall through to create */ }
+  }
+  if (!found) {
+    try {
+      found = await parent.threads.create({
+        name: PANEL_THREAD_NAME,
+        autoArchiveDuration: 10080,
+        type: ChannelType.PublicThread,
+        reason: 'Reminder panel',
+      });
+      await deleteThreadNotification(parent, found);
+    } catch (err) {
+      console.error(`${TAG} could not create the Reminders thread:`, err.message);
+      return null;
+    }
+  }
+  if (found.archived) { try { await found.setArchived(false); } catch { /* keepawake will retry */ } }
+  state.threadId = found.id;
+  return found;
+}
+
+async function updatePanel(thread, state, rows, contacted) {
+  const embed = buildEmbed(rows, contacted);
+  const components = buildContactRows(trackedPeople(rows));
+  // The card form (the owner, Dec 19, 2026): the same rows as a picture,
+  // the contact buttons under it unchanged. The card flag rides the
+  // signature so a card-service outage and recovery each re-render
+  // the panel once instead of leaving it in the other form.
+  const files = await staffCard.cardFiles('reminders.png', staffCard.reminderCard(rows, contacted, Date.now()));
+  const sig = JSON.stringify({ v: STYLE_VERSION, rows, contacted: contacted || {}, card: !!files });
+  const payload = staffCard.panelMessage(files, components, {
+    embeds: [embed],
+    components,
+    allowedMentions: { parse: [] },
+  });
+  if (state.messageId) {
+    const res = await safeFetchResult(thread.messages.fetch(state.messageId), 'reminder panel');
+    if (res.error && !res.gone) {
+      // Transient fetch failure: keep the stored id and skip the
+      // update - treating it as deleted posted a fresh panel and
+      // orphaned the original (Dec 12, 2026).
+      console.warn(`${TAG} panel update skipped (fetch failed, not Unknown Message).`);
+      return sig;
+    }
+    if (res.value) {
+      if (state.sig !== sig) await res.value.edit(payload);
+      return sig;
+    }
+    state.messageId = null; /* proven gone (10008): post a fresh one */
+  }
+  const msg = await thread.send(payload);
+  state.messageId = msg.id;
+  return sig;
+}
+
+// Recompute the tracked rows from live guild state. Returns
+// { guild, members, rows }, or null when the guild or its member
+// list is unavailable this pass (getMembers' caller-skip contract:
+// a failed fetch with no fresh cache means skip, the next sweep
+// retries). Shared by the sweep and the Mark contacted handler, so
+// both read a person's current stage the same way.
+async function loadRows(client) {
+  const guild = client.guilds.cache.get(config.guildId);
+  if (!guild) return null;
+  const { getMembers } = require('../guild-cache');
+  const members = await getMembers(guild);
+  if (!members) return null;
+  const membership = store.getMembership(guild.id);
+  const links = loadLinks();
+  const rows = computeRows({
+    members: [...members.values()].map((m) => ({
+      id: m.id,
+      bot: !!m.user?.bot,
+      roleIds: new Set(m.roles.cache.keys()),
+      joinedAtMs: m.joinedAt ? m.joinedAt.getTime() : null,
+      displayName: displayNameOf(m),
+    })),
+    membership,
+    joinDateFor: (id) => {
+      const d = getOriginalJoinDate(id);
+      return d ? d.getTime() : null;
+    },
+    rsnFor: (id) => activeRsnOf(id, links),
+    now: Date.now(),
+  });
+  // Gone quiet: the quiet roster's own fold (activity.rosterStats +
+  // buildRoster's CC fold and standing resolution), reused as-is —
+  // no second counter lives here. Lazily required like guild-cache
+  // above: the roster modules sit across the tree from this panel.
+  const { buildRoster, ccByUserFromStats } = require('../staff/quiet-roster');
+  const activity = require('../cards/activity');
+  const { loadLinks: loadMembershipLinks } = require('../membership');
+  const stats = activity.rosterStats();
+  const roster = buildRoster({
+    people: [...members.values()].map((m) => ({
+      id: m.id,
+      name: displayNameOf(m),
+      bot: !!m.user?.bot,
+      roles: [...m.roles.cache.keys()],
+    })),
+    membership,
+    friendRoleId: config.roles.friend,
+    stats,
+    ccByUser: ccByUserFromStats(stats, loadMembershipLinks()),
+  });
+  const goneQuiet = computeGoneQuiet({
+    sections: roster,
+    membership,
+    joinMsFor: (id) => {
+      const d = getOriginalJoinDate(id);
+      if (d) return d.getTime();
+      const m = members.get(id);
+      return m && m.joinedAt ? m.joinedAt.getTime() : null;
+    },
+    rsnFor: (id) => activeRsnOf(id, links),
+    now: Date.now(),
+  });
+  return { guild, members, rows: { ...rows, goneQuiet } };
+}
+
+// One sweep: recompute the rows, post any stage pings owed (owner
+// only), refresh the panel, and persist the ping memory. Safe to run
+// on a timer and at boot.
+async function sweepReminders(client) {
+  const state = loadState();
+  const thread = await findPanelThread(client, state);
+  if (!thread) { saveState(state); return false; }
+
+  const loaded = await loadRows(client);
+  if (!loaded) { saveState(state); return false; }
+  const { members, rows } = loaded;
+
+  const target = pingTarget(members);
+  const pings = target ? newStagePings(rows, state.pinged, state.contacted) : [];
+  if (pings.length) {
+    // One grouped message per sweep, owner mentioned once. Stages
+    // are only marked sent when the message actually lands, so a
+    // failed send retries on the next sweep. The message carries a
+    // Mark contacted button per person pinged (one ping per person,
+    // for their highest stage crossed, so one button each).
+    // Names come from the same row snapshot the panel renders, so
+    // a ping and the panel can never disagree about who a row is;
+    // the live member is only the fallback for a row without one.
+    const rowById = new Map();
+    for (const r of [...rows.notApplied, ...rows.guests]) rowById.set(r.userId, r);
+    const content = buildPingMessage(pings, target.lead, (id) => {
+      const row = rowById.get(id);
+      if (row && row.name) return row.name;
+      if (row && row.rsn) return row.rsn;
+      const member = members.get(id);
+      return member ? (member.displayName || member.user.username) : id;
+    });
+    const seen = new Set();
+    const people = [];
+    // The ping's buttons carry the same panel entry numbers as the
+    // standing panel's, so a number means the same person on both.
+    const numByKey = new Map(trackedPeople(rows).map((p) => [`${p.kind}:${p.userId}`, p.num]));
+    for (const ping of pings) {
+      if (seen.has(ping.key)) continue;
+      seen.add(ping.key);
+      people.push({ kind: ping.kind, userId: ping.userId, num: numByKey.get(ping.key) });
+    }
+    try {
+      await thread.send({ content, components: buildContactRows(people), allowedMentions: target.allowedMentions });
+      for (const ping of pings) {
+        const done = new Set(Array.isArray(state.pinged[ping.key]) ? state.pinged[ping.key] : []);
+        // The ping names only the highest stage crossed, but it
+        // covers every stage up to it: mark them all sent, or the
+        // lower stages would each ping on a later sweep.
+        const stages = ping.kind === 'guest' ? GUEST_STAGES : NOT_APPLIED_STAGES;
+        for (const s of stages) if (s <= ping.stage) done.add(s);
+        state.pinged[ping.key] = [...done].sort((a, b) => a - b);
+      }
+    } catch (err) {
+      console.error(`${TAG} grouped stage ping failed:`, err.message);
+    }
+  }
+  // Gone quiet crossings: one grouped message per sweep, owner
+  // mentioned once, same habit as the stage pings. The ping memory
+  // is rebuilt from the current rows only when the message lands
+  // (or none was owed), so a failed send retries next sweep and a
+  // landed one never repeats for the same spell.
+  const gqPings = target ? newGoneQuietPings(rows.goneQuiet, state.goneQuiet) : [];
+  let gqSettled = !gqPings.length;
+  if (gqPings.length) {
+    const gqRowById = new Map(rows.goneQuiet.map((r) => [r.userId, r]));
+    const content = buildGoneQuietPingMessage(gqPings, target.lead, (id) => {
+      const row = gqRowById.get(id);
+      if (row && row.name) return row.name;
+      if (row && row.rsn) return row.rsn;
+      const member = members.get(id);
+      return member ? (member.displayName || member.user.username) : id;
+    });
+    try {
+      await thread.send({ content, allowedMentions: target.allowedMentions });
+      gqSettled = true;
+    } catch (err) {
+      console.error(`${TAG} gone-quiet ping failed:`, err.message);
+    }
+  }
+  if (gqSettled) state.goneQuiet = goneQuietSentFromRows(rows.goneQuiet);
+
+  state.pinged = prunePinged(rows, state.pinged);
+  state.contacted = pruneContacted(rows, state.contacted);
+
+  const usedSig = await updatePanel(thread, state, rows, state.contacted);
+  state.sig = usedSig || JSON.stringify({ v: STYLE_VERSION, rows, contacted: state.contacted });
+  saveState(state);
+  return true;
+}
+
+// "Mark contacted" tap (customId remind:contact:<kind>:<userId>),
+// from the grouped ping or the standing panel. Owner only. Records
+// the person's current stage as handled, answers ephemerally, then
+// refreshes the panel through a normal sweep so the row gains its
+// Contacted note. Nothing is ever sent to the tracked person.
+async function handleReminderButton(interaction) {
+  const parts = String(interaction.customId || '').split(':');
+  if (parts[1] !== 'contact') return;
+  const kind = parts[2];
+  const userId = parts[3];
+  if ((kind !== 'na' && kind !== 'guest') || !/^\d+$/.test(userId || '')) return;
+  if (!canMarkContact(interaction.user.id)) {
+    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true }).catch(() => {});
+    return;
+  }
+  const loaded = await loadRows(interaction.client);
+  const list = loaded ? (kind === 'na' ? loaded.rows.notApplied : loaded.rows.guests) : [];
+  const row = list.find((r) => r.userId === userId);
+  if (!row) {
+    await interaction.reply({ content: TEXT.gone, ephemeral: true }).catch(() => {});
+    return;
+  }
+  const state = loadState();
+  state.contacted = recordContact(state.contacted, kind, userId, row.stage, Date.now());
+  saveState(state);
+  const member = loaded.members.get(userId);
+  const name = row.name || row.rsn || (member ? (member.displayName || member.user.username) : userId);
+  await interaction.reply({ content: TEXT.marked(name), ephemeral: true }).catch(() => {});
+  try {
+    await sweepReminders(interaction.client);
+  } catch (err) {
+    console.error(`${TAG} post-mark sweep failed:`, err.message);
+  }
+}
+
+// Boot entry: post/refresh the panel once. The hourly timer in
+// index.js keeps it and the stage pings moving from there.
+async function ensureReminderPanel(client) {
+  return sweepReminders(client);
+}
+
+module.exports = {
+  TEXT,
+  PANEL_THREAD_NAME,
+  PANEL_COLOR,
+  NOT_APPLIED_STAGES,
+  GUEST_STAGES,
+  GONE_QUIET_MARKS,
+  stageFor,
+  fmtDayLong,
+  goneQuietMark,
+  computeGoneQuiet,
+  newGoneQuietPings,
+  goneQuietSentFromRows,
+  buildGoneQuietPingMessage,
+  displayNameOf,
+  activeRsnOf,
+  whoOf,
+  computeRows,
+  newStagePings,
+  prunePinged,
+  contactKey,
+  recordContact,
+  contactedStage,
+  pruneContacted,
+  canMarkContact,
+  pingTarget,
+  contactButtonId,
+  buildContactRows,
+  trackedPeople,
+  buildEmbed,
+  buildPingMessage,
+  sweepReminders,
+  ensureReminderPanel,
+  handleReminderButton,
+  findPanelThread,
+  updatePanel,
+  loadRows,
+};

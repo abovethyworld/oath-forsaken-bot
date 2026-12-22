@@ -13,25 +13,25 @@ const {
 } = require('discord.js');
 const config = require('./config');
 const { ZAMORAK_RED, isStaff } = require('./utils');
-const tickets = require('./tickets');
-const eventCalendar = require('./event-calendar');
-const seniority = require('./seniority');
+const tickets = require('./conversations/tickets');
+const eventCalendar = require('./community/event-calendar');
+const seniority = require('./ranks/seniority');
 const ccChecklist = require('./cc-checklist');
-const recruit = require('./recruit');
-const permissions = require('./permissions');
-const roster = require('./roster');
+const recruit = require('./applications/recruit');
+const permissions = require('./staff/permissions');
+const roster = require('./community/roster');
 const teams = require('./teams');
-const showoff = require('./showoff');
-const pluginConnect = require('./plugin-connect');
-const guide = require('./guide');
-const staffControls = require('./staff-controls');
-const modmail = require('./modmail');
-const ownerControls = require('./owner-controls');
-const notes = require('./notes');
-const activity = require('./activity');
+const showoff = require('./cards/showoff');
+const pluginConnect = require('./website/plugin-connect');
+const guide = require('./guide/guide');
+const staffControls = require('./staff/staff-controls');
+const modmail = require('./conversations/modmail');
+const ownerControls = require('./staff/owner-controls');
+const notes = require('./staff/notes');
+const activity = require('./cards/activity');
 const commandUsage = require('./command-usage');
-const compHub = require('./comp-hub');
-const character = require('./character');
+const compHub = require('./competitions/comp-hub');
+const character = require('./character/character');
 // /character returned on the Dec 19, 2026 ruling ("the maker is
 // ready, launch it"), reversing the Dec 14, 2026 removal. The module,
 // the shared character record, the portraits, and the pet-ownership
@@ -53,8 +53,8 @@ const STYLE_MAP = {
 // Owner Controls Repost panels flow refreshes Applications and
 // Tickets in place and checks Roles, Rules and Ranks in place
 // instead of overwriting them. Panel text editing lives in the
-// Owner Controls Panel text flow (src/owner-controls.js), over
-// the same src/panel-text.js store the slash command used.
+// Owner Controls Panel text flow (src/staff/owner-controls.js), over
+// the same src/guide/panel-text.js store the slash command used.
 
 // ─── Bot status embed (Owner Controls button) ────────────────────────────────────────────
 function ago(ms) {
@@ -161,7 +161,7 @@ const commands = [
   ...notes.commands,
   ...activity.commands,
   // /comp (Dec 19, 2026, betterment scan item 4): the live comp card,
-  // read-only (src/comp-hub.js). The thirteenth command.
+  // read-only (src/competitions/comp-hub.js). The thirteenth command.
   ...compHub.commands,
   // /character (returned Dec 21, 2026 on the Dec 19, 2026 ruling):
   // the character card and maker. The fourteenth command.

@@ -1,4 +1,4 @@
-// Tests for the transcript finder (src/transcript-finder.js, BOT-6,
+// Tests for the transcript finder (src/conversations/transcript-finder.js, BOT-6,
 // Dec 21, 2026): staff-only search over the combined conversation
 // store from the Staff Controls panel. The pure core is driven with
 // fixture log lines in both shapes the store holds: the engine log
@@ -8,8 +8,8 @@
 // Stubs only: no Discord, no network.
 const assert = require('node:assert');
 
-const finder = require('../src/transcript-finder');
-const staffControls = require('../src/staff-controls');
+const finder = require('../src/conversations/transcript-finder');
+const staffControls = require('../src/staff/staff-controls');
 
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });

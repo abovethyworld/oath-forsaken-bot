@@ -17,7 +17,7 @@ const utilsPath = require.resolve('../src/utils');
 const realUtils = require('../src/utils');
 require.cache[utilsPath].exports = { ...realUtils, deleteThreadNotification: async () => {} };
 
-const modmail = require('../src/modmail');
+const modmail = require('../src/conversations/modmail');
 const config = require('../src/config');
 const PARENT_ID = config.modmail.parentChannelId;
 const GUILD_ID = config.guildId;

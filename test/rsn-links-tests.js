@@ -76,9 +76,9 @@ test('normRsnName folds case, underscores and spacing the same for every caller'
 });
 
 test('the converted modules all read through the shared module', () => {
-  for (const f of ['membership.js', 'cc-checklist.js', 'reminder-panel.js', 'rsn-lookup.js', 'comp-roster.js', 'notes.js', 'teams.js']) {
+  for (const f of ['membership.js', 'cc-checklist.js', 'reminders/reminder-panel.js', 'staff/rsn-lookup.js', 'competitions/comp-roster.js', 'staff/notes.js', 'teams.js']) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
-    assert.ok(src.includes("require('./rsn-links')"), `${f} does not use the shared reader`);
+    assert.ok(src.includes("require('./rsn-links')") || src.includes("require('../rsn-links')"), `${f} does not use the shared reader`);
   }
   const teams = fs.readFileSync(path.join(__dirname, '..', 'src', 'teams.js'), 'utf8');
   assert.ok(!teams.includes('JSON.parse(fs.readFileSync(RSN_FILE'), 'teams no longer raw-parses the links file');

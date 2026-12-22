@@ -45,7 +45,7 @@ const thread = {
   send: async (m) => { sends.push(m); return { id: `m${sends.length}`, edit: async () => {}, delete: async () => {} }; },
   messages: { fetch: async () => { const e = new Error('Unknown Message'); e.code = 10008; throw e; } },
 };
-const womPath = require.resolve('../src/wom');
+const womPath = require.resolve('../src/cards/wom');
 require.cache[womPath] = {
   id: womPath, filename: womPath, loaded: true,
   exports: { getGroupCompetitions: async () => [], getCompetition: async () => null, getGroupMembers: async () => [], getStats: async () => null },
@@ -69,21 +69,21 @@ require.cache[ccPath] = {
     refreshChecklist: async () => {},
   },
 };
-const champPath = require.resolve('../src/champions');
-const realChampions = require('../src/champions');
+const champPath = require.resolve('../src/competitions/champions');
+const realChampions = require('../src/competitions/champions');
 require.cache[champPath].exports = { ...realChampions, clearFiledGuardsForRemoved: () => 0 };
-const pluginPath = require.resolve('../src/plugin-connect');
+const pluginPath = require.resolve('../src/website/plugin-connect');
 require.cache[pluginPath] = {
   id: pluginPath, filename: pluginPath, loaded: true,
   exports: { revokeCodeFor: () => {}, archiveRecordsFor: () => {} },
 };
-const rosterPath = require.resolve('../src/comp-roster');
+const rosterPath = require.resolve('../src/competitions/comp-roster');
 require.cache[rosterPath] = {
   id: rosterPath, filename: rosterPath, loaded: true,
   exports: { scheduleRefresh: () => {} },
 };
 
-const lc = require('../src/leaver-cleanup');
+const lc = require('../src/leavers/leaver-cleanup');
 const jobs = require('../src/jobs');
 
 let passed = 0; let failed = 0; const queue = [];
@@ -328,8 +328,8 @@ test('scheduler: acquire blocks a second runner until release', async () => {
 
 // ---- WOM settle freshness ---------------------------------------------------------
 test('wom settle: a stale case clears WITHOUT settling its names; a live one settles', async () => {
-  const womSync = require('../src/wom-sync-alerts');
-  const { loadSettled, isRsnSettled } = require('../src/sync-settled');
+  const womSync = require('../src/wom-sync/wom-sync-alerts');
+  const { loadSettled, isRsnSettled } = require('../src/wom-sync/sync-settled');
   const stale = await womSync.settleCase({}, { kind: 'missing', key: 'missing:u1:stale', settle: ['Stale Name Fp'] }, new Set(['missing:u2:other']));
   assert.strictEqual(stale.result, 'cleared');
   assert.strictEqual(isRsnSettled(loadSettled(), 'Stale Name Fp'), false, 'the stale case settled nothing');
@@ -340,7 +340,7 @@ test('wom settle: a stale case clears WITHOUT settling its names; a live one set
 
 // ---- Bump panel re-creation ----------------------------------------------------------
 test('bump tool: a hand-deleted public panel is re-created on the next ensure', async () => {
-  const bump = require('../src/bump-tool');
+  const bump = require('../src/community/bump-tool');
   const cfg = require('../src/config');
   const stateFile = path.join(__dirname, '..', 'data', 'bump-tool.json');
   fs.writeFileSync(stateFile, JSON.stringify({ publicPanelMessageId: 'ghost-panel', lastPublicRender: 'stale-render' }));

@@ -10,7 +10,7 @@ const path = require('node:path');
 const { ChannelType } = require('discord.js');
 
 const DATA = path.join(__dirname, '..', 'data');
-const modmail = require('../src/modmail');
+const modmail = require('../src/conversations/modmail');
 
 let createCalls = 0;
 const parent = {

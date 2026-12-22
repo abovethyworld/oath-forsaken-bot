@@ -1,5 +1,5 @@
-// Tests for the reminder panel (src/reminder-panel.js) and modmail
-// (src/modmail.js). Run with: node test/reminder-modmail-tests.js
+// Tests for the reminder panel (src/reminders/reminder-panel.js) and modmail
+// (src/conversations/modmail.js). Run with: node test/reminder-modmail-tests.js
 // Pure logic only. No Discord connection needed.
 
 const assert = require('node:assert');
@@ -25,7 +25,7 @@ const {
   goneQuietSentFromRows,
   buildGoneQuietPingMessage,
   fmtDayLong,
-} = require('../src/reminder-panel');
+} = require('../src/reminders/reminder-panel');
 const {
   shouldRelayThreadMessage,
   relayText,
@@ -45,8 +45,8 @@ const {
   TEXT,
   STAFF_COLOR,
   USER_COLOR,
-} = require('../src/modmail');
-const { buildEmbed, buildPingMessage, PANEL_COLOR, whoOf, displayNameOf, pingTarget } = require('../src/reminder-panel');
+} = require('../src/conversations/modmail');
+const { buildEmbed, buildPingMessage, PANEL_COLOR, whoOf, displayNameOf, pingTarget } = require('../src/reminders/reminder-panel');
 
 const DAY = 24 * 3600 * 1000;
 const NOW = 1766000000000;
@@ -333,7 +333,7 @@ check('ping target: owner only - no role is configured for reminders (the owner,
   assert.deepStrictEqual(t.allowedMentions, { users: [owner] });
   // Dec 22, 2026: the repoint switch itself is deleted, so no
   // config value can point these pings at a role again.
-  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'reminder-panel.js'), 'utf8');
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'reminders', 'reminder-panel.js'), 'utf8');
   assert.ok(!src.includes('config.reminders.pingRoleId'), 'the repoint switch is out of the source');
 });
 

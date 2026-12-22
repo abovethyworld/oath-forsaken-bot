@@ -28,55 +28,55 @@ const { Client, Events, GatewayIntentBits, Partials, REST, Routes, ChannelType }
 const config = require('./config'); // validates config.json on load
 const { commands, handleCommand } = require('./commands');
 const { routeButton } = require('./buttons');
-const { syncSeniority, seedMembership } = require('./seniority');
-const { syncCalendar } = require('./event-calendar');
+const { syncSeniority, seedMembership } = require('./ranks/seniority');
+const { syncCalendar } = require('./community/event-calendar');
 const { backfill, recordJoin } = require('./join-dates');
-const { syncDrift } = require('./permissions');
+const { syncDrift } = require('./staff/permissions');
 const { getPingRole } = require('./utils');
 const { scheduleEphemeralDelete, scheduleMessageDelete, isPlainEphemeralNote, delayForNote } = require('./auto-delete');
 const store = require('./store');
-const { handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleAutocomplete, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapModal, handleLeaderboardSelect, handleDryPickSelect, handleHubSelect, handleHubModal, handleLbProfileSelect, kcEntry, refreshProfileLuck, syncWomGains } = require('./showoff');
+const { handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleAutocomplete, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapModal, handleLeaderboardSelect, handleDryPickSelect, handleHubSelect, handleHubModal, handleLbProfileSelect, kcEntry, refreshProfileLuck, syncWomGains } = require('./cards/showoff');
 // /character dispatch returned Dec 21, 2026 (Dec 19, 2026 ruling);
-// the pet-ownership sync runs from src/character.js as before.
-const { handleCharacterSelect, syncAllPets } = require('./character');
-const { snapshotToday } = require('./gains');
-const { handleModalSubmit, youngAccountFlag } = require('./recruit');
-const { handleSuggestModal } = require('./suggestions');
-const { sweepExpiredBounties } = require('./bounty');
+// the pet-ownership sync runs from src/character/character.js as before.
+const { handleCharacterSelect, syncAllPets } = require('./character/character');
+const { snapshotToday } = require('./cards/gains');
+const { handleModalSubmit, youngAccountFlag } = require('./applications/recruit');
+const { handleSuggestModal } = require('./community/suggestions');
+const { sweepExpiredBounties } = require('./community/bounty');
 const { handleTeamModal, handleTeamSelect, handleTeamStepSelect, sweepExpiredTeams, sweepPendingButtons } = require('./teams');
-const { reconcileVerifiedLinks, verifyFromHeldPosts, surfaceHeldPosts, publishRolesSnapshot, revokeCodeFor, handleForceUnlinkSelect, handleForceUnlinkRsnSelect } = require('./plugin-connect');
-const { watchRenames } = require('./rename-watch');
-const { syncFriends, syncWomGroup } = require('./friends');
+const { reconcileVerifiedLinks, verifyFromHeldPosts, surfaceHeldPosts, publishRolesSnapshot, revokeCodeFor, handleForceUnlinkSelect, handleForceUnlinkRsnSelect } = require('./website/plugin-connect');
+const { watchRenames } = require('./wom-sync/rename-watch');
+const { syncFriends, syncWomGroup } = require('./website/friends');
 const { syncTotalRoles } = require('./total-roles');
-const { refreshCompRoster } = require('./comp-roster');
-const { mergeSiteLinkRequests } = require('./link-requests');
-const { handleStaffLinkSelect, handleStaffLinkModal } = require('./staff-link');
-const { handleNoteModal, handleNoteRemoveSelect, handleNoteMemberSelect, handleBanSelect } = require('./notes');
-const { handleWebsiteControlsSelect } = require('./website-controls');
+const { refreshCompRoster } = require('./competitions/comp-roster');
+const { mergeSiteLinkRequests } = require('./website/link-requests');
+const { handleStaffLinkSelect, handleStaffLinkModal } = require('./staff/staff-link');
+const { handleNoteModal, handleNoteRemoveSelect, handleNoteMemberSelect, handleBanSelect } = require('./staff/notes');
+const { handleWebsiteControlsSelect } = require('./staff/website-controls');
 const { refreshChecklist } = require('./cc-checklist');
-const { refresh: refreshStaffControlsPanel } = require('./staff-controls');
-const { refresh: refreshOwnerControlsPanel, handleOwnerControlsModal, handleHoldSelect, handlePanelTextSelect, handlePanelTextModal } = require('./owner-controls');
+const { refresh: refreshStaffControlsPanel } = require('./staff/staff-controls');
+const { refresh: refreshOwnerControlsPanel, handleOwnerControlsModal, handleHoldSelect, handlePanelTextSelect, handlePanelTextModal } = require('./staff/owner-controls');
 const { warmProfiles } = require('./profile-warm');
-const { syncChampions } = require('./champions');
-const { syncCompetitions } = require('./competitions');
+const { syncChampions } = require('./competitions/champions');
+const { syncCompetitions } = require('./competitions/competitions');
 const { warmMemberStats } = require('./wom-warm');
-const { onMemberLeave: onWomSyncLeave, onMemberRejoin: onWomSyncRejoin, startWomSyncAlerts } = require('./wom-sync-alerts');
-const { ensureReminderPanel, sweepReminders } = require('./reminder-panel');
-const { ensureModmailPanel } = require('./modmail');
+const { onMemberLeave: onWomSyncLeave, onMemberRejoin: onWomSyncRejoin, startWomSyncAlerts } = require('./wom-sync/wom-sync-alerts');
+const { ensureReminderPanel, sweepReminders } = require('./reminders/reminder-panel');
+const { ensureModmailPanel } = require('./conversations/modmail');
 // The one conversation engine (merge session 2, Dec 20, 2026): every
 // DM and Contact Staff / Modmail thread message goes through its
-// router, which hands old-store conversations to src/modmail.js.
-const { handleMessage: handleConversationMessage, handleStartModal, handleStartSelect } = require('./conversations');
-const { onMemberLeave: onCleanupLeave, onMemberRejoin: onCleanupRejoin } = require('./leaver-cleanup');
-const { handleBoostMessage } = require('./boost-thanks');
-const { ensureLookupThread, handleLookupMessage, handleThreadUpdate: handleLookupThreadUpdate } = require('./rsn-lookup');
-const { ensureBumpTool, checkBumpTool } = require('./bump-tool');
+// router, which hands old-store conversations to src/conversations/modmail.js.
+const { handleMessage: handleConversationMessage, handleStartModal, handleStartSelect } = require('./conversations/conversations');
+const { onMemberLeave: onCleanupLeave, onMemberRejoin: onCleanupRejoin } = require('./leavers/leaver-cleanup');
+const { handleBoostMessage } = require('./community/boost-thanks');
+const { ensureLookupThread, handleLookupMessage, handleThreadUpdate: handleLookupThreadUpdate } = require('./staff/rsn-lookup');
+const { ensureBumpTool, checkBumpTool } = require('./community/bump-tool');
 const { keepThreadAwake } = require('./thread-keepawake');
 
 // Command cooldowns: userId:commandName -> timestamp
 const cooldowns = new Map();
 // tickets handled via buttons.js; member select needs direct wiring
-const { handleMemberSelect } = require('./tickets');
+const { handleMemberSelect } = require('./conversations/tickets');
 
 if (!process.env.DISCORD_TOKEN || !process.env.CLIENT_ID) {
   console.error('\nMissing DISCORD_TOKEN or CLIENT_ID. Copy .env.example to .env and fill it in.\n');
@@ -89,9 +89,9 @@ const client = new Client({
     GatewayIntentBits.GuildMembers, // welcome messages (enable "Server Members Intent" in portal)
     GatewayIntentBits.GuildMessages, // reading messages for the !kc / !clog commands
     GatewayIntentBits.MessageContent, // !-commands (portal toggle enabled 2026-10-19)
-    GatewayIntentBits.DirectMessages, // modmail: user DMs to the bot (src/modmail.js)
-    GatewayIntentBits.GuildVoiceStates, // /activity voice time (src/activity.js)
-    GatewayIntentBits.GuildMessageReactions, // /activity emoji counts from reactions (src/activity.js)
+    GatewayIntentBits.DirectMessages, // modmail: user DMs to the bot (src/conversations/modmail.js)
+    GatewayIntentBits.GuildVoiceStates, // /activity voice time (src/cards/activity.js)
+    GatewayIntentBits.GuildMessageReactions, // /activity emoji counts from reactions (src/cards/activity.js)
   ],
   partials: [Partials.Channel, Partials.Message, Partials.Reaction], // uncached DM channels still emit MessageCreate for modmail; message/reaction partials let reaction counting see uncached messages
   // Default: only user mentions resolve. Sends that pass their own allowedMentions override this.
@@ -208,7 +208,7 @@ client.once(Events.ClientReady, async (c) => {
     // /help renders slash mention pills, which need the registered
     // command ids; hand them to the guide module.
     if (Array.isArray(registered)) {
-      require('./guide').setCommandIds(new Map(registered.map((c) => [c.name, c.id])));
+      require('./guide/guide').setCommandIds(new Map(registered.map((c) => [c.name, c.id])));
     }
     console.log(`Registered ${commands.length} slash commands for guild ${config.guildId}.`);
   } catch (err) {
@@ -241,8 +241,8 @@ client.once(Events.ClientReady, async (c) => {
     // Leaver-close runs every 6 hours (the owner's ruling, Dec 18,
     // 2026): daily left a case open up to a day past its day-7
     // boundary.
-    { name: 'leaver-close', fn: () => require('./leaver-cleanup').closeExpiredCases(client, guildNow()), periodMs: 6 * jobs.HOUR_MS },
-    { name: 'leaver-reconcile', fn: () => require('./leaver-cleanup').reconcileMembership(client, guildNow()) },
+    { name: 'leaver-close', fn: () => require('./leavers/leaver-cleanup').closeExpiredCases(client, guildNow()), periodMs: 6 * jobs.HOUR_MS },
+    { name: 'leaver-reconcile', fn: () => require('./leavers/leaver-cleanup').reconcileMembership(client, guildNow()) },
     { name: 'friends', fn: () => syncFriends(client) },
     { name: 'total-roles', fn: () => syncTotalRoles(client) },
     { name: 'wom-group', fn: () => syncWomGroup() },
@@ -275,7 +275,7 @@ client.once(Events.ClientReady, async (c) => {
     { name: 'staff-hub', fn: () => refreshStaffHub(), periodMs: 30 * 60 * 1000 },
   ].map((j) => ({ periodMs: jobs.DAY_MS, ...j }));
   const refreshStaffHub = async () => {
-    const ok = await require('./staff-hub').refresh(client);
+    const ok = await require('./staff/staff-hub').refresh(client);
     if (!ok) throw new Error('Staff Hub refresh skipped: panel channel or guild unavailable');
     return ok;
   };
@@ -333,14 +333,14 @@ client.once(Events.ClientReady, async (c) => {
       // the bot never saw while it was down get their full leave /
       // restore processing now, before the seniority sync reads the
       // records.
-      await step('leaver-reconcile', () => require('./leaver-cleanup').reconcileMembership(client, guild, { offerPanel: true }));
+      await step('leaver-reconcile', () => require('./leavers/leaver-cleanup').reconcileMembership(client, guild, { offerPanel: true }));
       // Application decisions the bot died in the middle of are
       // re-opened for staff (Dec 9, 2026) - no stranded records.
-      await step('application-recovery', () => require('./recruit').recoverIncompleteDecisions(client));
+      await step('application-recovery', () => require('./applications/recruit').recoverIncompleteDecisions(client));
       // One-time forum tag backfill (Dec 22, 2026): existing
       // application threads get their New / Approved / Denied tag
       // from the store; the run stamps itself off in the store.
-      await step('application-tag-backfill', () => require('./app-tags').reconcileApplicationTags(client));
+      await step('application-tag-backfill', () => require('./applications/app-tags').reconcileApplicationTags(client));
       await step('seniority', () => syncSeniority(client));
       // Other one-time checks (don't need member list)
       await step('drift', () => syncDrift(client));
@@ -442,8 +442,8 @@ client.once(Events.ClientReady, async (c) => {
   setInterval(() => runSync('gains-snapshot', () => snapshotToday(), 'Gains snapshot failed'), 6 * 3600 * 1000);
   setInterval(() => run('bump-tool', () => checkBumpTool(client)), 10 * 60 * 1000);
   setInterval(() => run('bounties-sweep', () => sweepExpiredBounties(client)), 6 * 3600 * 1000);
-  setTimeout(() => { run('bounty-sync', () => require('./bounty-sync').syncBountyPool(client)); }, 5 * 60 * 1000);
-  setInterval(() => run('bounty-sync', () => require('./bounty-sync').syncBountyPool(client)), 24 * 3600 * 1000);
+  setTimeout(() => { run('bounty-sync', () => require('./community/bounty-sync').syncBountyPool(client)); }, 5 * 60 * 1000);
+  setInterval(() => run('bounty-sync', () => require('./community/bounty-sync').syncBountyPool(client)), 24 * 3600 * 1000);
   setInterval(() => run('luck-refresh', () => refreshProfileLuck(), 'Profile luck refresh failed'), 6 * 3600 * 1000);
   run('luck-refresh', () => refreshProfileLuck(), 'Profile luck refresh failed');
   // Daily WOM update + gains warm-up: every 24h. The boot run
@@ -486,9 +486,9 @@ client.once(Events.ClientReady, async (c) => {
   startWomSyncAlerts(client, run);
   // Member activity counting (/activity card): loads its store,
   // seeds open voice sessions, and runs its own tick/flush loop.
-  require('./activity').start(client);
+  require('./cards/activity').start(client);
   // Reminder panel: hourly sweep posts stage pings (owner only) and
-  // refreshes the panel (src/reminder-panel.js).
+  // refreshes the panel (src/reminders/reminder-panel.js).
   // A skipped sweep (panel thread unreachable, member list
   // unavailable) returns false without throwing; turn that into a
   // recorded failure so job status never claims a success that did
@@ -503,7 +503,7 @@ client.once(Events.ClientReady, async (c) => {
   // gates on the Tuesday/Friday morning window in ET and dedupes by
   // comp start date, so idle checks record nothing and post nothing.
   setInterval(() => run('comp-reminders', async () => {
-    await require('./comp-reminders').runCompReminders(client);
+    await require('./competitions/comp-reminders').runCompReminders(client);
   }, 'Comp reminder check failed'), 30 * 60 * 1000);
 
   // B36b: stale-job watchdog. Hourly, alert Bot Health for any job whose
@@ -605,7 +605,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       } else if (interaction.customId.startsWith('drypick:')) {
         await handleDryPickSelect(interaction);
       } else if (interaction.customId.startsWith('tfinder:conv:')) {
-        await require('./transcript-finder').handleFinderConvSelect(interaction);
+        await require('./conversations/transcript-finder').handleFinderConvSelect(interaction);
       } else if (interaction.customId.startsWith('char:')) {
         await handleCharacterSelect(interaction);
       } else if (interaction.customId.startsWith('cmpboss:')) {
@@ -639,7 +639,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       if (interaction.customId === 'note:pickmember') {
         await handleNoteMemberSelect(interaction);
       } else if (interaction.customId === 'tfinder:pick') {
-        await require('./transcript-finder').handleFinderMemberSelect(interaction);
+        await require('./conversations/transcript-finder').handleFinderMemberSelect(interaction);
       } else if (interaction.customId === 'stafflink:member') {
         await handleStaffLinkSelect(interaction);
       } else if (interaction.customId === 'forceunlink:member') {
@@ -649,7 +649,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       } else if (interaction.customId === 'modmail:pick') {
         await handleStartSelect(interaction);
       } else if (interaction.customId === 'm360:pick') {
-        await require('./member-360').handleMember360Select(interaction);
+        await require('./staff/member-360').handleMember360Select(interaction);
       } else if (interaction.customId === 'webctl:member') {
         await handleWebsiteControlsSelect(interaction);
       } else {
@@ -703,8 +703,8 @@ client.on(Events.MessageCreate, async (message) => {
 });
 
 // Conversation relay: user DMs to the bot and staff replies inside
-// conversation threads (src/conversations.js; conversations still
-// open on the old modmail store are handed to src/modmail.js). The
+// conversation threads (src/conversations/conversations.js; conversations still
+// open on the old modmail store are handed to src/conversations/modmail.js). The
 // router ignores everything that is not part of a conversation.
 client.on(Events.MessageCreate, async (message) => {
   await handleConversationMessage(message);
@@ -714,24 +714,24 @@ client.on(Events.MessageCreate, async (message) => {
 // per non-bot guild message, plus an emoji-token scan of the text
 // (the text itself is never stored).
 client.on(Events.MessageCreate, (message) => {
-  require('./activity').onMessage(message);
+  require('./cards/activity').onMessage(message);
 });
 
 // Member activity emoji counting (/activity): a reaction counts for
 // the member who added it; only the emoji's id/glyph is recorded.
 client.on(Events.MessageReactionAdd, (reaction, user) => {
-  require('./activity').onReaction(reaction, user);
+  require('./cards/activity').onReaction(reaction, user);
 });
 
 // Member activity voice sessions (/activity): join/leave/switch
 // timing, AFK channel excluded inside the module.
 client.on(Events.VoiceStateUpdate, (oldState, newState) => {
-  require('./activity').onVoiceStateUpdate(oldState, newState);
+  require('./cards/activity').onVoiceStateUpdate(oldState, newState);
 });
 
 // A member who leaves mid-session has it closed, not left accruing.
 client.on(Events.GuildMemberRemove, (member) => {
-  require('./activity').onMemberRemove(member);
+  require('./cards/activity').onMemberRemove(member);
 });
 // The lookup thread auto-archives after a quiet week (10080 is Discord's cap): reopen it.
 client.on(Events.ThreadUpdate, async (oldThread, newThread) => {
@@ -799,18 +799,18 @@ client.on(Events.GuildMemberUpdate, (oldMember, newMember) => {
   scheduleSnapshot();
   // Not in the Clan Yet watch: once any standing role lands (for
   // example a staff hand-grant), the waiting marker comes off.
-  const { handleNotInClanUpdate } = require('./not-in-clan');
+  const { handleNotInClanUpdate } = require('./reminders/not-in-clan');
   handleNotInClanUpdate(newMember);
   // Role watch: staff promote guests by editing roles by hand, so
   // when an access role changes the watcher lines the membership
-  // records up behind the move (src/role-watch.js).
-  const { onMemberUpdate: onRoleWatchUpdate } = require('./role-watch');
+  // records up behind the move (src/staff/role-watch.js).
+  const { onMemberUpdate: onRoleWatchUpdate } = require('./staff/role-watch');
   onRoleWatchUpdate(client, oldMember, newMember).catch((e) => console.error('[role-watch] update failed:', e.message));
   // Standing watch: the hand changes role watch cannot settle on
   // its own (a standing role with no matching record) are tracked
   // in Bot Health with the actor named and a one-tap record
-  // button (src/standing-watch.js).
-  const { onMemberUpdate: onStandingWatchUpdate } = require('./standing-watch');
+  // button (src/leavers/standing-watch.js).
+  const { onMemberUpdate: onStandingWatchUpdate } = require('./leavers/standing-watch');
   onStandingWatchUpdate(client, oldMember, newMember).catch((e) => console.error('[standing-watch] update failed:', e.message));
 });
 
@@ -821,7 +821,7 @@ client.on(Events.GuildMemberAdd, async (member) => {
   scheduleSnapshot();
   recordJoin(member.id, member.joinedAt);
   // WOM sync: a rejoin ends any departed case held for the removal
-  // alert (src/wom-sync-alerts.js). The hook guards itself.
+  // alert (src/wom-sync/wom-sync-alerts.js). The hook guards itself.
   onWomSyncRejoin(client, member.id).catch((e) => console.error('[join] WOM sync rejoin handling failed:', e.message));
   // Leaver cleanup: with a cleanup case still open for them, a
   // leave case restores itself here; a panel case posts the
@@ -839,7 +839,7 @@ client.on(Events.GuildMemberAdd, async (member) => {
   // Not in the Clan Yet marker: everyone who lands here is in the
   // Discord but not in the clan yet, applied or not. Bots never wear it.
   try {
-    const { markerRoleId } = require('./not-in-clan');
+    const { markerRoleId } = require('./reminders/not-in-clan');
     const markerId = markerRoleId();
     if (!member.user.bot && markerId && !member.roles.cache.has(markerId)) {
       const markerRole = member.guild.roles.cache.get(markerId);
@@ -883,7 +883,7 @@ client.on(Events.GuildMemberRemove, (member) => {
   // Applications self-manage (Dec 9, 2026): an applicant who leaves
   // with an application still open has it closed by the recruit
   // flow itself - record cleared, WOM case cleared, thread stamped.
-  require('./recruit').handleApplicantLeave(client, member)
+  require('./applications/recruit').handleApplicantLeave(client, member)
     .catch((e) => console.error('[leave] applicant application close failed:', e.message));
 });
 

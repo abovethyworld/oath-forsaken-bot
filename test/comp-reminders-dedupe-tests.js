@@ -7,7 +7,7 @@
 const assert = require('node:assert');
 const fs = require('node:fs');
 
-const { runCompReminders, _internals } = require('../src/comp-reminders');
+const { runCompReminders, _internals } = require('../src/competitions/comp-reminders');
 const STATE_FILE = _internals.STATE_FILE;
 
 // Fri Jan 1, 2027, 09:00 ET: fallback cycle offset 21 = Skill of the

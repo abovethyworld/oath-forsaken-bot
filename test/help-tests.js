@@ -1,4 +1,4 @@
-// Tests for the /help menu (src/guide.js, Dec 21, 2026 rework):
+// Tests for the /help menu (src/guide/guide.js, Dec 21, 2026 rework):
 // the groups members think in, /comp listed, the Link RSN button
 // on the menu itself, and the guard that walks the registered
 // commands so a new member command cannot be missed here again.
@@ -6,7 +6,7 @@
 // Stubs only: no Discord, no network.
 const assert = require('node:assert');
 
-const guide = require('../src/guide');
+const guide = require('../src/guide/guide');
 
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });

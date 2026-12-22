@@ -1,38 +1,38 @@
 // Handles clicks on role-toggle buttons posted by /setup (panel: roles).
 // Button custom IDs look like: "role:<roleId>" or "ticket:<action>"
-const { handleTicketButton, handleMemberButton } = require('./tickets');
-const { handleApplyButton } = require('./recruit');
+const { handleTicketButton, handleMemberButton } = require('./conversations/tickets');
+const { handleApplyButton } = require('./applications/recruit');
 const { handleCcButton } = require('./cc-checklist');
-const { handleWomSyncButton } = require('./wom-sync-alerts');
-const { handleRosterButton } = require('./roster');
-const { handleSuggestButton } = require('./suggestions');
-const { handleBountyButton } = require('./bounty');
+const { handleWomSyncButton } = require('./wom-sync/wom-sync-alerts');
+const { handleRosterButton } = require('./community/roster');
+const { handleSuggestButton } = require('./community/suggestions');
+const { handleBountyButton } = require('./community/bounty');
 const { handleTeamButton } = require('./teams');
-const { handleCompareButton, handleCompareSwapButton, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLbSwapButton, handleLbBackButton, handleGainsButton, handleBridgeButton, handleRefreshButton, handleDryCatButton, handleDryViewButton, handleHubButton, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton } = require('./showoff');
-const { handleWipeButton } = require('./wipe');
-const { handleHelpButton } = require('./guide');
-const { handleStaffLinkButton } = require('./staff-link');
-const { handleBumpButton } = require('./bump-tool');
-const { handleWebsiteControlsButton } = require('./website-controls');
-const { handleCleanupButton } = require('./leaver-cleanup');
-const { handleRoleSyncButton } = require('./role-sync-panel');
-const { handleStandingWatchButton } = require('./standing-watch');
-const { handleStaffControlsButton } = require('./staff-controls');
-const { handleOwnerControlsButton } = require('./owner-controls');
-const { handleModmailButton } = require('./modmail');
-const { handleConversationButton } = require('./conversations');
-const { handleNoteButton } = require('./notes');
-const { handleForceUnlinkButton } = require('./plugin-connect');
-const { handleReminderButton } = require('./reminder-panel');
-const { handleActivityButton } = require('./activity');
-const { handleQuietRosterButton } = require('./quiet-roster');
-const { handleNeedsAttentionButton } = require('./needs-attention');
-const { handleStaffHubButton } = require('./staff-hub');
-const { handleWrappedButton } = require('./wrapped-demo');
-const { handleRecapButton } = require('./wrapped-recap');
-const { handleMember360Button } = require('./member-360');
-const { handleCompHubButton } = require('./comp-hub');
-const { handleCharacterButton } = require('./character');
+const { handleCompareButton, handleCompareSwapButton, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLbSwapButton, handleLbBackButton, handleGainsButton, handleBridgeButton, handleRefreshButton, handleDryCatButton, handleDryViewButton, handleHubButton, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton } = require('./cards/showoff');
+const { handleWipeButton } = require('./staff/wipe');
+const { handleHelpButton } = require('./guide/guide');
+const { handleStaffLinkButton } = require('./staff/staff-link');
+const { handleBumpButton } = require('./community/bump-tool');
+const { handleWebsiteControlsButton } = require('./staff/website-controls');
+const { handleCleanupButton } = require('./leavers/leaver-cleanup');
+const { handleRoleSyncButton } = require('./ranks/role-sync-panel');
+const { handleStandingWatchButton } = require('./leavers/standing-watch');
+const { handleStaffControlsButton } = require('./staff/staff-controls');
+const { handleOwnerControlsButton } = require('./staff/owner-controls');
+const { handleModmailButton } = require('./conversations/modmail');
+const { handleConversationButton } = require('./conversations/conversations');
+const { handleNoteButton } = require('./staff/notes');
+const { handleForceUnlinkButton } = require('./website/plugin-connect');
+const { handleReminderButton } = require('./reminders/reminder-panel');
+const { handleActivityButton } = require('./cards/activity');
+const { handleQuietRosterButton } = require('./staff/quiet-roster');
+const { handleNeedsAttentionButton } = require('./staff/needs-attention');
+const { handleStaffHubButton } = require('./staff/staff-hub');
+const { handleWrappedButton } = require('./competitions/wrapped-demo');
+const { handleRecapButton } = require('./competitions/wrapped-recap');
+const { handleMember360Button } = require('./staff/member-360');
+const { handleCompHubButton } = require('./competitions/comp-hub');
+const { handleCharacterButton } = require('./character/character');
 const config = require('./config');
 
 function panelRoleIds() {
@@ -61,7 +61,7 @@ async function routeButton(interaction) {
   if (kind === 'sctl') return handleStaffControlsButton(interaction);
   if (kind === 'octl') return handleOwnerControlsButton(interaction);
   if (kind === 'modmail') return handleModmailButton(interaction);
-  // Conversation thread header (src/conversations.js): Close and Notes,
+  // Conversation thread header (src/conversations/conversations.js): Close and Notes,
   // both keyed to the thread (conv:close:<threadId>, conv:notes:<threadId>).
   if (kind === 'conv') return handleConversationButton(interaction);
   if (kind === 'note') return handleNoteButton(interaction);

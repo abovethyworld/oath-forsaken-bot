@@ -17,7 +17,7 @@ let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
 // ---- bounty expiry on the claim path ----
-const bounty = require('../src/bounty');
+const bounty = require('../src/community/bounty');
 const { bountyExpiresAt, bountyExpired } = bounty._internals;
 const DAY = 24 * 3600 * 1000;
 const NOW = Date.parse('2026-12-18T12:00:00Z');
@@ -38,7 +38,7 @@ test('bountyExpired: createdAt + days fallback matches the sweep math', () => {
 });
 
 test('the claim path itself checks expiry (not only the sweep)', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'bounty.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'bounty.js'), 'utf8');
   const claims = src.match(/bountyExpired\(bounty\)/g) || [];
   assert.strictEqual(claims.length, 2, 'fast path and the authoritative in-queue check both test expiry');
 });
@@ -65,7 +65,7 @@ let statusStub = {};
 const jsPath = require.resolve('../src/job-status');
 const realJs = require('../src/job-status');
 require.cache[jsPath].exports = { ...realJs, readStatus: () => statusStub };
-const wsa = require('../src/wom-sync-alerts');
+const wsa = require('../src/wom-sync/wom-sync-alerts');
 
 test('lastSlotMs: before the slot it is yesterday, after it is today', () => {
   const before = new Date('2026-12-18T10:00:00Z');

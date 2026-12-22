@@ -1,4 +1,4 @@
-// Tests for the /comp drawn card (src/comp-hub.js compCardPayload,
+// Tests for the /comp drawn card (src/competitions/comp-hub.js compCardPayload,
 // Dec 21, 2026): the body sent to the card service carries the comp
 // name, time left, top 3, the caller's place and past winners; the
 // no-competition body; Refresh keeping the original caller's place;
@@ -8,8 +8,8 @@
 // Stubs only: no Discord, no network, no data/ reads or writes.
 const assert = require('node:assert');
 
-const hub = require('../src/comp-hub');
-const { cardDownEmbed, CARD_DOWN } = require('../src/showoff');
+const hub = require('../src/competitions/comp-hub');
+const { cardDownEmbed, CARD_DOWN } = require('../src/cards/showoff');
 
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });

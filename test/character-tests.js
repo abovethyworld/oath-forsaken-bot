@@ -1,4 +1,4 @@
-// Tests for the clan-side /character maker (src/character.js, Dec 13, 2026):
+// Tests for the clan-side /character maker (src/character/character/character.js, Dec 13, 2026):
 // the card + private editor that talk to the OSRS Fitness Worker's shared
 // character record. Covered: catalogue normalisation (the Worker's real
 // shapes), the design codec ({sex, kits, colours} — default design sends
@@ -17,7 +17,7 @@ process.env.BOT_API_SECRET = 'test-secret-value';
 
 // --- stubs installed before character.js loads ---
 const clogPages = new Map(); // `${rsn}` -> page {items:[{id,name,quantity}]}
-const roleWatchPath = require.resolve(path.join(__dirname, '..', 'src', 'role-watch'));
+const roleWatchPath = require.resolve(path.join(__dirname, '..', 'src', 'staff', 'role-watch'));
 require.cache[roleWatchPath] = {
   exports: {
     linkedRsns: (userId) => {
@@ -27,7 +27,7 @@ require.cache[roleWatchPath] = {
     },
   },
 };
-const rpPath = require.resolve(path.join(__dirname, '..', 'src', 'runeprofile'));
+const rpPath = require.resolve(path.join(__dirname, '..', 'src', 'cards', 'runeprofile'));
 require.cache[rpPath] = {
   exports: {
     getCachedClogPageItems: (rsn) => clogPages.get(rsn) || null,
@@ -45,7 +45,7 @@ require.cache[teamsPath] = {
   },
 };
 const womStatsByRsn = new Map(); // rsn -> getStats result (stats object | {notFound:true} | null)
-const womPath = require.resolve(path.join(__dirname, '..', 'src', 'wom'));
+const womPath = require.resolve(path.join(__dirname, '..', 'src', 'cards', 'wom'));
 require.cache[womPath] = {
   exports: {
     getStats: async (rsn) => (womStatsByRsn.has(rsn) ? womStatsByRsn.get(rsn) : null),
@@ -59,7 +59,7 @@ global.fetch = async (url, opts) => {
   return fetchHandler(url, opts);
 };
 
-const character = require(path.join(__dirname, '..', 'src', 'character'));
+const character = require(path.join(__dirname, '..', 'src', 'character', 'character'));
 
 // The catalogue in the Worker's real v2 shape.
 const RAW_CAT = {

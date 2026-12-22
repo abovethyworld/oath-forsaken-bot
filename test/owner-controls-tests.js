@@ -1,5 +1,5 @@
-// Tests for the Staff/Owner controls split (src/owner-controls.js,
-// src/staff-controls.js, the webctl and stafflink flows, isOwner).
+// Tests for the Staff/Owner controls split (src/staff/owner-controls.js,
+// src/staff/staff-controls.js, the webctl and stafflink flows, isOwner).
 // Run with: node test/owner-controls-tests.js
 // Stubs only: no Discord, no WOM, no writes to data/ beyond a backed-up,
 // restored role-watch.json fixture.
@@ -23,8 +23,8 @@ require.cache[storePath].exports = {
   clearMembershipStanding: (...a) => { standingWrites.push(['clear', ...a]); },
   setHealthClient: () => {},
 };
-const womPath = require.resolve('../src/wom');
-const realWom = require('../src/wom');
+const womPath = require.resolve('../src/cards/wom');
+const realWom = require('../src/cards/wom');
 require.cache[womPath].exports = {
   ...realWom,
   getStats: async (name) => ({ displayName: String(name).replace(/\b\w/g, (c) => c.toUpperCase()), username: String(name).toLowerCase() }),
@@ -35,16 +35,16 @@ const linkCalls = [];
 teams.linkRsnQuiet = (id, rsn) => { linkCalls.push([id, rsn]); return true; };
 
 const { isOwner, isStaff } = require('../src/utils');
-const ownerControls = require('../src/owner-controls');
+const ownerControls = require('../src/staff/owner-controls');
 // The panels render as cards now (Dec 19, 2026); these tests read
 // the panels' words, so pin the card fetch off and let the panels
 // use their embed fallback, whose text is what is asserted here.
 // The card payloads themselves are pinned in staff-cards-tests.js.
-require('../src/showoff').fetchCard = async () => null;
-const staffControls = require('../src/staff-controls');
-const staffLink = require('../src/staff-link');
-const websiteControls = require('../src/website-controls');
-const roleSync = require('../src/role-sync-panel');
+require('../src/cards/showoff').fetchCard = async () => null;
+const staffControls = require('../src/staff/staff-controls');
+const staffLink = require('../src/staff/staff-link');
+const websiteControls = require('../src/staff/website-controls');
+const roleSync = require('../src/ranks/role-sync-panel');
 const { routeButton } = require('../src/buttons');
 
 let passed = 0; let failed = 0; const queue = [];
@@ -89,13 +89,13 @@ const nobody = (id, extra) => ixOf(id, [NOBODY], extra);
 // Job spies, patched onto the real modules (handlers require lazily).
 const calls = {};
 const spy = (name, fn) => (...a) => { calls[name] = (calls[name] || 0) + 1; return fn(...a); };
-const seniority = require('../src/seniority');
-const permissions = require('../src/permissions');
-const recruit = require('../src/recruit');
+const seniority = require('../src/ranks/seniority');
+const permissions = require('../src/staff/permissions');
+const recruit = require('../src/applications/recruit');
 const commandsMod = require('../src/commands');
 const cc = require('../src/cc-checklist');
-const bountySync = require('../src/bounty-sync');
-const eventCalendar = require('../src/event-calendar');
+const bountySync = require('../src/community/bounty-sync');
+const eventCalendar = require('../src/community/event-calendar');
 const { EmbedBuilder } = require('discord.js');
 seniority.syncSeniority = spy('seniority', async () => []);
 permissions.syncDrift = spy('perms', async () => []);
@@ -104,7 +104,7 @@ commandsMod.buildBotStatusEmbed = spy('status', async () => new EmbedBuilder().s
 cc.refreshChecklist = spy('cc', async () => true);
 const realStaffRefresh = staffControls.refresh;
 staffControls.refresh = spy('staffrefresh', async () => true);
-const bountyMod = require('../src/bounty');
+const bountyMod = require('../src/community/bounty');
 const bountyPostArgs = [];
 bountyMod.postBountyContract = (ix, params) => { bountyPostArgs.push(params); return Promise.resolve(); };
 bountySync.syncBountyPool = spy('pool', async () => ({ ok: true, count: 3 }));
@@ -242,12 +242,12 @@ test('the covered slash commands are absent from the registration list and dispa
 });
 test('removed slash run functions are gone from source; guide names no removed command', () => {
   const rd = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
-  assert.ok(!/syncCommand|sync-seniority/.test(rd('seniority.js')));
-  assert.ok(!/checkCommand|check-permissions/.test(rd('permissions.js')));
-  assert.ok(!/applyStatsCommand|apply-stats'/.test(rd('recruit.js')));
+  assert.ok(!/syncCommand|sync-seniority/.test(rd('ranks/seniority.js')));
+  assert.ok(!/checkCommand|check-permissions/.test(rd('staff/permissions.js')));
+  assert.ok(!/applyStatsCommand|apply-stats'/.test(rd('applications/recruit.js')));
   assert.ok(!/async function botStatus|bot-status/.test(rd('commands.js')));
-  assert.ok(!/poolSyncCommand|pool-sync/.test(rd('bounty.js')));
-  const guide = rd('guide.js');
+  assert.ok(!/poolSyncCommand|pool-sync/.test(rd('community/bounty.js')));
+  const guide = rd('guide/guide.js');
   for (const gone of ['sync-seniority', 'apply-stats', 'check-permissions', 'link-rsn-panel', 'website-controls-panel', 'bot-status', 'setup-role-sync',
     'setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks', 'setup-roles',
     'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel', 'setup-tickets',
@@ -455,7 +455,7 @@ test('Repost panels refreshes CC Rank Checklist, Staff Controls, Owner Controls,
   reset();
   const order = [];
   const ccBefore = cc.refreshChecklist; const scBefore = staffControls.refresh;
-  const recruit = require('../src/recruit'); const tickets = require('../src/tickets');
+  const recruit = require('../src/applications/recruit'); const tickets = require('../src/conversations/tickets');
   const appBefore = recruit.repostApplicationPanel; const tickBefore = tickets.repostTicketPanel;
   cc.refreshChecklist = async () => { order.push('cc'); return true; };
   staffControls.refresh = async () => { order.push('staff'); return true; };
@@ -677,7 +677,7 @@ test('index.js startup: the three folded panels are gone, owner-controls is refr
   }
   assert.ok(src.includes("step('panel:owner-controls'"));
   assert.ok(src.includes("step('panel:staff-controls'"));
-  assert.ok(src.includes("require('./owner-controls')"));
+  assert.ok(src.includes("require('./staff/owner-controls')"));
 });
 test('buttons.js routes octl, and the folded flows keep their routes', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'buttons.js'), 'utf8');

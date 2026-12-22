@@ -8,7 +8,7 @@ const assert = require('node:assert');
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
-const womPath = require.resolve('../src/wom');
+const womPath = require.resolve('../src/cards/wom');
 require.cache[womPath] = { id: womPath, filename: womPath, loaded: true, exports: { getGroupCompetitions: async () => [], getCompetition: async () => null } };
 
 let seniorityFixture = null;
@@ -27,7 +27,7 @@ require.cache[storePath].exports = {
 };
 
 const config = require('../src/config');
-const champions = require('../src/champions');
+const champions = require('../src/competitions/champions');
 
 const D = 86400000;
 const END = Date.parse('2026-01-10T00:00:00Z');

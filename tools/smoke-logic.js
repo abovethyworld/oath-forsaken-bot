@@ -33,7 +33,7 @@ if (!fs.existsSync(path.join(DATA_GUARD, '.smoke-sandbox'))) {
     + 'This suite writes data files. Run it through tools/run-suites.sh.');
   process.exit(2);
 }
-const S = require(path.join(__dirname, '..', 'src', 'showoff.js'));
+const S = require(path.join(__dirname, '..', 'src', 'cards', 'showoff.js'));
 const DATA = path.join(__dirname, '..', 'data');
 // Fixtures are derived from the bot's own data files at runtime:
 // the smoke runs against live caches, and the repo carries no real
@@ -44,8 +44,8 @@ const DATA = path.join(__dirname, '..', 'data');
 // partner and name-lookup target); SPACED is an account whose name
 // contains a space.
 const T = require(path.join(__dirname, '..', 'src', 'teams.js'));
-const GD = require(path.join(__dirname, '..', 'src', 'guide.js'));
-const L = require(path.join(__dirname, '..', 'src', 'luck.js'));
+const GD = require(path.join(__dirname, '..', 'src', 'guide', 'guide.js'));
+const L = require(path.join(__dirname, '..', 'src', 'cards', 'luck.js'));
 function readDataJson(name) {
   try { return JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); } catch { return null; }
 }
@@ -191,9 +191,9 @@ function sec(name) {
   // never throws. The live file is restored byte-for-byte
   // afterwards.
   {
-    const RAW = require(path.join(__dirname, '..', 'src', 'luck-data.json'));
+    const RAW = require(path.join(__dirname, '..', 'src', 'cards', 'luck-data.json'));
     const rawRate = (id) => RAW.items[String(id)].sources[0].rate;
-    const luckPath = path.join(__dirname, '..', 'src', 'luck.js');
+    const luckPath = path.join(__dirname, '..', 'src', 'cards', 'luck.js');
     const tunePath = path.join(DATA, 'luck-tuning.json');
     const row = (rep, name) => rep && rep.missing.find((m) => m.name === name);
     const hornOf = (mod) => row(mod.dryReport(
@@ -249,9 +249,9 @@ function sec(name) {
   // retry) writes link data, so it runs in an isolated data sandbox
   // pre-deploy, not against the live caches here.
   {
-    const R = require(path.join(__dirname, '..', 'src', 'recruit.js'));
+    const R = require(path.join(__dirname, '..', 'src', 'applications', 'recruit.js'));
     const U = require(path.join(__dirname, '..', 'src', 'utils.js'));
-    const recruitSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'recruit.js'), 'utf8');
+    const recruitSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'applications', 'recruit.js'), 'utf8');
     const indexSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
     const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config.json'), 'utf8'));
 
@@ -311,7 +311,7 @@ function sec(name) {
 
     // Background check -> panel case, with the panel call stubbed.
     {
-      const WSA = require(path.join(__dirname, '..', 'src', 'wom-sync-alerts.js'));
+      const WSA = require(path.join(__dirname, '..', 'src', 'wom-sync', 'wom-sync-alerts.js'));
       const realAdd = WSA.addApplicantNameCase;
       const calls = [];
       WSA.addApplicantNameCase = async (client, arg) => { calls.push({ client, arg }); return true; };
@@ -516,9 +516,9 @@ function sec(name) {
   // and posts to the checklist thread, so it stays out of this
   // read-only sweep.
   {
-    const recruitSrc3 = fs.readFileSync(path.join(__dirname, '..', 'src', 'recruit.js'), 'utf8');
-    const senioritySrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'seniority.js'), 'utf8');
-    ok('ccinit: recruit imports the checklist addEntry', recruitSrc3.includes("require('./cc-checklist')"));
+    const recruitSrc3 = fs.readFileSync(path.join(__dirname, '..', 'src', 'applications', 'recruit.js'), 'utf8');
+    const senioritySrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'ranks', 'seniority.js'), 'utf8');
+    ok('ccinit: recruit imports the checklist addEntry', recruitSrc3.includes("require('../cc-checklist')"));
     // The checklist call must sit in the non-guest tenure block,
     // after the tenure role add.
     const tenureAt = recruitSrc3.indexOf("if (type !== 'guest') {");
@@ -549,8 +549,8 @@ function sec(name) {
     const { MONTH_MS } = require(path.join(__dirname, '..', 'src', 'utils.js'));
     const RIDS = cfgM.seniority.rankIds;
     const GID = cfgM.guildId;
-    const recruitSrc4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'recruit.js'), 'utf8');
-    const senioritySrc4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'seniority.js'), 'utf8');
+    const recruitSrc4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'applications', 'recruit.js'), 'utf8');
+    const senioritySrc4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'ranks', 'seniority.js'), 'utf8');
     const indexSrc4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
 
     // Wiring: the approval path writes standing once (denials write
@@ -735,8 +735,8 @@ function sec(name) {
         channels: { cache: { get: () => null } },
       };
       const fakeClient = { guilds: { cache: { get: (id) => (id === GID ? fakeGuild : null) } } };
-      const tenurePath = require.resolve(path.join(__dirname, '..', 'src', 'tenure.js'));
-      const seniorityPath = require.resolve(path.join(__dirname, '..', 'src', 'seniority.js'));
+      const tenurePath = require.resolve(path.join(__dirname, '..', 'src', 'ranks', 'tenure.js'));
+      const seniorityPath = require.resolve(path.join(__dirname, '..', 'src', 'ranks', 'seniority.js'));
       delete require.cache[tenurePath];
       delete require.cache[seniorityPath];
       const SEN = require(seniorityPath);
@@ -779,16 +779,16 @@ function sec(name) {
   // while still proving which writer each path lands on. Fake ids
   // and names throughout, per the repo rule.
   {
-    const SL = require(path.join(__dirname, '..', 'src', 'staff-link.js'));
-    const LR = require(path.join(__dirname, '..', 'src', 'link-requests.js'));
-    const slSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'staff-link.js'), 'utf8');
-    const lrSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'link-requests.js'), 'utf8');
+    const SL = require(path.join(__dirname, '..', 'src', 'staff', 'staff-link.js'));
+    const LR = require(path.join(__dirname, '..', 'src', 'website', 'link-requests.js'));
+    const slSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'staff', 'staff-link.js'), 'utf8');
+    const lrSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'website', 'link-requests.js'), 'utf8');
     const indexSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
     const buttonsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'buttons.js'), 'utf8');
 
     // The Link an RSN button now lives on the Staff Controls panel:
     // Danger, the exact label and customId, routed to this module.
-    const SC = require(path.join(__dirname, '..', 'src', 'staff-controls.js'));
+    const SC = require(path.join(__dirname, '..', 'src', 'staff', 'staff-controls.js'));
     const panelJson = JSON.stringify(SC.buildButtons().map((r) => r.toJSON()));
     ok('stafflink: Staff Controls button is labelled Link an RSN', panelJson.includes('"label":"Link an RSN"') && panelJson.includes('stafflink:open'), panelJson);
     ok('stafflink: Staff Controls button is Danger', panelJson.includes('"style":4'), panelJson);
@@ -928,7 +928,7 @@ function sec(name) {
 
     // M1/M2.3: snapshot builder shape and the leave hook.
     {
-      const PC = require(path.join(__dirname, '..', 'src', 'plugin-connect.js'));
+      const PC = require(path.join(__dirname, '..', 'src', 'website', 'plugin-connect.js'));
       const fakeGuild = {
         id: 'G1',
         roles: { cache: new Map([['G1', { id: 'G1', name: '@everyone' }], ['R1', { id: 'R1', name: 'Member' }]]) },
@@ -950,10 +950,10 @@ function sec(name) {
   // member-update watch when any standing role lands. The predicate
   // matrix runs on config role ids; the wiring checks read source.
   {
-    const NC = require(path.join(__dirname, '..', 'src', 'not-in-clan.js'));
+    const NC = require(path.join(__dirname, '..', 'src', 'reminders', 'not-in-clan.js'));
     const cfgN = require(path.join(__dirname, '..', 'src', 'config.js'));
     const indexSrcN = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
-    const recruitSrcN = fs.readFileSync(path.join(__dirname, '..', 'src', 'recruit.js'), 'utf8');
+    const recruitSrcN = fs.readFileSync(path.join(__dirname, '..', 'src', 'applications', 'recruit.js'), 'utf8');
     const marker = '1568425058823569468';
 
     const standing = NC.standingRoleIds();
@@ -986,14 +986,14 @@ function sec(name) {
       NC.shouldRemoveMarker({ isBot: false, roleIds: new Set([marker, cfgN.roles.oathForsakersId]) }) === false);
 
     ok('notinclan: approval path removes the marker',
-      recruitSrcN.includes("require('./not-in-clan')") && recruitSrcN.includes("target.roles.remove(markerId, 'Approved; no longer waiting')"));
+      recruitSrcN.includes("require('../reminders/not-in-clan')") && recruitSrcN.includes("target.roles.remove(markerId, 'Approved; no longer waiting')"));
     ok('notinclan: join path grants the marker',
-      indexSrcN.includes("require('./not-in-clan')") && indexSrcN.includes("member.roles.add(markerRole, 'New joiner; not in the clan yet')"));
+      indexSrcN.includes("require('./reminders/not-in-clan')") && indexSrcN.includes("member.roles.add(markerRole, 'New joiner; not in the clan yet')"));
     ok('notinclan: update watch is wired in index',
       indexSrcN.includes('handleNotInClanUpdate(newMember)'));
     ok('notinclan: watch removal is logged once and errors are not swallowed',
-      fs.readFileSync(path.join(__dirname, '..', 'src', 'not-in-clan.js'), 'utf8').includes('[not-in-clan] Removed the Not in the Clan Yet marker')
-        && fs.readFileSync(path.join(__dirname, '..', 'src', 'not-in-clan.js'), 'utf8').includes("console.error('[not-in-clan] Marker removal failed:'"));
+      fs.readFileSync(path.join(__dirname, '..', 'src', 'reminders', 'not-in-clan.js'), 'utf8').includes('[not-in-clan] Removed the Not in the Clan Yet marker')
+        && fs.readFileSync(path.join(__dirname, '..', 'src', 'reminders', 'not-in-clan.js'), 'utf8').includes("console.error('[not-in-clan] Marker removal failed:'"));
   }
 
   sec('W. card refresh');
@@ -1203,16 +1203,16 @@ function sec(name) {
   // run against a fixture membership.json with fake ids; the
   // file is restored byte for byte afterwards.
   {
-    const WC = require(path.join(__dirname, '..', 'src', 'website-controls.js'));
+    const WC = require(path.join(__dirname, '..', 'src', 'staff', 'website-controls.js'));
     const storeW = require(path.join(__dirname, '..', 'src', 'store.js'));
     const cfgW = require(path.join(__dirname, '..', 'src', 'config.js'));
     const { Collection } = require('discord.js');
-    const wcSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'website-controls.js'), 'utf8');
+    const wcSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'staff', 'website-controls.js'), 'utf8');
     const wcIndexSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
 
     // The Set standing button now lives on the Owner Controls panel
     // (webctl:open, Primary); this module has no standing panel left.
-    const OC = require(path.join(__dirname, '..', 'src', 'owner-controls.js'));
+    const OC = require(path.join(__dirname, '..', 'src', 'staff', 'owner-controls.js'));
     const wcPanelJson = JSON.stringify(OC.buildButtons().map((r) => r.toJSON()));
     ok('webctl: Owner Controls carries the Set standing button on webctl:open',
       wcPanelJson.includes('"label":"Set standing"') && wcPanelJson.includes('webctl:open'), wcPanelJson);
@@ -1336,7 +1336,7 @@ function sec(name) {
   // with a fake guild and thread; every touched file is restored
   // byte for byte afterwards.
   {
-    const LC = require(path.join(__dirname, '..', 'src', 'leaver-cleanup.js'));
+    const LC = require(path.join(__dirname, '..', 'src', 'leavers', 'leaver-cleanup.js'));
     const storeC = require(path.join(__dirname, '..', 'src', 'store.js'));
     const cfgCl = require(path.join(__dirname, '..', 'src', 'config.js'));
     const { Collection } = require('discord.js');
@@ -1522,8 +1522,8 @@ function sec(name) {
 
   // ---- leaver cleanup part 2 (day-7 close) ----
   {
-    const LC2 = require(path.join(__dirname, '..', 'src', 'leaver-cleanup.js'));
-    const PC2 = require(path.join(__dirname, '..', 'src', 'plugin-connect.js'));
+    const LC2 = require(path.join(__dirname, '..', 'src', 'leavers', 'leaver-cleanup.js'));
+    const PC2 = require(path.join(__dirname, '..', 'src', 'website', 'plugin-connect.js'));
     const cfg2 = require(path.join(__dirname, '..', 'src', 'config.js'));
     const DAY2 = 24 * 3600 * 1000;
     const NOW2 = Date.now();
@@ -1714,7 +1714,7 @@ function sec(name) {
   ok('staff-help: not registered (removed Dec 14, 2026; folded into Staff Controls)',
     !staffCmd);
   {
-    const SC = require(path.join(__dirname, '..', 'src', 'staff-controls.js'));
+    const SC = require(path.join(__dirname, '..', 'src', 'staff', 'staff-controls.js'));
     const scDesc = SC.buildEmbed().toJSON().description;
     ok('staff-help: its wording lives on the Staff Controls panel',
       scDesc.includes('Force unlink - Clears an RSN link for a member.')
@@ -1728,7 +1728,7 @@ function sec(name) {
   // panel-text.json map; a data/guide-content.json is a legacy shadow
   // that nothing reads and the boot check flags when it diverges.
   {
-    const PT = require(path.join(__dirname, '..', 'src', 'panel-text.js'));
+    const PT = require(path.join(__dirname, '..', 'src', 'guide', 'panel-text.js'));
     const os = require('node:os');
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-guide-'));
     const pt = PT.createPanelText({ dataDir: tmp });
@@ -1743,7 +1743,7 @@ function sec(name) {
         && !fs.existsSync(path.join(tmp, 'guide-content.json')));
     ok('panel-text: guide get + isOverridden reflect the override',
       pt.get(key) === 'Officer wording line one\nOfficer line two' && pt.isOverridden(key) === true);
-    const bundledDoc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'guide-content.json'), 'utf8'));
+    const bundledDoc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'guide', 'guide-content.json'), 'utf8'));
     const merged = pt.guideContent();
     const mergedPage = merged.pages.find((p) => p.slug === 'getting-started');
     const othersMatch = merged.pages.filter((p) => p.slug !== 'getting-started')
@@ -1773,10 +1773,10 @@ function sec(name) {
     const dataDir = path.join(__dirname, '..', 'data');
     const shadowPath = path.join(dataDir, 'guide-content.json');
     if (!fs.existsSync(shadowPath)) {
-      const doc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'guide-content.json'), 'utf8'));
+      const doc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'guide', 'guide-content.json'), 'utf8'));
       doc.pages.find((p) => p.slug === 'getting-started').short = ['SHADOW TEXT THAT MUST NEVER SERVE'];
       fs.writeFileSync(shadowPath, JSON.stringify(doc));
-      const gPath = require.resolve(path.join(__dirname, '..', 'src', 'guide.js'));
+      const gPath = require.resolve(path.join(__dirname, '..', 'src', 'guide', 'guide.js'));
       delete require.cache[gPath];
       const GD2 = require(gPath);
       const ix2 = fakeIx('help:setup');
@@ -1802,8 +1802,8 @@ function sec(name) {
   // checklist channel. Every file the fixtures touch is restored
   // byte for byte afterwards.
   {
-    const ws = require(path.join(__dirname, '..', 'src', 'wom-sync-alerts.js'));
-    const womM = require(path.join(__dirname, '..', 'src', 'wom.js'));
+    const ws = require(path.join(__dirname, '..', 'src', 'wom-sync', 'wom-sync-alerts.js'));
+    const womM = require(path.join(__dirname, '..', 'src', 'cards', 'wom.js'));
     const guildCacheM = require(path.join(__dirname, '..', 'src', 'guild-cache.js'));
     const cfgW = require(path.join(__dirname, '..', 'src', 'config.js'));
     const indexSrcW = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
@@ -1815,7 +1815,7 @@ function sec(name) {
     // after the connect-code revoke; the sweep timer starts on ready.
     const revokeAtW = indexSrcW.indexOf('revokeCodeFor(member.id)');
     const leaveHookAtW = indexSrcW.indexOf('onWomSyncLeave(client, member)', revokeAtW);
-    ok('womsync: index imports the module', indexSrcW.includes("require('./wom-sync-alerts')"));
+    ok('womsync: index imports the module', indexSrcW.includes("require('./wom-sync/wom-sync-alerts')"));
     ok('womsync: leave hook runs after the connect-code revoke', revokeAtW >= 0 && leaveHookAtW > revokeAtW);
     ok('womsync: daily sweep timer starts on ready', indexSrcW.includes('startWomSyncAlerts(client, run)'));
     ok('womsync: index clears the departed case on rejoin', indexSrcW.includes('onWomSyncRejoin(client, member.id)'));
@@ -1866,7 +1866,7 @@ function sec(name) {
     // Settled cases: a settled RSN missing from the group is not
     // drift, a settled user is not flagged, and a settled group
     // name is not a mystery. Removals are never settled away.
-    const ss = require(path.join(__dirname, '..', 'src', 'sync-settled.js'));
+    const ss = require(path.join(__dirname, '..', 'src', 'wom-sync', 'sync-settled.js'));
     ok('settled: a missing settled file reads as nothing settled',
       ss.loadSettled().userIds.size === 0 && ss.loadSettled().rsns.size === 0);
     ok('settled: matching folds case and underscores',
@@ -2065,7 +2065,7 @@ function sec(name) {
     // the file, a second record for the same departure merges
     // instead of wiping them, ids are pulled off a link entry's
     // verified map, and a legacy entry with no ids loads clean.
-    const depMod = require(path.join(__dirname, '..', 'src', 'departed.js'));
+    const depMod = require(path.join(__dirname, '..', 'src', 'leavers', 'departed.js'));
     depMod.recordDeparture('u-idtest', 'Id Test', ['Alpha Name', 'Beta Name'], 'leave', { 'alpha name': 111 });
     depMod.recordDeparture('u-idtest', 'Id Test', ['Alpha Name', 'Beta Name'], 'leave', { 'beta name': 222 });
     const idRoundTrip = depMod.loadDeparted()['u-idtest'];
@@ -2171,7 +2171,7 @@ function sec(name) {
     // Settled writer: appends rsns, keeps userIds and hand edits,
     // creates the file, refuses to overwrite a corrupt one.
     {
-      const settledM = require(path.join(__dirname, '..', 'src', 'sync-settled.js'));
+      const settledM = require(path.join(__dirname, '..', 'src', 'wom-sync', 'sync-settled.js'));
       const sp = settledM.SETTLED_FILE;
       const before = fs.existsSync(sp) ? fs.readFileSync(sp) : null;
       try {
@@ -2437,7 +2437,7 @@ function sec(name) {
         JSON.stringify(pingsOwed.map((p) => p.content)));
       ok('womsync: no CC Updater role is pinged anywhere in the flow',
         !sentW.some((x) => typeof x.content === 'string' && x.content.includes(cfgW.ccChecklist.ccUpdaterRoleId)));
-      const depM = require(path.join(__dirname, '..', 'src', 'departed.js'));
+      const depM = require(path.join(__dirname, '..', 'src', 'leavers', 'departed.js'));
       ok('womsync: the leave hook snapshots the departure',
         !!depM.loadDeparted()[UW.leaver] && depM.loadDeparted()[UW.leaver].rsns.includes('Leaver Rsn'));
       const sendsAfterLeave = sentW.length;
@@ -2645,7 +2645,7 @@ function sec(name) {
       await ws.onMemberRejoin(fakeClientW, UW.leaver);
       ok('womsync: a rejoin clears the departed entry', !depM.loadDeparted()[UW.leaver]);
       const ccSrcW = fs.readFileSync(path.join(__dirname, '..', 'src', 'cc-checklist.js'), 'utf8');
-      const wsSrcW = fs.readFileSync(path.join(__dirname, '..', 'src', 'wom-sync-alerts.js'), 'utf8');
+      const wsSrcW = fs.readFileSync(path.join(__dirname, '..', 'src', 'wom-sync', 'wom-sync-alerts.js'), 'utf8');
       const btnSrcW = fs.readFileSync(path.join(__dirname, '..', 'src', 'buttons.js'), 'utf8');
       ok('ccwom: the CC checklist no longer creates WOM entries and the flow does not call it',
         !ccSrcW.includes('addWomEntry') && !ccSrcW.includes('removeWomEntry') && !wsSrcW.includes('addWomEntry')
@@ -2671,13 +2671,13 @@ function sec(name) {
   // data files with fake members. Every file the fixtures touch is
   // restored byte for byte afterwards.
   {
-    const rw = require(path.join(__dirname, '..', 'src', 'role-watch.js'));
+    const rw = require(path.join(__dirname, '..', 'src', 'staff', 'role-watch.js'));
     const cfgR = require(path.join(__dirname, '..', 'src', 'config.js'));
     const guildCacheR = require(path.join(__dirname, '..', 'src', 'guild-cache.js'));
-    const compRosterM = require(path.join(__dirname, '..', 'src', 'comp-roster.js'));
+    const compRosterM = require(path.join(__dirname, '..', 'src', 'competitions', 'comp-roster.js'));
     const womWarmM = require(path.join(__dirname, '..', 'src', 'wom-warm.js'));
     const indexSrcR = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
-    const womSyncSrcR = fs.readFileSync(path.join(__dirname, '..', 'src', 'wom-sync-alerts.js'), 'utf8');
+    const womSyncSrcR = fs.readFileSync(path.join(__dirname, '..', 'src', 'wom-sync', 'wom-sync-alerts.js'), 'utf8');
     const GIDR = cfgR.guildId;
     const IRON = cfgR.roles.member;
     const UNBOUND = cfgR.roles.main; // a label only, never an access role
@@ -2692,7 +2692,7 @@ function sec(name) {
     // the old weekly uncovered-members report is no longer called
     // (its module and its other functions stay in place).
     ok('rolewatch: index hooks the watcher into GuildMemberUpdate',
-      indexSrcR.includes("require('./role-watch')")
+      indexSrcR.includes("require('./staff/role-watch')")
       && indexSrcR.includes('onRoleWatchUpdate(client, oldMember, newMember)'));
     ok('rolewatch: the role sweep rides the daily WOM pass',
       womSyncSrcR.includes('roleWatch.runSweep(client, { rethrow: true })'));
@@ -2702,7 +2702,7 @@ function sec(name) {
       && typeof womWarmM.reportUncoveredMembers === 'function');
 
     // Panel strings, word for word (approved Nov 26, 2026).
-    const PT = require(path.join(__dirname, '..', 'src', 'role-sync-panel.js')).TEXT;
+    const PT = require(path.join(__dirname, '..', 'src', 'ranks', 'role-sync-panel.js')).TEXT;
     ok('rolesync: panel strings word for word',
       PT.title === '⛧ Role Sync ⛧'
       && PT.flagsHeading === 'Needs a staff call'
@@ -2808,7 +2808,7 @@ function sec(name) {
     writeFixtureR('cc-checklist.json', { entries: [], messageId: null, page: 0 });
     try { fs.unlinkSync(path.join(DATA, 'role-watch.json')); } catch {}
 
-    const panelM = require(path.join(__dirname, '..', 'src', 'role-sync-panel.js'));
+    const panelM = require(path.join(__dirname, '..', 'src', 'ranks', 'role-sync-panel.js'));
     const settledPathR = path.join(DATA, 'sync-settled.json');
     const savedSettledR = fs.existsSync(settledPathR) ? fs.readFileSync(settledPathR) : null;
     const stateFileR = path.join(DATA, 'role-watch.json');
@@ -3038,7 +3038,7 @@ function sec(name) {
         replies.length === 1 && replies[0].content === 'That button is for staff only.' && replies[0].ephemeral === true);
       replies.length = 0;
       await panelM.handleRoleSyncButton(mkInteraction(`rsync:fix:${GROUP.valid}`, true));
-      const wcM = require(path.join(__dirname, '..', 'src', 'website-controls.js'));
+      const wcM = require(path.join(__dirname, '..', 'src', 'staff', 'website-controls.js'));
       const expectPayload = wcM.standingPayload(GIDR, GROUP.valid);
       ok('rolesync: Fix on a live flag replies with the standing payload',
         replies.length === 1 && replies[0].ephemeral === true
@@ -3307,7 +3307,7 @@ function sec(name) {
       totalOpts.length === 1 && totalOpts[0].name === 'player' && !totalOpts[0].required);
     ok('total: !total is in the text command map',
       typeof S.handleTotalCommand === 'function'
-      && /const \{[^}]*\bhandleTotalCommand\b[^}]*\} = require\('\.\/showoff'\)/.test(totalSrcIdx)
+      && /const \{[^}]*\bhandleTotalCommand\b[^}]*\} = require\('\.\/cards\/showoff'\)/.test(totalSrcIdx)
       && totalSrcIdx.includes("else if (cmd === 'total') await handleTotalCommand(message, parts.slice(1));"));
 
     const wcPath = path.join(DATA, 'wom-cache-v3.json');
@@ -3398,7 +3398,7 @@ function sec(name) {
     } finally {
       global.fetch = realFetch;
     }
-    const recruitSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'recruit.js'), 'utf8');
+    const recruitSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'applications', 'recruit.js'), 'utf8');
     const hookAt = recruitSrc.indexOf('skillsCardAttachment');
     ok('skills approval: recruit.js references the helper exactly once',
       hookAt >= 0 && recruitSrc.indexOf('skillsCardAttachment', hookAt + 1) === -1);
@@ -3406,7 +3406,7 @@ function sec(name) {
     const approveAt = recruitSrc.indexOf("decision === 'approve'");
     ok('skills approval: hook sits in the submit path, before the decision handler',
       createAt >= 0 && hookAt > createAt && approveAt > hookAt);
-    const showSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'showoff.js'), 'utf8');
+    const showSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'cards', 'showoff.js'), 'utf8');
     const fnAt = showSrc.indexOf('async function skillsCardAttachment');
     const fnBody = showSrc.slice(fnAt, showSrc.indexOf('\n}\n', fnAt));
     ok('skills approval: helper has no gate and no cooldown call',
@@ -3416,7 +3416,7 @@ function sec(name) {
 
   sec('AE. bump tool public panel');
   {
-    const BT = require(path.join(__dirname, '..', 'src', 'bump-tool.js'));
+    const BT = require(path.join(__dirname, '..', 'src', 'community', 'bump-tool.js'));
     const st = {
       lastBumpedAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
       lastBumpedBy: 'u1',
@@ -3431,14 +3431,14 @@ function sec(name) {
     ok('bump panel: crimson embed, medals on the top 3, no footer or instruction line', emb.color === 0xA31621 && emb.title === '\u{1F4E3} Bump' && !emb.footer && emb.description.includes('\u{1F948} Kagaku') && emb.description.includes('\u{1F949} Ben Lad Iron') && emb.description.includes('by <@u1>') && !emb.description.includes('tap **I bumped**'));
     const emb2 = BT.publicPanelEmbed({}).toJSON();
     ok('bump panel: empty state is ready with no board', emb2.description.includes('Ready to bump') && !emb2.description.includes('Top bumpers'));
-    const btSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'bump-tool.js'), 'utf8');
+    const btSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'bump-tool.js'), 'utf8');
     ok('bump panel: public gate names members and Friends', btSrc.includes('Only members and Friends of the Clan can log a bump.'));
     ok('bump panel: config carries the public channel', Boolean(require(path.join(__dirname, '..', 'src', 'config.js')).bumpTool.publicChannelId));
     const btCfg = require(path.join(__dirname, '..', 'src', 'config.js'));
     ok('bump ping: config carries the bumper role', btCfg.bumpTool.pingRoleId === '1575970815638241321');
     const clanPanel = btCfg.rolePanels.find((p) => p.title.includes('Clan Roles'));
     ok('bump ping: clan roles panel carries the bumper button and line', Boolean(clanPanel) && clanPanel.buttons.some((b) => b.roleId === '1575970815638241321') && clanPanel.description.includes('recruitment thread needs a bump'));
-    const btSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'bump-tool.js'), 'utf8');
+    const btSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'bump-tool.js'), 'utf8');
     ok('bump ping: reminder prefers the role ping', btSrc2.includes('pingRoleId ? `<@&${pingRoleId}> `'));
     ok('bump ping: reminder posts in the public channel, no staff thread left', !btSrc2.includes('fetchThread') && btSrc2.includes('const channel = await fetchPublicChannel(client);'));
   }
@@ -3446,13 +3446,13 @@ function sec(name) {
   sec('AE2. bump reminder has no quiet window');
   {
     const { DateTime, Settings } = require('luxon');
-    const btSrcQ = fs.readFileSync(path.join(__dirname, '..', 'src', 'bump-tool.js'), 'utf8');
+    const btSrcQ = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'bump-tool.js'), 'utf8');
     ok('bump quiet: no hour-of-day early return left in checkBumpTool', !/now\.hour\s*</.test(btSrcQ));
     const stateQ = path.join(__dirname, '..', 'data', 'bump-tool.json');
     const hadQ = fs.existsSync(stateQ) ? fs.readFileSync(stateQ) : null;
     const realNow = Settings.now;
     const cfgQ = require(path.join(__dirname, '..', 'src', 'config.js'));
-    const BTQ = require(path.join(__dirname, '..', 'src', 'bump-tool.js'));
+    const BTQ = require(path.join(__dirname, '..', 'src', 'community', 'bump-tool.js'));
     try {
       // 3 AM New York, last bump 3 hours ago: the due ping is overdue.
       const at3 = DateTime.fromISO('2026-12-04T03:00:00', { zone: 'America/New_York' });
@@ -3483,7 +3483,7 @@ function sec(name) {
 
   sec('AG. event suggestions panel');
   {
-    const SG = require(path.join(__dirname, '..', 'src', 'suggestions.js'));
+    const SG = require(path.join(__dirname, '..', 'src', 'community', 'suggestions.js'));
     const p = SG.eventSuggestPanelPayload();
     const emb = p.embeds[0].toJSON();
     ok('event suggest: panel carries the question', emb.color === 0x6b0e0e && emb.title === '⛧ Event Suggestions ⛧' && emb.description.includes('What events do you want to see us run?') && emb.description.includes('Skilling or') && emb.description.includes('PvM.') && emb.description.includes('<:bluepartyhat:1559102058555113583>') && emb.description.includes('\n\n'));
@@ -3491,7 +3491,7 @@ function sec(name) {
     ok('event suggest: one button opens the events modal', btn.custom_id === 'suggest:open:events' && btn.label === 'Suggest an Event');
     const anonBtn = p.components[0].components[1].toJSON();
     ok('event suggest: second button opens the anonymous events modal', anonBtn.custom_id === 'suggest:open:events:anon' && anonBtn.label === 'Suggest an Event Anonymously');
-    const sgSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'suggestions.js'), 'utf8');
+    const sgSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'suggestions.js'), 'utf8');
     ok('event suggest: modal carries the placeholder hints', sgSrc.includes("setPlaceholder('e.g. Wintertodt mass')") && sgSrc.includes("setPlaceholder('What is it, when should we run it, anything else?')"));
     ok('event suggest: events-anon wired through both handlers', sgSrc.includes("'suggest:modal:events:anon'") && sgSrc.includes("'suggest:open:events:anon'"));
     ok('event suggest: config carries the events chat channel', Boolean(require(path.join(__dirname, '..', 'src', 'config.js')).channels.eventsChat));
@@ -3501,7 +3501,7 @@ function sec(name) {
   {
     const src = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
     const J = require(path.join(__dirname, '..', 'src', 'jobs.js'));
-    const BT2 = require(path.join(__dirname, '..', 'src', 'bump-tool.js'));
+    const BT2 = require(path.join(__dirname, '..', 'src', 'community', 'bump-tool.js'));
     const U = require(path.join(__dirname, '..', 'src', 'utils.js'));
     // B7: effective mentions
     const withRole = BT2.reminderPayload('123456789012345678', 'u9');
@@ -3510,7 +3510,7 @@ function sec(name) {
     ok('B7: user fallback carries allowedMentions users', JSON.stringify(withUser.allowedMentions) === JSON.stringify({ users: ['555'] }) && withUser.content.startsWith('<@555> '));
     ok('B7: no ping configured pings no one', JSON.stringify(BT2.reminderPayload(undefined, undefined).allowedMentions) === JSON.stringify({ parse: [] }));
     // B9
-    const btS = src('bump-tool.js');
+    const btS = src('community/bump-tool.js');
     ok('B9: checkBumpTool clears the reminder id on 10008', btS.includes('err.code === 10008') && btS.includes('state.reminderMessageId = null;') && btS.includes('channel.messages.fetch(state.reminderMessageId)'));
     // B12: due logic
     const T0 = Date.parse('2026-11-28T12:00:00Z');
@@ -3545,7 +3545,7 @@ function sec(name) {
     ok('B11: startup sweep steps run through run(name, fn)', ix.includes('const step = (name, fn, label) => run(name') && !ix.includes("jobStatus.recordFail('startup-sweep', err)"));
     ok('B34: event-loop lag over 60s exits for restart', /lag > 60 \* 1000\) \{[\s\S]*?process\.exit\(1\)/.test(ix));
     ok('B36c: unhandledRejection alerts Bot Health', /unhandledRejection[\s\S]{0,400}alertHealth/.test(ix));
-    ok('B36a: WOM sync and role-watch sweeps run through run()', src('wom-sync-alerts.js').includes("track('wom-sync-sweep'") && src('wom-sync-alerts.js').includes("track('role-watch-sweep'") && ix.includes('startWomSyncAlerts(client, run)'));
+    ok('B36a: WOM sync and role-watch sweeps run through run()', src('wom-sync/wom-sync-alerts.js').includes("track('wom-sync-sweep'") && src('wom-sync/wom-sync-alerts.js').includes("track('role-watch-sweep'") && ix.includes('startWomSyncAlerts(client, run)'));
     // B36b
     const PER = { a: J.DAY_MS, b: 60 * 1000, c: J.HOUR_MS };
     const st = { a: { lastOk: new Date(T0 - 49 * 3600e3).toISOString() }, b: { lastOk: new Date(T0 - 30 * 1000).toISOString() }, c: { lastOk: new Date(T0 - 3 * 3600e3).toISOString() }, d: { lastOk: '2000-01-01T00:00:00Z' } };
@@ -3562,10 +3562,10 @@ function sec(name) {
       const got = await U.needChannel({ channels: { fetch: async () => thread } }, '2', 'test-thread');
       ok('B35: needChannel unarchives a thread and returns it', got === thread && reopened);
     }
-    for (const [file, label] of [['bump-tool.js', 'needChannel(client, s.publicChannelId'], ['event-calendar.js', 'needChannel(client, channelId'], ['permissions.js', 'needChannel(client, logId'], ['leaver-cleanup.js', 'needChannel(client, threadId'], ['wom-sync-alerts.js', 'needChannel(client, threadId'], ['cc-checklist.js', 'needChannel(guild.client, CC_THREAD_ID']]) {
+    for (const [file, label] of [['community/bump-tool.js', 'needChannel(client, s.publicChannelId'], ['community/event-calendar.js', 'needChannel(client, channelId'], ['staff/permissions.js', 'needChannel(client, logId'], ['leavers/leaver-cleanup.js', 'needChannel(client, threadId'], ['wom-sync/wom-sync-alerts.js', 'needChannel(client, threadId'], ['cc-checklist.js', 'needChannel(guild.client, CC_THREAD_ID']]) {
       ok(`B35: ${file} uses needChannel at its silent-return site`, src(file).includes(label));
     }
-    ok('B35: role-watch skipped sweep alerts Bot Health', src('role-watch.js').includes("'missing:role-watch roster'"));
+    ok('B35: role-watch skipped sweep alerts Bot Health', src('staff/role-watch.js').includes("'missing:role-watch roster'"));
     ok('B13: cc-checklist has no cache-only thread lookups left', !src('cc-checklist.js').includes('channels.cache.get(CC_THREAD_ID)'));
     // B40
     const ids = J.collectConfigIds({
@@ -3626,7 +3626,7 @@ function sec(name) {
           members: { cache: new Map(), fetch: async () => { throw new Error('Unknown Member'); } },
         };
         const gClient = { channels: { fetch: async () => { throw new Error('nope'); } } };
-        const doc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'guide-content.json'), 'utf8'));
+        const doc = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'guide', 'guide-content.json'), 'utf8'));
         doc.pages.find((p) => p.slug === 'safety').short = ['Tampered line'];
         fs.writeFileSync(shadowPath, JSON.stringify(doc));
         const gposts = [];
@@ -3634,7 +3634,7 @@ function sec(name) {
         ok('B40: probe flags a diverged guide shadow in the same post',
           gposts.length === 1 && gposts[0].includes('guide-content.json') && gposts[0].includes('safety'),
           gposts.join(' | ').slice(0, 200));
-        fs.writeFileSync(shadowPath, fs.readFileSync(path.join(__dirname, '..', 'src', 'guide-content.json'), 'utf8'));
+        fs.writeFileSync(shadowPath, fs.readFileSync(path.join(__dirname, '..', 'src', 'guide', 'guide-content.json'), 'utf8'));
         const gposts2 = [];
         await J.runConfigProbe(gClient, gGuild, { channels: { rules: '222222222222222222' } }, async (c, k, t) => { gposts2.push(t); });
         ok('B40: probe stays quiet when the shadow matches the bundled guide', gposts2.length === 0,
@@ -3647,9 +3647,9 @@ function sec(name) {
   sec('AUDIT-2. member-facing safety + correctness (B1-B33)');
   {
     const rd = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
-    const sg = rd('suggestions.js'); const tm = rd('teams.js'); const ixs = rd('index.js');
-    const cc = rd('cc-checklist.js'); const tk = rd('tickets.js'); const ut = rd('utils.js');
-    const sl = rd('staff-link.js'); const rc = rd('recruit.js'); const wp = rd('wipe.js'); const bt = rd('bump-tool.js');
+    const sg = rd('community/suggestions.js'); const tm = rd('teams.js'); const ixs = rd('index.js');
+    const cc = rd('cc-checklist.js'); const tk = rd('conversations/tickets.js'); const ut = rd('utils.js');
+    const sl = rd('staff/staff-link.js'); const rc = rd('applications/recruit.js'); const wp = rd('staff/wipe.js'); const bt = rd('community/bump-tool.js');
     ok('B1: anon gate names the audience and the denial text', sg.includes('Anonymous suggestions are members and Friends of the Clan only. You can still post one with your name on it.') && sg.includes('if (anon) {') && sg.includes('config.roles.member') && sg.includes('isStaff(interaction)'));
     ok('B1: anon post sends one mod-log line with no mentions', sg.includes('config.channels.modLog') && sg.includes('Anonymous suggestion posted in <#${channel.id}> by <@${interaction.user.id}>') && /allowedMentions: \{ parse: \[\] \}/.test(sg));
     ok('B2: suggestion title + details escaped at render', sg.includes('.setTitle(escapeMarkdown(title))') && sg.includes('.setDescription(escapeMarkdown(details))'));
@@ -3665,7 +3665,7 @@ function sec(name) {
     ok('B18: missing wipe channel has its own reply', wp.includes('Wipe channel not found. It is not set up.') && wp.includes('A wipe is already running here.'));
     ok('B33: deferred interaction gets an editReply error', ixs.includes('interaction.deferred && !interaction.replied') && ixs.includes('interaction.editReply({ content: \'Something went wrong. Try again.\''));
     ok('B15: refresh callers skip on non-10008 errors', cc.includes('safeFetchResult') && cc.includes('res.error && !res.gone'));
-    const wcB15 = fs.readFileSync(path.join(__dirname, '..', 'src', 'website-controls.js'), 'utf8');
+    const wcB15 = fs.readFileSync(path.join(__dirname, '..', 'src', 'staff', 'website-controls.js'), 'utf8');
     ok('B15: staff-link and website-controls no longer post panels (nothing to skip)', !sl.includes('channel.messages.fetch') && !wcB15.includes('channel.messages.fetch'));
     const hsStart = rc.indexOf('async function handleModalSubmit');
     const hsBody = rc.slice(hsStart, rc.indexOf('async function checkNamesInBackground'));
@@ -3682,7 +3682,7 @@ function sec(name) {
       ok(`review4: ${nm} defers before it marks the thread decided`, b.indexOf('interaction.deferReply') > 0 && b.indexOf('interaction.deferReply') < b.indexOf('markThreadDecided('));
     }
     ok('review4: a throw after the mark clears it and tells staff', rc.includes('function clearThreadDecided') && rc.split('await reportDecisionFailure(interaction, thread, err)').length === 3);
-    const lcB = fs.readFileSync(path.join(__dirname, '..', 'src', 'leaver-cleanup.js'), 'utf8');
+    const lcB = fs.readFileSync(path.join(__dirname, '..', 'src', 'leavers', 'leaver-cleanup.js'), 'utf8');
     ok('review5b: restore snapshot covers label and mode roles from config', lcB.includes('config.roles.iron') === false && lcB.includes('roles.iron') && lcB.includes('roles.main') && lcB.includes('config.teams.modeRoles') && lcB.includes('...labelAndModeRoleIds()'));
     ok('review6: a Main / Ironman re-tap after the modal closes is the same step', rc.includes('p.track = track') && rc.includes("track === 'member' && (p.type === 'iron' || p.type === 'main')"));
     const U = require(path.join(__dirname, '..', 'src', 'utils.js'));
@@ -3722,10 +3722,10 @@ function sec(name) {
     // B20 / B38: corrupt files are moved aside and reported, never read as silent empty
     const corruptCases = [
       ['cc-checklist.json', () => require(path.join(SRC3, 'cc-checklist.js')).load(), (v) => Array.isArray(v.entries) && v.entries.length === 0],
-      ['cleanup-cases.json', () => require(path.join(SRC3, 'leaver-cleanup.js')).loadCases(), (v) => Object.keys(v).length === 0],
-      ['champions.json', () => require(path.join(SRC3, 'champions.js')).loadChampions(), (v) => Array.isArray(v) && v.length === 0],
-      ['comp-results.json', () => require(path.join(SRC3, 'champions.js')).loadResults(), (v) => Array.isArray(v) && v.length === 0],
-      ['player-vault.json', () => require(path.join(SRC3, 'wom.js')).loadVault(), (v) => Object.keys(v).length === 0],
+      ['cleanup-cases.json', () => require(path.join(SRC3, 'leavers/leaver-cleanup.js')).loadCases(), (v) => Object.keys(v).length === 0],
+      ['champions.json', () => require(path.join(SRC3, 'competitions/champions.js')).loadChampions(), (v) => Array.isArray(v) && v.length === 0],
+      ['comp-results.json', () => require(path.join(SRC3, 'competitions/champions.js')).loadResults(), (v) => Array.isArray(v) && v.length === 0],
+      ['player-vault.json', () => require(path.join(SRC3, 'cards/wom.js')).loadVault(), (v) => Object.keys(v).length === 0],
       ['user-defaults.json', () => require(path.join(SRC3, 'teams.js')).getUserDefaults('123456789012345678'), (v) => v && Object.keys(v).length === 0],
     ];
     const origErr3 = console.error; console.error = () => {};
@@ -3761,16 +3761,16 @@ function sec(name) {
     console.error = origErr3;
     // B22
     {
-      const W3 = require(path.join(SRC3, 'wom.js'));
+      const W3 = require(path.join(SRC3, 'cards/wom.js'));
       const now = Date.now(); const old = now - 200 * 24 * 3600 * 1000;
       const vault3 = { stale: { fetchedAt: old, stats: {} }, member: { fetchedAt: old, stats: {} }, fresh: { fetchedAt: now - 1000, stats: {} } };
       const dropped = W3.pruneVault(vault3, now, new Set(['member']));
       ok('B22: vault prune drops entries unseen 180+ days, keeps members and fresh ones', dropped === 1 && !('stale' in vault3) && 'member' in vault3 && 'fresh' in vault3);
-      const SO3 = require(path.join(SRC3, 'showoff.js'));
+      const SO3 = require(path.join(SRC3, 'cards/showoff.js'));
       for (let i = 0; i < 700; i++) SO3.lruTouch(SO3.cmpSearchMemo, `q${i}`, { at: 0, names: [] });
       for (let i = 0; i < 700; i++) SO3.lruTouch(SO3.cmpKnownNames, `n${i}`);
       ok('B22: cmpSearchMemo and cmpKnownNames are capped at 500, oldest evicted', SO3.cmpSearchMemo.size === 500 && SO3.cmpKnownNames.size === 500 && !SO3.cmpSearchMemo.has('q0') && SO3.cmpSearchMemo.has('q699') && !SO3.cmpKnownNames.has('n0') && SO3.cmpKnownNames.has('n699'));
-      const LC3 = require(path.join(SRC3, 'leaver-cleanup.js'));
+      const LC3 = require(path.join(SRC3, 'leavers/leaver-cleanup.js'));
       const GID = require(path.join(SRC3, 'config.js')).guildId;
       const friendId = require(path.join(SRC3, 'config.js')).roles.friend;
       const appsFile = path.join(DATA, 'applications.json');
@@ -3837,7 +3837,7 @@ function sec(name) {
     } finally {
       global.fetch = realFetch;
     }
-    const recruitSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'recruit.js'), 'utf8');
+    const recruitSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'applications', 'recruit.js'), 'utf8');
     const hookAt = recruitSrc.indexOf('pvmCardAttachment');
     ok('pvm card: recruit.js references the helper exactly once',
       hookAt >= 0 && recruitSrc.indexOf('pvmCardAttachment', hookAt + 1) === -1);
@@ -3846,7 +3846,7 @@ function sec(name) {
     const approveAt = recruitSrc.indexOf("decision === 'approve'");
     ok('pvm card: hook sits in the submit path after the skills card, before the decision handler',
       createAt >= 0 && skillsAt > createAt && hookAt > skillsAt && approveAt > hookAt);
-    const showSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'showoff.js'), 'utf8');
+    const showSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'cards', 'showoff.js'), 'utf8');
     const fnAt = showSrc.indexOf('async function pvmCardAttachment');
     const fnBody = showSrc.slice(fnAt, showSrc.indexOf('\n}\n', fnAt));
     ok('pvm card: helper has no gate and no cooldown call',
@@ -3860,7 +3860,7 @@ function sec(name) {
   // player names (own, linked, WOM group roster). WOM is stubbed, no
   // live network. Fixture files are restored afterwards.
   {
-    const womZ = require(path.join(__dirname, '..', 'src', 'wom.js'));
+    const womZ = require(path.join(__dirname, '..', 'src', 'cards', 'wom.js'));
     const files = ['rsn-links.json', 'badges.json', 'wom-group.json'];
     const saved = {};
     for (const f of files) { try { saved[f] = fs.readFileSync(path.join(DATA, f), 'utf8'); } catch { saved[f] = null; } }

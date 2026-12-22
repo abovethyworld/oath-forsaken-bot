@@ -19,7 +19,7 @@ require.cache[storePath].exports = { ...realStore, atomicWrite: () => {}, setHea
 
 // Stub the WOM module before champions loads (it is only reached
 // through syncChampions, but keep the load hermetic).
-const womPath = require.resolve('../src/wom');
+const womPath = require.resolve('../src/cards/wom');
 require.cache[womPath] = {
   id: womPath, filename: womPath, loaded: true,
   exports: { getGroupCompetitions: async () => [], getCompetition: async () => null },
@@ -38,8 +38,8 @@ require.cache[membershipPath].exports = {
   computeOwnerMap: (links) => realMembership.computeOwnerMap(links || {}),
 };
 
-const champions = require('../src/champions');
-const tenure = require('../src/tenure');
+const champions = require('../src/competitions/champions');
+const tenure = require('../src/ranks/tenure');
 
 // ---- champions role sync (harness mirrors champions-tests.js) ----
 const ROLE_ID = '900';

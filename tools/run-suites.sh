@@ -54,7 +54,7 @@ trap 'exit 130' INT TERM
 
 cp -r "$ROOT/src" "$ROOT/tools" "$SB/"
 [ -d "$ROOT/test" ] && cp -r "$ROOT/test" "$SB/" || exit 3
-for f in config.json package.json package-lock.json; do [ -f "$ROOT/$f" ] && cp "$ROOT/$f" "$SB/"; done
+for f in config.json package.json package-lock.json FEATURES.md; do [ -f "$ROOT/$f" ] && cp "$ROOT/$f" "$SB/"; done
 [ -d "$ROOT/assets" ] && cp -r "$ROOT/assets" "$SB/"
 [ -d "$ROOT/node_modules" ] && ln -s "$ROOT/node_modules" "$SB/node_modules"
 mkdir -p "$SB/data"

@@ -9,7 +9,7 @@ let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
 const config = require('../src/config');
-const wom = require('../src/wom-sync-alerts');
+const wom = require('../src/wom-sync/wom-sync-alerts');
 
 const INQUISITOR_ID = '1558578613404696596';
 const OWNER_ID = '1558578603359207555';

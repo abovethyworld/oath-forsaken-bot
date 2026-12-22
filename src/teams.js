@@ -22,8 +22,8 @@ const config = require('./config');
 const { atomicWrite } = require('./store');
 const { isStaff, ZAMORAK_RED, DAY_MS, clampDesc } = require('./utils');
 const { postOrEdit } = require('./panel-store');
-const { getStats, getCachedStats } = require('./wom');
-const { getClogPage, getCachedClogPage } = require('./runeprofile');
+const { getStats, getCachedStats } = require('./cards/wom');
+const { getClogPage, getCachedClogPage } = require('./cards/runeprofile');
 const { RSN_SHAPE } = require('./membership');
 
 const STATE_FILE = path.join(__dirname, '..', 'data', 'teams.json');

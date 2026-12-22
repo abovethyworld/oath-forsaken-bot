@@ -12,14 +12,14 @@ const path = require('node:path');
 
 // ---- Stubs, in place before the modules under test load --------------
 let identImpl = async () => null;
-const wom = require('../src/wom');
+const wom = require('../src/cards/wom');
 Object.assign(wom, {
   getStats: async () => null,
   getCachedStats: () => null,
   statsFetchedAt: () => 0,
   getPlayerIdentity: (rsn) => identImpl(rsn),
 });
-const rp = require('../src/runeprofile');
+const rp = require('../src/cards/runeprofile');
 Object.assign(rp, {
   hasCachedClogPages: () => true,
   getCachedClogTotal: () => ({ obtained: 1, total: 2, fresh: true }),
@@ -32,15 +32,15 @@ Object.assign(rp, {
   getCachedClogPageItems: () => null,
   seedCollectionLog: async () => ({ pages: 0 }),
 });
-const icons = require('../src/item-icons');
+const icons = require('../src/cards/item-icons');
 Object.assign(icons, { getItemIcon: async () => null });
 // No network in these tests: every fetch fails at once, so card and
 // site calls fall back the way they do in an outage.
 global.fetch = async () => { throw new TypeError('pass3 tests run offline'); };
 
 const teams = require('../src/teams');
-const pc = require('../src/plugin-connect');
-const S = require('../src/showoff');
+const pc = require('../src/website/plugin-connect');
+const S = require('../src/cards/showoff');
 
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.stack}`); } });

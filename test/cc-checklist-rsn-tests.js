@@ -26,7 +26,7 @@ const thread = {
 const utilsPath = require.resolve('../src/utils');
 const realUtils = require('../src/utils');
 require.cache[utilsPath].exports = { ...realUtils, needChannel: async () => thread };
-const womPath = require.resolve('../src/wom');
+const womPath = require.resolve('../src/cards/wom');
 require.cache[womPath] = { id: womPath, filename: womPath, loaded: true, exports: { getGroupCompetitions: async () => [], getCompetition: async () => null } };
 
 const cc = require('../src/cc-checklist');
@@ -34,7 +34,7 @@ const cc = require('../src/cc-checklist');
 // the panels' words, so pin the card fetch off and let the panels
 // use their embed fallback, whose text is what is asserted here.
 // The card payloads themselves are pinned in staff-cards-tests.js.
-require('../src/showoff').fetchCard = async () => null;
+require('../src/cards/showoff').fetchCard = async () => null;
 
 const guild = { id: 'g', client: {} };
 

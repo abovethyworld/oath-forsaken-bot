@@ -1,5 +1,5 @@
 // Tests for the RSN checklist entry and the batched champions push
-// (src/cc-checklist.js addRsEntry / addEntriesBatch, src/champions.js).
+// (src/cc-checklist.js addRsEntry / addEntriesBatch, src/competitions/champions.js).
 // Run with: node test/cc-checklist-batch-tests.js
 // Stubs only: in-memory store, fake thread. No Discord, no WOM, no data/ writes.
 const assert = require('node:assert');
@@ -38,7 +38,7 @@ const thread = {
 const utilsPath = require.resolve('../src/utils');
 const realUtils = require('../src/utils');
 require.cache[utilsPath].exports = { ...realUtils, needChannel: async () => thread };
-const womPath = require.resolve('../src/wom');
+const womPath = require.resolve('../src/cards/wom');
 require.cache[womPath] = { id: womPath, filename: womPath, loaded: true, exports: { getGroupCompetitions: async () => [], getCompetition: async () => null } };
 
 const cc = require('../src/cc-checklist');
@@ -46,9 +46,9 @@ const cc = require('../src/cc-checklist');
 // the panel's words, so pin the card fetch off and let the panel
 // use its embed fallback, whose text is what is asserted here.
 // The card payload itself is pinned in staff-cards-tests.js.
-require('../src/showoff').fetchCard = async () => null;
+require('../src/cards/showoff').fetchCard = async () => null;
 const config = require('../src/config');
-const champions = require('../src/champions');
+const champions = require('../src/competitions/champions');
 const guild = { id: 'g', client: {} };
 
 let passed = 0; let failed = 0; const queue = [];

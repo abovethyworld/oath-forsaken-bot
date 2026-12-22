@@ -1,6 +1,6 @@
 'use strict';
 
-// Builds src/clue-rates.json from the OSRS Wiki reward casket pages:
+// Builds src/cards/clue-rates.json from the OSRS Wiki reward casket pages:
 // per clue tier, item name -> drop probability (smallest fraction in the
 // item's drop-table row). Used by the !clog clues summary card to pick a
 // player's rarest unlocked items per tier. Re-run when Jagex adds clue
@@ -36,7 +36,7 @@ function parseRates(html) {
     out[tier] = parseRates(await res.text());
     console.log(tier, Object.keys(out[tier]).length, 'items');
   }
-  const dest = process.env.CLUE_RATES_OUT || path.join(__dirname, '..', 'src', 'clue-rates.json');
+  const dest = process.env.CLUE_RATES_OUT || path.join(__dirname, '..', 'src', 'cards', 'clue-rates.json');
   fs.writeFileSync(dest, JSON.stringify(out, null, 1));
   console.log('wrote', dest);
 })().catch((e) => { console.error(e); process.exit(1); });
