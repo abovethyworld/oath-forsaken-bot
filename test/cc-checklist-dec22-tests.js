@@ -10,6 +10,7 @@ let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
 let disk = { entries: [], messageId: null, page: 0 };
+let membershipFixture = {};
 const storePath = require.resolve('../src/store');
 const realStore = require('../src/store');
 require.cache[storePath].exports = {
@@ -17,6 +18,7 @@ require.cache[storePath].exports = {
   loadJsonSafe: () => JSON.parse(JSON.stringify(disk)),
   atomicWrite: (f, d) => { if (String(f).includes('cc-checklist')) disk = JSON.parse(JSON.stringify(d)); },
   setHealthClient: () => {},
+  getMembership: () => membershipFixture,
 };
 const sends = [];
 const posted = new Map();
@@ -41,7 +43,7 @@ require.cache[membershipPath].exports = { ...realMembership, loadLinks: () => li
 const cc = require('../src/cc-checklist');
 require('../src/showoff').fetchCard = async () => null;
 const guild = { id: 'g', client: {} };
-const reset = () => { disk = { entries: [], messageId: null, page: 0 }; sends.length = 0; posted.clear(); linksFixture = {}; };
+const reset = () => { disk = { entries: [], messageId: null, page: 0 }; sends.length = 0; posted.clear(); linksFixture = {}; membershipFixture = {}; };
 const pingSends = () => sends.filter((m) => typeof m.content === 'string' && m.content.includes('<@&'));
 
 test('addEntry with ping:false files the entry and sends no ping', async () => {
@@ -116,6 +118,16 @@ test('closeEntriesForOffGroup leaves a staff-held entry alone (deep-check F3)', 
   disk.entries[0].held = true;
   const closed = await cc.closeEntriesForOffGroup(guild, ['In Name']);
   assert.strictEqual(closed, 0, 'a held entry is being worked, not swept');
+  assert.strictEqual(disk.entries.length, 1);
+});
+
+test('closeEntriesForOffGroup spares a standing member missing from the group list (deep-check F2)', async () => {
+  reset();
+  linksFixture = { 'u-renamed': { rsns: ['New Name'], active: 'New Name' } };
+  membershipFixture = { 'u-renamed': { standing: 'member' } };
+  await cc.addEntry(guild, 'u-renamed', 'Initiate', 'Acolyte', undefined, { ping: false });
+  const closed = await cc.closeEntriesForOffGroup(guild, ['Someone Else']);
+  assert.strictEqual(closed, 0, 'a standing member keeps their owed entry through a group-list gap');
   assert.strictEqual(disk.entries.length, 1);
 });
 

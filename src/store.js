@@ -1,7 +1,7 @@
 // Tiny JSON-file store. No database needed for a clan-sized bot.
 // (The strike store that used to head this file was removed with the
-// strike system on Dec 11, 2026; data/strikes.json stays on disk,
-// unreferenced, as history.)
+// strike system on Dec 11, 2026; its data file is boxed under
+// data/archive/, unreferenced, as history.)
 const fs = require('node:fs');
 const path = require('node:path');
 

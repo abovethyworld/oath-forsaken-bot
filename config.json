@@ -882,10 +882,7 @@
   },
   "compReminders": {
     "channelId": "1573498380510826567",
-    "pingRoleIds": [
-      "1558578610988916736",
-      "1558578603359207555"
-    ]
+    "pingUserId": "385447896822054913"
   },
   "wrappedDemo": {
     "_comment": "Wrapped demo (Dec 19, 2026): the Boss of the Week role the winners post addresses, and the winner emoji that bookends its title. Both from the Dec 18, 2026 BOTW winners draft.",

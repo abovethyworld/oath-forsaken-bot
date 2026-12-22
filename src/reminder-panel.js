@@ -5,9 +5,9 @@
 // someone crosses a stage. The pings go to the clan owner alone
 // (config.reminders.pingUserId). A pingRoleId repoint to Inquisitor
 // ran for one day (Dec 16, 2026) and was removed at the owner's
-// ruling on Dec 17, 2026 - reminders never ping a role. If a
-// pingRoleId is ever set again, the pings mention that role, plus
-// the owner himself when he does not hold the role:
+// ruling on Dec 17, 2026 - reminders never ping a role. The repoint
+// switch itself was deleted on Dec 22, 2026, so no config change
+// can point these pings at a role again:
 //
 //  - Not applied: members holding the "Not in the Clan Yet" marker
 //    role (src/not-in-clan.js) with no standing record in
@@ -133,33 +133,15 @@ function ownerId() {
   return (config.reminders && config.reminders.pingUserId) || null;
 }
 
-function pingRoleId() {
-  return (config.reminders && config.reminders.pingRoleId) || null;
-}
-
 // Who the grouped pings mention, as { lead, allowedMentions } - or
-// null when nobody is configured. With pingRoleId set (Inquisitor
-// for January, the WOM Sync pattern), the lead is the role mention;
-// the owner is mentioned alongside it when he does not hold the
-// role himself, checked against the sweep's live member map - when
-// his membership cannot be read, he is mentioned too rather than
-// risk the ping reaching nobody he expects. Mark contacted stays
-// owner-only either way (canMarkContact below).
-function pingTarget(members) {
+// null when nobody is configured. The owner only, always: the old
+// role-repoint switch (a reminders pingRoleId key) was removed
+// Dec 22, 2026 so no config change can ever point these pings at
+// a role again. Mark contacted stays owner-only too
+// (canMarkContact below).
+function pingTarget() {
   const owner = ownerId();
-  const roleId = pingRoleId();
-  if (!roleId) return owner ? { lead: `<@${owner}>`, allowedMentions: { users: [owner] } } : null;
-  let ownerAlso = !!owner;
-  if (owner && members && typeof members.get === 'function') {
-    const m = members.get(owner);
-    if (m && m.roles && m.roles.cache && typeof m.roles.cache.has === 'function') {
-      ownerAlso = !m.roles.cache.has(roleId);
-    }
-  }
-  return {
-    lead: `<@&${roleId}>${ownerAlso ? ` <@${owner}>` : ''}`,
-    allowedMentions: { roles: [roleId], ...(ownerAlso ? { users: [owner] } : {}) },
-  };
+  return owner ? { lead: `<@${owner}>`, allowedMentions: { users: [owner] } } : null;
 }
 
 function excludedIds() {

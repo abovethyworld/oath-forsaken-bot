@@ -527,7 +527,7 @@ function sec(name) {
     // the ladder's real bottom rung instead of the 'None'/'Initiate'
     // literals; the wiring contract (queued in the tenure block,
     // after the role add) is unchanged.
-    const ccCallAt = recruitSrc3.indexOf("addCcEntry(guild, target.id, heldRank || 'None', rankShortName(entry.name))", tenureAt);
+    const ccCallAt = recruitSrc3.indexOf("addCcEntry(guild, target.id, heldRank || 'None', rankShortName(entry.name), undefined, { ping: false })", tenureAt);
     ok('ccinit: approval queues a None -> Initiate entry after the tenure role add',
       tenureAt >= 0 && roleAddAt > tenureAt && ccCallAt > roleAddAt);
     ok('ccinit: seniority first assignments include Initiate', !senioritySrc.includes("newRankName !== 'Initiate'"));

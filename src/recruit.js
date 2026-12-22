@@ -1103,7 +1103,9 @@ async function handleDecision(interaction) {
       // Queue the CC checklist entry so staff set the in-game rank
       // too: from the rank the member actually holds (a returning
       // member may hold one) to the ladder's real bottom rung.
-      if (entry) await addCcEntry(guild, target.id, heldRank || 'None', rankShortName(entry.name)).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+      // Filed quiet, like seniority's filings (Dec 22, 2026): the
+      // entry waits on the checklist, nobody gets pinged for it.
+      if (entry) await addCcEntry(guild, target.id, heldRank || 'None', rankShortName(entry.name), undefined, { ping: false }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
       else console.error('[recruit.js] No bottom tenure rank in config; CC checklist entry skipped for', target.id);
     }
     // Record the decision (ruling Nov 6, 2026): approval is what makes

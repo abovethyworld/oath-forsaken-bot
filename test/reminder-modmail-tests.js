@@ -331,6 +331,10 @@ check('ping target: owner only - no role is configured for reminders (the owner,
   const t = pingTarget(new Map());
   assert.strictEqual(t.lead, `<@${owner}>`);
   assert.deepStrictEqual(t.allowedMentions, { users: [owner] });
+  // Dec 22, 2026: the repoint switch itself is deleted, so no
+  // config value can point these pings at a role again.
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'reminder-panel.js'), 'utf8');
+  assert.ok(!src.includes('config.reminders.pingRoleId'), 'the repoint switch is out of the source');
 });
 
 // ---- gone quiet (Dec 15, 2026) ----------------------------------------------

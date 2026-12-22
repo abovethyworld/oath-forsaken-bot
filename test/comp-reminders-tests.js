@@ -8,7 +8,10 @@ const { _internals } = require('../src/comp-reminders');
 const { duePosts, fallbackComp } = _internals;
 
 const STAFF_TAIL = 'will be starting this Friday at 10am ET. Make sure you put up polls today and have the Wise Old Man comp created.';
-const PINGS = '<@&1558578610988916736> <@&1558578603359207555>';
+// Dec 22, 2026: the reminders ping the owner alone (user mention, no
+// role mentions) - they used to lead with the Ritualist and Lord
+// of Chaos role mentions.
+const PINGS = '<@385447896822054913>';
 
 // Tue Dec 29, 2026, 09:00 ET (14:00 UTC). SOTW starts Fri Jan 1, 2027.
 const TUE = new Date('2026-12-29T14:00:00Z');

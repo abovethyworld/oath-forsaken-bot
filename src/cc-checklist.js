@@ -928,11 +928,22 @@ async function closeEntriesForOffGroup(guild, groupNames) {
   if (!links || !Object.keys(links).length) return 0;
   const inGroup = computeLinkedMemberIds(links, groupNames);
   const group = new Set((groupNames || []).map(normName).filter(Boolean));
+  const membership = require('./store').getMembership(guild.id) || {};
   const closed = await closeEntriesWhere(guild, (e) => {
     // A staff hold means hands off, this sweep included (deep-check
     // F3, Dec 22, 2026): a held entry is being worked, not abandoned.
     if (e.held) return false;
-    if (e.userId) return !!links[e.userId] && !inGroup.has(e.userId);
+    if (e.userId) {
+      // Still in the clan on the recorded standing (deep-check F2,
+      // Dec 22, 2026): a missing group name for a standing member
+      // or guest is a sync case (a rename, a name not yet added),
+      // not a departure, and the owed rank work must survive it.
+      // Real leavers lose their standing through leaver cleanup,
+      // which closes their entries on its own path.
+      const rec = membership[e.userId];
+      if (rec && (rec.standing === 'member' || rec.standing === 'guest')) return false;
+      return !!links[e.userId] && !inGroup.has(e.userId);
+    }
     if (e.rsnKey) return !group.has(e.rsnKey);
     return false;
   });
