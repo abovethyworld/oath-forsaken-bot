@@ -70,6 +70,7 @@ async function routeButton(interaction) {
   if (kind === 'act') return handleActivityButton(interaction);
   if (kind === 'quiet') return handleQuietRosterButton(interaction);
   if (kind === 'char') return handleCharacterButton(interaction);
+  if (kind === 'compweek') return require('./comp-week').handleCompWeekButton(interaction);
   if (kind === 'needs') return handleNeedsAttentionButton(interaction);
   // Only hub:refresh belongs to the Staff Hub. Every other hub:* button
   // is a /profile card button and falls through to handleHubButton

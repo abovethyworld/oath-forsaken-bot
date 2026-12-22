@@ -3,6 +3,9 @@
 // the owner's, ruled Dec 9, 2026, byte-identical to the cron it replaces:
 // on the Tuesday of comp week, a staff reminder (polls + make the
 // Wise Old Man comp); on the Friday the comp starts, a start post.
+// The Tuesday tail changed with the Comp Week panel (BOT-3 brief,
+// Dec 21, 2026): the reminder now points at the panel, which stages
+// the steps, instead of asking staff to run them by hand.
 // Both land in Bot-Commands-Staff and mention Ritualist + Lord of
 // Chaos. Source of truth is the same Google Calendar the event
 // agenda reads (via event-calendar.fetchEvents); the fixed 42-day
@@ -85,7 +88,7 @@ function staffText(name, when) {
   // calendar event, per the cron's adjustment rule.
   const day = when ? `this ${when.weekday}` : 'this Friday';
   const time = when ? when.timeLabel : '10am ET';
-  return `${PING_LEAD} ${name} will be starting ${day} at ${time}. Make sure you put up polls today and have the Wise Old Man comp created.`;
+  return `${PING_LEAD} ${name} will be starting ${day} at ${time}. The Comp Week panel has this week's steps staged. Confirm each step there.`;
 }
 
 function startText(name, when) {

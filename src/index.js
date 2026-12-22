@@ -512,6 +512,15 @@ client.once(Events.ClientReady, async (c) => {
     await require('./comp-reminders').runCompReminders(client);
   }, 'Comp reminder check failed'), 30 * 60 * 1000);
 
+  // Comp Week panel (BOT-3 draft, Dec 21, 2026): hourly refresh
+  // stages the next comp week from the calendar and re-renders the
+  // checklist (src/comp-week.js). It posts nothing and pings nobody;
+  // every step waits for a staff confirm on the panel.
+  setInterval(() => run('comp-week-panel', async () => {
+    const ok = await require('./comp-week').refreshCompWeekPanel(client);
+    if (!ok) throw new Error('comp week panel refresh skipped: panel thread unavailable');
+  }, 'Comp Week panel refresh failed'), 3600 * 1000);
+
   // B36b: stale-job watchdog. Hourly, alert Bot Health for any job whose
   // lastOk is older than twice its period (a loop that silently died).
   const PERIODS = {
@@ -530,6 +539,7 @@ client.once(Events.ClientReady, async (c) => {
     'reminder-panel': jobs.HOUR_MS,
     'role-watch-sweep': jobs.DAY_MS,
     'comp-reminders': 30 * 60 * 1000,
+    'comp-week-panel': jobs.HOUR_MS,
   };
   const watchdog = setInterval(() => {
     const stale = jobs.staleJobs(jobStatus.readStatus(), PERIODS);

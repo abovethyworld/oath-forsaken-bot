@@ -7,7 +7,7 @@ const assert = require('node:assert');
 const { _internals } = require('../src/comp-reminders');
 const { duePosts, fallbackComp } = _internals;
 
-const STAFF_TAIL = 'will be starting this Friday at 10am ET. Make sure you put up polls today and have the Wise Old Man comp created.';
+const STAFF_TAIL = 'will be starting this Friday at 10am ET. The Comp Week panel has this week\'s steps staged. Confirm each step there.';
 const PINGS = '<@&1558578610988916736> <@&1558578603359207555>';
 
 // Tue Dec 29, 2026, 09:00 ET (14:00 UTC). SOTW starts Fri Jan 1, 2027.
