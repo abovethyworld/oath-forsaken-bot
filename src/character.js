@@ -329,14 +329,17 @@ function cardPayload(data, { self = true, stats = null } = {}) {
 async function runCharacterCommand(interaction) {
   const target = interaction.options.getUser('user') || interaction.user;
   const self = target.id === interaction.user.id;
+  // Defer first: both reads below can take a slow network fetch (the
+  // character service, then the paced WOM read on a cold cache), and
+  // an un-acked command dies at Discord's 3-second window. The same
+  // pattern as the skills card.
+  const deferred = await interaction.deferReply().then(() => true).catch(() => false);
   const data = await api(`/api/bot/character/${target.id}`);
   if (!data) {
-    return interaction.reply({ content: 'The character service is not answering right now. Try again in a bit.', ephemeral: true });
+    const body = { content: 'The character service is not answering right now. Try again in a bit.' };
+    return deferred ? interaction.editReply(body) : interaction.reply({ ...body, ephemeral: true });
   }
   if (self) syncPetsFor(interaction.user.id).catch(() => {});
-  // The WOM read can take a paced network fetch on a cold cache, so the
-  // reply is deferred before it (the same pattern as the skills card).
-  const deferred = await interaction.deferReply().then(() => true).catch(() => false);
   const stats = await womStatsFor(target.id).catch(() => null);
   const payload = cardPayload(data, { self, stats });
   return deferred ? interaction.editReply(payload) : interaction.reply(payload);

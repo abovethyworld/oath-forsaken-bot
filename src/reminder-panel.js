@@ -455,7 +455,11 @@ function buildContactRows(people) {
 // `pinged` is the state map { "na:<id>": [stages], "guest:<id>": [stages] }.
 // `contacted` suppresses every stage at or below the stage the owner
 // marked handled for that person; later stages still ping.
-// Returns [{ key, kind, userId, stage }] for stages >= 1 never sent.
+// Returns ONE item per person, for the highest newly crossed stage
+// (the Gone Quiet habit in this file): a person first tracked
+// already at day 7 is one ping naming day 7, not three pings for
+// days 1, 3 and 7. The sweep marks every stage up to the pinged one
+// as sent when the message lands, so the lower stages never follow.
 function newStagePings(rows, pinged, contacted) {
   const out = [];
   const sent = pinged && typeof pinged === 'object' ? pinged : {};
@@ -465,9 +469,11 @@ function newStagePings(rows, pinged, contacted) {
       const key = `${kind}:${row.userId}`;
       const done = new Set(Array.isArray(sent[key]) ? sent[key] : []);
       const handled = contactedStage(contacted, key);
+      let top = 0;
       for (const s of stages) {
-        if (row.stage >= s && s > handled && !done.has(s)) out.push({ key, kind, userId: row.userId, stage: s });
+        if (row.stage >= s && s > handled && !done.has(s) && s > top) top = s;
       }
+      if (top) out.push({ key, kind, userId: row.userId, stage: top });
     }
   };
   scan(rows.notApplied, 'na', NOT_APPLIED_STAGES);
@@ -753,8 +759,8 @@ async function sweepReminders(client) {
     // One grouped message per sweep, owner mentioned once. Stages
     // are only marked sent when the message actually lands, so a
     // failed send retries on the next sweep. The message carries a
-    // Mark contacted button per person pinged (first mention of a
-    // person wins; several stages for one person share one button).
+    // Mark contacted button per person pinged (one ping per person,
+    // for their highest stage crossed, so one button each).
     // Names come from the same row snapshot the panel renders, so
     // a ping and the panel can never disagree about who a row is;
     // the live member is only the fallback for a row without one.
@@ -781,7 +787,11 @@ async function sweepReminders(client) {
       await thread.send({ content, components: buildContactRows(people), allowedMentions: target.allowedMentions });
       for (const ping of pings) {
         const done = new Set(Array.isArray(state.pinged[ping.key]) ? state.pinged[ping.key] : []);
-        done.add(ping.stage);
+        // The ping names only the highest stage crossed, but it
+        // covers every stage up to it: mark them all sent, or the
+        // lower stages would each ping on a later sweep.
+        const stages = ping.kind === 'guest' ? GUEST_STAGES : NOT_APPLIED_STAGES;
+        for (const s of stages) if (s <= ping.stage) done.add(s);
         state.pinged[ping.key] = [...done].sort((a, b) => a - b);
       }
     } catch (err) {

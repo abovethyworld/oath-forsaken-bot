@@ -154,7 +154,7 @@ async function alertHealth(client, key, text, opts = {}) {
     if (last !== undefined && now - last < THROTTLE_MS) return false;
     lastSent.set(key, now);
     const channel = await ensureHealthChannel(client);
-    if (!channel) return false;
+    if (!channel) { lastSent.delete(key); return false; }
     const suffix = opts.suffix !== undefined ? opts.suffix : `\nUptime: ${formatUptime(process.uptime())}`;
     const pingId = opts.pingOwner && !opts.noPing && config.reminders && config.reminders.pingUserId
       ? config.reminders.pingUserId
@@ -163,6 +163,11 @@ async function alertHealth(client, key, text, opts = {}) {
     await channel.send({ content: body, allowedMentions: { users: pingId ? [pingId] : [] } });
     return true;
   } catch (e) {
+    // The stamp above is tentative: an alert that never landed
+    // must not burn its throttle hour, or the failure report is
+    // lost AND every retry inside the hour is silently dropped.
+    // A landed alert keeps its stamp and throttles as before.
+    lastSent.delete(key);
     console.error('Health alert failed:', e.message);
     return false;
   }

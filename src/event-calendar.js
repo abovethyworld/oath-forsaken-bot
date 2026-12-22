@@ -124,8 +124,11 @@ function buildEmbed(events, thumbnailUrl = THUMBNAIL_URL, bannerUrl = BANNER_URL
 
   // Discord caps an embed description at 4096 characters and rejects the
   // whole payload past that, which silently stops the sync. Budget the
-  // sections: add them one at a time and stop once the next one would push
-  // the assembled description (header + separators + sections) over the cap.
+  // sections: add them one at a time while they fit in the assembled
+  // description (header + separators + sections). A section that does
+  // not fit is SKIPPED, never a stop: one monster event title would
+  // otherwise take every later event down with it and post the header
+  // alone.
   const header = '*Next 30 days. Times show in your own timezone.*';
   const separator = '\n\n⛧ ━━━━━━━━━━━━━━━━ ⛧\n\n';
   const DESCRIPTION_MAX = 4096;
@@ -148,7 +151,7 @@ function buildEmbed(events, thumbnailUrl = THUMBNAIL_URL, bannerUrl = BANNER_URL
     const section = `## ⛧ *${name}*\n\n${timeLine}${desc}`;
     // First section is joined to the header with '\n\n'; later ones with the separator.
     const addedLength = (sections.length === 0 ? 2 : separator.length) + section.length;
-    if (totalLength + addedLength > DESCRIPTION_MAX) break;
+    if (totalLength + addedLength > DESCRIPTION_MAX) continue;
     sections.push(section);
     totalLength += addedLength;
   }

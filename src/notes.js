@@ -218,13 +218,20 @@ function notesEmbed(targetTag, notes) {
       : '';
     return `**#${n.id}** — ${n.authorTag || 'unknown'} · ${noteDate(n.at)}\n${n.text}${photo}`;
   });
-  let hidden = 0;
   let body = '';
-  for (const b of blocks) {
+  let lastShown = -1;
+  blocks.forEach((b, i) => {
     const next = body ? `${body}\n\n${b}` : b;
-    if (next.length > 3900) { hidden += 1; continue; }
+    if (next.length > 3900) return;
     body = next;
-  }
+    lastShown = i;
+  });
+  // The footer calls the unshown notes "older", so count only the
+  // ones that are: the blocks past the oldest shown one (the list is
+  // newest-first). A note skipped for its own length can sit ABOVE
+  // shorter notes that did show - it is unshown, but it is not
+  // older, and the count must not call it that.
+  const hidden = blocks.length - 1 - lastShown;
   if (hidden > 0) body += `\n\n*…and ${hidden} older note${hidden === 1 ? '' : 's'} not shown. The full list is on file.*`;
   return new EmbedBuilder()
     .setTitle(`Notes for ${targetTag} (${notes.length})`)

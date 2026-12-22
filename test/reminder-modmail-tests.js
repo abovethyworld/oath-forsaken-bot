@@ -180,10 +180,10 @@ check('computeRows: a guest who left the server has no row', () => {
 });
 
 // ---- stage ping dedup -------------------------------------------------------
-check('newStagePings fires each crossed stage once, then never again', () => {
+check('newStagePings fires once per person, for the highest crossed stage, then never again', () => {
   const rows = { notApplied: [{ userId: 'u1', stage: 3 }], guests: [{ userId: 'g1', stage: 14 }] };
   const first = newStagePings(rows, {});
-  assert.deepStrictEqual(first.map((p) => `${p.key}:${p.stage}`), ['na:u1:1', 'na:u1:3', 'guest:g1:3', 'guest:g1:7', 'guest:g1:14']);
+  assert.deepStrictEqual(first.map((p) => `${p.key}:${p.stage}`), ['na:u1:3', 'guest:g1:14']);
   const pinged = { 'na:u1': [1, 3], 'guest:g1': [3, 7, 14] };
   assert.strictEqual(newStagePings(rows, pinged).length, 0);
   const later = newStagePings({ notApplied: [{ userId: 'u1', stage: 7 }], guests: [] }, pinged);
@@ -579,7 +579,7 @@ check('later stages still ping after a contact mark', () => {
   assert.deepStrictEqual(later.map((p) => p.stage), [7]);
   const guestContacted = recordContact({}, 'guest', 'g1', 3, NOW);
   const guestLater = newStagePings({ notApplied: [], guests: [{ userId: 'g1', stage: 14 }] }, {}, guestContacted);
-  assert.deepStrictEqual(guestLater.map((p) => p.stage), [7, 14]);
+  assert.deepStrictEqual(guestLater.map((p) => p.stage), [14]);
 });
 
 check('contact marks compose with the pinged memory, not instead of it', () => {

@@ -80,8 +80,9 @@ async function syncTotalRoles(client) {
     const entry = getRsnEntry(member.id);
     if ((!isMember && !isFriend) || !entry.active) {
       for (const b of held) {
-        await member.roles.remove(ids[b]).catch(() => {});
-        changed += 1;
+        // The count is a record of changes that landed: a removal
+        // Discord refused is not one.
+        await member.roles.remove(ids[b]).then(() => { changed += 1; }).catch(() => {});
       }
       continue;
     }
@@ -106,13 +107,11 @@ async function syncTotalRoles(client) {
     if (!bracket) continue; // hiscores miss: keep whatever they hold
     const target = ids[bracket];
     if (!member.roles.cache.has(target)) {
-      await member.roles.add(target).catch(() => {});
-      changed += 1;
+      await member.roles.add(target).then(() => { changed += 1; }).catch(() => {});
     }
     for (const b of held) {
       if (ids[b] !== target) {
-        await member.roles.remove(ids[b]).catch(() => {});
-        changed += 1;
+        await member.roles.remove(ids[b]).then(() => { changed += 1; }).catch(() => {});
       }
     }
   }

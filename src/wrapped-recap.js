@@ -966,12 +966,22 @@ async function slideMessagePayload(n, client) {
 }
 
 async function replyPrivate(interaction, body) {
-  await interaction.reply({ ...body, ephemeral: true, allowedMentions: NO_MENTIONS });
+  // handleRecapButton acks the press before anything loads, so the
+  // private answer rides a follow-up; the plain reply is only the
+  // fallback for a press that was never acked.
+  if (interaction.deferred || interaction.replied) {
+    await interaction.followUp({ ...body, ephemeral: true, allowedMentions: NO_MENTIONS });
+  } else {
+    await interaction.reply({ ...body, ephemeral: true, allowedMentions: NO_MENTIONS });
+  }
 }
 
 async function handleRecapButton(interaction) {
   const parts = interaction.customId.split(':');
   const action = parts[1];
+  // Answer first: the model load (WOM reads plus three gallery
+  // reads) can pass Discord's 3-second ack window on a cold cache.
+  await interaction.deferUpdate().catch(() => {});
   const model = await loadModel(interaction.client);
   if (!model) {
     await replyPrivate(interaction, { content: NOT_LOADING });
@@ -1019,7 +1029,6 @@ async function handleRecapButton(interaction) {
     await replyPrivate(interaction, { content: NOT_LOADING });
     return;
   }
-  await interaction.deferUpdate();
   await interaction.message.edit(payload);
 }
 

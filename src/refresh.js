@@ -78,6 +78,7 @@ function lockLeftMs(state, key, now) {
 }
 
 const inFlight = new Set();
+const userInFlight = new Set();
 
 // Fast read-only pre-check, mirroring runRefresh's decision
 // order (busy, locked, allowance) so the button handler can
@@ -88,7 +89,7 @@ const inFlight = new Set();
 function peekRefresh({ userId, rsn, now = Date.now(), file } = {}) {
   const key = String(rsn || '').toLowerCase().trim();
   if (!key || !userId) return { outcome: 'failed' };
-  if (inFlight.has(key)) return { outcome: 'busy' };
+  if (inFlight.has(key) || userInFlight.has(String(userId))) return { outcome: 'busy' };
   const state = loadState(file);
   pruneState(state, now);
   const lockMs = lockLeftMs(state, key, now);
@@ -106,17 +107,27 @@ async function runRefresh({ userId, rsn, updateFn, now = Date.now(), file } = {}
   const key = String(rsn || '').toLowerCase().trim();
   if (!key || !userId || typeof updateFn !== 'function') return { outcome: 'failed' };
   if (inFlight.has(key)) return { outcome: 'busy' };
+  // One pull per PERSON at a time, not just per name: the
+  // allowance is checked from state read before the pull, so two
+  // pulls for different names by the same person, started
+  // together one short of the limit, both passed the check and
+  // both charged - 21 of 20. A second tap while the person's own
+  // pull is running gets the same 'busy' as a same-name tap and
+  // is never charged.
+  if (userInFlight.has(String(userId))) return { outcome: 'busy' };
   const state = loadState(file);
   pruneState(state, now);
   const lockMs = lockLeftMs(state, key, now);
   if (lockMs > 0) return { outcome: 'locked', minutes: Math.max(1, Math.ceil(lockMs / 60000)) };
   if (remainingIn(state, userId, now) <= 0) return { outcome: 'empty' };
   inFlight.add(key);
+  userInFlight.add(String(userId));
   let accepted = false;
   try {
     accepted = !!(await updateFn(rsn));
   } catch { accepted = false; } finally {
     inFlight.delete(key);
+    userInFlight.delete(String(userId));
   }
   if (!accepted) return { outcome: 'failed' };
   // Read the state again before writing: the pull took seconds
