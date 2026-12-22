@@ -102,6 +102,7 @@ function mention(name) {
 const MEMBER_GROUPS = [
   ['Look up a player', [
     ['profile', 'Posts the profile card for you or another player.'],
+    ['character', 'Posts the character card for you or another player, and opens the maker on your own.'],
     ['skills', 'Posts the skill levels card for you or another player.'],
     ['total', 'Posts the in-game skills tab card for you or another player.'],
     ['gains', 'Posts the XP and KC gained over the last day, week, month, or year.'],

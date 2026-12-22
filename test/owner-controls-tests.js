@@ -234,10 +234,11 @@ test('the covered slash commands are absent from the registration list and dispa
   // reset-application retired Dec 9, 2026 (owner ruling: applications
   // self-manage, the command must never be needed again).
   assert.ok(!names.includes('reset-application'), 'reset-application is retired');
-  // Exactly twelve commands remain (/pb retired Dec 16, 2026;
-  // /note returned Dec 19, 2026 at the owner's order).
+  // Exactly fourteen commands remain (/pb retired Dec 16, 2026;
+  // /note returned Dec 19, 2026 at the owner's order; /character
+  // returned Dec 21, 2026 on the Dec 19, 2026 ruling).
   assert.deepStrictEqual([...names].sort(),
-    ['activity', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total']);
+    ['activity', 'character', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total']);
 });
 test('removed slash run functions are gone from source; guide names no removed command', () => {
   const rd = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');

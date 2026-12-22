@@ -256,10 +256,11 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     // Key commands present: the twelve of the Dec 14, 2026
     // restructure minus /pb, retired Dec 16, 2026 (it could never
     // answer - no clan plugin, its flag file never existed), plus
-    // /note, returned Dec 19, 2026 at the owner's order.
+    // /note, returned Dec 19, 2026 at the owner's order; /character,
+    // returned Dec 21, 2026 on the Dec 19, 2026 ruling.
     assert.deepStrictEqual([...names].sort(),
-      ['activity', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total'],
-      'the thirteen commands after the /pb retirement, the /note return and the /comp addition');
+      ['activity', 'character', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total'],
+      'the fourteen commands after the /pb retirement, the /note return, the /comp addition and the /character return');
     // Retired in the Dec 10, 2026 command cleanup: the ten /setup-*
     // commands (three live on as the Owner Controls Repost panels
     // button, seven as /setup choices), /poll-close (now the Close
