@@ -10,6 +10,8 @@
 const fs = require('fs');
 const path = require('path');
 const { atomicWrite } = require('./store');
+const store = require('./store');
+const config = require('./config');
 const membership = require('./membership');
 
 const FILE = path.join(__dirname, '..', 'data', 'tenure.json');
@@ -105,8 +107,17 @@ function endStretch(userId, atMs) {
 }
 
 // Move one user's stretch state to match their membership at atMs.
-function reconcile(userId, member, atMs) {
-  return member ? startStretch(userId, atMs) : endStretch(userId, atMs);
+// A clock with no history yet starts at the member's recorded
+// membership date when one is known (the owner, Dec 22, 2026: tenure goes
+// off the moment they become members), not at the refresh that first
+// notices them; a clock that already has history resumes at atMs, so
+// time away still banks nothing.
+function reconcile(userId, member, atMs, sinceMs) {
+  if (!member) return endStretch(userId, atMs);
+  const rec = getRecord(userId);
+  const fresh = !rec || (!rec.bankedMs && !rec.stretchStart && !(Array.isArray(rec.stretches) && rec.stretches.length));
+  const startAt = fresh && Number.isFinite(sinceMs) && sinceMs < atMs ? sinceMs : atMs;
+  return startStretch(userId, startAt);
 }
 
 // Reconcile every known user (linked accounts, plus anyone already in
@@ -124,11 +135,24 @@ function reconcileAll(groupNames, atMs) {
     console.error('Tenure: reconcile skipped - RSN links read came back empty (treated as a failed read, B-12 guard).');
     return 0;
   }
-  const ids = membership.computeMemberIds(links, groupNames);
+  // Tenure membership is the linked-RSN check, not the verified-only
+  // one (see membership.computeLinkedMemberIds): left WOM = not in the
+  // CC, and a name on the group list starts the linked account's clock.
+  const ids = membership.computeLinkedMemberIds(links, groupNames);
+  // Recorded membership dates, for starting fresh clocks at the moment
+  // the person became a member. Best-effort: an unreadable store just
+  // means fresh clocks start at the refresh, as before.
+  let sinceById = {};
+  try {
+    const records = store.getMembership(config.guildId) || {};
+    for (const [id, rec] of Object.entries(records)) {
+      if (rec && rec.standing === 'member' && Number.isFinite(rec.at)) sinceById[id] = rec.at;
+    }
+  } catch { /* membership dates unavailable this sweep */ }
   const all = new Set([...Object.keys(links), ...Object.keys(load().users)]);
   let changed = 0;
   for (const userId of all) {
-    if (reconcile(userId, ids.has(userId), atMs)) changed++;
+    if (reconcile(userId, ids.has(userId), atMs, sinceById[userId])) changed++;
   }
   return changed;
 }

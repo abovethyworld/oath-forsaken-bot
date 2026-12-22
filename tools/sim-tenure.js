@@ -53,14 +53,17 @@ check('(b) stretches bank additively', () => {
 });
 
 // (c) Multi-RSN member: still a member while any linked RSN is in the
-// group; out only when all are out.
+// group; out only when all are out. Tenure membership is the linked-RSN
+// check (Dec 22, 2026): this sim asserted it against computeMemberIds
+// until that function became verified-only (Dec 2026), which is what
+// starved every production tenure clock the sim existed to protect.
 check('(c) membership survives one RSN leaving', () => {
   const links = { '1001': { rsns: ['Sim Alpha', 'Sim Beta'], active: 'Sim Alpha' } };
-  assert.strictEqual(membership.computeMemberIds(links, ['Sim Alpha', 'Sim Beta']).has('1001'), true);
-  assert.strictEqual(membership.computeMemberIds(links, ['Sim Beta']).has('1001'), true);
-  assert.strictEqual(membership.computeMemberIds(links, ['sim_alpha']).has('1001'), true); // loose name match
-  assert.strictEqual(membership.computeMemberIds(links, []).has('1001'), false);
-  assert.strictEqual(membership.computeMemberIds(links, ['Someone Else']).has('1001'), false);
+  assert.strictEqual(membership.computeLinkedMemberIds(links, ['Sim Alpha', 'Sim Beta']).has('1001'), true);
+  assert.strictEqual(membership.computeLinkedMemberIds(links, ['Sim Beta']).has('1001'), true);
+  assert.strictEqual(membership.computeLinkedMemberIds(links, ['sim_alpha']).has('1001'), true); // loose name match
+  assert.strictEqual(membership.computeLinkedMemberIds(links, []).has('1001'), false);
+  assert.strictEqual(membership.computeLinkedMemberIds(links, ['Someone Else']).has('1001'), false);
 });
 
 // (d) A never-member gets no rank: membership ignores roles entirely,
@@ -72,7 +75,7 @@ check('(d) no linked RSN on the list, no membership, no tenure', () => {
     '1002': { rsns: ['Sim Outsider'], active: 'Sim Outsider' },
     '1003': { rsn: 'Sim Legacy' }, // legacy single-name link shape
   };
-  const ids = membership.computeMemberIds(links, ['Sim Member']);
+  const ids = membership.computeLinkedMemberIds(links, ['Sim Member']);
   assert.strictEqual(ids.has('1002'), false);
   assert.strictEqual(ids.has('1003'), false);
   assert.strictEqual(tenure.accruedMs(null, T0), 0);

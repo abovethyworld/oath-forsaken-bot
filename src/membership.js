@@ -51,6 +51,25 @@ function computeMemberIds(links, groupNames) {
   return out;
 }
 
+// The linked-RSN membership check, for the tenure ledger: a Discord
+// account counts when ANY RSN linked to it is on the group list.
+// Links are made by the bot at approval or by staff, so a link record
+// is already a staff-checked tie between the person and the name
+// (the owner, Dec 22, 2026). Tenure used the verified-only check above
+// until Dec 22, 2026; in practice only one member ever held a verified
+// RSN, so every tenure clock but his starved: the other seeded clocks
+// were ended by the Nov 24, 2026 refresh and no later member's clock
+// ever started.
+function computeLinkedMemberIds(links, groupNames) {
+  const group = new Set((groupNames || []).map(normName).filter(Boolean));
+  const out = new Set();
+  if (!group.size) return out;
+  for (const [userId, entry] of Object.entries(links || {})) {
+    if (entryRsns(entry).some((rsn) => group.has(normName(rsn)))) out.add(userId);
+  }
+  return out;
+}
+
 // Normalized RSN -> owning Discord id, first link wins.
 function computeOwnerMap(links) {
   const map = new Map();
@@ -133,6 +152,7 @@ module.exports = {
   RSN_SHAPE,
   entryRsns,
   computeMemberIds,
+  computeLinkedMemberIds,
   computeOwnerMap,
   loadGroupNames,
   loadLinks,
