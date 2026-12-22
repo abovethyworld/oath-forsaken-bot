@@ -865,7 +865,11 @@ async function removeEntriesForUser(guild, userId, rsns = []) {
 // caller can clear the champions guards a swept title entry held.
 async function closeGrantEntriesForUser(guild, userId, rsns = []) {
   const theirs = entriesOfUser(userId, rsns);
-  return closeEntriesWhere(guild, (e) => theirs(e) && e.newRank !== 'Remove');
+  // Title removals are spared by kind, not by the literal 'Remove':
+  // since Dec 22, 2026 a removal carries the rank to set the winner
+  // back to, so the old newRank test deleted live removals on a
+  // standing swap (deep-check F1, Dec 22, 2026).
+  return closeEntriesWhere(guild, (e) => theirs(e) && !isTitleRemoval(e));
 }
 
 // The mirror: a member who IS a member again (a swap back) must not
@@ -899,6 +903,10 @@ async function updateOpenEntryRank(guild, userId, rsns, toRank) {
   const removal = data.entries.find((e) => theirs(e) && isTitleRemoval(e));
   if (!removal) return false;
   removal.newRank = toRank;
+  // The removal's ping post is deleted below (its text names the old
+  // target); drop the stored id with it so nothing later chases a
+  // dead message (deep-check F4, Dec 22, 2026).
+  delete removal.pingMsgId;
   const dupes = data.entries.filter((e) => e !== removal && theirs(e) && e.newRank === toRank && !isTitleRemoval(e));
   data.entries = data.entries.filter((e) => !dupes.includes(e));
   save(data);
@@ -921,6 +929,9 @@ async function closeEntriesForOffGroup(guild, groupNames) {
   const inGroup = computeLinkedMemberIds(links, groupNames);
   const group = new Set((groupNames || []).map(normName).filter(Boolean));
   const closed = await closeEntriesWhere(guild, (e) => {
+    // A staff hold means hands off, this sweep included (deep-check
+    // F3, Dec 22, 2026): a held entry is being worked, not abandoned.
+    if (e.held) return false;
     if (e.userId) return !!links[e.userId] && !inGroup.has(e.userId);
     if (e.rsnKey) return !group.has(e.rsnKey);
     return false;

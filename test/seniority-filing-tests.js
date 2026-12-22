@@ -159,4 +159,21 @@ test('mixed ranks in one check still post ONE message pinging everyone', async (
   assert.strictEqual(ccCalls.length, 3, 'each member still gets their own CC entry');
 });
 
+test('promotion digest: an overflow day splits instead of losing the post (deep-check F5)', async () => {
+  const sends = [];
+  const general = { id: GENERAL_ID, send: async (m) => { sends.push(m); return {}; } };
+  const guild = { id: GID, channels: { cache: new Collection([[GENERAL_ID, general]]) } };
+  const groups = [];
+  for (let g = 0; g < 30; g++) {
+    groups.push({ rankName: 'Acolyte (1-2 months)', members: [{ id: `x${g}a` }, { id: `x${g}b` }] });
+  }
+  await seniority.postPromotionDigest(guild, groups, () => true);
+  assert.ok(sends.length >= 2, `digest split across ${sends.length} messages`);
+  for (const s of sends) assert.ok(s.content.length <= 2000, 'every message fits Discord');
+  const all = sends.map((s) => s.content).join('\n');
+  for (let g = 0; g < 30; g++) {
+    assert.ok(all.includes(`<@x${g}a>`) && all.includes(`<@x${g}b>`), `group ${g} still announced`);
+  }
+});
+
 (async () => { for (const f of queue) await f(); console.log(`Results: ${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0); })();

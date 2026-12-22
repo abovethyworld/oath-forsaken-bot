@@ -97,6 +97,28 @@ test('closeEntriesForOffGroup closes off-list entries, keeps in-group ones', asy
   assert.deepStrictEqual(left, ['In Name', 'u-in']);
 });
 
+test('closeGrantEntriesForUser spares a rank-named title removal (deep-check F1)', async () => {
+  reset();
+  await cc.addEntry(guild, 'u1', 'SOTW Winner', 'Acolyte', undefined, { ping: false });
+  await cc.addEntry(guild, 'u1', 'None', 'Initiate', undefined, { ping: false });
+  assert.strictEqual(disk.entries.length, 2);
+  const closed = await cc.closeGrantEntriesForUser(guild, 'u1', []);
+  assert.strictEqual(closed.length, 1, 'only the grant closes');
+  assert.strictEqual(disk.entries.length, 1);
+  assert.strictEqual(disk.entries[0].oldRank, 'SOTW Winner', 'the removal survives a standing swap');
+  assert.strictEqual(disk.entries[0].newRank, 'Acolyte');
+});
+
+test('closeEntriesForOffGroup leaves a staff-held entry alone (deep-check F3)', async () => {
+  reset();
+  linksFixture = { 'u-out': { rsns: ['Out Name'], active: 'Out Name' } };
+  await cc.addEntry(guild, 'u-out', 'Initiate', 'Acolyte', undefined, { ping: false });
+  disk.entries[0].held = true;
+  const closed = await cc.closeEntriesForOffGroup(guild, ['In Name']);
+  assert.strictEqual(closed, 0, 'a held entry is being worked, not swept');
+  assert.strictEqual(disk.entries.length, 1);
+});
+
 test('closeEntriesForOffGroup judges nobody on an empty links read', async () => {
   reset();
   linksFixture = {};

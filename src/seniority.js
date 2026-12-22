@@ -180,9 +180,25 @@ async function postPromotionDigest(guild, groups, isRecordedMemberFn) {
     if (!sections.length) return;
     const channel = guild.channels.cache.get(GENERAL_CHANNEL_ID);
     if (!channel) return;
-    let message = sections.map((s) => (s.story ? `${s.text}\n\n${s.story}` : s.text)).join('\n\n');
-    if (message.length > 1900) message = sections.map((s) => s.text).join('\n\n');
-    await channel.send({ content: message, allowedMentions: { parse: ['users'] } }).catch((e) => console.error('[seniority.js] Non-fatal error:', e.message));
+    // One message whenever the day fits. If the stories push it past
+    // a Discord message, the stories drop; if the lines alone still
+    // overflow (a huge catch-up day), the digest splits across as
+    // few messages as it takes rather than losing the announcement
+    // (deep-check F5, Dec 22, 2026).
+    const full = sections.map((s) => (s.story ? `${s.text}\n\n${s.story}` : s.text)).join('\n\n');
+    let messages = [full];
+    if (full.length > 1900) {
+      messages = [];
+      let cur = '';
+      for (const s of sections) {
+        if (cur && cur.length + 2 + s.text.length > 1900) { messages.push(cur); cur = s.text; }
+        else cur = cur ? `${cur}\n\n${s.text}` : s.text;
+      }
+      if (cur) messages.push(cur);
+    }
+    for (const content of messages) {
+      await channel.send({ content, allowedMentions: { parse: ['users'] } }).catch((e) => console.error('[seniority.js] Non-fatal error:', e.message));
+    }
   } catch (err) {
     console.error('Promotion digest failed:', err.message);
   }
