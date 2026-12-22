@@ -61,6 +61,11 @@ async function forumOf(thread) {
 // 'already' when the thread already carries exactly it, and false
 // when the state has no tag or anything along the way was missing
 // or failed. Never throws.
+//
+// Discord refuses tag edits on an archived thread, and decided
+// application threads are archived (by the decision itself, before
+// the completion mark lands), so an archived thread is unarchived
+// for the tag call and put back exactly as it was found.
 async function applyApplicationTag(thread, state) {
   try {
     const name = tagNameFor(state);
@@ -73,7 +78,12 @@ async function applyApplicationTag(thread, state) {
     }
     const current = Array.isArray(thread.appliedTags) ? thread.appliedTags : [];
     if (current.length === 1 && String(current[0]) === String(tagId)) return 'already';
+    const wasArchived = thread.archived === true && typeof thread.setArchived === 'function';
+    if (wasArchived) await thread.setArchived(false);
     await thread.setAppliedTags([tagId]);
+    if (wasArchived) {
+      await thread.setArchived(true).catch((e) => console.error(`[app-tags] tag landed on thread ${thread.id} but re-archiving failed:`, e.message));
+    }
     return true;
   } catch (err) {
     console.error(`[app-tags] could not tag thread ${thread && thread.id}:`, err.message);

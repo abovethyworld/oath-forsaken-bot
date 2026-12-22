@@ -101,6 +101,27 @@ test('a failed tag call is swallowed, never thrown', async () => {
   assert.strictEqual(r, false);
 });
 
+test('an archived thread is unarchived for the tag and put back archived', async () => {
+  const thread = fakeThread(fakeForum(), ['t-new']);
+  const moves = [];
+  thread.archived = true;
+  thread.setArchived = async (v) => { moves.push(v); thread.archived = v; };
+  const r = await appTags.applyApplicationTag(thread, 'approve');
+  assert.strictEqual(r, true);
+  assert.deepStrictEqual(thread.appliedTags, ['t-app']);
+  assert.deepStrictEqual(moves, [false, true]);
+  assert.strictEqual(thread.archived, true);
+});
+
+test('an archived thread whose unarchive fails is skipped, never thrown', async () => {
+  const thread = fakeThread(fakeForum(), ['t-new']);
+  thread.archived = true;
+  thread.setArchived = async () => { throw new Error('Missing Permissions'); };
+  const r = await appTags.applyApplicationTag(thread, 'deny');
+  assert.strictEqual(r, false);
+  assert.deepStrictEqual(thread.appliedTags, ['t-new']);
+});
+
 test('the forum is found through the parent id when the parent is not cached', async () => {
   const forum = fakeForum();
   const thread = fakeThread(null);
