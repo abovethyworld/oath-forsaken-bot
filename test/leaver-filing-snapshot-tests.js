@@ -8,6 +8,16 @@
 const assert = require('node:assert');
 const { Collection } = require('discord.js');
 
+// The published rank-holders list (data/rank-holders.json) is the
+// fallback heldRankName reads when no member object is at hand.
+// Serve it from a fixture so the member-null case below is a
+// recorded rank holder - since the Dec 22, 2026 guard, openCase
+// files its Remove entry only when a rank is on record.
+const fs = require('node:fs');
+const realReadFileSync = fs.readFileSync;
+let ranksFixture = [];
+fs.readFileSync = (p, ...a) => (String(p).includes('rank-holders') ? JSON.stringify(ranksFixture) : realReadFileSync(p, ...a));
+
 const config = require('../src/config');
 const GID = config.guildId;
 const realStore = require('../src/store');
@@ -112,10 +122,15 @@ test('openCase files the Remove entry with the case snapshot (name + active RSN)
 
 test('openCase without a member object passes no name, but still passes the RSN', async () => {
   reset('u-late');
+  // No member object: the rank on record comes from the published
+  // rank-holders list, which is what lets the filing through the
+  // Dec 22, 2026 rank guard.
+  ranksFixture = [{ discordId: 'u-late', rank: 'Initiate' }];
   const opened = await lc.openCase(client, guild, {
     userId: 'u-late', via: 'leave', member: null, leaveKind: 'voluntary',
   });
   assert.ok(opened, 'case opened');
+  assert.strictEqual(opened.priorRank, 'Initiate');
   const filing = ccFiled.find((e) => e.newRank === 'Remove');
   assert.ok(filing, 'Remove entry filed');
   assert.strictEqual(filing.filed.name, null, 'the `user <id>` placeholder is not passed as a name');

@@ -339,7 +339,16 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
     // files its own Remove from its own open.
     const caseNow = getCase(userId);
     const standingNow = store.getMembership(guildId)[userId];
-    if (caseNow && caseNow.openedAt === theCase.openedAt && standingNow && standingNow.standing === 'left') {
+    // Rank guard (Dec 22, 2026): the Remove entry is the CC
+    // Updaters' "take their in-game rank away" job, so it files
+    // only when the snapshot recorded a rank to take. Guests never
+    // hold a CC rank and a member who left before their first rank
+    // role landed holds none either - filing for them queued dead
+    // work (haaqo: a guest, filed as "New -> Remove CC rank").
+    // priorRank is the system's own record (heldRankName: the
+    // rank roles, else the published rank-holders list), the same
+    // record the restore's put-back already keys on.
+    if (caseNow && caseNow.openedAt === theCase.openedAt && standingNow && standingNow.standing === 'left' && theCase.priorRank) {
       // The filing carries the case snapshot (Dec 14, 2026): the
       // member is gone and their link is parked above, so the
       // checklist cannot resolve a name or an RSN for the entry on
@@ -355,6 +364,8 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
         name: name !== `user ${userId}` ? name : null,
         rsn: linkActive && rsns.includes(linkActive) ? linkActive : (rsns[0] || null),
       }).catch((e) => console.error(`${TAG} checklist entry failed:`, e.message));
+    } else if (!theCase.priorRank) {
+      console.log(`${TAG} Remove CC rank filing skipped for ${userId}: no CC rank held (${theCase.priorStanding})`);
     } else {
       console.log(`${TAG} Remove CC rank filing skipped for ${userId}: the case was restored while the open was in flight`);
     }
