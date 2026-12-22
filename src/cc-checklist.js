@@ -576,7 +576,7 @@ async function refreshChecklist(guild) {
   }
 }
 
-async function addEntry(guild, userId, oldRank, newRank, filed) {
+async function addEntry(guild, userId, oldRank, newRank, filed, opts = {}) {
   const normalizedOld = oldRank || 'None';
   // The guard runs BEFORE load() (fix pass, N4): no await may sit
   // between load() and save() below, or a Done tap / leaver sweep
@@ -617,7 +617,10 @@ async function addEntry(guild, userId, oldRank, newRank, filed) {
   data.entries.push(entry);
   save(data);
   await refreshChecklist(guild);
-  // Ping CC Updaters about the new entry
+  // Ping CC Updaters about the new entry. Seniority rank filings pass
+  // { ping: false } (the owner, Dec 22, 2026): a rank-up entry waits on the
+  // panel like any other, it just does not ping for attention.
+  if (opts && opts.ping === false) return;
   try {
     const channel = await getChecklistThread(guild);
     if (channel) {
@@ -869,10 +872,60 @@ async function closeGrantEntriesForUser(guild, userId, rsns = []) {
 // keep a pending 'Remove CC rank' order - it went stale the moment
 // their standing did. Grant entries are untouched (nothing is
 // resurrected; seniority re-files what is owed through its sync).
-// Returns the entries that were closed.
+// Returns the entries that were closed. A title removal is matched by
+// its winner-kind oldRank as well as the legacy newRank 'Remove':
+// since Dec 22, 2026 a removal names the rank to set the winner back
+// to ("SOTW Winner -> Acolyte"), so 'Remove' alone no longer finds it.
+const WINNER_KIND_RANKS = ['SOTW Winner', 'BOTW Winner', 'ROTW Winner'];
+function isTitleRemoval(e) {
+  return e.newRank === 'Remove' || WINNER_KIND_RANKS.includes(e.oldRank);
+}
 async function closeRemoveEntriesForUser(guild, userId, rsns = []) {
   const theirs = entriesOfUser(userId, rsns);
-  return closeEntriesWhere(guild, (e) => theirs(e) && e.newRank === 'Remove');
+  return closeEntriesWhere(guild, (e) => theirs(e) && isTitleRemoval(e));
+}
+
+// Retarget an open title-removal entry to the rank the winner should
+// be set back to (the owner, Dec 22, 2026: the removal must say what to
+// change them back to). A rank-up that lands while the removal waits
+// rewrites the removal instead of filing a second entry, and any
+// grant entry already open for that same rank is a duplicate of the
+// retargeted removal and closes with it. The removal's stale ping
+// post is deleted: the retarget does not ping. Returns true when an
+// open removal was retargeted.
+async function updateOpenEntryRank(guild, userId, rsns, toRank) {
+  const theirs = entriesOfUser(userId, rsns);
+  const data = load();
+  const removal = data.entries.find((e) => theirs(e) && isTitleRemoval(e));
+  if (!removal) return false;
+  removal.newRank = toRank;
+  const dupes = data.entries.filter((e) => e !== removal && theirs(e) && e.newRank === toRank && !isTitleRemoval(e));
+  data.entries = data.entries.filter((e) => !dupes.includes(e));
+  save(data);
+  await refreshChecklist(guild);
+  await deleteEntryPings(guild, [removal, ...dupes]);
+  await cleanupBatchPosts(guild, [removal, ...dupes], data.entries);
+  return true;
+}
+
+// Checklist sweep for the Wise Old Man roster (the owner, Dec 22, 2026:
+// anyone removed from Wise Old Man is not on the CC checklist). Closes
+// every open entry whose owner is off the group list: userId entries
+// are judged by their link record (all linked RSNs off the list), RSN
+// entries by their name. Users with no link record are left alone -
+// an unreadable links file judges nobody (the B-12 rule).
+async function closeEntriesForOffGroup(guild, groupNames) {
+  const { computeLinkedMemberIds, loadLinks, normName } = require('./membership');
+  const links = loadLinks();
+  if (!links || !Object.keys(links).length) return 0;
+  const inGroup = computeLinkedMemberIds(links, groupNames);
+  const group = new Set((groupNames || []).map(normName).filter(Boolean));
+  const closed = await closeEntriesWhere(guild, (e) => {
+    if (e.userId) return !!links[e.userId] && !inGroup.has(e.userId);
+    if (e.rsnKey) return !group.has(e.rsnKey);
+    return false;
+  });
+  return closed.length;
 }
 
 // One-time cleanup (Dec 3, 2026): drop every open WOM-kind entry
@@ -1121,4 +1174,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, buildCard };
+module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, buildCard };

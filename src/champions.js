@@ -17,6 +17,43 @@ const { totalGainedOf, perMetricOf } = require('./competitions');
 const CHAMPIONS_FILE = path.join(__dirname, '..', 'data', 'champions.json');
 const RESULTS_FILE = path.join(__dirname, '..', 'data', 'comp-results.json');
 const RANKS_FILE = path.join(__dirname, '..', 'data', 'rank-holders.json');
+const SENIORITY_FILE = path.join(__dirname, '..', 'data', 'seniority.json');
+
+// The seniority ranks the last seniority sync published, by Discord
+// id. A title-off removal names the winner's current seniority rank
+// as the rank to set them back to (the owner, Dec 22, 2026: "Says remove
+// rank but doesn't say what to change them back to"). An unreadable
+// or rank-less record falls back to the plain 'Remove' label.
+function publishedRankMap() {
+  // Read through the store namespace at call time, like the other
+  // cross-module reads in this file's callers, so the read always
+  // sees the store's current loader.
+  const raw = require('./store').loadJsonSafe(SENIORITY_FILE, () => null, (v) => !!v && typeof v === 'object' && !Array.isArray(v));
+  const out = new Map();
+  for (const [userId, rec] of Object.entries((raw && raw.ranks) || {})) {
+    if (rec && typeof rec.rank === 'string' && rec.rank && rec.rank !== 'None') out.set(userId, rec.rank);
+  }
+  return out;
+}
+
+// True while a title this person was filed for is still inside its
+// 14 days, any kind. Seniority asks before filing a rank-up entry:
+// while a winner title is live there is no separate entry and no
+// ping - the title-off removal carries the new rank instead.
+function hasLiveTitle(userId, rsns, now) {
+  const { normName } = require('./membership');
+  const rsnSet = new Set((rsns || []).map(normName).filter(Boolean));
+  for (const entry of loadChampions()) {
+    const end = endMs(entry);
+    if (end == null || now >= end + TITLE_DAYS * DAY) continue;
+    if (userId && (entry.ccFiled || []).includes(userId)) return true;
+    if (rsnSet.size) {
+      const filed = new Set((entry.ccFiledRsns || []).map(normName));
+      for (const r of rsnSet) if (filed.has(r)) return true;
+    }
+  }
+  return false;
+}
 
 function loadChampions() {
   return loadJsonSafe(CHAMPIONS_FILE, () => [], Array.isArray); // B20
@@ -653,6 +690,7 @@ async function fileTitleOffs(client, recorded, deps = {}) {
       }
     }
     const filedPersons = new Set(); // one removal per person per sweep
+    const rankByUser = publishedRankMap(); // removal target ranks (Dec 22, 2026)
     const items = [];
     for (const wk of winnerKinds()) {
       // person key -> title-filed wins of this kind
@@ -695,9 +733,16 @@ async function fileTitleOffs(client, recorded, deps = {}) {
         // The removal names the person's newest win (the title they are
         // actually wearing) and guards every lapsed win they hold, of
         // every kind, so no second removal files for the covered wins.
+        // Its target is the person's current seniority rank - what to
+        // change them back to - when the seniority record has one;
+        // 'Remove' only when it does not (Dec 22, 2026).
         const allWins = winsByKey.get(k) || wins;
         const latest = latestKindByKey.get(k);
-        items.push({ wins: allWins, userId, rsn: (allWins.find((w) => w.rsn) || {}).rsn || rsn, oldRank: latest ? latest.name : wk.name, newRank: 'Remove', what: `title off (${latest ? latest.name : wk.name}: remove CC rank)` });
+        const itemRsn = (allWins.find((w) => w.rsn) || {}).rsn || rsn;
+        const targetRank = (userId && rankByUser.get(userId))
+          || (itemRsn && rankByUser.get(owners.get(norm(itemRsn))))
+          || null;
+        items.push({ wins: allWins, userId, rsn: itemRsn, oldRank: latest ? latest.name : wk.name, newRank: targetRank || 'Remove', what: `title off (${latest ? latest.name : wk.name}: remove CC rank)` });
       }
     }
     if (!items.length) return false;
@@ -738,6 +783,23 @@ async function syncChampions(client, deps = {}) {
     // entries after a successful fetch below.
     if (!fs.existsSync(CHAMPIONS_FILE)) atomicWrite(CHAMPIONS_FILE, recorded);
     if (!fs.existsSync(RESULTS_FILE)) atomicWrite(RESULTS_FILE, results);
+    // Checklist roster sweep (Dec 22, 2026): entries for anyone off
+    // the Wise Old Man group list close - left WOM means not in the
+    // CC, and their rank work is moot. Runs on the last good group
+    // list, so it holds even when this sweep's WOM fetch fails; a
+    // failed links read judges nobody.
+    try {
+      const guild = guildOf(client);
+      if (guild) {
+        const groupNames = require('./membership').loadGroupNames();
+        if (Array.isArray(groupNames) && groupNames.length) {
+          const closed = await require('./cc-checklist').closeEntriesForOffGroup(guild, groupNames);
+          if (closed) console.log(`Champions: closed ${closed} CC checklist entr${closed === 1 ? 'y' : 'ies'} for members off the WOM group list.`);
+        }
+      }
+    } catch (err) {
+      console.error('Champions: off-group checklist sweep failed:', err.message);
+    }
     const comps = await getGroupCompetitions(config.womGroupId);
     if (!comps) return 0;
     const known = new Set(recorded.map((c) => c.id));
@@ -895,6 +957,6 @@ function clearFiledGuardsForRemoved(removed, deps = {}) {
 
 module.exports = {
   loadChampions, loadResults, syncChampions, winnersOf, resultsOf,
-  perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist, fileTitleSets, fileTitleOffs, goneIndex, loadRankIndex, liveRankOf,
+  perMetricWinnersOf, metricKeysOf, winnerRsnsOf, syncWinnerRoles, fileWinnerChecklist, fileTitleSets, fileTitleOffs, hasLiveTitle, goneIndex, loadRankIndex, liveRankOf,
   clearFiledGuardsForRemoved,
 };

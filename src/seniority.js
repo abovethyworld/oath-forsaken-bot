@@ -27,7 +27,7 @@ const path = require('path');
 const { PermissionFlagsBits, SlashCommandBuilder } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
-const { addEntry: addCcEntry } = require('./cc-checklist');
+const { addEntry: addCcEntry, updateOpenEntryRank } = require('./cc-checklist');
 const { getMembers } = require('./guild-cache');
 const { MONTH_MS, buildPromotionWelcome, isStaff } = require('./utils');
 const membership = require('./membership');
@@ -122,6 +122,49 @@ async function postRankUpStory(guild, member, rankName, isRecordedMemberFn) {
     await channel.send({ content: message, allowedMentions: { parse: ['users'] } }).catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
   } catch (err) {
     console.error('Rank-up story failed:', err.message);
+  }
+}
+
+// Mass rank-up story (Dec 22, 2026): when several members rise to the
+// same rank in one sync, ONE message names them all - the rank's own
+// header, one tagline per member, the rank's story once. Initiate
+// reuses the single welcome's framing with a plural line. The same
+// gates as the single story apply per member (recorded standing, no
+// open leaver case); a group that filters down to one member falls
+// back to the single story.
+async function postMassRankUpStory(guild, members, rankName, isRecordedMemberFn) {
+  try {
+    const recordedMember = (id) => {
+      if (typeof isRecordedMemberFn === 'function') return isRecordedMemberFn(id);
+      const rec = store.getMembership(guild.id)[id];
+      return !!rec && rec.standing === 'member';
+    };
+    const eligible = members.filter((m) => {
+      if (!recordedMember(m.id)) return false;
+      try { if (require('./leaver-cleanup').getCase(m.id)) return false; } catch { /* standing decides */ }
+      return true;
+    });
+    if (!eligible.length) return;
+    if (eligible.length === 1) return postRankUpStory(guild, eligible[0], rankName, isRecordedMemberFn);
+    const channel = guild.channels.cache.get(GENERAL_CHANNEL_ID);
+    if (!channel) return;
+    const key = storyKey(rankName);
+    let message;
+    if (key === 'initiate') {
+      const mentions = eligible.map((m) => `<@${m.id}>`);
+      const list = mentions.length === 2
+        ? mentions.join(' and ')
+        : `${mentions.slice(0, -1).join(', ')} and ${mentions[mentions.length - 1]}`;
+      message = buildPromotionWelcome(eligible[0].id)
+        .replace(`<@${eligible[0].id}> has now become a member`, `${list} have now become members`);
+    } else {
+      const ann = RANK_ANNOUNCEMENTS[key];
+      if (!ann) return;
+      message = `${ann.header}\n${ann.divider}\n${eligible.map((m) => ann.tagline(m.id)).join('\n')}\n\n${ann.story}`;
+    }
+    await channel.send({ content: message, allowedMentions: { parse: ['users'] } }).catch((e) => console.error('[seniority.js] Non-fatal error:', e.message));
+  } catch (err) {
+    console.error('Mass rank-up story failed:', err.message);
   }
 }
 
@@ -356,15 +399,58 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       } catch { return false; }
     };
 
-    // Second pass: stories + CC checklist entries, paced
-    for (const { member, rankName, oldRankName, newRankName } of rankUps) {
-      if (!stillMember(member.id)) {
-        console.log(`[seniority] rank-up story + entry skipped for ${member.id}: no longer a recorded member in good standing`);
+    // CC checklist filing for a rank change (Dec 22, 2026 rulings):
+    // - Staff and the owner never get a CC entry; their rank is
+    //   Discord-only, since they hold their staff rank in game.
+    // - An open title removal absorbs the rank-up: the removal is
+    //   retargeted to the new rank instead of a second entry filing.
+    // - A live winner title files nothing: the title-off removal
+    //   names the new rank when the title comes off.
+    // - Anything that does file waits on the panel quietly, no ping.
+    const rsnsOf = (id) => {
+      try {
+        const membership = require('./membership');
+        const links = membership.loadLinks();
+        const e = links && links[id];
+        return e ? membership.entryRsns(e) : [];
+      } catch { return []; }
+    };
+    const fileCcEntry = async (member, oldRankName, newRankName) => {
+      if (isStaff(member)) return;
+      const rsns = rsnsOf(member.id);
+      const retargeted = await updateOpenEntryRank(guild, member.id, rsns, newRankName)
+        .catch((e) => { console.error('[seniority.js] Non-fatal error:', e.message); return false; });
+      if (retargeted) return;
+      let live = false;
+      try { live = require('./champions').hasLiveTitle(member.id, rsns, now); } catch { live = false; }
+      if (live) return;
+      await addCcEntry(guild, member.id, oldRankName, newRankName, undefined, { ping: false })
+        .catch((e) => console.error('[seniority.js] Non-fatal error:', e.message));
+    };
+
+    // Second pass: stories + CC checklist entries, paced. Stories
+    // group by rank (Dec 22, 2026): a mass promotion posts ONE message
+    // per rank naming everyone who rose to it, not one per member.
+    const storyGroups = new Map();
+    for (const ru of rankUps) {
+      if (!stillMember(ru.member.id)) {
+        console.log(`[seniority] rank-up story + entry skipped for ${ru.member.id}: no longer a recorded member in good standing`);
         continue;
       }
-      await postRankUpStory(guild, member, rankName, freshRecordedMember);
-      await addCcEntry(guild, member.id, oldRankName, newRankName).catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
-      await new Promise((r) => setTimeout(r, 2000));
+      const key = storyKey(ru.rankName);
+      if (!storyGroups.has(key)) storyGroups.set(key, []);
+      storyGroups.get(key).push(ru);
+    }
+    for (const group of storyGroups.values()) {
+      if (group.length === 1) {
+        await postRankUpStory(guild, group[0].member, group[0].rankName, freshRecordedMember);
+      } else {
+        await postMassRankUpStory(guild, group.map((g) => g.member), group[0].rankName, freshRecordedMember);
+      }
+      for (const ru of group) {
+        await fileCcEntry(ru.member, ru.oldRankName, ru.newRankName);
+        await new Promise((r) => setTimeout(r, 2000));
+      }
     }
 
     // First assignments get their checklist entry (old rank None), paced the
@@ -374,7 +460,7 @@ async function syncSeniority(client, { dryRun = false } = {}) {
         console.log(`[seniority] first-rank entry skipped for ${member.id}: no longer a recorded member in good standing`);
         continue;
       }
-      await addCcEntry(guild, member.id, 'None', newRankName).catch((e) => console.error("[seniority.js] Non-fatal error:", e.message));
+      await fileCcEntry(member, 'None', newRankName);
       await new Promise((r) => setTimeout(r, 2000));
     }
 
@@ -460,4 +546,4 @@ function holdResultText(tag, hold) {
 // sync's skip logic are untouched.
 const commands = [];
 
-module.exports = { commands, syncSeniority, seedMembership, rankForMonths, RANK_ANNOUNCEMENTS, postRankUpStory, holdsText, holdResultText, setHold, isHeld };
+module.exports = { commands, syncSeniority, seedMembership, rankForMonths, RANK_ANNOUNCEMENTS, postRankUpStory, postMassRankUpStory, holdsText, holdResultText, setHold, isHeld };

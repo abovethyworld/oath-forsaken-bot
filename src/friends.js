@@ -12,10 +12,14 @@
 const path = require('path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
+const store = require('./store');
+const membership = require('./membership');
 const { getMembers } = require('./guild-cache');
 const { getRsnEntry } = require('./teams');
 const { getGroupMembers, getGroupMemberships } = require('./wom');
 const tenure = require('./tenure');
+
+let lastStallKey = ''; // tenure watchdog dedupe (Dec 22, 2026)
 
 const FRIENDS_FILE = path.join(__dirname, '..', 'data', 'friends.json');
 const RANKS_FILE = path.join(__dirname, '..', 'data', 'rank-holders.json');
@@ -92,6 +96,35 @@ async function syncWomGroup() {
     tenure.reconcileAll(names, Date.now());
   } catch (err) {
     console.error('Tenure upkeep failed:', err.message);
+  }
+  // Tenure watchdog (Dec 22, 2026): after the reconcile, every standing
+  // member who is in the group must hold a running clock. A member
+  // without one is the Nov 24, 2026 starvation signature - the clocks
+  // died silently for a month because nothing checked. The alert goes
+  // to Bot Health through the store queue (it pings nobody) and only
+  // re-queues when the stalled set changes; Bot Health throttles the
+  // rest.
+  try {
+    const records = store.getMembership(config.guildId) || {};
+    const links = membership.loadLinks();
+    const inGroup = membership.computeLinkedMemberIds(links, names);
+    const stalled = [];
+    for (const [id, rec] of Object.entries(records)) {
+      if (!rec || rec.standing !== 'member' || !inGroup.has(id)) continue;
+      const t = tenure.getRecord(id);
+      if (!t || !t.stretchStart) stalled.push(id);
+    }
+    const stallKey = stalled.slice().sort().join(',');
+    if (stalled.length && stallKey !== lastStallKey) {
+      store._pendingHealthAlerts.push({
+        key: 'tenure-watchdog',
+        text: `Tenure watchdog: ${stalled.length} member(s) are in the clan with no running tenure clock: ${stalled.map((id) => `<@${id}>`).join(', ')}. Their promotion time is not accruing. This is the failure the Dec 22, 2026 fix was built to catch; check the tenure ledger and the WOM refresh.`,
+      });
+      store.flushHealthAlerts();
+    }
+    lastStallKey = stallKey;
+  } catch (err) {
+    console.error('Tenure watchdog failed:', err.message);
   }
   atomicWrite(GROUP_FILE, names.map((rsn) => ({ rsn })));
   return names.length;

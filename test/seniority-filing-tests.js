@@ -1,0 +1,136 @@
+// Seniority CC filing tests for the Dec 22, 2026 rulings: staff get
+// no CC entry (Discord rank only), rank filings are quiet (no ping),
+// an open title removal absorbs the rank-up, a live winner title
+// skips the entry, and a mass promotion posts ONE story message.
+// Harness follows test/mustfix-dec12-tests.js.
+// Run with: node test/seniority-filing-tests.js
+const assert = require('node:assert');
+const { Collection } = require('discord.js');
+
+const config = require('../src/config');
+const GID = config.guildId;
+const GENERAL_ID = config.seniority.generalChannelId;
+const realStore = require('../src/store');
+const { MONTH_MS } = require('../src/utils');
+
+let passed = 0; let failed = 0; const queue = [];
+const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
+function stubModule(rel, exports) {
+  const p = require.resolve(rel);
+  require.cache[p] = { id: p, filename: p, loaded: true, exports };
+}
+
+const INITIATE = '1558452023790276659';
+const ACOLYTE = '1558452012797136960';
+const STAFF_ROLE = (config.roles.staff || [])[0];
+
+const senMembership = {};
+let senAssigned = {};
+let senMembers = new Collection();
+const ccCalls = [];
+let retargetResult = false;
+let liveTitle = false;
+const generalSends = [];
+
+stubModule('../src/store', {
+  ...realStore,
+  getMembership: () => JSON.parse(JSON.stringify(senMembership)),
+  getSeniorityHolds: () => new Set(),
+  getSeniorityHoldRecords: () => ({}),
+  getSeniorityAssigned: () => Object.fromEntries(Object.entries(senAssigned).map(([k, v]) => [k, { rank: v, at: 0 }])),
+  markSeniorityAssigned: (gid, marks) => { Object.assign(senAssigned, marks); },
+  atomicWrite: () => {},
+  setHealthClient: () => {},
+});
+stubModule('../src/cc-checklist', {
+  addEntry: async (...args) => { ccCalls.push(args); },
+  updateOpenEntryRank: async () => retargetResult,
+  load: () => ({ entries: [] }),
+});
+stubModule('../src/champions', { hasLiveTitle: () => liveTitle });
+stubModule('../src/guild-cache', { getMembers: async () => senMembers });
+stubModule('../src/tenure', { accruedMs: () => 2 * MONTH_MS, getRecord: () => ({}) });
+stubModule('../src/leaver-cleanup', { getCase: () => null });
+stubModule('../src/membership', { loadLinks: () => ({}), entryRsns: () => [] });
+
+const seniority = require('../src/seniority');
+
+function senMember(id, heldIds) {
+  const cache = new Collection(heldIds.map((r) => [r, { id: r }]));
+  return {
+    id,
+    user: { id, bot: false, tag: `user-${id}` },
+    roles: {
+      cache,
+      add: async (roleId) => { cache.set(roleId, { id: roleId }); },
+      remove: async (roleIds) => { for (const i of (Array.isArray(roleIds) ? roleIds : [roleIds])) cache.delete(i); },
+    },
+  };
+}
+function senClient() {
+  const general = { id: GENERAL_ID, send: async (m) => { generalSends.push(m); return {}; } };
+  const guild = {
+    id: GID,
+    members: { cache: senMembers },
+    channels: { cache: new Collection([[GENERAL_ID, general]]) },
+  };
+  return { guilds: { cache: new Collection([[GID, guild]]) } };
+}
+function senSetup(entries) {
+  ccCalls.length = 0; generalSends.length = 0; retargetResult = false; liveTitle = false;
+  senAssigned = {};
+  for (const k of Object.keys(senMembership)) delete senMembership[k];
+  senMembers = new Collection(entries.map(([id, m]) => {
+    senMembership[id] = { standing: 'member', at: 1, via: 'test' };
+    return [id, m];
+  }));
+}
+
+test('rank-up files a quiet CC entry (ping: false)', async () => {
+  const m = senMember('u-regular', [INITIATE]);
+  senSetup([['u-regular', m]]);
+  await seniority.syncSeniority(senClient());
+  assert.ok(m.roles.cache.has(ACOLYTE), 'role swapped');
+  assert.strictEqual(ccCalls.length, 1, 'one entry filed');
+  const [, id, oldRank, newRank, , opts] = ccCalls[0];
+  assert.deepStrictEqual([id, oldRank, newRank], ['u-regular', 'Initiate', 'Acolyte']);
+  assert.deepStrictEqual(opts, { ping: false });
+});
+
+test('staff rank-up swaps the Discord role but files no CC entry', async () => {
+  const m = senMember('u-staff', [INITIATE, STAFF_ROLE]);
+  senSetup([['u-staff', m]]);
+  await seniority.syncSeniority(senClient());
+  assert.ok(m.roles.cache.has(ACOLYTE), 'Discord role still swapped');
+  assert.strictEqual(ccCalls.length, 0, 'no CC entry for staff');
+});
+
+test('an open title removal absorbs the rank-up (retarget, no new entry)', async () => {
+  const m = senMember('u-winner', [INITIATE]);
+  senSetup([['u-winner', m]]);
+  retargetResult = true;
+  await seniority.syncSeniority(senClient());
+  assert.strictEqual(ccCalls.length, 0, 'no separate grant entry');
+});
+
+test('a live winner title skips the entry entirely', async () => {
+  const m = senMember('u-champ', [INITIATE]);
+  senSetup([['u-champ', m]]);
+  liveTitle = true;
+  await seniority.syncSeniority(senClient());
+  assert.strictEqual(ccCalls.length, 0, 'no entry while the title is live');
+});
+
+test('mass promotion: two members, ONE story message naming both', async () => {
+  const a = senMember('u-a', [INITIATE]);
+  const b = senMember('u-b', [INITIATE]);
+  senSetup([['u-a', a], ['u-b', b]]);
+  await seniority.syncSeniority(senClient());
+  assert.strictEqual(generalSends.length, 1, 'one message for the whole promotion');
+  const text = generalSends[0].content;
+  assert.ok(text.includes('<@u-a>') && text.includes('<@u-b>'), 'both members named');
+  assert.ok(text.includes('Chaos altar'), 'the rank story runs once');
+  assert.strictEqual(ccCalls.length, 2, 'each member still gets their own CC entry');
+});
+
+(async () => { for (const f of queue) await f(); console.log(`Results: ${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0); })();
