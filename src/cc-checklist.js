@@ -93,14 +93,34 @@ function filedRsnOf(e) {
   return rsn || null;
 }
 
+// The RSN text an entry renders: the person's FULL linked list
+// (the shared render in src/rsn-links.js - every linked name,
+// active first and marked), because the rank work on an entry
+// covers every in-game account the person has (Dec 23, 2026: an
+// active-only bracket hid Marc's Hoadraeus and imHCIMmortal and
+// Kenna's Laviella from the staff doing the rank change). The live
+// link is the first source; a departed person's list comes from
+// their open leaver case, where the link is parked; the RSN
+// recorded at filing time is the last fallback, for entries that
+// hold nothing else.
+function listTextOf(e, links) {
+  if (!e || !e.userId) return filedRsnOf(e);
+  const live = rsnLinks.rsnListTextOf(e.userId, links || loadLinks());
+  if (live) return live;
+  const fromCase = rsnLinks.formatRsnList(caseIdentityOf(e.userId).list);
+  if (fromCase) return fromCase;
+  return filedRsnOf(e);
+}
+
 // Who an entry is about. A userId entry renders the member's server
 // display name as plain text alongside the mention (Dec 12, 2026,
 // the owner's ruling): a phone client that cannot resolve the mention
 // shows @unknown-user, but the line still names the person. The name
 // is recorded on the entry at filing time and refreshed by the
 // resolution reconcile in refreshChecklist. A userId entry with an
-// RSN link prints the active RSN in brackets after the mention;
-// with no live link it prints the RSN recorded at filing time.
+// RSN link prints the full linked list in brackets after the
+// mention; with no live link it prints the parked case list, then
+// the RSN recorded at filing time.
 // `links` is the loaded link map; whoOf loads it when not given.
 // An entry whose member no longer resolves (flagged `unresolvable`
 // by the reconcile) falls back to a recorded name - the stored
@@ -110,7 +130,7 @@ function filedRsnOf(e) {
 // the RSN text and says so.
 function whoOf(e, links) {
   if (e.userId) {
-    const rsn = activeRsnOf(e.userId, links || loadLinks()) || filedRsnOf(e);
+    const rsn = listTextOf(e, links);
     const name = typeof e.name === 'string' && e.name.trim() ? e.name.trim() : null;
     if (name) return `**${name}** <@${e.userId}>${rsn ? ` [${rsn}]` : ''}`;
     if (e.unresolvable) {
@@ -181,17 +201,20 @@ function loadCasesSnapshot() {
 }
 
 // The identity an open leaver case recorded for one person: the
-// display name and RSN from the snapshot taken when the case
+// display name and RSN list from the snapshot taken when the case
 // opened (Dec 14, 2026). This is the fallback for entries about
 // people who have left: their live link is parked inside the case,
-// so the case is the only place their name and RSN still live.
+// so the case is the only place their name and RSNs still live.
 // The case's `user <id>` placeholder (recorded when no member
-// object was at hand) is NOT a name and reads as none. The RSN
-// prefers the parked link's active name - the bracket the panel
-// showed while they were here - else the case's first RSN.
+// object was at hand) is NOT a name and reads as none. The list is
+// the FULL parked list (the shared rsn-links shape, active first
+// and flagged), never just the active name: a removal entry's work
+// covers every account the person had. `rsn` stays the single
+// preferred name (the parked link's active, else the first) for
+// the callers that stamp one name onto a record.
 function caseIdentityOf(userId) {
   const c = loadCasesSnapshot()[String(userId)];
-  if (!c || typeof c !== 'object') return { name: null, rsn: null };
+  if (!c || typeof c !== 'object') return { name: null, rsn: null, list: [] };
   let name = typeof c.name === 'string' ? c.name.replace(/[*`]/g, '').trim() : '';
   if (!name || name === `user ${userId}`) name = null;
   const link = c.priorLink && typeof c.priorLink === 'object' ? c.priorLink : null;
@@ -201,12 +224,14 @@ function caseIdentityOf(userId) {
   let rsn = null;
   if (link && typeof link.active === 'string' && linkRsns.includes(link.active)) rsn = link.active;
   else if (linkRsns.length) rsn = linkRsns[0];
-  if (!rsn) {
-    const caseRsns = (Array.isArray(c.rsns) ? c.rsns : [])
-      .filter((r) => typeof r === 'string' && r.trim()).map((r) => r.trim());
-    if (caseRsns.length) rsn = caseRsns[0];
+  const caseRsns = (Array.isArray(c.rsns) ? c.rsns : [])
+    .filter((r) => typeof r === 'string' && r.trim()).map((r) => r.trim());
+  if (!rsn && caseRsns.length) rsn = caseRsns[0];
+  let list = link ? rsnLinks.rsnListOfEntry(link) : [];
+  if (!list.length && caseRsns.length) {
+    list = caseRsns.map((r) => ({ rsn: r, active: r === rsn }));
   }
-  return { name, rsn };
+  return { name, rsn, list };
 }
 const DATA_FILE = path.join(__dirname, '..', 'data', 'cc-checklist.json');
 
@@ -293,7 +318,7 @@ function buildCard(entries, page, now) {
   const pageEntries = entries.slice(start, start + PER_PAGE);
   const links = loadLinks();
   const items = pageEntries.map((e, i) => {
-    const rsn = e.userId ? (activeRsnOf(e.userId, links) || filedRsnOf(e)) : filedRsnOf(e);
+    const rsn = e.userId ? listTextOf(e, links) : filedRsnOf(e);
     const name = staffCard.cleanWho(e.name, rsn);
     const date = staffCard.longDay((e.at || 0) * 1000);
     const facts = `${plainRank(oldRankDisplay(e.oldRank))} to ${plainRank(newRankDisplay(e.newRank))}`
@@ -522,7 +547,7 @@ async function reconcileEntryResolution(guild) {
     // actually went out, so a failed post retries on the next pass
     // instead of being swallowed.
     for (const e of toAlert) {
-      const rsn = activeRsnOf(e.userId, links) || filedRsnOf(e);
+      const rsn = listTextOf(e, links);
       const who = e.name
         ? `**${e.name}**${rsn ? ` [${rsn}]` : ''}`
         : (rsn ? `**${rsn}**` : `**${e.userId}**`);
@@ -1206,4 +1231,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, buildCard };
+module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, listTextOf, buildCard };

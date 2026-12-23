@@ -135,7 +135,7 @@ function reminderCard(rows, contacted, now, page = 0) {
     const note = contactedNote(contacted, 'na', r.userId);
     if (note) bits.push(note);
     return {
-      name: `${num}. ${cleanWho(r.name, r.rsn)}`,
+      name: `${num}. ${cleanWho(r.name, r.rsns || r.rsn)}`,
       facts: bits.length ? bits.join(', ') : null,
       chip: { text: `day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
     };
@@ -147,7 +147,7 @@ function reminderCard(rows, contacted, now, page = 0) {
     const note = contactedNote(contacted, 'guest', r.userId);
     if (note) bits.push(note);
     return {
-      name: `${num}. ${cleanWho(r.name, r.rsn)}`,
+      name: `${num}. ${cleanWho(r.name, r.rsns || r.rsn)}`,
       facts: bits.length ? bits.join(', ') : null,
       chip: { text: `day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
     };
@@ -159,7 +159,7 @@ function reminderCard(rows, contacted, now, page = 0) {
     const note = contactedNote(contacted, 'gq', r.userId);
     if (note) bits.push(note);
     return {
-      name: cleanWho(r.name, r.rsn),
+      name: cleanWho(r.name, r.rsns || r.rsn),
       facts: bits.join(', '),
       chip: { text: `${r.days} days quiet`, tone: toneForAge((r.days || 0) * DAY_MS) },
     };

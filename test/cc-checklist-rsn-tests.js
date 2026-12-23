@@ -55,11 +55,11 @@ test('panel entry for an unlinked member renders <@id> with no bracket', async (
   assert.ok(t.includes('<@2> - New'), t);
   assert.ok(!t.includes('['), t);
 });
-test('multi-RSN member shows the active RSN only', async () => {
+test('multi-RSN member shows the full list, active first and marked (Dec 23, 2026)', async () => {
   reset();
   await cc.addEntry(guild, '3', 'None', 'SOTW Winner');
   const t = panelText();
-  assert.ok(t.includes('<@3> [Main Two]') && !t.includes('Alt One'), t);
+  assert.ok(t.includes('<@3> [✓ Main Two, Alt One]'), t);
 });
 test('legacy { rsn } link renders its RSN', async () => {
   reset();

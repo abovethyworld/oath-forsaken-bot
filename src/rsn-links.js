@@ -44,6 +44,50 @@ function activeRsnOf(userId, links) {
   return activeRsnOfEntry(links && links[userId]);
 }
 
+// The full linked-name list of one entry: every RSN on the record,
+// active first, each item flagged. The one home for "which accounts
+// does this person have" - staff surfaces that name a person for
+// action (the CC checklist above all) render THIS list, never the
+// active name alone: a rank change, a removal or a check-in applies
+// to every in-game account the person has, and an active-only
+// render hid the alts from the staff member doing the work (Dec 23,
+// 2026: Marc's checklist entry showed Forma ultima and hid
+// Hoadraeus and imHCIMmortal). Surfaces that act on ONE account by
+// design (a per-account stat card, the character look keyed to the
+// active name) keep activeRsnOf; the line is whether staff are
+// being shown a person's accounts to act on them.
+function rsnListOfEntry(entry) {
+  const e = normalizeRsnEntry(entry);
+  if (!e) return [];
+  const ordered = [e.active, ...e.rsns.filter((r) => r !== e.active)].filter(Boolean);
+  return ordered.map((rsn) => ({ rsn, active: rsn === e.active }));
+}
+
+function rsnListOf(userId, links) {
+  return rsnListOfEntry(links && links[userId]);
+}
+
+// The active marker in a rendered list: the check mark the RSN
+// pickers in teams.js already put on the active name.
+const ACTIVE_MARK = '✓';
+
+// One-line render of a full list: the active name first carrying
+// the marker, the rest in link order, comma-joined ("✓ Forma
+// ultima, Hoadraeus, imHCIMmortal"). A single name renders bare,
+// exactly as the active-only render always showed it, so a
+// one-account person sees no change. Null when the list is empty.
+function formatRsnList(list) {
+  const items = (Array.isArray(list) ? list : [])
+    .filter((x) => x && typeof x.rsn === 'string' && x.rsn.trim());
+  if (!items.length) return null;
+  if (items.length === 1) return items[0].rsn.trim();
+  return items.map((x) => (x.active ? `${ACTIVE_MARK} ${x.rsn.trim()}` : x.rsn.trim())).join(', ');
+}
+
+function rsnListTextOf(userId, links) {
+  return formatRsnList(rsnListOf(userId, links));
+}
+
 // OSRS names compare loosely: case, underscores, and spacing vary
 // between the WOM group list and the link records. One fold for
 // every matching path (copies lived in membership, cc-checklist,
@@ -239,6 +283,7 @@ function renameLinkedRsn(userId, oldRsn, newRsn) {
 
 module.exports = {
   LINKS_FILE, loadLinksSafe, loadLinksOrNull, activeRsnOf, activeRsnOfEntry, normRsnName,
+  rsnListOfEntry, rsnListOf, formatRsnList, rsnListTextOf, ACTIVE_MARK,
   loadRsnLinks, saveRsnLinks, getRsn, normalizeRsnEntry, getRsnEntry,
   mutateRsnLinks, addRsn, linkRsnQuiet, setActiveRsn, verifiedOwnerOf,
   otherLinkHolderOf, markVerified, removeRsn, renameLinkedRsn,

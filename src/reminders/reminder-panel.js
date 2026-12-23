@@ -173,8 +173,8 @@ function excludedIds() {
 
 // ---- Row identity (name-first rendering) ----------------------------------
 // The same helpers the CC Rank Checklist uses (src/cc-checklist.js):
-// a display name recorded on the row at compute time, the active
-// RSN from the link store, and a whoOf render whose fallback chain
+// a display name recorded on the row at compute time, the person's
+// RSNs from the link store, and a whoOf render whose fallback chain
 // never leaves a bare mention standing alone.
 
 // The display name to record for a member object, or null when the
@@ -191,14 +191,21 @@ function displayNameOf(member) {
 const rsnLinks = require('../rsn-links');
 function loadLinks() { return rsnLinks.loadLinksSafe(); }
 function activeRsnOf(userId, links) { return rsnLinks.activeRsnOf(userId, links); }
+function rsnListTextOf(userId, links) { return rsnLinks.rsnListTextOf(userId, links); }
 
 // Who a row is about, name-first like the checklist's whoOf: the
-// recorded display name in bold alongside the mention, the active
-// RSN in brackets when one is known. Fallbacks: the RSN as the
-// name, then the raw ID as bold text - never a bare mention.
+// recorded display name in bold alongside the mention, the FULL
+// linked RSN list in brackets when one is known (the shared render
+// in src/rsn-links.js; a check-in or a departure acts on every
+// account the person has, the same rule the checklist follows,
+// Dec 23, 2026). The single active name (row.rsn) stays the
+// fallback label for the ping lines and the oldest-item windows
+// that name a person in one short phrase. Fallbacks: the RSN as
+// the name, then the raw ID as bold text - never a bare mention.
 function whoOf(row) {
   const name = row && typeof row.name === 'string' && row.name.trim() ? row.name.trim() : null;
-  const rsn = row && typeof row.rsn === 'string' && row.rsn.trim() ? row.rsn.trim() : null;
+  const list = row && typeof row.rsns === 'string' && row.rsns.trim() ? row.rsns.trim() : null;
+  const rsn = list || (row && typeof row.rsn === 'string' && row.rsn.trim() ? row.rsn.trim() : null);
   if (name) return `**${name}** <@${row.userId}>${rsn ? ` [${rsn}]` : ''}`;
   if (rsn) return `**${rsn}** <@${row.userId}>`;
   return `**${row.userId}**`;
@@ -253,7 +260,7 @@ function goneQuietMark(days) {
   return mark;
 }
 
-function computeGoneQuiet({ sections, membership, joinMsFor, rsnFor, now }) {
+function computeGoneQuiet({ sections, membership, joinMsFor, rsnFor, rsnsFor, now }) {
   const records = membership && typeof membership === 'object' ? membership : {};
   const excluded = excludedIds();
   const rows = [];
@@ -285,6 +292,7 @@ function computeGoneQuiet({ sections, membership, joinMsFor, rsnFor, now }) {
         userId: e.userId,
         name: e.name || null,
         rsn: typeof rsnFor === 'function' ? rsnFor(e.userId) : null,
+        rsns: typeof rsnsFor === 'function' ? rsnsFor(e.userId) : null,
         standing,
         days,
         mark,
@@ -355,12 +363,13 @@ function buildGoneQuietPingMessage(pings, lead, nameFor) {
 // Build the tracked rows from plain inputs. Pure: callers pass the
 // guild member list ([{ id, bot, roleIds, joinedAtMs, displayName }]),
 // the recorded membership map for the guild, a join-date lookup
-// (userId -> ms or null), and an RSN lookup (userId -> RSN or
-// null). Each row captures the member's display name and RSN at
+// (userId -> ms or null), an RSN lookup (userId -> RSN or null) and
+// the full-list lookup (userId -> the shared RSN list text or
+// null). Each row captures the member's display name and RSNs at
 // compute time (the filing-time snapshot the panel and the pings
 // both render from). Guests who left the server simply do not
 // appear in `members`, so their rows clear on their own.
-function computeRows({ members, membership, joinDateFor, rsnFor, now }) {
+function computeRows({ members, membership, joinDateFor, rsnFor, rsnsFor, now }) {
   const marker = markerRoleId();
   const excluded = excludedIds();
   const records = membership && typeof membership === 'object' ? membership : {};
@@ -372,9 +381,10 @@ function computeRows({ members, membership, joinDateFor, rsnFor, now }) {
     const roleIds = m.roleIds instanceof Set ? m.roleIds : new Set(m.roleIds || []);
     const name = displayNameOf(m);
     const rsn = typeof rsnFor === 'function' ? rsnFor(m.id) : null;
+    const rsns = typeof rsnsFor === 'function' ? rsnsFor(m.id) : null;
     if (rec && rec.standing === 'guest') {
       const stage = stageFor(Number(rec.at), GUEST_STAGES, now);
-      guests.push({ userId: m.id, name, rsn, since: Number(rec.at) || null, stage });
+      guests.push({ userId: m.id, name, rsn, rsns, since: Number(rec.at) || null, stage });
       continue;
     }
     if (rec) continue; // any other standing record: not waiting
@@ -382,7 +392,7 @@ function computeRows({ members, membership, joinDateFor, rsnFor, now }) {
       const firstJoin = typeof joinDateFor === 'function' ? joinDateFor(m.id) : null;
       const since = Number.isFinite(firstJoin) ? firstJoin : (Number.isFinite(m.joinedAtMs) ? m.joinedAtMs : null);
       const stage = stageFor(since, NOT_APPLIED_STAGES, now);
-      notApplied.push({ userId: m.id, name, rsn, since, stage });
+      notApplied.push({ userId: m.id, name, rsn, rsns, since, stage });
     }
   }
   const byStageThenAge = (a, b) => (b.stage - a.stage) || ((a.since || 0) - (b.since || 0));
@@ -786,6 +796,7 @@ async function loadRows(client) {
       return d ? d.getTime() : null;
     },
     rsnFor: (id) => activeRsnOf(id, links),
+    rsnsFor: (id) => rsnListTextOf(id, links),
     now: Date.now(),
   });
   // Gone quiet: the quiet roster's own fold (activity.rosterStats +
@@ -818,6 +829,7 @@ async function loadRows(client) {
       return m && m.joinedAt ? m.joinedAt.getTime() : null;
     },
     rsnFor: (id) => activeRsnOf(id, links),
+    rsnsFor: (id) => rsnListTextOf(id, links),
     now: Date.now(),
   });
   return { guild, members, rows: { ...rows, goneQuiet } };
@@ -1013,6 +1025,7 @@ module.exports = {
   buildGoneQuietPingMessage,
   displayNameOf,
   activeRsnOf,
+  rsnListTextOf,
   whoOf,
   computeRows,
   newStagePings,

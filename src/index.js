@@ -256,6 +256,13 @@ client.once(Events.ClientReady, async (c) => {
     // comp per 3 hours); daily left the live page and the momentum
     // view up to a day behind the comps it serves.
     { name: 'competitions', fn: () => syncCompetitions(), periodMs: 3 * jobs.HOUR_MS },
+    // Card population guard (Dec 23, 2026): every 3 hours, the
+    // competitions / calendar cadence, the bot's tracked names are
+    // compared against the cards the website has actually built;
+    // a divergence raises a no-ping Bot Health entry (the runtime
+    // half of the StoryboardIM fix - the publisher list is pinned
+    // in tests, this watches the live system).
+    { name: 'card-population', fn: () => require('./website/card-population').checkCardPopulation(client), periodMs: 3 * jobs.HOUR_MS },
     { name: 'wom-warm', fn: () => warmMemberStats(), label: 'WOM member warm failed' },
     { name: 'profiles', fn: () => warmProfiles() },
     { name: 'drift', fn: () => syncDrift(client) },

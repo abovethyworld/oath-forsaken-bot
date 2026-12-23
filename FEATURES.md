@@ -79,7 +79,11 @@ branch quietly reading or writing one of these without saying so.
    (which takes `getRsnEntry` from here, not the teams shim) all
    read through `src/rsn-links.js`. The structure guard's
    direct-reader allow-list for this file is empty, so a new
-   direct reader fails the guard. The writer moved out of `src/teams.js`,
+   direct reader fails the guard. The module also holds the one
+   full-list render (`rsnListTextOf`): every staff surface that
+   names a person for action (CC checklist, Reminders) prints
+   every linked name with the active one marked, never the
+   active name alone. The writer moved out of `src/teams.js`,
    but `src/teams.js` itself is still a ~3,963-line file holding the
    entire team finder, with the RSN re-export shim inside it
    (~lines 355-362); 19 files in `src/` still require
@@ -245,7 +249,11 @@ infrastructure, the member feature is not. Website RSN-link requests
 land in `data/plugin-sync/link-requests/` and are applied every
 minute (`link-requests` job) by `src/website/link-requests.js`,
 which re-validates each request and applies it through the shared
-link store.
+link store. The card population guard
+(`src/website/card-population.js`, `card-population` job, every
+3 hours) compares the bot's tracked names against the cards the
+site has actually built and raises a no-ping Bot Health entry
+when they diverge.
 
 ### 14. Look-portrait renderer (standalone service)
 Files: `renderer/poll.mjs` (the poller), `renderer/files.json` (the

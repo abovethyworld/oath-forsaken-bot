@@ -113,7 +113,16 @@ function replyFor(query, matches) {
     if (others.length) text += ` · also: ${others.join(', ')}`;
     return text;
   }
-  const lines = matches.slice(0, MAX_LINES).map((m) => `- **${m.displayName}** — **${m.activeRsn || m.matchedRsn || '?'}**`);
+  const lines = matches.slice(0, MAX_LINES).map((m) => {
+    const head = m.activeRsn || m.matchedRsn || null;
+    let line = `- **${m.displayName}** — **${head || '?'}**`;
+    // The same also-list the single-match reply carries: a match
+    // row names the person's accounts, not just the active one
+    // (Dec 23, 2026, the full-list rule).
+    const others = m.rsns.filter((r) => fold(r) !== fold(head || ''));
+    if (head && others.length) line += ` · also: ${others.join(', ')}`;
+    return line;
+  });
   if (matches.length > MAX_LINES) lines.push(`… and ${matches.length - MAX_LINES} more`);
   return lines.join('\n');
 }
