@@ -6,13 +6,14 @@
 // Two parts:
 //  - Open flags: the cases a person has to decide (a recorded
 //    member holding no member role, a member role held with no
-//    record, and a standing record whose holder now holds Friend
-//    of the Clan and neither access role). A flag clears on its
-//    own once roles and record agree
-//    again, the person is settled, or they leave the server.
+//    record, and a record that says left under a held access
+//    role). 'friend' rows are legacy: the watcher clears that
+//    record itself now, and an old row clears on its own once
+//    roles and record agree again, the person is settled, or
+//    they leave the server.
 //  - Done by the bot: the last 10 things the watcher did itself
-//    (promotions, record repairs, moves to guest), dropped after
-//    7 days.
+//    (promotions, record repairs, moves to guest, moves to
+//    Friend), dropped after 7 days.
 //
 // Each flag carries a Fix button that replies with the Website
 // controls standing reply for that person, so the panel adds no
@@ -63,6 +64,7 @@ const TEXT = {
     promote: (id, at) => `<@${id}> set to member. Checklist entry added. <t:${at}:R>`,
     repair: (id, at) => `<@${id}> record fixed to member. Checklist entry added. <t:${at}:R>`,
     demote: (id, at, rankRemoved) => `<@${id}> set to guest.${rankRemoved ? ' Rank role removed.' : ''} <t:${at}:R>`,
+    friend: (id, at) => `<@${id}> moved to Friend of the Clan. Record cleared. <t:${at}:R>`,
   },
   recentEmpty: 'Nothing in the last 7 days.',
   allClear: 'All caught up. Roles and records match.',

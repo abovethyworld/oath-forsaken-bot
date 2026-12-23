@@ -2722,6 +2722,7 @@ function sec(name) {
       && PT.recent.repair('42', 100) === '<@42> record fixed to member. Checklist entry added. <t:100:R>'
       && PT.recent.demote('42', 100, true) === '<@42> set to guest. Rank role removed. <t:100:R>'
       && PT.recent.demote('42', 100, false) === '<@42> set to guest. <t:100:R>'
+      && PT.recent.friend('42', 100) === '<@42> moved to Friend of the Clan. Record cleared. <t:100:R>'
       && PT.recentEmpty === 'Nothing in the last 7 days.'
       && PT.allClear === 'All caught up. Roles and records match.'
       && PT.footer === 'Fix opens their record. A row clears once roles and record agree.'
@@ -2746,7 +2747,7 @@ function sec(name) {
       cls('guest', asSet(IRON, FRIEND)) === null
       && cls('guest', asSet(GUEST, FRIEND)) === null
       && cls(null, asSet(IRON, FRIEND)) === null);
-    ok('rolewatch: a standing record holding Friend and no access role flags as friend',
+    ok('rolewatch: a standing record holding Friend and no access role is classed friend',
       cls('guest', asSet(FRIEND)) === 'friend'
       && cls('member', asSet(FRIEND)) === 'friend');
     ok('rolewatch: Friend gain or loss wakes the watcher',
@@ -2791,6 +2792,7 @@ function sec(name) {
       friend: '990000000000000304', quiet: '990000000000000305', repair: '990000000000000306', guestSwap: '990000000000000312',
       sweepDemoted: '990000000000000307', stray2: '990000000000000308', turtle: '990000000000000309',
       snapStray: '990000000000000310', bot: '990000000000000311', clearMe: '990000000000000313',
+      friendM: '990000000000000314', friendG: '990000000000000315', friendNone: '990000000000000316',
     };
     writeFixtureR('membership.json', {
       [GIDR]: {
@@ -3073,6 +3075,8 @@ function sec(name) {
           [UR.sweepDemoted]: { standing: 'member', at: Date.now(), via: 'approval' },
           [UR.guestSwap]: { standing: 'member', at: Date.now(), via: 'approval' },
           [UR.clearMe]: { standing: 'member', at: Date.now(), via: 'approval' },
+          [UR.friendM]: { standing: 'member', at: Date.now(), via: 'approval' },
+          [UR.friendG]: { standing: 'guest', at: Date.now(), via: 'approval' },
         },
       });
       const sendsStart = sentR.length;
@@ -3152,6 +3156,37 @@ function sec(name) {
         friendSeen === false && readMembershipR()[UR.friend].standing === 'guest'
         && !openKeys().some((k) => k.endsWith(UR.friend)));
 
+      // Recorded member made Friend by hand (Guest/member roles
+      // gone, Friend added): the record is cleared live, the comp
+      // roster refreshes, one recent action, no flag.
+      const fmOld = fakeMemberR(UR.friendM, 'FriendM', [IRON]);
+      const fmNew = fakeMemberR(UR.friendM, 'FriendM', [FRIEND]);
+      const fmGuild = liveGuildR([fmNew]);
+      fmOld.guild = fmGuild; fmNew.guild = fmGuild;
+      const refreshesPreFriend = rosterRefreshes;
+      const fmSeen = await rw.onMemberUpdate(liveClientR(fmGuild), fmOld, fmNew, { settleMs: 0 });
+      ok('rolewatch: a recorded member given Friend has the record cleared live',
+        fmSeen === true && !(UR.friendM in readMembershipR())
+        && rosterRefreshes > refreshesPreFriend
+        && panelM.loadState().recent[0].action === 'friend' && panelM.loadState().recent[0].userId === UR.friendM
+        && panelDesc().includes(`<@${UR.friendM}> moved to Friend of the Clan. Record cleared.`)
+        && !openKeys().some((k) => k.endsWith(UR.friendM)));
+      const fmAgain = await rw.onMemberUpdate(liveClientR(fmGuild), fmOld, fmNew, { settleMs: 0 });
+      ok('rolewatch: a repeat Friend event does nothing twice',
+        fmAgain === false && panelM.loadState().recent.filter((r) => r.userId === UR.friendM).length === 1);
+
+      // Unrecorded Friend: nothing happens.
+      const fnOld = fakeMemberR(UR.friendNone, 'FriendNone', [PING]);
+      const fnNew = fakeMemberR(UR.friendNone, 'FriendNone', [PING, FRIEND]);
+      const fnGuild = liveGuildR([fnNew]);
+      fnOld.guild = fnGuild; fnNew.guild = fnGuild;
+      const recentPreNone = panelM.loadState().recent.length;
+      const fnSeen = await rw.onMemberUpdate(liveClientR(fnGuild), fnOld, fnNew, { settleMs: 0 });
+      ok('rolewatch: an unrecorded user given Friend is left alone',
+        fnSeen === false && !(UR.friendNone in readMembershipR())
+        && panelM.loadState().recent.length === recentPreNone
+        && !openKeys().some((k) => k.endsWith(UR.friendNone)));
+
       // Member to guest: record flips, rank role comes off, a recent row.
       const swapOld = fakeMemberR(UR.guestSwap, 'GuestSwap', [IRON, INITIATE]);
       const swapNew = fakeMemberR(UR.guestSwap, 'GuestSwap', [GUEST, INITIATE]);
@@ -3207,6 +3242,8 @@ function sec(name) {
       addSweepMember(fakeMemberR(UR.stray2, 'StrayTwo', [IRON]));
       addSweepMember(fakeMemberR(UR.quiet, 'Quiet', [IRON]));
       addSweepMember(fakeMemberR(UR.friend, 'Friend', [GUEST, FRIEND, IRON]));
+      addSweepMember(fakeMemberR(UR.friendG, 'FriendG', [FRIEND]));
+      addSweepMember(fakeMemberR(UR.friendNone, 'FriendNone', [FRIEND]));
       addSweepMember(fakeMemberR(UR.turtle, 'Turtle', [PING]));
       addSweepMember(fakeMemberR(UR.bot, 'Botty', [IRON], true));
       const sweepClientR = liveClientR(sweepGuildR);
@@ -3229,6 +3266,14 @@ function sec(name) {
         && panelEdits === editsPreSweep
         && panelDesc().includes(`<@${UR.stray2}>: member role, no record.`)
         && panelDesc().includes(`<@${UR.repair}> record fixed to member.`),
+        JSON.stringify(stSweep));
+      ok('rolewatch: the sweep clears a recorded Friend holder and leaves the rest alone',
+        !(UR.friendG in readMembershipR())
+        && stSweep.recent.some((r) => r.action === 'friend' && r.userId === UR.friendG)
+        && !(UR.friendNone in readMembershipR())
+        && !stSweep.recent.some((r) => r.userId === UR.friendNone)
+        && readMembershipR()[UR.quiet].standing === 'member'
+        && !Object.keys(stSweep.open).some((k) => k.endsWith(UR.friendG) || k.endsWith(UR.friendNone)),
         JSON.stringify(stSweep));
       const recentLen = stSweep.recent.length;
       const editsPre2 = panelEdits;

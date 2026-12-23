@@ -28,12 +28,17 @@
 //    with no record at all. Those two are staff lines only -
 //    the watcher never creates standing from roles alone.
 //  - Friend of the Clan holders are a separate track and are
-//    exempt from every automatic move, as are bots. One exception
-//    (Dec 2, 2026): a person with a standing record who holds
-//    Friend and neither access role was hand-moved to Friend and
-//    their record was left behind, so that case opens a staff
-//    flag ('friend') instead of going silent - the record itself
-//    is never changed by the watcher.
+//    exempt from every automatic move, as are bots. One exception:
+//    a person with a standing record who holds Friend and neither
+//    access role was hand-moved to Friend and their record was
+//    left behind, so the watcher clears the record itself - the
+//    same treatment the Website controls Move to Friend button
+//    gives (record cleared, comp roster refreshed, standing
+//    reconcile run, skipped while a leaver cleanup case is open).
+//    (Dec 2, 2026 had narrowed this case to a staff flag only;
+//    the clear-the-record behavior was ordered restored in the
+//    Dec 23, 2026 fix-all pass, from the Nov 29, 2026 patch on
+//    fix/friend-swap-record.)
 //  - People on the settled list (src/wom-sync/sync-settled.js) are exempt
 //    from the two staff-call flags: staff have already ruled on
 //    their case. Settling never blocks a promotion repair.
@@ -52,10 +57,13 @@
 // in data/role-watch.json; a flag clears when the issue is gone.
 // One interplay (Dec 11, 2026): the standing watcher
 // (src/leavers/standing-watch.js) tracks live hand changes in Bot Health
-// with an actionable record button; when it takes a norecord /
-// friend case its entry supersedes the panel row here (it clears
-// the row, and the sweep defers to its open entry or dismissal),
-// so a case is never flagged on both surfaces at once.
+// with an actionable record button; when it takes a norecord case
+// its entry supersedes the panel row here (it clears the row, and
+// the sweep defers to its open entry or dismissal), so a case is
+// never flagged on both surfaces at once. Friend cases need no
+// such hand-off any more: this watcher clears the record on its
+// own settle, before the standing watcher's coalesce window ends,
+// so by its fire time the roles and the record already agree.
 const fs = require('fs');
 const path = require('path');
 const config = require('../config');
@@ -125,7 +133,7 @@ function friendChanged(oldIds, newIds) {
 //   'demotion' - recorded member holding no member role, no Guest
 //   'norecord' - no record, holding a member access role
 //   'friend'   - standing record, holding Friend of the Clan and
-//                neither access role (staff flag only, no auto fix)
+//                neither access role (the record is cleared)
 //   null       - nothing to do (includes bots, Friend holders,
 //                records with an unrecognised standing, and every
 //                consistent state)
@@ -278,6 +286,43 @@ async function applyDemotion(client, guild, userId, member) {
   return rankRemoved;
 }
 
+// A recorded member or guest staff made a Friend of the Clan by
+// hand: the record clears, mirroring handleFriendMove in
+// src/staff/website-controls.js (that routine is bound to a Discord
+// interaction, so it is mirrored, not called): clearMembershipStanding,
+// a comp roster refresh, and the standing reconcile for 'friend'.
+// Like that button it does nothing while a leaver cleanup case is
+// open (the case holds the undo), and it never resurrects a record
+// that has gone 'left'. Link, checklist state beyond the reconcile,
+// and plugin code are deliberately left alone. Returns true when
+// the record was cleared.
+async function applyFriendMove(client, guild, userId) {
+  const rec = store.getMembership(guild.id)[userId];
+  if (!rec || rec.standing === 'left') {
+    console.log(`[role-watch] friend move skipped for ${userId}: record ${rec ? 'says left' : 'gone'}`);
+    return false;
+  }
+  try {
+    if (require('../leavers/leaver-cleanup').getCase(userId)) {
+      console.log(`[role-watch] friend move skipped for ${userId}: cleanup case open`);
+      return false;
+    }
+  } catch { /* no cleanup state readable: the standing read decides */ }
+  store.clearMembershipStanding(guild.id, userId);
+  // No direct comp-roster call (Dec 23, 2026, fix-all round 2):
+  // the reconcile below announces standing.changed, and the
+  // roster refresh is one of its subscribers in src/events.js.
+  try {
+    const reconcile = require('../leavers/standing-reconcile');
+    const summary = await reconcile.reconcileStandingSwap(client, guild, userId, 'friend');
+    const note = reconcile.summaryLine(summary);
+    if (note) console.log(`[role-watch] friend move for ${userId}: ${note}`);
+  } catch (e) {
+    console.error('[role-watch] friend move reconcile failed:', e.message);
+  }
+  return true;
+}
+
 // ---- Live handler ---------------------------------------------------------
 // Called from the guildMemberUpdate handler in index.js whenever
 // roles changed. Only access-role changes are acted on. Never
@@ -314,8 +359,15 @@ async function onMemberUpdate(client, oldMember, newMember, opts = {}) {
         if (panel.clearFlagsFor(newMember.id)) return true;
         return false;
       }
-      if (action !== 'promote' && isUserSettled(loadSettled(), newMember.id)) return false;
+      if (action !== 'promote' && action !== 'friend' && isUserSettled(loadSettled(), newMember.id)) return false;
 
+      if (action === 'friend') {
+        const applied = await applyFriendMove(client, guild, newMember.id);
+        if (!applied) return false; // cleanup case open, or the record went 'left' / vanished
+        panel.recordAction('friend', newMember.id);
+        panel.clearFlagsFor(newMember.id);
+        return true;
+      }
       if (action === 'promote') {
         const applied = await applyPromotion(client, guild, newMember.id, fresh, { welcome: true });
         if (!applied) return false; // record went 'left' at apply time: nothing recorded
@@ -413,6 +465,7 @@ async function runSweep(client, { rethrow = false } = {}) {
     const currentKeys = new Set();
     let repaired = 0;
     let demoted = 0;
+    let friended = 0;
 
     for (const person of roster) {
       const rec = membership[person.id];
@@ -431,7 +484,14 @@ async function runSweep(client, { rethrow = false } = {}) {
       }
       const action = classify({ standing, roleIds: person.roleIds, isBot: person.isBot });
       if (!action) continue;
-      if (action !== 'promote' && isUserSettled(settled, person.id)) continue;
+      if (action !== 'promote' && action !== 'friend' && isUserSettled(settled, person.id)) continue;
+      if (action === 'friend') {
+        const applied = await applyFriendMove(client, guild, person.id);
+        if (!applied) continue; // cleanup case open, or the record went 'left' / vanished
+        panel.recordAction('friend', person.id);
+        friended++;
+        continue;
+      }
       if (action === 'promote') {
         const applied = await applyPromotion(client, guild, person.id, person.member, { welcome: false });
         if (!applied) continue; // record went 'left' at apply time
@@ -447,20 +507,20 @@ async function runSweep(client, { rethrow = false } = {}) {
         continue;
       }
       // The standing watcher (src/leavers/standing-watch.js) owns the
-      // norecord / friend cases it has already taken: an open Bot
+      // norecord cases it has already taken: an open Bot
       // Health entry, or a dismissal of this exact state, means
       // the panel does not flag the same case a second time. The
       // key is left out of currentKeys too, so a panel row the
       // watcher superseded is pruned below.
-      if ((action === 'norecord' || action === 'friend') && standingWatchCovers(person, standing)) continue;
+      if (action === 'norecord' && standingWatchCovers(person, standing)) continue;
       currentKeys.add(`${action}:${person.id}`);
       panel.openFlag(action, person.id);
     }
 
     // Flags the sweep no longer sees are resolved.
     panel.pruneOpen(currentKeys);
-    if (repaired || demoted || currentKeys.size) {
-      console.log(`Role watch sweep: ${repaired} repaired, ${demoted} moved to guest, ${currentKeys.size} open flag(s).`);
+    if (repaired || demoted || friended || currentKeys.size) {
+      console.log(`Role watch sweep: ${repaired} repaired, ${demoted} moved to guest, ${friended} moved to Friend, ${currentKeys.size} open flag(s).`);
     }
     return true;
   } catch (err) {
