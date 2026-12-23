@@ -72,12 +72,12 @@ test('helper: Marc-shaped entry lists every name, active first and marked', () =
     { rsn: 'Hoadraeus', active: false },
     { rsn: 'imHCIMmortal', active: false },
   ]);
-  assert.strictEqual(rsnLinks.formatRsnList(rsnLinks.rsnListOfEntry(entry)), '✓ Forma ultima, Hoadraeus, imHCIMmortal');
+  assert.strictEqual(rsnLinks.formatRsnList(rsnLinks.rsnListOfEntry(entry)), 'Forma ultima (active), Hoadraeus, imHCIMmortal');
 });
 
 test('helper: Kenna-shaped entry moves the active name to the front', () => {
   const entry = { rsns: ['Laviella', 'sunshine4evr'], active: 'sunshine4evr' };
-  assert.strictEqual(rsnLinks.rsnListTextOf('k', { k: entry }), '✓ sunshine4evr, Laviella');
+  assert.strictEqual(rsnLinks.rsnListTextOf('k', { k: entry }), 'sunshine4evr (active), Laviella');
 });
 
 test('helper: a single name renders bare, exactly as before', () => {
@@ -100,14 +100,14 @@ test('checklist panel: Marc entry lists Forma ultima, Hoadraeus and imHCIMmortal
   reset();
   await cc.addEntry(guild, 'marc', 'None', 'Acolyte');
   const t = panelText();
-  assert.ok(t.includes('<@marc> [✓ Forma ultima, Hoadraeus, imHCIMmortal]'), t);
+  assert.ok(t.includes('<@marc> [Forma ultima (active), Hoadraeus, imHCIMmortal]'), t);
 });
 
 test('checklist panel: Kenna entry lists sunshine4evr and Laviella', async () => {
   reset();
   await cc.addEntry(guild, 'kenna', 'None', 'Acolyte');
   const t = panelText();
-  assert.ok(t.includes('<@kenna> [✓ sunshine4evr, Laviella]'), t);
+  assert.ok(t.includes('<@kenna> [sunshine4evr (active), Laviella]'), t);
 });
 
 test('checklist filing ping carries the full list too', async () => {
@@ -115,7 +115,7 @@ test('checklist filing ping carries the full list too', async () => {
   await cc.addEntry(guild, 'marc', 'None', 'Acolyte');
   const ping = sends.find((s) => s.content && s.content.includes('New CC update needed'));
   assert.ok(ping, 'ping sent');
-  assert.ok(ping.content.includes('[✓ Forma ultima, Hoadraeus, imHCIMmortal]'), ping.content);
+  assert.ok(ping.content.includes('[Forma ultima (active), Hoadraeus, imHCIMmortal]'), ping.content);
 });
 
 test('checklist card: the entry name carries every linked name', async () => {
@@ -132,7 +132,7 @@ test('checklist: a departed person renders the parked case list, not one name', 
   reset();
   await cc.addEntry(guild, 'gone7', 'Member', 'Remove');
   const t = panelText();
-  assert.ok(t.includes('[✓ Second Main, First Alt]'), t);
+  assert.ok(t.includes('[Second Main (active), First Alt]'), t);
 });
 
 // ---- Reminders panel rows ---------------------------------------------------
@@ -149,9 +149,9 @@ test('reminders: a guest row carries the full list and whoOf prints it', () => {
     now: NOW,
   });
   assert.strictEqual(rows.guests.length, 1);
-  assert.strictEqual(rows.guests[0].rsns, '✓ sunshine4evr, Laviella');
+  assert.strictEqual(rows.guests[0].rsns, 'sunshine4evr (active), Laviella');
   const who = reminderPanel.whoOf(rows.guests[0]);
-  assert.ok(who.includes('[✓ sunshine4evr, Laviella]'), who);
+  assert.ok(who.includes('[sunshine4evr (active), Laviella]'), who);
 });
 
 test('reminders: a gone-quiet row carries the full list, and the card prints it', () => {
@@ -165,7 +165,7 @@ test('reminders: a gone-quiet row carries the full list, and the card prints it'
     now: NOW,
   });
   assert.strictEqual(rows.length, 1);
-  assert.strictEqual(rows[0].rsns, '✓ Forma ultima, Hoadraeus, imHCIMmortal');
+  assert.strictEqual(rows[0].rsns, 'Forma ultima (active), Hoadraeus, imHCIMmortal');
   const card = staffCard.reminderCard({ notApplied: [], guests: [], goneQuiet: rows }, {}, NOW);
   const entry = card.sections[0].groups
     .flatMap((g) => g.entries)

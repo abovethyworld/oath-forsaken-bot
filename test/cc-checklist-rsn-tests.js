@@ -59,7 +59,7 @@ test('multi-RSN member shows the full list, active first and marked (Dec 23, 202
   reset();
   await cc.addEntry(guild, '3', 'None', 'SOTW Winner');
   const t = panelText();
-  assert.ok(t.includes('<@3> [✓ Main Two, Alt One]'), t);
+  assert.ok(t.includes('<@3> [Main Two (active), Alt One]'), t);
 });
 test('legacy { rsn } link renders its RSN', async () => {
   reset();

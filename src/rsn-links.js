@@ -67,21 +67,20 @@ function rsnListOf(userId, links) {
   return rsnListOfEntry(links && links[userId]);
 }
 
-// The active marker in a rendered list: the check mark the RSN
-// pickers in teams.js already put on the active name.
-const ACTIVE_MARK = '✓';
-
 // One-line render of a full list: the active name first carrying
-// the marker, the rest in link order, comma-joined ("✓ Forma
-// ultima, Hoadraeus, imHCIMmortal"). A single name renders bare,
-// exactly as the active-only render always showed it, so a
-// one-account person sees no change. Null when the list is empty.
+// the "(active)" tag member-360 already tags it with (plain text,
+// so the card renderer's font draws it like any other word - a
+// check-mark glyph renders as a missing-glyph box there), the
+// rest in link order, comma-joined ("Forma ultima (active),
+// Hoadraeus, imHCIMmortal"). A single name renders bare, exactly
+// as the active-only render always showed it, so a one-account
+// person sees no change. Null when the list is empty.
 function formatRsnList(list) {
   const items = (Array.isArray(list) ? list : [])
     .filter((x) => x && typeof x.rsn === 'string' && x.rsn.trim());
   if (!items.length) return null;
   if (items.length === 1) return items[0].rsn.trim();
-  return items.map((x) => (x.active ? `${ACTIVE_MARK} ${x.rsn.trim()}` : x.rsn.trim())).join(', ');
+  return items.map((x) => (x.active ? `${x.rsn.trim()} (active)` : x.rsn.trim())).join(', ');
 }
 
 function rsnListTextOf(userId, links) {
@@ -283,7 +282,7 @@ function renameLinkedRsn(userId, oldRsn, newRsn) {
 
 module.exports = {
   LINKS_FILE, loadLinksSafe, loadLinksOrNull, activeRsnOf, activeRsnOfEntry, normRsnName,
-  rsnListOfEntry, rsnListOf, formatRsnList, rsnListTextOf, ACTIVE_MARK,
+  rsnListOfEntry, rsnListOf, formatRsnList, rsnListTextOf,
   loadRsnLinks, saveRsnLinks, getRsn, normalizeRsnEntry, getRsnEntry,
   mutateRsnLinks, addRsn, linkRsnQuiet, setActiveRsn, verifiedOwnerOf,
   otherLinkHolderOf, markVerified, removeRsn, renameLinkedRsn,
