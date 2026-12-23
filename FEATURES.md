@@ -91,11 +91,14 @@ Files: `src/competitions/competitions.js` (standings every 3h to the site and /c
 `comp-results.json`, winner roles, title entries, the title-off pass,
 the off-group checklist sweep), `src/competitions/comp-hub.js` (/comp), `src/competitions/comp-roster.js`
 (the name list staff build comps from), `src/competitions/comp-reminders.js` (Tuesday
-and Friday comp-week posts), `src/competitions/wrapped-recap.js` (the recap deck).
+and Friday comp-week posts), `src/competitions/wrapped-recap.js` (the recap deck),
+`src/competitions/comp-reader.js` (the comp-history reader and comp model both
+wrapped modules share).
 Comps are created by hand on Wise Old Man; the bot has no WOM write
-access. *Cleanup note: `src/competitions/wrapped-recap.js` borrows its comp reader from
-`src/competitions/wrapped-demo.js`, a one-week demo. Extracting the reader is the
-second untangle; the demo then goes to the box.*
+access. *Cleanup note: the comp reader was extracted from
+`src/competitions/wrapped-demo.js`, a one-week demo, into `comp-reader.js`;
+the recap and the demo both read through it now. Boxing the demo is gated
+on checking whether any live panel still posts its buttons.*
 
 ### 7. Conversations (Contact Staff + modmail, one engine)
 Files: `src/conversations/conversations.js` (the engine), `src/conversations/tickets.js` (the Contact

@@ -38,12 +38,12 @@ const wom = require('../cards/wom');
 const rsnLinks = require('../rsn-links');
 const staffCard = require('../staff/staff-card');
 const demo = require('./wrapped-demo');
+const compReader = require('./comp-reader');
 
 // The live example: the BOTW that ended Dec 18, 2026 (HT Zulrah,
 // LT Barrows). These two ids ARE the record of that week.
 const COMP_IDS = [169934, 169731];
 const CACHE_MS = 10 * 60 * 1000;
-const HISTORY_FILE = path.join(__dirname, '..', '..', 'data', 'comp-history.json');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NO_MENTIONS = { parse: [] };
 // The loot board's "valuable" line (design section 5): the recap
@@ -502,7 +502,7 @@ function guessOptions(comp) {
   return [...picks].sort((a, b) => a.localeCompare(b));
 }
 
-// Builds the whole deck. comps: [high, low] from demo.compModel.
+// Builds the whole deck. comps: [high, low] from compReader.compModel.
 // drops / deaths: { records, reachedStart } from the gallery
 // readers, or null when the channel is not set or unreadable.
 function buildRecap({ comps, snapshots = [], drops = null, deaths = null, pbs = null }) {
@@ -902,15 +902,6 @@ function voteTally(votes, compId) {
   return { total: rows.length, right: rows.filter((v) => v && v.correct).length };
 }
 
-function loadSnapshots() {
-  try {
-    const data = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
-    return Array.isArray(data && data.snapshots) ? data.snapshots : [];
-  } catch {
-    return [];
-  }
-}
-
 function galleryIds() {
   const cfg = (config && config.wrappedRecap) || {};
   return {
@@ -926,7 +917,7 @@ async function loadModel(client) {
   for (const id of COMP_IDS) {
     const comp = await wom.getCompetition(id);
     if (!comp || !Array.isArray(comp.participations)) return null;
-    comps.push(demo.compModel(comp));
+    comps.push(compReader.compModel(comp));
   }
   comps.sort((a, b) => (a.tier === 'High Tier' ? -1 : 0) - (b.tier === 'High Tier' ? -1 : 0));
   const win = compWindow(comps);
@@ -937,7 +928,7 @@ async function loadModel(client) {
     readGallery(client, ids.deaths, since, deathFromMessage).catch(() => null),
     readGallery(client, ids.pb, since, pbFromMessage).catch(() => null),
   ]);
-  const model = buildRecap({ comps, snapshots: loadSnapshots(), drops, deaths, pbs });
+  const model = buildRecap({ comps, snapshots: compReader.loadSnapshots(), drops, deaths, pbs });
   cache = { at: Date.now(), model };
   return model;
 }
