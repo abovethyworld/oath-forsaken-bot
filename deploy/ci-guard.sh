@@ -13,7 +13,9 @@
 # Checks (added lines only): blocklist names, secret-shaped strings, banned
 # added files (*.bak *.old *.db *.sqlite, .env) and absolute home paths.
 # The clan's public domain and Ko-fi page URL are stripped before the name
-# scan; nothing else is.
+# scan, and so are the clan's own operational identifiers: the server
+# path the website and card service live under, and the card service's
+# unit name. Nothing else is.
 # The sk- pattern needs 16+ token characters so words like "mask-image" pass.
 set -u
 
@@ -59,7 +61,8 @@ else
 fi
 
 strip_exceptions() {
-  sed -e 's/oath''forsaken[.]cc//gi' -e 's|ko-fi[.]com/oath''forsaken||gi'
+  sed -e 's/oath''forsaken[.]cc//gi' -e 's|ko-fi[.]com/oath''forsaken||gi' \
+      -e 's|/var/www/oath''forsaken/||gi' -e 's/oath''forsaken-cards[.]service//gi'
 }
 
 secret_re='gh''p_|gh''o_|github''_pat_|sk-[A-Za-z0-9_-]{16,}|xox[baprs]-|AK''IA|--''---BEGIN|discord[.]com/api/web''hooks/'
