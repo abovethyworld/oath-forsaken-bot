@@ -62,6 +62,22 @@
 // "Contacted <date>" note, and later stages still ping as normal.
 // Tapping again refreshes the record to the newest stage and date.
 //
+// CC-pattern rebuild (Dec 23, 2026, owner order "Make all these
+// staff things work like cc updater if they require it"): the
+// standing panel used to lay out one button per person until
+// Discord's 25-component cap ran out, so anyone past the cap was
+// listed but unreachable, and the Gone quiet section carried no
+// buttons at all. The panel now works like the CC Rank Checklist
+// (src/cc-checklist.js): the full list is paged five entries at a
+// time, the page index persists in the state file, Prev / Next
+// buttons move it, and every entry on the shown page - Gone quiet
+// included - carries its own "Mark contacted" button addressed by
+// kind and userId, so every listed person is reachable however long
+// the list grows. A Gone quiet mark records the mark current at tap
+// time plus the row's spell: marks at or below it stay silent for
+// that spell, higher marks still ping, and a new spell (activity,
+// then quiet again) starts clean, the same shape as the stage marks.
+//
 // Presentation (Dec 10, 2026 spruce; Dec 11, 2026 restyle to the
 // CC Updater standard; Dec 15, 2026 rebuilt to the checklist's
 // exact shape, owner order "Make it like cc updater"): the panel is
@@ -72,14 +88,17 @@
 // line in the checklist format - **N.** **Name** <@id> [RSN] -
 // with every fact folded into that line (day count, joined / guest
 // since, contacted state). Entry numbers run continuously across
-// the Not applied and Guests sections, the two sections the buttons
-// belong to, and each "Mark contacted" button carries the number of
-// the entry it marks ("Mark contacted 1", "Mark contacted 2"), so
-// a button can never be mistaken for another person's. The Gone
-// quiet section numbers its own rows from 1 and carries no buttons.
-// Stage pings are grouped: one message per sweep mentions the
-// owner once and lists each crossing compactly, instead of one
-// full restatement per person.
+// the Not applied and Guests sections, and each "Mark contacted"
+// button carries the number of the entry it marks ("Mark contacted
+// 1", "Mark contacted 2"), so a button can never be mistaken for
+// another person's. The Gone quiet section numbers its own rows
+// from 1; its buttons carry those numbers. The panel shows one
+// page of entries at a time (five, the checklist's page size)
+// across all three sections in panel order, with the checklist's
+// Prev / Next buttons under the page's Mark contacted row when
+// more than one page exists. Stage pings are grouped: one message
+// per sweep mentions the owner once and lists each crossing
+// compactly, instead of one full restatement per person.
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -102,8 +121,9 @@ const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'reminder-panel.json
 const PANEL_THREAD_NAME = 'Reminders';
 const PANEL_TITLE = '⛧ Reminders ⛧';
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
-const STYLE_VERSION = 8; // in the panel signature: a restyle re-renders once (8: the card form)
+const STYLE_VERSION = 9; // in the panel signature: a restyle re-renders once (9: the CC-pattern paging rebuild)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
+const PER_PAGE = 5; // the CC Rank Checklist panel's page size
 const DAY_MS = 24 * 3600 * 1000;
 const NOT_APPLIED_STAGES = [1, 3, 7];
 const GUEST_STAGES = [3, 7, 14];
@@ -283,17 +303,23 @@ function computeGoneQuiet({ sections, membership, joinMsFor, rsnFor, now }) {
 // `sent` is the persisted map { userId: { spell, marks: [...] } }:
 // an entry from an older spell (different spell id) counts as
 // nothing sent, so a fresh quiet spell pings its marks again.
+// `contacted` (the same records the stage sections use) suppresses
+// every mark at or below the one the owner marked handled, but only
+// while the record's spell is the row's current spell - a mark from
+// an older spell handles nothing in this one.
 // Returns one entry per person, naming the HIGHEST newly crossed
 // mark; every crossed mark is recorded as sent once the ping lands
 // (see sweepReminders), so a person first seen at 65 days pings
 // once, for 60, not twice.
-function newGoneQuietPings(rows, sent) {
+function newGoneQuietPings(rows, sent, contacted) {
   const out = [];
   const state = sent && typeof sent === 'object' ? sent : {};
   for (const row of rows || []) {
     const rec = state[row.userId];
     const done = rec && rec.spell === row.spell && Array.isArray(rec.marks) ? rec.marks : [];
-    const crossed = GONE_QUIET_MARKS.filter((m) => row.days >= m && !done.includes(m));
+    const crec = contacted && typeof contacted === 'object' ? contacted[contactKey('gq', row.userId)] : null;
+    const handled = crec && crec.spell === row.spell && Number.isFinite(crec.stage) ? crec.stage : 0;
+    const crossed = GONE_QUIET_MARKS.filter((m) => row.days >= m && m > handled && !done.includes(m));
     if (crossed.length) {
       out.push({ userId: row.userId, standing: row.standing, mark: crossed[crossed.length - 1] });
     }
@@ -366,17 +392,22 @@ function computeRows({ members, membership, joinDateFor, rsnFor, now }) {
 }
 
 // ---- Contacted records ----------------------------------------------------
-// State map { "na:<id>": { stage, at }, "guest:<id>": { stage, at } }:
-// the owner tapped "Mark contacted" for that person when their
-// current stage was `stage`, at time `at` (ms). Pure helpers; the
-// button handler and the tests drive these directly.
+// State map { "na:<id>": { stage, at }, "guest:<id>": { stage, at },
+// "gq:<id>": { stage, at, spell } }: the owner tapped "Mark
+// contacted" for that person when their current stage (or, for a
+// Gone quiet row, their current mark) was `stage`, at time `at`
+// (ms). A Gone quiet record also carries the row's `spell`, so the
+// mark it handles belongs to that quiet spell only. Pure helpers;
+// the button handler and the tests drive these directly.
 function contactKey(kind, userId) {
   return `${kind}:${userId}`;
 }
 
-function recordContact(contacted, kind, userId, stage, at) {
+function recordContact(contacted, kind, userId, stage, at, spell) {
   const base = contacted && typeof contacted === 'object' ? contacted : {};
-  return { ...base, [contactKey(kind, userId)]: { stage: Math.max(0, stage || 0), at } };
+  const rec = { stage: Math.max(0, stage || 0), at };
+  if (spell) rec.spell = spell;
+  return { ...base, [contactKey(kind, userId)]: rec };
 }
 
 // The stage the owner has handled for a key, or 0 when never marked.
@@ -390,6 +421,7 @@ function pruneContacted(rows, contacted) {
   const live = new Set();
   for (const r of rows.notApplied) live.add(`na:${r.userId}`);
   for (const r of rows.guests) live.add(`guest:${r.userId}`);
+  for (const r of rows.goneQuiet || []) live.add(`gq:${r.userId}`);
   const out = {};
   for (const [key, rec] of Object.entries(contacted || {})) {
     if (live.has(key) && rec && Number.isFinite(rec.at)) out[key] = rec;
@@ -480,8 +512,10 @@ function prunePinged(rows, pinged) {
 // numbers run continuously across the Not applied and Guests
 // sections so a number names exactly one person panel-wide - the
 // same numbers the Mark contacted buttons carry. The Gone quiet
-// section numbers its own rows from 1 (it has no buttons).
-function buildEmbed(rows, contacted) {
+// section numbers its own rows from 1. Only the requested page's
+// entries render (panelPage's cut, the checklist's paging); a
+// section heading prints when the page holds that section's rows.
+function buildEmbed(rows, contacted, page = 0) {
   const embed = new EmbedBuilder()
     .setColor(PANEL_COLOR)
     .setTitle(PANEL_TITLE);
@@ -494,18 +528,18 @@ function buildEmbed(rows, contacted) {
     const rec = contacted && typeof contacted === 'object' ? contacted[contactKey(kind, userId)] : null;
     return rec && Number.isFinite(rec.at) ? TEXT.contactedNote(rec.at) : '';
   };
+  const pg = panelPage(rows, page);
   const sections = [];
-  let n = 0;
-  if (rows.notApplied.length) {
-    const entries = rows.notApplied.map((r) => TEXT.notAppliedRow(++n, whoOf(r), Math.max(r.stage, 1), r.since) + noteFor('na', r.userId));
+  if (pg.notApplied.length) {
+    const entries = pg.notApplied.map((e) => TEXT.notAppliedRow(e.num, whoOf(e.row), Math.max(e.row.stage, 1), e.row.since) + noteFor('na', e.userId));
     sections.push(`**${TEXT.notAppliedHeading}**\n${entries.join('\n')}`);
   }
-  if (rows.guests.length) {
-    const entries = rows.guests.map((r) => TEXT.guestRow(++n, whoOf(r), Math.max(r.stage, 1), r.since) + noteFor('guest', r.userId));
+  if (pg.guests.length) {
+    const entries = pg.guests.map((e) => TEXT.guestRow(e.num, whoOf(e.row), Math.max(e.row.stage, 1), e.row.since) + noteFor('guest', e.userId));
     sections.push(`**${TEXT.guestsHeading}**\n${entries.join('\n')}`);
   }
-  if (goneQuiet.length) {
-    const entries = goneQuiet.map((r, i) => TEXT.goneQuietRow(i + 1, whoOf(r), r));
+  if (pg.goneQuiet.length) {
+    const entries = pg.goneQuiet.map((e) => TEXT.goneQuietRow(e.num, whoOf(e.row), e.row) + noteFor('gq', e.userId));
     sections.push(`**${TEXT.goneQuietHeading}**\n${entries.join('\n')}`);
   }
   embed.setDescription(sections.join('\n\n'));
@@ -533,12 +567,13 @@ function loadState() {
       threadId: raw.threadId || null,
       messageId: raw.messageId || null,
       sig: raw.sig || null,
+      page: Number.isFinite(raw.page) ? raw.page : 0,
       pinged: raw.pinged && typeof raw.pinged === 'object' ? raw.pinged : {},
       contacted: raw.contacted && typeof raw.contacted === 'object' ? raw.contacted : {},
       goneQuiet: raw.goneQuiet && typeof raw.goneQuiet === 'object' ? raw.goneQuiet : {},
     };
   }
-  return { threadId: null, messageId: null, sig: null, pinged: {}, contacted: {}, goneQuiet: {} };
+  return { threadId: null, messageId: null, sig: null, page: 0, pinged: {}, contacted: {}, goneQuiet: {} };
 }
 
 function saveState(state) {
@@ -547,6 +582,7 @@ function saveState(state) {
     threadId: state.threadId || null,
     messageId: state.messageId || null,
     sig: state.sig || null,
+    page: Number.isFinite(state.page) ? state.page : 0,
     pinged: state.pinged || {},
     contacted: state.contacted || {},
     goneQuiet: state.goneQuiet || {},
@@ -554,16 +590,78 @@ function saveState(state) {
 }
 
 // Everyone currently tracked, in panel order (not applied, then
-// guests): the people the standing panel shows a button for. Each
+// guests, then gone quiet): every person the panel lists, each of
+// whom the standing panel shows a button for on their page. Each
 // carries `num`, the entry number the panel prints on their line -
-// the same running count buildEmbed uses - so their button can
-// carry the number and the two can never disagree.
+// the same running count buildEmbed uses (the Gone quiet section
+// numbers its own rows from 1) - so their button can carry the
+// number and the two can never disagree.
 function trackedPeople(rows) {
   let n = 0;
   return [
     ...rows.notApplied.map((r) => ({ kind: 'na', userId: r.userId, num: ++n })),
     ...rows.guests.map((r) => ({ kind: 'guest', userId: r.userId, num: ++n })),
+    ...(rows.goneQuiet || []).map((r, i) => ({ kind: 'gq', userId: r.userId, num: i + 1 })),
   ];
+}
+
+// One page of the panel, the CC Rank Checklist's shape: the flat
+// tracked list (trackedPeople order) cut into pages of PER_PAGE,
+// the requested page clamped into range, and the page's entries
+// handed back grouped by section with their panel numbers and row
+// objects attached. Pure: the embed, the card and the button rows
+// all render from this one cut, so the three can never disagree
+// about who is on a page.
+function panelPage(rows, page) {
+  const byKey = new Map();
+  for (const r of rows.notApplied || []) byKey.set(`na:${r.userId}`, r);
+  for (const r of rows.guests || []) byKey.set(`guest:${r.userId}`, r);
+  for (const r of rows.goneQuiet || []) byKey.set(`gq:${r.userId}`, r);
+  const all = trackedPeople(rows);
+  const totalPages = Math.max(1, Math.ceil(all.length / PER_PAGE));
+  const p = Math.min(Math.max(0, Number.isFinite(page) ? page : 0), totalPages - 1);
+  const out = { notApplied: [], guests: [], goneQuiet: [], page: p, totalPages, total: all.length };
+  for (const e of all.slice(p * PER_PAGE, p * PER_PAGE + PER_PAGE)) {
+    const row = byKey.get(`${e.kind}:${e.userId}`);
+    if (!row) continue;
+    const entry = { kind: e.kind, userId: e.userId, num: e.num, row };
+    if (e.kind === 'na') out.notApplied.push(entry);
+    else if (e.kind === 'guest') out.guests.push(entry);
+    else out.goneQuiet.push(entry);
+  }
+  return out;
+}
+
+// The standing panel's component rows for one page: a "Mark
+// contacted" button per entry on the page (the checklist's
+// per-entry scheme, addressed by kind and userId like the ping
+// buttons), plus - when the list runs past one page - the
+// checklist's Prev / Next row, each end disabled on its own page.
+// Pure: callers pass the rows and the stored page.
+function buildPanelRows(rows, page) {
+  const pg = panelPage(rows, page);
+  const entries = [...pg.notApplied, ...pg.guests, ...pg.goneQuiet]
+    .map((e) => ({ kind: e.kind, userId: e.userId, num: e.num }));
+  const out = buildContactRows(entries);
+  if (pg.totalPages > 1) {
+    const nav = new ActionRowBuilder();
+    nav.addComponents(
+      new ButtonBuilder()
+        .setCustomId('remind:page:prev')
+        .setLabel('Prev')
+        .setStyle(ButtonStyle.Secondary)
+        .setEmoji('◀️')
+        .setDisabled(pg.page === 0),
+      new ButtonBuilder()
+        .setCustomId('remind:page:next')
+        .setLabel('Next')
+        .setStyle(ButtonStyle.Secondary)
+        .setEmoji('▶️')
+        .setDisabled(pg.page >= pg.totalPages - 1),
+    );
+    out.push(nav);
+  }
+  return out;
 }
 
 // The "Reminders" thread under Bot-Commands-Staff, found the same way
@@ -623,14 +721,18 @@ async function findPanelThread(client, state) {
 }
 
 async function updatePanel(thread, state, rows, contacted) {
-  const embed = buildEmbed(rows, contacted);
-  const components = buildContactRows(trackedPeople(rows));
+  // The clamped page (panelPage) drives all three renders - embed,
+  // card and buttons - and rides the signature, so a page turn
+  // re-renders the panel once and an unchanged page never does.
+  const pg = panelPage(rows, state.page || 0);
+  const embed = buildEmbed(rows, contacted, pg.page);
+  const components = buildPanelRows(rows, pg.page);
   // The card form (the owner, Dec 19, 2026): the same rows as a picture,
   // the contact buttons under it unchanged. The card flag rides the
   // signature so a card-service outage and recovery each re-render
   // the panel once instead of leaving it in the other form.
-  const files = await staffCard.cardFiles('reminders.png', staffCard.reminderCard(rows, contacted, Date.now()));
-  const sig = JSON.stringify({ v: STYLE_VERSION, rows, contacted: contacted || {}, card: !!files });
+  const files = await staffCard.cardFiles('reminders.png', staffCard.reminderCard(rows, contacted, Date.now(), pg.page));
+  const sig = JSON.stringify({ v: STYLE_VERSION, page: pg.page, rows, contacted: contacted || {}, card: !!files });
   const payload = staffCard.panelMessage(files, components, {
     embeds: [embed],
     components,
@@ -783,7 +885,7 @@ async function sweepReminders(client) {
   // is rebuilt from the current rows only when the message lands
   // (or none was owed), so a failed send retries next sweep and a
   // landed one never repeats for the same spell.
-  const gqPings = target ? newGoneQuietPings(rows.goneQuiet, state.goneQuiet) : [];
+  const gqPings = target ? newGoneQuietPings(rows.goneQuiet, state.goneQuiet, state.contacted) : [];
   let gqSettled = !gqPings.length;
   if (gqPings.length) {
     const gqRowById = new Map(rows.goneQuiet.map((r) => [r.userId, r]));
@@ -794,8 +896,13 @@ async function sweepReminders(client) {
       const member = members.get(id);
       return member ? (member.displayName || member.user.username) : id;
     });
+    // One Mark contacted button per person pinged, carrying their
+    // Gone quiet section number - the same per-person buttons the
+    // grouped stage ping above carries (Dec 23, 2026).
+    const gqNumById = new Map((rows.goneQuiet || []).map((r, i) => [r.userId, i + 1]));
+    const gqPeople = gqPings.map((p) => ({ kind: 'gq', userId: p.userId, num: gqNumById.get(p.userId) }));
     try {
-      await thread.send({ content, allowedMentions: target.allowedMentions });
+      await thread.send({ content, components: buildContactRows(gqPeople), allowedMentions: target.allowedMentions });
       gqSettled = true;
     } catch (err) {
       console.error(`${TAG} gone-quiet ping failed:`, err.message);
@@ -807,35 +914,72 @@ async function sweepReminders(client) {
   state.contacted = pruneContacted(rows, state.contacted);
 
   const usedSig = await updatePanel(thread, state, rows, state.contacted);
-  state.sig = usedSig || JSON.stringify({ v: STYLE_VERSION, rows, contacted: state.contacted });
+  state.sig = usedSig || JSON.stringify({ v: STYLE_VERSION, page: panelPage(rows, state.page || 0).page, rows, contacted: state.contacted });
   saveState(state);
   return true;
 }
 
+// Panel page turn (customId remind:page:prev / remind:page:next),
+// the checklist's Prev / Next. Owner only, like every button on
+// this panel. The stored page moves one step from its clamped
+// current value, then a normal sweep re-renders the panel on the
+// new page. Nothing is sent to anyone.
+async function handlePageButton(interaction, dir) {
+  if (!canMarkContact(interaction.user.id)) {
+    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true }).catch(() => {});
+    return;
+  }
+  await interaction.deferUpdate().catch(() => {});
+  const loaded = await loadRows(interaction.client);
+  if (loaded) {
+    const state = loadState();
+    const pg = panelPage(loaded.rows, state.page || 0);
+    state.page = dir === 'prev'
+      ? Math.max(0, pg.page - 1)
+      : Math.min(pg.totalPages - 1, pg.page + 1);
+    saveState(state);
+  }
+  try {
+    await sweepReminders(interaction.client);
+  } catch (err) {
+    console.error(`${TAG} page-turn sweep failed:`, err.message);
+  }
+}
+
 // "Mark contacted" tap (customId remind:contact:<kind>:<userId>),
-// from the grouped ping or the standing panel. Owner only. Records
-// the person's current stage as handled, answers ephemerally, then
-// refreshes the panel through a normal sweep so the row gains its
-// Contacted note. Nothing is ever sent to the tracked person.
+// from a grouped ping or the standing panel. Owner only. Records
+// the person's current stage as handled - for a Gone quiet row
+// (kind 'gq'), the current mark and the row's spell - answers
+// ephemerally, then refreshes the panel through a normal sweep so
+// the row gains its Contacted note. Nothing is ever sent to the
+// tracked person.
 async function handleReminderButton(interaction) {
   const parts = String(interaction.customId || '').split(':');
+  if (parts[1] === 'page') {
+    if (parts[2] === 'prev' || parts[2] === 'next') await handlePageButton(interaction, parts[2]);
+    return;
+  }
   if (parts[1] !== 'contact') return;
   const kind = parts[2];
   const userId = parts[3];
-  if ((kind !== 'na' && kind !== 'guest') || !/^\d+$/.test(userId || '')) return;
+  if ((kind !== 'na' && kind !== 'guest' && kind !== 'gq') || !/^\d+$/.test(userId || '')) return;
   if (!canMarkContact(interaction.user.id)) {
     await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true }).catch(() => {});
     return;
   }
   const loaded = await loadRows(interaction.client);
-  const list = loaded ? (kind === 'na' ? loaded.rows.notApplied : loaded.rows.guests) : [];
+  const list = loaded
+    ? (kind === 'na' ? loaded.rows.notApplied : kind === 'guest' ? loaded.rows.guests : loaded.rows.goneQuiet)
+    : [];
   const row = list.find((r) => r.userId === userId);
   if (!row) {
     await interaction.reply({ content: TEXT.gone, ephemeral: true }).catch(() => {});
     return;
   }
   const state = loadState();
-  state.contacted = recordContact(state.contacted, kind, userId, row.stage, Date.now());
+  state.contacted = kind === 'gq'
+    ? recordContact(state.contacted, kind, userId, row.mark, Date.now(), row.spell)
+    : recordContact(state.contacted, kind, userId, row.stage, Date.now());
   saveState(state);
   const member = loaded.members.get(userId);
   const name = row.name || row.rsn || (member ? (member.displayName || member.user.username) : userId);
@@ -882,6 +1026,9 @@ module.exports = {
   contactButtonId,
   buildContactRows,
   trackedPeople,
+  PER_PAGE,
+  panelPage,
+  buildPanelRows,
   buildEmbed,
   buildPingMessage,
   sweepReminders,

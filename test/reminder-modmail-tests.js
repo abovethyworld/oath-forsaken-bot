@@ -16,6 +16,9 @@ const {
   contactButtonId,
   buildContactRows,
   trackedPeople,
+  PER_PAGE,
+  panelPage,
+  buildPanelRows,
   NOT_APPLIED_STAGES,
   GUEST_STAGES,
   GONE_QUIET_MARKS,
@@ -661,6 +664,144 @@ check('panel rows fold the contacted state into the same line, only for marked p
   assert.ok(desc.includes(`· contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
   assert.strictEqual((desc.match(/contacted/g) || []).length, 1);
   assert.ok(!desc.includes('\nContacted')); // no second line: the note rides the entry's own line
+});
+
+// ---- CC-pattern paging (Dec 23, 2026) ---------------------------------------
+const bigRows = () => ({
+  notApplied: Array.from({ length: 12 }, (_, i) => ({ userId: `na${i}`, stage: 1, since: NOW - DAY })),
+  guests: Array.from({ length: 8 }, (_, i) => ({ userId: `g${i}`, stage: 3, since: NOW - 3 * DAY })),
+  goneQuiet: Array.from({ length: 7 }, (_, i) => ({
+    userId: `q${i}`, name: `Quiet${i}`, rsn: null, standing: 'Member',
+    days: 40 + i, mark: 30, lastActive: null, spell: 'l:x',
+  })),
+});
+
+check('panelPage cuts the full list into checklist pages; every person lands on exactly one page', () => {
+  const rows = bigRows();
+  assert.strictEqual(PER_PAGE, 5); // the CC Rank Checklist page size
+  const first = panelPage(rows, 0);
+  assert.strictEqual(first.total, 27);
+  assert.strictEqual(first.totalPages, 6);
+  const keys = [];
+  for (let p = 0; p < first.totalPages; p += 1) {
+    const pg = panelPage(rows, p);
+    keys.push(...[...pg.notApplied, ...pg.guests, ...pg.goneQuiet].map((e) => `${e.kind}:${e.userId}`));
+  }
+  assert.strictEqual(keys.length, 27, 'no page drops or repeats a person');
+  assert.strictEqual(new Set(keys).size, 27);
+  // Panel-wide numbers survive the cut: not-applied run 1-12, guests
+  // 13-20, gone quiet 1-7 within their own section.
+  assert.deepStrictEqual(panelPage(rows, 0).notApplied.map((e) => e.num), [1, 2, 3, 4, 5]);
+  assert.deepStrictEqual(panelPage(rows, 2).guests.map((e) => e.num), [13, 14, 15]);
+  assert.deepStrictEqual(panelPage(rows, 5).goneQuiet.map((e) => e.num), [6, 7]);
+  // Out-of-range pages clamp instead of rendering a blank page.
+  assert.strictEqual(panelPage(rows, 99).page, 5);
+  assert.strictEqual(panelPage(rows, -3).page, 0);
+});
+
+check('panel buttons: one page of Mark contacted buttons plus the checklist Prev/Next row', () => {
+  const rows = bigRows();
+  const page0 = buildPanelRows(rows, 0).map((r) => r.toJSON());
+  assert.strictEqual(page0.length, 2); // contact row + nav row
+  assert.deepStrictEqual(
+    page0[0].components.map((c) => c.custom_id),
+    ['remind:contact:na:na0', 'remind:contact:na:na1', 'remind:contact:na:na2', 'remind:contact:na:na3', 'remind:contact:na:na4'],
+  );
+  assert.deepStrictEqual(
+    page0[0].components.map((c) => c.label),
+    ['Mark contacted 1', 'Mark contacted 2', 'Mark contacted 3', 'Mark contacted 4', 'Mark contacted 5'],
+  );
+  const nav0 = page0[1].components;
+  assert.strictEqual(nav0[0].custom_id, 'remind:page:prev');
+  assert.strictEqual(nav0[0].disabled, true);
+  assert.strictEqual(nav0[1].custom_id, 'remind:page:next');
+  assert.ok(!nav0[1].disabled);
+  const last = buildPanelRows(rows, 5).map((r) => r.toJSON());
+  assert.strictEqual(last.length, 2);
+  assert.deepStrictEqual(last[0].components.map((c) => c.custom_id), ['remind:contact:gq:q5', 'remind:contact:gq:q6']);
+  assert.strictEqual(last[1].components[1].disabled, true); // Next off on the last page
+  assert.ok(!last[1].components[0].disabled);
+  // A one-page list carries no nav row at all.
+  const small = buildPanelRows({ notApplied: [{ userId: 'a', stage: 1, since: NOW - DAY }], guests: [], goneQuiet: [] }, 0);
+  assert.strictEqual(small.length, 1);
+  // No people, no rows.
+  assert.deepStrictEqual(buildPanelRows({ notApplied: [], guests: [], goneQuiet: [] }, 0), []);
+});
+
+check('gone quiet people carry Mark contacted buttons with their own section numbers', () => {
+  const rows = {
+    notApplied: [], guests: [],
+    goneQuiet: [
+      { userId: 'q1', days: 50, mark: 30, standing: 'Member', lastActive: null, spell: 'l:a' },
+      { userId: 'q2', days: 40, mark: 30, standing: 'Guest', lastActive: null, spell: 'l:b' },
+    ],
+  };
+  const comps = buildPanelRows(rows, 0).flatMap((r) => r.toJSON().components);
+  assert.deepStrictEqual(comps.map((c) => c.custom_id), ['remind:contact:gq:q1', 'remind:contact:gq:q2']);
+  assert.deepStrictEqual(comps.map((c) => c.label), ['Mark contacted 1', 'Mark contacted 2']);
+});
+
+check('trackedPeople includes gone quiet, numbered within their own section', () => {
+  const rows = { notApplied: [{ userId: 'a' }], guests: [], goneQuiet: [{ userId: 'q1' }, { userId: 'q2' }] };
+  assert.deepStrictEqual(trackedPeople(rows), [
+    { kind: 'na', userId: 'a', num: 1 },
+    { kind: 'gq', userId: 'q1', num: 1 },
+    { kind: 'gq', userId: 'q2', num: 2 },
+  ]);
+});
+
+check('a gone-quiet contact mark silences that mark and below for the spell; higher marks and new spells still ping', () => {
+  const row = { userId: 'm1', standing: 'Member', days: 65, mark: 60, spell: 'l:2025-10-13' };
+  const contacted = recordContact({}, 'gq', 'm1', 60, NOW, 'l:2025-10-13');
+  assert.deepStrictEqual(contacted['gq:m1'], { stage: 60, at: NOW, spell: 'l:2025-10-13' });
+  assert.deepStrictEqual(newGoneQuietPings([row], {}, contacted), []);
+  // The 90-day mark is above the handled one: it still pings.
+  assert.deepStrictEqual(
+    newGoneQuietPings([{ ...row, days: 95, mark: 90 }], {}, contacted),
+    [{ userId: 'm1', standing: 'Member', mark: 90 }]);
+  // A mark recorded against an older spell handles nothing now.
+  const stale = recordContact({}, 'gq', 'm1', 60, NOW, 'l:older-spell');
+  assert.deepStrictEqual(newGoneQuietPings([row], {}, stale), [{ userId: 'm1', standing: 'Member', mark: 60 }]);
+  // A plain recordContact without a spell stores no spell key (the
+  // na/guest record shape is unchanged).
+  assert.deepStrictEqual(recordContact({}, 'na', 'u1', 1, NOW), { 'na:u1': { stage: 1, at: NOW } });
+});
+
+check('pruneContacted keeps gone-quiet records for listed people only', () => {
+  const rows = { notApplied: [], guests: [], goneQuiet: [{ userId: 'q1' }] };
+  const out = pruneContacted(rows, {
+    'gq:q1': { stage: 30, at: NOW, spell: 'l:x' },
+    'gq:gone': { stage: 30, at: NOW, spell: 'l:y' },
+  });
+  assert.deepStrictEqual(Object.keys(out), ['gq:q1']);
+});
+
+check('a marked gone-quiet row folds the contacted note into its own line', () => {
+  const lastActive = dayStr(NOW - 60 * DAY);
+  const contacted = recordContact({}, 'gq', '333', 60, NOW - 2 * DAY, `l:${lastActive}`);
+  const e = buildEmbed({
+    notApplied: [], guests: [],
+    goneQuiet: [{
+      userId: '333', name: 'Berk', rsn: 'Berkawits', standing: 'Member',
+      days: 60, mark: 60, lastActive, spell: `l:${lastActive}`,
+    }],
+  }, contacted).toJSON();
+  assert.ok(e.description.includes(`**1.** **Berk** <@333> [Berkawits] — 60 days quiet (last active ${fmtDayLong(lastActive)}) · Member · contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
+});
+
+check('buildEmbed pages: the second page of a long list shows its entries with their panel-wide numbers', () => {
+  const rows = {
+    notApplied: Array.from({ length: 8 }, (_, i) => ({ userId: `u${i + 1}`, name: `P${i + 1}`, rsn: null, stage: 1, since: NOW - DAY })),
+    guests: [], goneQuiet: [],
+  };
+  const e = buildEmbed(rows, {}, 1).toJSON();
+  assert.ok(e.description.includes('**6.** **P6** <@u6>'));
+  assert.ok(e.description.includes('**8.** **P8** <@u8>'));
+  assert.ok(!e.description.includes('**5.**'));
+  // Page 0 is unchanged from the unpaged render for a short list.
+  const short = buildEmbed({ notApplied: rows.notApplied.slice(0, 2), guests: [], goneQuiet: [] }, {}, 0).toJSON();
+  assert.ok(short.description.includes('**1.** **P1** <@u1>'));
+  assert.ok(short.description.includes('**2.** **P2** <@u2>'));
 });
 
 // Async mirror checks (kept out of the sync check() flow above)

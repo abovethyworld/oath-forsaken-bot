@@ -102,61 +102,83 @@ function contactedNote(contacted, kind, userId) {
 
 // rows/contacted are reminder-panel's own loadRows output and state.
 // Not-applied and guest entries carry the same continuous numbers
-// the Mark contacted buttons use.
-function reminderCard(rows, contacted, now) {
+// the Mark contacted buttons use. The card shows ONE page of the
+// panel's flat list (Dec 23, 2026, the CC-pattern rebuild): the
+// same five-at-a-time cut reminder-panel's panelPage makes - flat
+// order not applied, guests, gone quiet; quiet rows filtered to
+// mark > 0 and sorted longest-quiet first, as this card has always
+// drawn them, which is the order the panel lists them in - so the
+// picture shows exactly the people the buttons under it can mark.
+// The verdict still counts the FULL list, with the checklist
+// card's page note when the list runs past one page.
+const REMINDER_PER_PAGE = 5; // reminder-panel's PER_PAGE, the CC checklist's page size
+function reminderCard(rows, contacted, now, page = 0) {
   const safe = rows && typeof rows === 'object' ? rows : { notApplied: [], guests: [], goneQuiet: [] };
-  let n = 0;
-  const naEntries = (safe.notApplied || []).map((r) => {
+  const naAll = safe.notApplied || [];
+  const guestAll = safe.guests || [];
+  const quietAll = (safe.goneQuiet || [])
+    .filter((r) => r && r.mark > 0)
+    .slice()
+    .sort((a, b) => (b.days || 0) - (a.days || 0));
+  const flat = [
+    ...naAll.map((r, i) => ({ kind: 'na', r, num: i + 1 })),
+    ...guestAll.map((r, i) => ({ kind: 'guest', r, num: naAll.length + i + 1 })),
+    ...quietAll.map((r) => ({ kind: 'gq', r })),
+  ];
+  const totalPages = Math.max(1, Math.ceil(flat.length / REMINDER_PER_PAGE));
+  const p = Math.min(Math.max(0, Number.isFinite(page) ? page : 0), totalPages - 1);
+  const slice = flat.slice(p * REMINDER_PER_PAGE, p * REMINDER_PER_PAGE + REMINDER_PER_PAGE);
+  const naEntries = slice.filter((e) => e.kind === 'na').map(({ r, num }) => {
     const bits = [];
     const joined = longDay(r.since);
     if (joined) bits.push(`Joined ${joined}`);
     const note = contactedNote(contacted, 'na', r.userId);
     if (note) bits.push(note);
     return {
-      name: `${++n}. ${cleanWho(r.name, r.rsn)}`,
+      name: `${num}. ${cleanWho(r.name, r.rsn)}`,
       facts: bits.length ? bits.join(', ') : null,
       chip: { text: `day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
     };
   });
-  const guestEntries = (safe.guests || []).map((r) => {
+  const guestEntries = slice.filter((e) => e.kind === 'guest').map(({ r, num }) => {
     const bits = [];
     const since = longDay(r.since);
     if (since) bits.push(`Guest since ${since}`);
     const note = contactedNote(contacted, 'guest', r.userId);
     if (note) bits.push(note);
     return {
-      name: `${++n}. ${cleanWho(r.name, r.rsn)}`,
+      name: `${num}. ${cleanWho(r.name, r.rsn)}`,
       facts: bits.length ? bits.join(', ') : null,
       chip: { text: `day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
     };
   });
-  const quietEntries = (safe.goneQuiet || [])
-    .filter((r) => r && r.mark > 0)
-    .slice()
-    .sort((a, b) => (b.days || 0) - (a.days || 0))
-    .map((r) => {
-      const bits = [];
-      if (r.standing) bits.push(r.standing);
-      bits.push(r.lastActive ? `last active ${fmtDayLong(r.lastActive)}` : 'never active');
-      return {
-        name: cleanWho(r.name, r.rsn),
-        facts: bits.join(', '),
-        chip: { text: `${r.days} days quiet`, tone: toneForAge((r.days || 0) * DAY_MS) },
-      };
-    });
+  const quietEntries = slice.filter((e) => e.kind === 'gq').map(({ r }) => {
+    const bits = [];
+    if (r.standing) bits.push(r.standing);
+    bits.push(r.lastActive ? `last active ${fmtDayLong(r.lastActive)}` : 'never active');
+    const note = contactedNote(contacted, 'gq', r.userId);
+    if (note) bits.push(note);
+    return {
+      name: cleanWho(r.name, r.rsn),
+      facts: bits.join(', '),
+      chip: { text: `${r.days} days quiet`, tone: toneForAge((r.days || 0) * DAY_MS) },
+    };
+  });
   const groups = [];
   if (naEntries.length) groups.push({ label: 'Not applied yet', entries: naEntries });
   if (guestEntries.length) groups.push({ label: 'Guests to check in with', entries: guestEntries });
   if (quietEntries.length) groups.push({ label: 'Gone quiet', entries: quietEntries });
   const parts = [];
-  const applied = naEntries.length;
-  const guests = guestEntries.length;
+  const applied = naAll.length;
+  const guests = guestAll.length;
   if (applied) parts.push(`${applied} not applied`);
   if (guests) parts.push(`${guests} guest${guests === 1 ? '' : 's'} to check in with`);
-  if (quietEntries.length) parts.push(`${quietEntries.length} gone quiet`);
+  if (quietAll.length) parts.push(`${quietAll.length} gone quiet`);
   return {
     title: 'Reminders',
-    verdict: parts.length ? `${parts.join(', ')}.` : 'Nothing waiting on reminders.',
+    verdict: parts.length
+      ? `${parts.join(', ')}.${totalPages > 1 ? ` Page ${p + 1} of ${totalPages}.` : ''}`
+      : 'Nothing waiting on reminders.',
     sections: [groups.length
       ? { title: 'Reminders', groups }
       : { title: 'Reminders', calm: 'Nothing waiting on reminders.' }],

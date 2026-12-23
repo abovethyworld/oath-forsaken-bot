@@ -68,6 +68,40 @@ const DAY = 24 * 60 * 60 * 1000;
   assert.strictEqual(card.sections[0].calm, 'Nothing waiting on reminders.');
   ok('reminderCard: empty state is one calm line');
 }
+{
+  // The CC-pattern paging (Dec 23, 2026): the card shows one page of
+  // the panel's list, numbered panel-wide, while the verdict still
+  // counts everyone and names the page, checklist-card style.
+  const rows = {
+    notApplied: ['A', 'B', 'C', 'D', 'E', 'F'].map((name, i) => ({
+      userId: `u${i}`, name, rsn: null, stage: 1, since: NOW - DAY,
+    })),
+    guests: [],
+    goneQuiet: [],
+  };
+  const card0 = staffCard.reminderCard(rows, {}, NOW, 0);
+  assert.strictEqual(card0.verdict, '6 not applied. Page 1 of 2.');
+  assert.deepStrictEqual(
+    card0.sections[0].groups[0].entries.map((e) => e.name),
+    ['1. A', '2. B', '3. C', '4. D', '5. E']);
+  const card1 = staffCard.reminderCard(rows, {}, NOW, 1);
+  assert.strictEqual(card1.verdict, '6 not applied. Page 2 of 2.');
+  assert.deepStrictEqual(card1.sections[0].groups[0].entries.map((e) => e.name), ['6. F']);
+  // An out-of-range page clamps to the last page instead of blanking.
+  assert.strictEqual(staffCard.reminderCard(rows, {}, NOW, 9).verdict, '6 not applied. Page 2 of 2.');
+  ok('reminderCard: pages like the panel, verdict counts the full list');
+}
+{
+  const rows = {
+    notApplied: [], guests: [],
+    goneQuiet: [{ userId: 'u9', name: 'Huddy', rsn: null, mark: 30, days: 40, standing: 'Member', lastActive: null, spell: 'l:x' }],
+  };
+  const contacted = { 'gq:u9': { stage: 30, at: NOW - 3 * DAY, spell: 'l:x' } };
+  const card = staffCard.reminderCard(rows, contacted, NOW);
+  assert.ok(card.sections[0].groups[0].entries[0].facts.includes('contacted December 16, 2026'),
+    'a marked gone-quiet entry shows its contacted note on the card');
+  ok('reminderCard: gone-quiet contacted note rides the entry');
+}
 
 // ---- womCard -----------------------------------------------------------------
 {
