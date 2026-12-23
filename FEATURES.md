@@ -50,7 +50,11 @@ branch quietly reading or writing one of these without saying so.
 4. **The CC checklist** (`data/cc-checklist.json`) - the one work queue
    for in-game rank changes staff do by hand. Fed by Seniority,
    Applications, Competitions, the role watch, and Leavers. Every
-   filing passes the guard in `src/actionable.js`.
+   filing passes the guard in `src/actionable.js`. Reader
+   consolidation (Stage 4): this module reads RSN links only through
+   `src/rsn-links.js` and leaver cases through the Leavers door
+   (`loadCases`), and the Staff Hub queue counts now read every root
+   through its owner's door or read-only snapshot, never the file.
 
 ## The branches
 

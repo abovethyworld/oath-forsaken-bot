@@ -156,8 +156,6 @@ async function resolveMember(guild, userId) {
   }
 }
 
-const LINKS_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
-
 // The links reader, the active-RSN rule and the name fold are
 // shared now (src/rsn-links.js); these names stay for this module's
 // callers. A corrupt links file quarantines and alerts there
@@ -168,17 +166,17 @@ function activeRsnOf(userId, links) { return rsnLinks.activeRsnOf(userId, links)
 // RSN key for RSN-entry dedupe; the shared name fold.
 function rsnKey(rsn) { return rsnLinks.normRsnName(rsn); }
 
-const CASES_FILE = path.join(__dirname, '..', 'data', 'cleanup-cases.json');
-
-// The open leaver cases, read straight from the case store's file
-// (the same direct-read pattern as loadLinks above; requiring
-// leaver-cleanup from here would close a require cycle, as that
-// module files its entries through this one). Read-only: this
-// module never writes the case store.
+// The open leaver cases, read through the Leavers service:
+// leaver-cleanup owns the case store and exports loadCases().
+// The require is lazy, at call time: leaver-cleanup files its
+// entries through this module at load time, so a top-level
+// require from here would close a cycle and hand it a
+// half-built module. Read-only: this module never writes the
+// case store.
 function loadCasesSnapshot() {
   try {
-    const d = require('./store').loadJsonSafe(CASES_FILE, () => ({}), (v) => v && typeof v === 'object' && !Array.isArray(v));
-    return d && typeof d === 'object' ? d : {};
+    const d = require('./leavers/leaver-cleanup').loadCases();
+    return d && typeof d === 'object' && !Array.isArray(d) ? d : {};
   } catch { return {}; }
 }
 
@@ -229,6 +227,17 @@ function load() {
     if (!e.id) e.id = entryId(e);
   }
   return data;
+}
+
+// Read-only snapshot of the checklist store for queue consumers
+// (the Staff Hub counts): a plain read that never quarantines or
+// rewrites the file, unlike load(). Null when the file is missing
+// or unreadable, so the consumer shows the queue unavailable.
+function loadSnapshot() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    return raw && typeof raw === 'object' ? raw : null;
+  } catch { return null; }
 }
 
 function save(data) {
@@ -1196,4 +1205,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, buildCard };
+module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, buildCard };

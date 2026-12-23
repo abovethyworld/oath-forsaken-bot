@@ -17,7 +17,7 @@
 // buttons (no interaction, nothing posted).
 //
 // Waiting, per queue, by the owning module's own definition:
-//  - Applications (src/applications/recruit.js, data/applications.json): an OPEN
+//  - Applications (src/applications/recruit.js, the applications store): an OPEN
 //    application, by the one rule in src/applications/application-open.js (the
 //    same rule recruit.handleApplicantLeave and the WOM applicant
 //    cases use): submitted, no standing record, no decided mark on
@@ -29,7 +29,7 @@
 //    application's forum thread id (created at submit and stamped
 //    on the record) gives it: a Discord id encodes its creation
 //    time.
-//  - CC Rank Checklist (src/cc-checklist.js, data/cc-checklist.json):
+//  - CC Rank Checklist (src/cc-checklist.js, the checklist store):
 //    every entry on the list. Done removes an entry; a held entry is
 //    still on the list, so it still waits. `at` is in seconds.
 //  - WOM Sync (src/wom-sync/wom-sync-alerts.js, data/wom-sync-alerts.json):
@@ -38,9 +38,9 @@
 //  - Modmail: every open conversation. Since merge session 2 (Dec 20,
 //    2026) that is the conversation engine's store
 //    (src/conversations/conversations.js, data/conversations.json, one record per
-//    thread) PLUS the old modmail store (src/conversations/modmail.js,
-//    data/modmail.json) for the conversations that were open at the
-//    switch and finish there. Opened at openedAt, else the thread's
+//    thread) PLUS the old modmail store (src/conversations/modmail.js)
+//    for the conversations that were open at the switch and finish
+//    there. Opened at openedAt, else the thread's
 //    creation time. No engine store yet is an empty queue, not an
 //    unavailable one; a corrupt one is unavailable.
 //
@@ -67,7 +67,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config');
 const store = require('../store');
-const { postOrEdit } = require('../panel-store');
+const { postOrEdit, recordFor } = require('../panel-store');
 const { ZAMORAK_RED, isStaff } = require('../utils');
 const { isOpenApplication } = require('../applications/application-open');
 
@@ -86,20 +86,24 @@ const CARD_TRIAL = true;
 const PANEL_LIVE = false;
 const REFRESH_MS = 30 * 60 * 1000;
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
-const PANEL_FILE = path.join(DATA_DIR, 'panel-messages.json');
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const DISCORD_EPOCH = 1420070400000n;
 
-// The stores this panel reads (read-only). Membership is not one
-// of them: it comes through the store door (readStores below), for
-// the applications rule only.
+// The stores this panel reads (read-only). A null path means the
+// store no longer comes from a file here: readStores reads it
+// through its owner's door instead (applications and its stats
+// through the store, the checklist through cc-checklist, the old
+// modmail store through modmail, membership through the store).
+// A caller that passes a real path for one of those keys (the
+// test seam) keeps the file read, the same bargain membership
+// struck in Stage 3.
 const FILES = {
-  applications: path.join(DATA_DIR, 'applications.json'),
-  appStats: path.join(DATA_DIR, 'application-stats.json'),
-  checklist: path.join(DATA_DIR, 'cc-checklist.json'),
+  applications: null,
+  appStats: null,
+  checklist: null,
   wom: path.join(DATA_DIR, 'wom-sync-alerts.json'),
-  modmail: path.join(DATA_DIR, 'modmail.json'),
+  modmail: null,
   conversations: path.join(DATA_DIR, 'conversations.json'),
   reminderPanel: path.join(DATA_DIR, 'reminder-panel.json'),
 };
@@ -202,6 +206,7 @@ function readStoreOrEmpty(file, empty) {
 function readStores(files = FILES) {
   const out = {};
   for (const [k, f] of Object.entries(files)) {
+    if (!f) continue; // a door store (below), not a file
     out[k] = k === 'conversations' ? readStoreOrEmpty(f, () => ({ conversations: {} })) : readStore(f);
   }
   // Membership comes through the store door, never the file: the
@@ -211,6 +216,28 @@ function readStores(files = FILES) {
   // file read above.
   if (!('membership' in out)) {
     out.membership = { [config.guildId]: store.getMembership(config.guildId) };
+  }
+  // The moved stores, through their owners' doors, in the
+  // whole-file shapes the counters expect. The two snapshot reads
+  // (checklist, modmail) are the owners' plain reads: they never
+  // quarantine or rewrite the file, so this panel stays a window
+  // only. A door that fails reads as null: that queue shows
+  // unavailable and the rest of the panel renders.
+  if (!('applications' in out)) {
+    try { out.applications = { [config.guildId]: store.getApplications(config.guildId) }; }
+    catch { out.applications = null; }
+  }
+  if (!('appStats' in out)) {
+    try { out.appStats = { [config.guildId]: store.getApplicationStats(config.guildId) }; }
+    catch { out.appStats = null; }
+  }
+  if (!('checklist' in out)) {
+    try { out.checklist = require('../cc-checklist').loadSnapshot(); }
+    catch { out.checklist = null; }
+  }
+  if (!('modmail' in out)) {
+    try { out.modmail = require('../conversations/modmail').loadStateSnapshot(); }
+    catch { out.modmail = null; }
   }
   return out;
 }
@@ -293,7 +320,7 @@ function countWom(state) {
   return { items };
 }
 
-// oldState: data/modmail.json ({ conversations: { userId: conv } }).
+// oldState: the old modmail store ({ conversations: { userId: conv } }).
 // engineState: data/conversations.json ({ conversations: { threadId:
 // { userId, threadId, openedAt } } }); undefined when the caller only
 // passes the old store (older callers and fixtures). Either store
@@ -551,8 +578,7 @@ function homeChannelId(cfg = config) {
 }
 
 function recordedMessageId(channelId) {
-  const all = store.loadJsonSafe(PANEL_FILE, () => ({}), (v) => v && typeof v === 'object');
-  const rec = all && all[PANEL_KEY];
+  const rec = recordFor(PANEL_KEY);
   return rec && rec.channelId === channelId ? rec.messageId || null : null;
 }
 

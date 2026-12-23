@@ -239,6 +239,25 @@ module.exports = {
     const data = loadJson(APPS_FILE);
     return (data[guildId] && data[guildId][userId] && data[guildId][userId].answers) || null;
   },
+  // The whole applications store as one object, for the branch
+  // modules that work on the file as a whole: the decided-thread
+  // marks (recruit) and the auto-mark backfill (app-tags). Same
+  // read policy as their old local readers: a missing file reads
+  // as empty, anything else throws so the caller aborts and the
+  // file on disk is untouched.
+  getApplicationsData() {
+    return loadJson(APPS_FILE);
+  },
+  saveApplicationsData(data) {
+    saveJson(APPS_FILE, data);
+  },
+  // One guild's applications record map (userId -> record, plus
+  // the reserved "__decided" key), for read-only consumers that
+  // need every record at once (the Staff Hub queue counts).
+  getApplications(guildId) {
+    const data = loadJson(APPS_FILE);
+    return (data[guildId] && typeof data[guildId] === 'object') ? data[guildId] : {};
+  },
 
   // ---- Application stats: { guildId: [ { userId, type, decision, decidedBy, submittedAt, decidedAt } ] } ----
   recordApplicationDecision(guildId, entry) {

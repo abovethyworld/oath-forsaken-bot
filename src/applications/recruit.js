@@ -30,8 +30,6 @@ const {
 } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
-const fs = require('fs');
-const path = require('path');
 const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, bottomRankEntry, rankShortName, heldRankShortOf } = require('../utils');
 const { postOrEdit } = require('../panel-store');
 const { getStats } = require('../cards/wom');
@@ -601,15 +599,11 @@ async function finalizeApplication(interaction, p) {
 // acting. The thread-name check stays as a backup signal only. The record
 // is per thread, not per applicant: the application record itself is
 // cleared on a decision so the member can reapply (ruling 2026-11-21).
-const APPS_DATA_FILE = path.join(__dirname, '..', '..', 'data', 'applications.json');
-
+// The whole store moves through the store door now (Stage 4):
+// getApplicationsData has this reader's exact policy (a missing
+// file reads as empty, anything else throws).
 function readAppsData() {
-  try {
-    return JSON.parse(fs.readFileSync(APPS_DATA_FILE, 'utf8'));
-  } catch (err) {
-    if (err.code === 'ENOENT') return {};
-    throw err;
-  }
+  return store.getApplicationsData();
 }
 
 function isThreadDecided(guildId, thread) {
@@ -630,7 +624,7 @@ function markThreadDecided(guildId, thread, decision, byId) {
     data[guildId] ??= {};
     data[guildId].__decided ??= {};
     data[guildId].__decided[thread.id] = { decision, by: byId, at: Date.now() };
-    store.atomicWrite(APPS_DATA_FILE, data);
+    store.saveApplicationsData(data);
   } catch (err) {
     console.error('[recruit] could not record the decision:', err.message);
   }
@@ -648,7 +642,7 @@ function markThreadDecisionDone(guildId, thread) {
     if (!mark) return;
     mark.done = true;
     decision = mark.decision;
-    store.atomicWrite(APPS_DATA_FILE, data);
+    store.saveApplicationsData(data);
   } catch (err) {
     console.error('[recruit] could not complete the decision mark:', err.message);
   }
@@ -771,7 +765,7 @@ function clearThreadDecided(guildId, thread) {
     const data = readAppsData();
     if (data[guildId] && data[guildId].__decided && data[guildId].__decided[thread.id]) {
       delete data[guildId].__decided[thread.id];
-      store.atomicWrite(APPS_DATA_FILE, data);
+      store.saveApplicationsData(data);
     }
   } catch (err) {
     console.error('[recruit] could not clear the decision mark:', err.message);

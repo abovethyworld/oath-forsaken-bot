@@ -16,12 +16,9 @@
 // at runtime, never hardcoded. A missing forum, a missing tag, or a
 // failed tag call is logged and skipped: tagging must never break an
 // application or a decision.
-const fs = require('fs');
-const path = require('path');
 const config = require('../config');
 const store = require('../store');
 
-const APPS_DATA_FILE = path.join(__dirname, '..', '..', 'data', 'applications.json');
 const STAMP_KEY = '__automarkBackfillAt';
 
 // The forum tag each flow state carries. Anything else (superseded,
@@ -113,13 +110,11 @@ function buildBackfillStates(data, guildId) {
   return states;
 }
 
+// Through the store door (Stage 4): getApplicationsData has this
+// reader's exact policy (a missing file reads as empty, anything
+// else throws).
 function readAppsDataFile() {
-  try {
-    return JSON.parse(fs.readFileSync(APPS_DATA_FILE, 'utf8'));
-  } catch (err) {
-    if (err.code === 'ENOENT') return {};
-    throw err;
-  }
+  return store.getApplicationsData();
 }
 
 // One-time backfill, run as a startup step. deps are the test seams;
@@ -163,7 +158,7 @@ async function reconcileApplicationTags(client, deps = {}) {
     guild[STAMP_KEY] = Date.now();
     data[guildId] = guild;
     if (deps.writeStamp) deps.writeStamp(data);
-    else store.atomicWrite(APPS_DATA_FILE, data);
+    else store.saveApplicationsData(data);
     console.log(`[app-tags] backfill done: ${counts.new} New, ${counts.approved} Approved, ${counts.denied} Denied, ${counts.already} already right, ${counts.missed} missed`);
     return counts;
   } catch (err) {

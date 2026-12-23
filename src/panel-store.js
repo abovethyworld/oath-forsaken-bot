@@ -86,6 +86,14 @@ async function postOrEditMany(channel, key, payloads) {
   return ids.length;
 }
 
+// The stored record for one panel key, or null. The read-only
+// door for modules that need to know where a panel lives without
+// posting (the Staff Hub's recorded-message lookup).
+function recordFor(key) {
+  const rec = loadAll()[key];
+  return rec && typeof rec === 'object' ? rec : null;
+}
+
 // Record a panel message that already exists (posted before the
 // store held a record for it, or by a hand-run repost) so the next
 // postOrEdit refreshes it in place instead of posting a duplicate.
@@ -112,4 +120,4 @@ async function findPanelMessage(channel, authorId, title) {
   return null;
 }
 
-module.exports = { postOrEdit, postOrEditMany, seedRecord, findPanelMessage };
+module.exports = { postOrEdit, postOrEditMany, seedRecord, findPanelMessage, recordFor };

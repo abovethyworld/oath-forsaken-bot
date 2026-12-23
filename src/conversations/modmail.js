@@ -520,6 +520,18 @@ function saveState(state) {
   });
 }
 
+// Read-only snapshot of the legacy modmail store for queue
+// consumers (the Staff Hub counts): a plain read that never
+// quarantines or rewrites the file, unlike loadState(). Null
+// when the file is missing or unreadable, so the consumer shows
+// the queue unavailable.
+function loadStateSnapshot() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    return raw && typeof raw === 'object' ? raw : null;
+  } catch { return null; }
+}
+
 // Serializes conversation state changes (same pattern as bounty's
 // mutateBounty): one mutation runs to completion before the next
 // starts. Two DMs from the same person landing inside one open's
@@ -1521,6 +1533,7 @@ module.exports = {
   replaceWithStaffEmbed,
   closeConversation,
   openRecordFor,
+  loadStateSnapshot,
   doormanRoleId,
   THREAD_ADD_EXCLUDED_USER_IDS,
   ensureStaffInModmailThread,
