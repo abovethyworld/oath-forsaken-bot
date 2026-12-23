@@ -28,7 +28,8 @@ const SETTLED_FILE = path.join(__dirname, '..', '..', 'data', 'sync-settled.json
 function loadSettled() {
   const out = { userIds: new Set(), rsns: new Set() };
   try {
-    const raw = JSON.parse(fs.readFileSync(SETTLED_FILE, 'utf8'));
+    // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+    const raw = require('../store').loadJsonPlain(SETTLED_FILE, () => null);
     if (raw && typeof raw === 'object') {
       for (const id of Array.isArray(raw.userIds) ? raw.userIds : []) {
         if (typeof id === 'string' && id) out.userIds.add(id);
@@ -58,11 +59,23 @@ function isRsnSettled(settled, rsn) {
 function settleRsns(rsns) {
   let raw = {};
   let exists = true;
-  try {
-    raw = JSON.parse(fs.readFileSync(SETTLED_FILE, 'utf8'));
-  } catch (err) {
-    if (err && err.code === 'ENOENT') exists = false;
-    else return null;
+  // Stage 5: the strict read through the backend — a missing store
+  // is the create case, an unreadable one still refuses (null), in
+  // every mode.
+  const db = require('../db');
+  if (db.backendMode() === 'sqlite') {
+    let res;
+    try { res = db.readStore('sync-settled'); } catch { return null; }
+    if (res.found) raw = res.value;
+    else exists = false;
+  } else {
+    try {
+      raw = JSON.parse(fs.readFileSync(SETTLED_FILE, 'utf8'));
+      if (db.backendMode() === 'verify') db.verifyRead('sync-settled', raw);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') exists = false;
+      else return null;
+    }
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     if (exists) return null;

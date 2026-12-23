@@ -234,10 +234,11 @@ function load() {
 // rewrites the file, unlike load(). Null when the file is missing
 // or unreadable, so the consumer shows the queue unavailable.
 function loadSnapshot() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-    return raw && typeof raw === 'object' ? raw : null;
-  } catch { return null; }
+  // Stage 5: the read goes through the store's plain snapshot read
+  // so it follows STORE_BACKEND like every other door; in json mode
+  // it is the same plain file read as before.
+  const raw = require('./store').loadJsonPlain(DATA_FILE, () => null);
+  return raw && typeof raw === 'object' ? raw : null;
 }
 
 function save(data) {

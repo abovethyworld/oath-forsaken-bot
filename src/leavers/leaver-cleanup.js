@@ -148,13 +148,12 @@ function heldRankName(userId, member) {
     if (r.roleId && held.has(r.roleId)) return r.name.split(' ')[0];
   }
   if (member) return null;
-  try {
-    const raw = JSON.parse(fs.readFileSync(RANKS_FILE, 'utf8'));
-    if (Array.isArray(raw)) {
-      const row = raw.find((x) => x && x.discordId === String(userId));
-      if (row && typeof row.rank === 'string' && row.rank) return row.rank;
-    }
-  } catch { /* no published list yet */ }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const raw = store.loadJsonPlain(RANKS_FILE, () => null);
+  if (Array.isArray(raw)) {
+    const row = raw.find((x) => x && x.discordId === String(userId));
+    if (row && typeof row.rank === 'string' && row.rank) return row.rank;
+  }
   return null;
 }
 

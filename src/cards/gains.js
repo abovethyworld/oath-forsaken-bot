@@ -8,19 +8,16 @@
 const fs = require('fs');
 const path = require('path');
 const { mergedPlayers } = require('./wom');
-const { atomicWrite } = require('../store');
+const { atomicWrite, loadJsonPlain } = require('../store');
 
 const FILE = path.join(__dirname, '..', '..', 'data', 'gains-snapshots.json');
 const KEEP_DAYS = 40;
 
 function loadSnaps() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed : {};
-  } catch {
-    return {};
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const parsed = loadJsonPlain(FILE, () => null);
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? parsed : {};
 }
 
 function todayKey(d = new Date()) {

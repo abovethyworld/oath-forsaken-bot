@@ -577,7 +577,8 @@ function emptyState() {
 function loadState() {
   const out = emptyState();
   try {
-    const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+    const raw = require('../store').loadJsonPlain(STATE_FILE, () => null);
     if (!raw || typeof raw !== 'object') return out;
     const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? { ...v } : {});
     out.sent = obj(raw.sent);

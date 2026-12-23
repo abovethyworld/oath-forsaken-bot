@@ -25,7 +25,9 @@ const PANEL_ROOTS = ['rules', 'rankInfo'];
 const PANEL_FLAT = [];
 
 function readJson(file) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+  // Stage 5: through the store's snapshot read — data stores
+  // follow STORE_BACKEND; bundled files stay plain file reads.
+  return require('../store').loadJsonPlain(file, () => null);
 }
 
 const atomicWrite = (file, data) => require('../store').atomicWrite(file, data);

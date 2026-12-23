@@ -47,14 +47,14 @@ function parseCsv(text) {
 }
 
 function readCurrentPool() {
+  // Stage 5: through the store's snapshot read (STORE_BACKEND
+  // aware), with the bundled copy as the same fallback as before.
+  const parsed = require('../store').loadJsonPlain(POOL_FILE, () => null);
+  if (parsed) return parsed;
   try {
-    return JSON.parse(fs.readFileSync(POOL_FILE, 'utf8'));
+    return require('./bounty-pool.json');
   } catch {
-    try {
-      return require('./bounty-pool.json');
-    } catch {
-      return { generatedFrom: GENERATED_FROM, contracts: [] };
-    }
+    return { generatedFrom: GENERATED_FROM, contracts: [] };
   }
 }
 

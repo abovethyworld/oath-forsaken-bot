@@ -869,18 +869,16 @@ function components(model, n) {
 const VOTES_FILE = path.join(__dirname, '..', '..', 'data', 'recap-votes.json');
 
 function loadVotes() {
-  try {
-    const data = JSON.parse(fs.readFileSync(VOTES_FILE, 'utf8'));
-    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
-  } catch {
-    return {};
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const data = require('../store').loadJsonPlain(VOTES_FILE, () => null);
+  return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
 }
 
 function saveVotes(votes) {
-  const tmp = `${VOTES_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(votes, null, 2));
-  fs.renameSync(tmp, VOTES_FILE);
+  // Stage 5: the store's atomic write (temp + fsync + rename)
+  // replaces the hand-rolled temp + rename, and follows
+  // STORE_BACKEND like every other store write.
+  require('../store').atomicWrite(VOTES_FILE, votes);
 }
 
 // First tap counts (the owner, Dec 20, 2026): a member's first guess on a

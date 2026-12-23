@@ -62,7 +62,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config');
-const { atomicWrite, loadJsonSafe } = require('../store');
+const { atomicWrite, loadJsonSafe, loadJsonPlain, storeExists } = require('../store');
 const { alertHealth } = require('../bot-health');
 const { isStaff, deleteThreadNotification, ZAMORAK_RED } = require('../utils');
 
@@ -307,7 +307,9 @@ function recordForUser(state, userId) {
 const LOG_QUARANTINED_KEY = '_quarantinedAt';
 
 function loadLog() {
-  const existed = fs.existsSync(LOG_FILE);
+  // Stage 5: existence goes through the store, so in sqlite mode a
+  // log that lives only in the database still counts as existing.
+  const existed = storeExists(LOG_FILE);
   const raw = loadJsonSafe(LOG_FILE, () => null, (v) => v && typeof v === 'object' && !Array.isArray(v));
   if (raw) return raw;
   if (existed) {
@@ -323,14 +325,12 @@ function loadLog() {
 }
 
 function logAvailable() {
-  try {
-    if (!fs.existsSync(LOG_FILE)) return true;
-    const raw = JSON.parse(fs.readFileSync(LOG_FILE, 'utf8'));
-    if (!(raw && typeof raw === 'object' && !Array.isArray(raw))) return false;
-    return !raw[LOG_QUARANTINED_KEY];
-  } catch {
-    return false;
-  }
+  // Stage 5: existence and the read go through the store, so they
+  // follow STORE_BACKEND like the log itself.
+  if (!storeExists(LOG_FILE)) return true;
+  const raw = loadJsonPlain(LOG_FILE, () => null);
+  if (!(raw && typeof raw === 'object' && !Array.isArray(raw))) return false;
+  return !raw[LOG_QUARANTINED_KEY];
 }
 
 function logLine(userId, threadId, from, text) {

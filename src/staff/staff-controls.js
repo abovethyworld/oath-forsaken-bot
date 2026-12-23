@@ -93,16 +93,15 @@ const TEXT = {
 
 // ---- State ------------------------------------------------------------
 function loadState() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    if (raw && typeof raw === 'object') {
-      return {
-        threadId: raw.threadId || null,
-        messageId: raw.messageId || null,
-        channelId: raw.channelId || null,
-      };
-    }
-  } catch { /* first run or unreadable: start empty */ }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const raw = require('../store').loadJsonPlain(STATE_FILE, () => null);
+  if (raw && typeof raw === 'object') {
+    return {
+      threadId: raw.threadId || null,
+      messageId: raw.messageId || null,
+      channelId: raw.channelId || null,
+    };
+  }
   return { threadId: null, messageId: null, channelId: null };
 }
 

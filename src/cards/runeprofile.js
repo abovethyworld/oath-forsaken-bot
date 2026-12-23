@@ -22,12 +22,20 @@ const MIN_GAP_MS = 2500; // keyed tier is 120 req/min; pacing stays deliberately
 let cacheMemo = null;
 let cacheMemoMtime = 0;
 function loadCache() {
+  // Stage 5: the memo's change stamp is the file mtime in json
+  // mode and the store's database stamp otherwise, and the read
+  // goes through the store, so the cache follows STORE_BACKEND
+  // while callers keep sharing the one memo object.
+  const db = require('../db');
   try {
-    const mtime = fs.statSync(CACHE_FILE).mtimeMs;
-    if (cacheMemo && mtime === cacheMemoMtime) return cacheMemo;
-    const parsed = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+    const stamp = db.backendMode() === 'json'
+      ? fs.statSync(CACHE_FILE).mtimeMs
+      : db.storeUpdatedAt('rp-cache-v2');
+    if (cacheMemo && stamp === cacheMemoMtime) return cacheMemo;
+    const parsed = require('../store').loadJsonPlain(CACHE_FILE, () => null);
+    if (parsed === null) return cacheMemo || {};
     cacheMemo = parsed;
-    cacheMemoMtime = mtime;
+    cacheMemoMtime = stamp;
     return parsed;
   } catch {
     return cacheMemo || {};

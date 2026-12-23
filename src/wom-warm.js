@@ -24,11 +24,8 @@ const MAX_PER_RUN = 10;
 const REPORT_NAME_CAP = 25;
 
 function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  return store.loadJsonPlain(file, () => null);
 }
 
 // Discord ids holding member standing: a recorded membership for

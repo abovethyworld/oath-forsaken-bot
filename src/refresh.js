@@ -23,14 +23,14 @@ function dayKey(now) {
 }
 
 function loadState(file) {
-  try {
-    const s = JSON.parse(fs.readFileSync(file || STATE_PATH, 'utf8'));
-    if (s && typeof s === 'object') {
-      if (!s.users || typeof s.users !== 'object') s.users = {};
-      if (!s.locks || typeof s.locks !== 'object') s.locks = {};
-      return s;
-    }
-  } catch { /* no state yet: start empty */ }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND
+  // aware; a caller-passed temp path stays a plain file read).
+  const s = require('./store').loadJsonPlain(file || STATE_PATH, () => null);
+  if (s && typeof s === 'object') {
+    if (!s.users || typeof s.users !== 'object') s.users = {};
+    if (!s.locks || typeof s.locks !== 'object') s.locks = {};
+    return s;
+  }
   return { users: {}, locks: {} };
 }
 

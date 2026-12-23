@@ -112,7 +112,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config');
-const { atomicWrite, loadJsonSafe } = require('../store');
+const { atomicWrite, loadJsonSafe, loadJsonPlain, storeExists } = require('../store');
 const { alertHealth } = require('../bot-health');
 const { isStaff, deleteThreadNotification, clampDesc } = require('../utils');
 // The one thread-add copy and the signed member-facing wording live
@@ -526,10 +526,10 @@ function saveState(state) {
 // when the file is missing or unreadable, so the consumer shows
 // the queue unavailable.
 function loadStateSnapshot() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    return raw && typeof raw === 'object' ? raw : null;
-  } catch { return null; }
+  // Stage 5: through the store's plain snapshot read, so it
+  // follows STORE_BACKEND; in json mode it is the same plain read.
+  const raw = loadJsonPlain(STATE_FILE, () => null);
+  return raw && typeof raw === 'object' ? raw : null;
 }
 
 // Serializes conversation state changes (same pattern as bounty's
@@ -563,7 +563,9 @@ const LOG_QUARANTINED_KEY = '_quarantinedAt';
 function loadLog() {
   // Same B20 policy as loadState: a corrupt transcript file is
   // quarantined, not read as empty and overwritten by logLine.
-  const existed = fs.existsSync(LOG_FILE);
+  // Stage 5: existence goes through the store, so in sqlite mode a
+  // log that lives only in the database still counts as existing.
+  const existed = storeExists(LOG_FILE);
   const raw = loadJsonSafe(LOG_FILE, () => null, (v) => v && typeof v === 'object' && !Array.isArray(v));
   if (raw) return raw;
   // The file existed but could not be read: loadJsonSafe has just
@@ -582,14 +584,12 @@ function loadLog() {
 // "unavailable" too: its history is incomplete (repair pass,
 // Dec 19, 2026). A healthy log never has the marker.
 function logAvailable() {
-  try {
-    if (!fs.existsSync(LOG_FILE)) return true;
-    const raw = JSON.parse(fs.readFileSync(LOG_FILE, 'utf8'));
-    if (!(raw && typeof raw === 'object' && !Array.isArray(raw))) return false;
-    return !raw[LOG_QUARANTINED_KEY];
-  } catch {
-    return false;
-  }
+  // Stage 5: existence and the read go through the store, so they
+  // follow STORE_BACKEND like the log itself.
+  if (!storeExists(LOG_FILE)) return true;
+  const raw = loadJsonPlain(LOG_FILE, () => null);
+  if (!(raw && typeof raw === 'object' && !Array.isArray(raw))) return false;
+  return !raw[LOG_QUARANTINED_KEY];
 }
 
 // Append one line to the user's transcript. Best-effort: a failed log

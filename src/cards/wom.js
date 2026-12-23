@@ -47,11 +47,9 @@ function endWriteBatch() {
 
 function loadCache() {
   if (pendingCache) return pendingCache;
-  try {
-    return JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
-  } catch {
-    return {};
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const parsed = store.loadJsonPlain(CACHE_FILE, () => null);
+  return parsed && typeof parsed === 'object' ? parsed : {};
 }
 
 function writeCacheNow(cache) {
@@ -464,7 +462,8 @@ function loadBaseline() {
   if (baselineLoaded) return;
   baselineLoaded = true;
   try {
-    const raw = JSON.parse(fs.readFileSync(GROUP_SIZE_FILE, 'utf8'));
+    // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+    const raw = store.loadJsonPlain(GROUP_SIZE_FILE, () => null);
     if (raw && typeof raw.size === 'number' && raw.size > 0) lastGroupSize = raw.size;
     if (raw && typeof raw.pendingSize === 'number' && raw.pendingSize > 0) {
       pendingShrink = { size: raw.pendingSize, at: typeof raw.pendingAt === 'number' ? raw.pendingAt : 0 };
@@ -668,12 +667,9 @@ const GAINS_TTL_MS = 3600 * 1000;
 
 function loadGains() {
   if (pendingGains) return pendingGains;
-  try {
-    const parsed = JSON.parse(fs.readFileSync(GAINS_FILE, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const parsed = store.loadJsonPlain(GAINS_FILE, () => null);
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
 }
 
 function writeGainsNow(gains) {

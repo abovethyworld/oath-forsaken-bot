@@ -39,10 +39,21 @@ function settings() {
 }
 
 function loadState() {
+  // Stage 5: the strict read through the backend — a missing store
+  // is the first-run case; anything else that goes wrong throws, in
+  // every mode, exactly as a bad file did.
+  const db = require('../db');
+  if (db.backendMode() === 'sqlite') {
+    const res = db.readStore('bump-tool');
+    let parsed = res.found ? res.value : {};
+    while (typeof parsed === 'string') parsed = JSON.parse(parsed);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  }
   try {
     let parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
     // Early builds re-encoded the file on every save; unwrap fully.
     while (typeof parsed === 'string') parsed = JSON.parse(parsed);
+    if (db.backendMode() === 'verify') db.verifyRead('bump-tool', parsed);
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch (err) {
     if (err && err.code === 'ENOENT') return {};

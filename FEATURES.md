@@ -22,6 +22,15 @@ as live must be live.
   Health. Alerts ping nobody.
 - **Data store** - `src/store.js`: every `data/*.json` file is loaded
   and saved through here.
+- **Storage backend** - `src/db.js` (Stage 5): the SQLite copy of
+  every top-level store, behind the store's own primitives.
+  `STORE_BACKEND` picks the mode: `json` (default, files only),
+  `verify` (files serve, database dual-written and compared, any
+  divergence logged to `data/stage5-divergences.jsonl` and Bot
+  Health), `sqlite` (database serves; the website contract files
+  are still published as files). Tools: `tools/migrate-to-sqlite.js`
+  (one-shot import with a per-store count check) and
+  `tools/export-from-sqlite.js` (the rollback exporter).
 - **Settings and wording** - `src/config.js` + `config.json`, with
   staff wording overrides in `data/panel-text.json` (Owner Controls).
 

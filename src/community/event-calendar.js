@@ -171,22 +171,18 @@ function viewCalendarButton() {
 }
 
 // Persisted calendar message ids, keyed by channel id: { channelId: messageId }.
-// store.loadJson/saveJson are not exported, so read the file and write via atomicWrite.
+// Reads go through the store's snapshot read and writes through its
+// atomic write (Stage 5: both follow STORE_BACKEND).
 const MESSAGE_ID_FILE = path.join(__dirname, '..', '..', 'data', 'event-calendar.json');
 
 function loadPostedMessageId(channelId) {
-  try {
-    return JSON.parse(fs.readFileSync(MESSAGE_ID_FILE, 'utf8'))[channelId] || null;
-  } catch {
-    return null;
-  }
+  const data = require('../store').loadJsonPlain(MESSAGE_ID_FILE, () => null);
+  return (data && data[channelId]) || null;
 }
 
 function savePostedMessageId(channelId, messageId) {
-  let data = {};
-  try {
-    data = JSON.parse(fs.readFileSync(MESSAGE_ID_FILE, 'utf8'));
-  } catch {}
+  const existing = require('../store').loadJsonPlain(MESSAGE_ID_FILE, () => null);
+  const data = existing && typeof existing === 'object' ? existing : {};
   data[channelId] = messageId;
   atomicWrite(MESSAGE_ID_FILE, data);
 }

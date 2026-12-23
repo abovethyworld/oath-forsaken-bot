@@ -45,12 +45,10 @@ function previousRunSeconds(state, now = Date.now()) {
 }
 
 function readBootState() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-    return raw && typeof raw === 'object' ? raw : null;
-  } catch {
-    return null;
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND
+  // aware; the test seam's temp state file stays a plain read).
+  const raw = store.loadJsonPlain(stateFile, () => null);
+  return raw && typeof raw === 'object' ? raw : null;
 }
 
 function writeBootState(state) {
@@ -88,11 +86,9 @@ function _resetBootSessionForTest(file) {
 }
 
 function readSaved() {
-  try {
-    return JSON.parse(fs.readFileSync(FILE, 'utf8')).channelId || null;
-  } catch {
-    return null;
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const raw = store.loadJsonPlain(FILE, () => null);
+  return (raw && raw.channelId) || null;
 }
 
 async function resolveChannel(client) {

@@ -8,12 +8,10 @@ const store = require('./store');
 const FILE = path.join(__dirname, '..', 'data', 'job-status.json');
 
 function readStatus() {
-  try {
-    const data = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    return data && typeof data === 'object' ? data : {};
-  } catch {
-    return {};
-  }
+  // Stage 5: through the store's snapshot read, so the status
+  // follows STORE_BACKEND like every other store.
+  const data = store.loadJsonPlain(FILE, () => null);
+  return data && typeof data === 'object' ? data : {};
 }
 
 function write(name, patch) {

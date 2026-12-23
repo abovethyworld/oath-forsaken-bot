@@ -37,12 +37,44 @@ const LANE_TITLES = { PvM: 'Reaper of Chaos', Skilling: 'Artisan of Chaos' };
 const POOL_FILE = path.join(__dirname, '..', '..', 'data', 'bounty-pool.json');
 let POOL = [];
 let poolMtime = 0;
+let poolLoaded = false;
 function loadPool() {
+  // Stage 5: in the database modes the change stamp is the store's
+  // database stamp and the read goes through the store, so the
+  // pool follows STORE_BACKEND; json mode keeps the mtime gate.
+  const db = require('../db');
+  if (db.backendMode() !== 'json') {
+    try {
+      const stamp = db.storeUpdatedAt('bounty-pool');
+      if (stamp !== poolMtime || !poolLoaded) {
+        const parsed = require('../store').loadJsonPlain(POOL_FILE, () => null);
+        if (parsed) {
+          POOL = parsed.contracts || [];
+          poolMtime = stamp;
+          poolLoaded = true;
+          console.log(`Bounty pool loaded from data dir: ${POOL.length} contracts`);
+          return POOL;
+        }
+        poolMtime = stamp;
+      } else {
+        return POOL;
+      }
+    } catch { /* fall through to the bundled fallback */ }
+    if (!POOL.length) {
+      try {
+        POOL = require('./bounty-pool.json').contracts || [];
+      } catch {
+        POOL = [];
+      }
+    }
+    return POOL;
+  }
   try {
     const st = fs.statSync(POOL_FILE);
     if (st.mtimeMs !== poolMtime) {
       POOL = JSON.parse(fs.readFileSync(POOL_FILE, 'utf8')).contracts || [];
       poolMtime = st.mtimeMs;
+      poolLoaded = true;
       console.log(`Bounty pool loaded from data dir: ${POOL.length} contracts`);
     }
   } catch {
@@ -59,8 +91,17 @@ function loadPool() {
 loadPool();
 
 function loadState() {
+  // Stage 5: the strict read through the backend — a missing store
+  // is the first-run case; anything else throws, in every mode.
+  const db = require('../db');
+  if (db.backendMode() === 'sqlite') {
+    const res = db.readStore('bounties');
+    return res.found ? res.value : { bounties: {}, claims: {} };
+  }
   try {
-    return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    if (db.backendMode() === 'verify') db.verifyRead('bounties', raw);
+    return raw;
   } catch (err) {
     if (err && err.code === 'ENOENT') return { bounties: {}, claims: {} };
     throw err;

@@ -244,16 +244,17 @@ async function syncSeniority(client, { dryRun = false } = {}) {
     // run are written back once, at the end.
     const assignedRecords = store.getSeniorityAssigned(guild.id);
     const assignedMarks = {}; // userId -> rank short name
-    try {
-      const prev = JSON.parse(fs.readFileSync(SENIORITY_FILE, 'utf8'));
+    // Stage 5: the seed read goes through the store's snapshot
+    // read, so it follows STORE_BACKEND; a missing or unreadable
+    // copy simply seeds nothing, as the old catch did.
+    const prev = store.loadJsonPlain(SENIORITY_FILE, () => null);
+    if (prev) {
       for (const [id, rec] of Object.entries(prev.ranks || {})) {
         if (rec && rec.rank && !assignedRecords[id]) {
           assignedRecords[id] = { rank: rec.rank, at: 0 };
           assignedMarks[id] = rec.rank;
         }
       }
-    } catch (e) {
-      if (e.code !== 'ENOENT') console.error('[seniority] assigned-record seed read failed:', e.message);
     }
     // Ladder order for held-vs-wanted comparisons: the tenure brackets
     // ascending by minMonths.

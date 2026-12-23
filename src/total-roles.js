@@ -17,7 +17,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
-const { atomicWrite, getMembership } = require('./store');
+const { atomicWrite, getMembership, loadJsonPlain } = require('./store');
 const { getMembers } = require('./guild-cache');
 const { getRsnEntry } = require('./teams');
 
@@ -38,11 +38,8 @@ function roleIds() {
 }
 
 function readJson(file, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return fallback;
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  return loadJsonPlain(file, () => fallback);
 }
 
 async function fetchTotalLevel(rsn) {

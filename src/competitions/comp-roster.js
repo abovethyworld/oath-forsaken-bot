@@ -78,12 +78,10 @@ function entryRsns(entry) {
 }
 
 function readJson(file, fallback) {
-  try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return data && typeof data === 'object' ? data : fallback;
-  } catch {
-    return fallback;
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND
+  // aware; a caller-passed fixture path stays a plain file read).
+  const data = require('../store').loadJsonPlain(file, () => null);
+  return data && typeof data === 'object' ? data : fallback;
 }
 
 // Pure row builder: callers pass the data, tests pass fixtures.

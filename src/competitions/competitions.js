@@ -101,13 +101,11 @@ function normalizeCompetition(comp, full) {
 }
 
 function loadHistory() {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
-    if (parsed && Array.isArray(parsed.snapshots)) return parsed;
-  } catch {
-    // Missing or unreadable history starts empty; the next snapshot
-    // rebuilds it. The competitions file above is the live picture.
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const parsed = require('../store').loadJsonPlain(HISTORY_FILE, () => null);
+  if (parsed && Array.isArray(parsed.snapshots)) return parsed;
+  // Missing or unreadable history starts empty; the next snapshot
+  // rebuilds it. The competitions file above is the live picture.
   return { snapshots: [] };
 }
 

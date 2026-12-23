@@ -45,11 +45,12 @@ const DEFAULT_TUNING = {
   excludedCounters: ['callisto', 'vetion', 'venenatis'],
 };
 function loadTuning() {
-  let parsed = null;
-  try {
-    parsed = JSON.parse(fs.readFileSync(TUNING_FILE, 'utf8'));
-  } catch (e) {
-    console.error(`[luck] luck-tuning.json unreadable (${e.message}); using built-in tuning defaults`);
+  // Stage 5: through the store's snapshot read (STORE_BACKEND
+  // aware); an unreadable copy reads as null and lands in the same
+  // defaults branch the parse failure used.
+  const parsed = require('../store').loadJsonPlain(TUNING_FILE, () => null);
+  if (parsed === null) {
+    console.error('[luck] luck-tuning.json unreadable; using built-in tuning defaults');
     return DEFAULT_TUNING;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {

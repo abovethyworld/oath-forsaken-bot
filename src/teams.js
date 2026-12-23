@@ -198,13 +198,18 @@ const ACTIVITIES_DEFAULT = structuredClone(ACTIVITIES_BASE);
 const ACTIVITY_EMOJI_DEFAULT = { ...ACTIVITY_EMOJI_BASE };
 let activityOverridesMtime = null; // null = defaults in place, no file applied
 function applyActivityOverrides() {
+  // Stage 5: the change stamp is the file mtime in json mode and
+  // the store's database stamp otherwise, and the read itself goes
+  // through the store's snapshot read, so the overrides follow
+  // STORE_BACKEND like every other store.
+  const db = require('./db');
   let st = null;
   try { st = fs.statSync(TEAM_ACTIVITIES_FILE); } catch { st = null; }
-  const stamp = st ? st.mtimeMs : null;
+  const stamp = db.backendMode() === 'json' ? (st ? st.mtimeMs : null) : db.storeUpdatedAt('team-activities');
   if (stamp === activityOverridesMtime) return;
   let data = null;
-  if (st) {
-    try { data = JSON.parse(fs.readFileSync(TEAM_ACTIVITIES_FILE, 'utf8')); } catch { data = null; }
+  if (st || db.backendMode() !== 'json') {
+    data = require('./store').loadJsonPlain(TEAM_ACTIVITIES_FILE, () => null);
     if (!data || typeof data !== 'object') data = null; // unreadable: defaults
   }
   activityOverridesMtime = stamp;
@@ -304,8 +309,18 @@ function activityRoleId(activityKey) {
 }
 
 function loadState() {
+  // Stage 5: same strict policy through the backend — in sqlite
+  // mode a missing store is the first-run case; a database error
+  // throws so the mutation aborts, exactly as a bad file did.
+  const db = require('./db');
+  if (db.backendMode() === 'sqlite') {
+    const res = db.readStore('teams');
+    return res.found ? res.value : { teams: {} };
+  }
   try {
-    return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    if (db.backendMode() === 'verify') db.verifyRead('teams', raw);
+    return raw;
   } catch (err) {
     // Empty state only on first run. Anything else throws so a mutation aborts and the file stays intact.
     if (err && err.code === 'ENOENT') return { teams: {} };

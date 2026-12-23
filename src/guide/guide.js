@@ -53,10 +53,17 @@ function loadBase(bm) {
 
 function loadContent() {
   const bm = mtimeOf(BUNDLED_FILE);
-  const om = mtimeOf(OVERRIDES_FILE);
+  // Stage 5: the overrides change stamp is the file mtime in json
+  // mode and the store's database stamp otherwise, and the read
+  // goes through the store, so officer overrides follow
+  // STORE_BACKEND like every other store.
+  const db = require('../db');
+  const om = db.backendMode() === 'json' ? mtimeOf(OVERRIDES_FILE) : db.storeUpdatedAt('panel-text');
   if (CONTENT && bm === baseMtime && om === overridesMtime) return CONTENT;
   loadBase(bm);
-  const overrides = readJsonFile(OVERRIDES_FILE) || {};
+  const overrides = (db.backendMode() === 'json'
+    ? readJsonFile(OVERRIDES_FILE)
+    : require('../store').loadJsonPlain(OVERRIDES_FILE, () => null)) || {};
   overridesMtime = om;
   CONTENT = BASE
     ? mergeGuideOverrides(BASE, overrides)

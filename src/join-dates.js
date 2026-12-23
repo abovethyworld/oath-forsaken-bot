@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { atomicWrite } = require('./store');
+const db = require('./db');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const DATA_FILE = path.join(DATA_DIR, 'join-dates.json');
@@ -14,9 +15,23 @@ let recoveredFromCorrupt = false;
 
 function load() {
   if (cache) return cache;
+  // Stage 5: in sqlite mode the cache seeds from the database; in
+  // verify mode the file read below is compared against it.
+  if (db.backendMode() === 'sqlite') {
+    try {
+      const res = db.readStore('join-dates');
+      cache = res.found && res.value && typeof res.value === 'object' ? res.value : {};
+    } catch (err) {
+      console.error(`Join dates: failed to read the database copy (${err.message}); starting empty`);
+      recoveredFromCorrupt = true;
+      cache = {};
+    }
+    return cache;
+  }
   try {
     if (fs.existsSync(DATA_FILE)) {
       cache = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+      if (db.backendMode() === 'verify') db.verifyRead('join-dates', cache);
     } else {
       cache = {};
     }

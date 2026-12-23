@@ -15,11 +15,8 @@ const { getProfile, getClogSummary, getClogPages } = require('./cards/runeprofil
 const DATA_DIR = path.join(__dirname, '..', 'data');
 
 function readJson(name) {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(DATA_DIR, name), 'utf8'));
-  } catch (e) {
-    return null;
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  return require('./store').loadJsonPlain(path.join(DATA_DIR, name), () => null);
 }
 
 function dedupeNames(rsns) {

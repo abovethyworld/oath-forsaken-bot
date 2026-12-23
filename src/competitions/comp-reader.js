@@ -93,12 +93,9 @@ function firstOnBoard(snapshots, compId) {
 }
 
 function loadSnapshots() {
-  try {
-    const data = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
-    return Array.isArray(data && data.snapshots) ? data.snapshots : [];
-  } catch {
-    return [];
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const data = require('../store').loadJsonPlain(HISTORY_FILE, () => null);
+  return Array.isArray(data && data.snapshots) ? data.snapshots : [];
 }
 
 // Pure: the four shared slide payloads (wrapped-slide card shape).

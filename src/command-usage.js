@@ -7,15 +7,14 @@
 // and synchronous-cheap: one small file, rewritten per invocation.
 const fs = require('fs');
 const path = require('path');
-const { atomicWrite } = require('./store');
+const { atomicWrite, loadJsonPlain } = require('./store');
 
 const FILE = path.join(__dirname, '..', 'data', 'command-usage.json');
 
 function loadUsage() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    if (raw && typeof raw === 'object' && raw.commands && typeof raw.commands === 'object') return raw;
-  } catch { /* first run */ }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const raw = loadJsonPlain(FILE, () => null);
+  if (raw && typeof raw === 'object' && raw.commands && typeof raw.commands === 'object') return raw;
   return { commands: {} };
 }
 

@@ -20,7 +20,7 @@
 //   itself is in-memory only: blocks are transient by nature.
 const fs = require('fs');
 const path = require('path');
-const { atomicWrite } = require('./store');
+const { atomicWrite, loadJsonPlain } = require('./store');
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 3600 * 1000;
@@ -45,13 +45,11 @@ function createLimiter(opts = {}) {
   const sleepFn = opts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
 
   let stamps = [];
-  try {
-    const saved = JSON.parse(fs.readFileSync(rateFile, 'utf8'));
-    if (saved && Array.isArray(saved.stamps)) {
-      stamps = saved.stamps.filter((t) => typeof t === 'number');
-    }
-  } catch {
-    stamps = [];
+  // Stage 5: through the store's snapshot read (STORE_BACKEND
+  // aware; a caller-passed temp rate file stays a plain file read).
+  const saved = loadJsonPlain(rateFile, () => null);
+  if (saved && Array.isArray(saved.stamps)) {
+    stamps = saved.stamps.filter((t) => typeof t === 'number');
   }
   let lastLiveAt = 0;
   let blockedUntil = 0;

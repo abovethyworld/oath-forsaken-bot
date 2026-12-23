@@ -2,8 +2,18 @@
 // (The strike store that used to head this file was removed with the
 // strike system on Dec 11, 2026; its data file is boxed under
 // data/archive/, unreferenced, as history.)
+//
+// Stage 5 (Dec 22, 2026): the primitives below dispatch on
+// STORE_BACKEND through src/db.js. 'json' (the default) is exactly
+// the behaviour this file has always had; 'verify' dual-writes and
+// compares against the SQLite copy while still serving JSON;
+// 'sqlite' serves the database, with the website contract files
+// still published as files. Every door in this module, and every
+// loader routed through these primitives, inherits the backend
+// without a signature change.
 const fs = require('node:fs');
 const path = require('node:path');
+const db = require('./db');
 
 const TICKETS_FILE = path.join(__dirname, '..', 'data', 'tickets.json');
 const APPS_FILE = path.join(__dirname, '..', 'data', 'applications.json');
@@ -39,6 +49,9 @@ function flushHealthAlerts(client) {
 function setHealthClient(client) {
   healthClientRef = client || null;
   flushHealthAlerts();
+  // Stage 5 divergence alerts queue in db.js until the same client
+  // is registered there.
+  try { db.setHealthClient(client); } catch { /* backend inert in json mode */ }
 }
 
 function quarantineCorrupt(file, err) {
@@ -61,20 +74,85 @@ function quarantineCorrupt(file, err) {
 
 // Read JSON with the B20 policy: ENOENT -> fallback(); anything else -> quarantine
 // the file and return fallback(). validate (optional) rejects wrong-shaped content.
+// In sqlite mode the value comes from the database instead: a missing
+// store reads as ENOENT, and a wrong-shaped value falls back with a
+// Bot Health alert (there is no file to quarantine). In verify mode
+// the file value is served and compared against the database copy.
 function loadJsonSafe(file, fallback, validate) {
+  const name = db.storeNameForFile(file);
+  const mode = name ? db.backendMode() : 'json';
+  if (mode === 'sqlite') {
+    let res;
+    try {
+      res = db.readStore(name);
+    } catch (err) {
+      console.error(`store: failed to read ${name} from the database (${err.message}); serving the fallback`);
+      return fallback();
+    }
+    if (!res.found) return fallback();
+    if (validate && !validate(res.value)) {
+      pendingHealthAlerts.push({
+        key: `sqlite-shape:${name}`,
+        text: `Data store ${name} held an unexpected shape in the SQLite backend. The bot is continuing with an empty copy for this read.`,
+      });
+      flushHealthAlerts();
+      return fallback();
+    }
+    return res.value;
+  }
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (validate && !validate(raw)) throw new Error('unexpected JSON shape');
+    if (mode === 'verify') db.verifyRead(name, raw);
     return raw;
   } catch (err) {
-    if (err.code === 'ENOENT') return fallback();
+    if (err.code === 'ENOENT') {
+      if (mode === 'verify') db.verifyAbsent(name);
+      return fallback();
+    }
     quarantineCorrupt(file, err);
     return fallback();
   }
 }
 
+// Plain whole-file read for snapshot consumers (the Staff Hub counts,
+// the modmail state snapshot): never quarantines, never rewrites,
+// fallback() on any failure. Same backend dispatch as loadJsonSafe.
+function loadJsonPlain(file, fallback) {
+  const name = db.storeNameForFile(file);
+  const mode = name ? db.backendMode() : 'json';
+  if (mode === 'sqlite') {
+    try {
+      const res = db.readStore(name);
+      return res.found ? res.value : fallback();
+    } catch {
+      return fallback();
+    }
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (mode === 'verify') db.verifyRead(name, raw);
+    return raw;
+  } catch (err) {
+    if (err && err.code === 'ENOENT' && mode === 'verify') db.verifyAbsent(name);
+    return fallback();
+  }
+}
+
 // Atomic write: temp file + rename so a crash mid-write never corrupts the data file.
+// In sqlite mode the write lands in the database instead (plus the
+// file, for the website contract set, via the publisher). In verify
+// mode the file write happens exactly as always and the database
+// copy is updated alongside; a database failure there is logged as
+// a divergence, never allowed to break the real write.
 function atomicWrite(file, data) {
+  const name = db.storeNameForFile(file);
+  const mode = name ? db.backendMode() : 'json';
+  if (mode === 'sqlite') {
+    db.writeStore(name, data);
+    if (db.isContractStore(name)) db.publishContract(name, data);
+    return;
+  }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
@@ -87,13 +165,31 @@ function atomicWrite(file, data) {
     fs.closeSync(fd);
   }
   fs.renameSync(tmp, file);
+  if (mode === 'verify') {
+    try {
+      db.writeStore(name, data);
+    } catch (err) {
+      db.noteDivergence(name, 'db-write-failed', err.message);
+    }
+  }
 }
 
 function loadJson(file) {
+  const name = db.storeNameForFile(file);
+  const mode = name ? db.backendMode() : 'json';
+  if (mode === 'sqlite') {
+    const res = db.readStore(name);
+    return res.found ? res.value : {};
+  }
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (mode === 'verify') db.verifyRead(name, raw);
+    return raw;
   } catch (err) {
-    if (err.code === 'ENOENT') return {};
+    if (err.code === 'ENOENT') {
+      if (mode === 'verify') db.verifyAbsent(name);
+      return {};
+    }
     // Any other read/parse error: throw so the mutation aborts and the file on disk is untouched.
     console.error(`store: failed to read ${file} (${err.message}); leaving it untouched`);
     throw err;
@@ -104,16 +200,39 @@ function saveJson(file, data) {
   atomicWrite(file, data);
 }
 
+// Whether a store has any content yet, for the readers that must
+// tell "no store yet" apart from "a store that will not read"
+// (transcript availability, queue snapshots). In sqlite mode the
+// database is the existence that counts; the file may not exist.
+function storeExists(file) {
+  const name = db.storeNameForFile(file);
+  if (name && db.backendMode() === 'sqlite') {
+    try {
+      if (db.readStore(name).found) return true;
+    } catch { /* fall through to the file check */ }
+  }
+  return fs.existsSync(file);
+}
+
 // The strict whole-file read the membership snapshot/restore pair
 // below uses: ENOENT reads as empty; anything else throws so the
 // caller aborts and the file on disk is untouched. Same policy as
 // loadJson, without its log line, matching the pair's original
 // behaviour in the promotion flow that calls it.
 function readMembershipFileStrict() {
+  if (db.backendMode() === 'sqlite') {
+    const res = db.readStore('membership');
+    return res.found ? res.value : {};
+  }
   try {
-    return JSON.parse(fs.readFileSync(MEMBERSHIP_FILE, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(MEMBERSHIP_FILE, 'utf8'));
+    if (db.backendMode() === 'verify') db.verifyRead('membership', raw);
+    return raw;
   } catch (err) {
-    if (err.code === 'ENOENT') return {};
+    if (err.code === 'ENOENT') {
+      if (db.backendMode() === 'verify') db.verifyAbsent('membership');
+      return {};
+    }
     throw err;
   }
 }
@@ -143,6 +262,8 @@ function pruneRosterRecords(all) {
 module.exports = {
   atomicWrite,
   loadJsonSafe,
+  loadJsonPlain,
+  storeExists,
   quarantineCorrupt,
   setHealthClient,
   _pendingHealthAlerts: pendingHealthAlerts,

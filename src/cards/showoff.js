@@ -2173,11 +2173,9 @@ const SEED_TTL_MS = 24 * 3600 * 1000;
 const seedInFlight = new Map();
 
 function seedMarkers() {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'data', 'cold-seeds.json'), 'utf8'));
-  } catch {
-    return {};
-  }
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const parsed = require('../store').loadJsonPlain(path.join(__dirname, '..', '..', 'data', 'cold-seeds.json'), () => null);
+  return parsed && typeof parsed === 'object' ? parsed : {};
 }
 
 function stampSeed(key) {
@@ -2392,7 +2390,9 @@ function lbVariantInfo(entry) {
 // complete records for, which runs smaller than the roster.
 function lbExtras(dataDir) {
   const out = { members: [], friends: [] };
-  const rd = (f) => { try { return JSON.parse(fs.readFileSync(path.join(dataDir, f), 'utf8')); } catch { return null; } };
+  // Stage 5: through the store's snapshot read (STORE_BACKEND
+  // aware; a caller-passed directory stays a plain file read).
+  const rd = (f) => require('../store').loadJsonPlain(path.join(dataDir, f), () => null);
   const j = rd('lb-extras.json');
   if (j) {
     if (Array.isArray(j.members)) out.members.push(...j.members);
@@ -2417,15 +2417,15 @@ async function rankedNames() {
     if (n && !seen.has(key)) { seen.add(key); names.push(n); }
   };
   const dataDir = path.join(__dirname, '..', '..', 'data');
-  try {
-    for (const e of JSON.parse(fs.readFileSync(path.join(dataDir, 'wom-group.json'), 'utf8'))) push(e.rsn);
-  } catch { /* file not published yet */ }
+  // Stage 5: both published lists are read through the store's
+  // snapshot read, so they follow STORE_BACKEND.
+  const group = require('../store').loadJsonPlain(path.join(dataDir, 'wom-group.json'), () => null);
+  if (Array.isArray(group)) for (const e of group) push(e.rsn);
   const extras = lbExtras(dataDir);
   for (const n of extras.members) push(n);
   for (const n of extras.friends) push(n);
-  try {
-    for (const e of JSON.parse(fs.readFileSync(path.join(dataDir, 'friends.json'), 'utf8'))) push(e.rsn);
-  } catch { /* file not published yet */ }
+  const friends = require('../store').loadJsonPlain(path.join(dataDir, 'friends.json'), () => null);
+  if (Array.isArray(friends)) for (const e of friends) push(e.rsn);
   return names;
 }
 
@@ -2616,10 +2616,10 @@ function lbBuildBoard(st, names) {
     // sweep (data/profile-luck-units.json). Driest first: the
     // value is dryness, so the board sorts like the others.
     let units = {};
-    try {
-      units = JSON.parse(fs.readFileSync(
-        path.join(__dirname, '..', '..', 'data', 'profile-luck-units.json'), 'utf8'));
-    } catch { /* sweep has not run yet */ }
+    // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+    const parsedUnits = require('../store').loadJsonPlain(
+      path.join(__dirname, '..', '..', 'data', 'profile-luck-units.json'), () => null);
+    if (parsedUnits && typeof parsedUnits === 'object') units = parsedUnits;
     const ord = (n) => {
       if (n % 100 >= 10 && n % 100 <= 20) return `${n}th`;
       return `${n}${({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'}`;

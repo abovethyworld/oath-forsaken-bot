@@ -91,9 +91,9 @@ function trimRecent(recent, now = nowS()) {
 // keys become open flags (timestamps to seconds), demote keys drop,
 // messageId stays null so the first refresh posts the panel.
 function loadState() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    if (raw && typeof raw === 'object') {
+  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
+  const raw = store.loadJsonPlain(STATE_FILE, () => null);
+  if (raw && typeof raw === 'object') {
       if (raw.version === 2) {
         return {
           version: 2,
@@ -119,8 +119,7 @@ function loadState() {
         }
         return state;
       }
-    }
-  } catch { /* first run or unreadable: start empty */ }
+  }
   return emptyState();
 }
 

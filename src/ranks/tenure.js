@@ -24,9 +24,26 @@ function emptyStore() {
 
 function load() {
   if (cache) return cache;
+  // Stage 5: in sqlite mode the cache seeds from the database; in
+  // verify mode the file read below is compared against it.
+  const db = require('../db');
+  if (db.backendMode() === 'sqlite') {
+    try {
+      const res = db.readStore('tenure');
+      const parsed = res.found ? res.value : null;
+      cache = parsed && typeof parsed === 'object' && parsed.users && typeof parsed.users === 'object'
+        ? { users: parsed.users, seededAt: parsed.seededAt || null }
+        : emptyStore();
+    } catch (err) {
+      console.error(`Tenure: failed to read the database copy (${err.message}); starting empty`);
+      cache = emptyStore();
+    }
+    return cache;
+  }
   try {
     if (fs.existsSync(FILE)) {
       const parsed = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+      if (db.backendMode() === 'verify') db.verifyRead('tenure', parsed);
       cache = parsed && typeof parsed === 'object' && parsed.users && typeof parsed.users === 'object'
         ? { users: parsed.users, seededAt: parsed.seededAt || null }
         : emptyStore();

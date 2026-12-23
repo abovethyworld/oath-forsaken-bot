@@ -185,21 +185,21 @@ function link(guildId, channelId, messageId) {
 // Read one store without side effects: missing, unreadable or
 // non-object content is null (shown as "unavailable"). Unlike
 // store.loadJsonSafe this never moves the file aside: the file
-// belongs to another module, and this panel only looks.
+// belongs to another module, and this panel only looks. Stage 5:
+// the read is the store's plain snapshot read, so it follows
+// STORE_BACKEND; a caller-passed fixture path stays a file read.
 function readStore(file) {
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return isObj(raw) ? raw : null;
-  } catch {
-    return null;
-  }
+  const raw = store.loadJsonPlain(file, () => null);
+  return isObj(raw) ? raw : null;
 }
 
-// Same, but a file that does not exist yet reads as an empty store:
-// the engine's store only appears with its first conversation.
+// Same, but a store that does not exist yet reads as an empty
+// store: the engine's store only appears with its first
+// conversation. Existence goes through the store too, so a store
+// that lives only in the database still counts as existing.
 function readStoreOrEmpty(file, empty) {
   if (!file) return null;
-  if (!fs.existsSync(file)) return empty();
+  if (!store.storeExists(file)) return empty();
   return readStore(file);
 }
 
