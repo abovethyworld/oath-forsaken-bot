@@ -512,7 +512,7 @@ test('the member is never in the thread; a line from them there anyway is kept i
   assert.deepStrictEqual(convLog(m.id).filter((e) => e.from === 'user').map((e) => e.text), ['my question is this']);
 });
 
-// The modmail property (the owner, Dec 20, 2026: "That's not a mod mail
+// The modmail property (Dec 20, 2026: "That's not a mod mail
 // then that's a ticket."): the thread is staff only on every door,
 // and the member sees only what staff choose to send, by DM.
 test('modmail property, every door: the member is never added, never pinged; their side is DMs; no // line or staff name ever reaches them', async () => {

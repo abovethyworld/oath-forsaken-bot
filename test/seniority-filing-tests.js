@@ -135,7 +135,7 @@ test('mass promotion: two members, ONE story message naming both', async () => {
   assert.strictEqual(ccCalls.length, 2, 'each member still gets their own CC entry');
 });
 
-test('mass promotion: the one promotion line tags everyone (the owner, Dec 22, 2026)', async () => {
+test('mass promotion: the one promotion line tags everyone (Dec 22, 2026)', async () => {
   const a = senMember('u-a', [INITIATE]);
   const b = senMember('u-b', [INITIATE]);
   senSetup([['u-a', a], ['u-b', b]]);

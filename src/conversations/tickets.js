@@ -52,7 +52,7 @@ async function setupTickets(interaction) {
 // so the Owner Controls Repost panels flow posts the identical
 // panel without an interaction.
 async function postTicketPanel(channel) {
-  // the owner's signed panel wording (Dec 19, 2026), held once in the
+  // The owner's signed panel wording (Dec 19, 2026), held once in the
   // conversation engine; the button ids are unchanged so the live
   // panel keeps routing.
   await postOrEdit(channel, 'tickets', conversations.panelPayload());

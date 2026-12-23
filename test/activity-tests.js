@@ -233,7 +233,7 @@ async function run() {
   }
 
   // ---- Privacy filter: staff locations are never named on a card --------
-  // the owner, Dec 12, 2026: his own public card named Staff-Chat in Top
+  // Dec 12, 2026: his own public card named Staff-Chat in Top
   // channels. A channel is nameable only when the base Member role
   // can view it (permissionsFor(memberRole) says so); staff channels
   // drop out of every list and the next public channel is promoted.
@@ -530,13 +530,13 @@ async function run() {
   {
     T.wipe();
     // CC lines at day grain: today (Dec 11), yesterday, and Nov 22.
-    T.recordCcLine('PTstud', NOW);
-    T.recordCcLine('PTstud', NOW);
+    T.recordCcLine('InventedIron', NOW);
+    T.recordCcLine('InventedIron', NOW);
     T.recordCcLine('PT is Free', NOW - 1 * D);
-    T.recordCcLine('PTstud', NOW - 19 * D); // Nov 22: outside every card window
+    T.recordCcLine('InventedIron', NOW - 19 * D); // Nov 22: outside every card window
     T.recordCcLine('Unlinked Guest', NOW);
     const links = {
-      [U1]: { rsns: ['PTstud', 'PT is Free'] },
+      [U1]: { rsns: ['InventedIron', 'PT is Free'] },
       [U2]: { rsns: [] },
     };
     const ccU1 = T.ccForUser(U1, links, NOW);
@@ -554,7 +554,7 @@ async function run() {
     assert.strictEqual(srv.since, '2026-11-22');
 
     const user = {
-      id: U1, bot: false, username: 'owner',
+      id: U1, bot: false, username: 'owneruser',
       createdAt: new Date(Date.UTC(2017, 0, 19)),
       displayAvatarURL: () => 'http://127.0.0.1:1/avatar.png',
     };
@@ -563,7 +563,7 @@ async function run() {
       members: {
         cache: {
           get: () => ({
-            displayName: 'the owner [PTstud]', joinedAt: new Date(Date.UTC(2025, 1, 9)),
+            displayName: 'Owner [InventedIron]', joinedAt: new Date(Date.UTC(2025, 1, 9)),
             user: { displayAvatarURL: () => 'http://127.0.0.1:1/a.png' },
           }),
         },

@@ -2,7 +2,7 @@
 // flow (src/staff/website-controls.js) changes a person's recorded
 // standing by hand, the systems that read standing reconcile in the
 // same action instead of waiting for a daily sweep to notice - or
-// never noticing. the owner's order: "Update wom sync and shit like
+// never noticing. The owner's order: "Update wom sync and shit like
 // that for when someone swaps from member to guest/friend of the
 // clan."
 //

@@ -208,7 +208,7 @@ test('dedup: a holder of two staff roles is added once; a staff holder who opens
   // Creator is owner1, a staff role holder: as the member of this
   // conversation he is skipped (the thread is staff only, the member's
   // side is DMs).
-  await tickets.handleTicketButton(makeInteraction(guild, 'owner1', 'owner'));
+  await tickets.handleTicketButton(makeInteraction(guild, 'owner1', 'owneruser'));
   assert.deepStrictEqual(adds(), ['dual1'], 'each person added exactly once, the member never');
 });
 

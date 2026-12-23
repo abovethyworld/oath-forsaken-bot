@@ -279,7 +279,7 @@ async function doRefresh(guild) {
       await thread.setArchived(false);
     }
     const components = buildButtons();
-    // The card form (the owner, Dec 19, 2026): the same job list as a
+    // The card form (Dec 19, 2026): the same job list as a
     // picture, the buttons under it unchanged.
     const files = await staffCard.cardFiles('owner-controls.png', staffCard.controlsCard({
       title: 'Owner Controls',

@@ -232,7 +232,7 @@ async function needChannel(client, id, label) {
 }
 
 // ─── Thread-created notifications ───────────────────────────────────
-// Standing rule (the owner, Dec 10, 2026): every time the bot creates a
+// Standing rule (Dec 10, 2026): every time the bot creates a
 // thread, delete the "started a thread" system message Discord drops
 // in the parent channel, so parent channels stay clean. That message
 // is type ThreadCreated (18) and its id equals the thread's id.

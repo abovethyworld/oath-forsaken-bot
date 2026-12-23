@@ -8,7 +8,7 @@
 // data/modmail.json, src/conversations/tickets.js keeps closing the records in
 // data/tickets.json, and nothing here moves or rewrites them.
 //
-// the owner's rulings this engine is built on (Dec 19, 2026):
+// The owner's rulings this engine is built on (Dec 19, 2026):
 // - "One open conversation per person across both doors. A second
 //   open attempt points the member at the conversation they already
 //   have."
@@ -17,7 +17,7 @@
 //   Doorman is NOT pinged on conversations: Doorman is for joining
 //   applications only." The member half of that ping is superseded
 //   by the Dec 20, 2026 ruling below.
-// - Dec 20, 2026 (the owner, on session 2's Finding 1): "That's not a mod
+// - Dec 20, 2026 (on session 2's Finding 1): "That's not a mod
 //   mail then that's a ticket." The thread is staff only on every
 //   door: the member is never added to it and never pinged in it.
 //   The member's side of every conversation is their DMs with the
@@ -78,7 +78,7 @@ const UNKNOWN_CHANNEL = 10003; // the one fetch error that proves a thread is go
 const mm = () => require('./modmail');
 
 // =====================================================================
-// SIGNED MEMBER-FACING WORDING (the owner, Dec 19, 2026). Ships byte for
+// SIGNED MEMBER-FACING WORDING (Dec 19, 2026). Ships byte for
 // byte from ~/work/conversations-signed-wording.md. No other
 // member-facing text is added by this engine; every other line a
 // member can see is an existing string reused as it stood.
@@ -113,7 +113,7 @@ const SIGNED = {
     },
   },
   staffOpened: 'Staff have opened a conversation with you. Anything you send here goes to them.',
-  // Dec 20, 2026 amendment (the owner, on the member-out correction: "Fix
+  // Dec 20, 2026 amendment (on the member-out correction: "Fix
   // these."): the member is never in the thread, so the panel replies
   // no longer link it.
   panelCreated: 'Ticket created. Staff will reply in your DMs with the bot.',

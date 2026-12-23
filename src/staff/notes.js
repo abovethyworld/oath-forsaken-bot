@@ -24,7 +24,7 @@
 // modmail). It reuses this module's resolver, add modal, view embed
 // and removal; see openNotesPicker / handleNoteButton below.
 //
-// Photos (the owner approved Dec 11, 2026, both doors): a note can carry
+// Photos (Owner approved Dec 11, 2026, both doors): a note can carry
 // ONE photo. The slash door takes it as the command's optional photo
 // attachment, downloaded at save time (since the Dec 19, 2026
 // amendment the command saves directly — the note text is typed in
@@ -630,7 +630,7 @@ async function handleNoteModal(interaction) {
   // Only the add modal remains: the button door's old member-query
   // modal and remove-by-number modal were retired Dec 19, 2026 when
   // the button flow moved to the person picker and the shared
-  // remove menu (the owner: the button was "too hard" — no typing).
+  // remove menu (Owner: the button was "too hard" — no typing).
   if (parts[1] !== 'add') return true;
   const userId = parts[2];
   if (!userId || !ID_RE.test(userId)) return true;
@@ -751,7 +751,7 @@ async function submitNoteAdd(interaction, userId) {
 // the slash command uses, View answers with the same notes embed,
 // Remove shows the same note picker menu as /note remove. The old
 // type-a-name modal and remove-by-number modal were retired the
-// same day (the owner: the button was "too hard").
+// same day (Owner: the button was "too hard").
 async function openNotesPicker(interaction) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: 'This is for staff.', ephemeral: true });

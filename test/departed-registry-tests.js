@@ -35,7 +35,7 @@ stubModule('../src/leavers/departed', {
 // RSN is in it (the exact live condition that wiped the real
 // server-leave entries).
 let GROUP_ROWS = [
-  { name: 'PTstud', playerId: 101 },
+  { name: 'InventedIron', playerId: 101 },
   { name: 'Some Member', playerId: 102 },
 ];
 stubModule('../src/cards/wom', {
@@ -88,7 +88,7 @@ const test = (n, f) => queue.push(async () => { try { await f(); passed++; conso
 const reset = () => {
   REGISTRY = {}; presentMembers = new Collection(); fetchFails = false;
   GROUP_ROWS = [
-    { name: 'PTstud', playerId: 101 },
+    { name: 'InventedIron', playerId: 101 },
     { name: 'Some Member', playerId: 102 },
   ];
 };

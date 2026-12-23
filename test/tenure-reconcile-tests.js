@@ -3,7 +3,7 @@
 // verified-only RSN check while production link records carry no
 // verified RSNs (1 of 53 did). Tenure membership is the linked-RSN
 // check: links are made by the bot at approval or by staff, and a name
-// on the WOM group list is the clan chat roster (the owner, Dec 22, 2026:
+// on the WOM group list is the clan chat roster (Dec 22, 2026:
 // tenure goes off the moment they become members; left WOM = not in
 // the CC). A new clock starts at the member's recorded membership date.
 const assert = require('node:assert');

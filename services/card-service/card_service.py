@@ -1834,7 +1834,7 @@ def render_compare_clog(data):
     a, b = data["a"], data["b"]
     grids = data.get("grids") or None
     if grids:
-        # Game-style page (the owner, Nov 1, 2026): each player's
+        # Game-style page (Nov 1, 2026): each player's
         # whole page as an icon grid under their name, obtained
         # count and the page's counter line, mirroring the
         # in-game collection log panel.
@@ -2450,7 +2450,7 @@ def _render_bounty_standard(data, cfg):
 
 
 def _render_bounty_extreme(data, cfg):
-    """Extreme bounty poster (the owner approved 2026-11-01): a
+    """Extreme bounty poster (Owner approved 2026-11-01): a
     proclamation letter. Seal at the top, 'By order of the Oath
     Forsaken:', the clan seeks the target, the same two fact lines
     as the standard poster, the art, the reward title at hero size,
@@ -3470,7 +3470,7 @@ def render_board(data):
     return to_png(img)
 
 # ─── /activity views (Mine / Top / Server) ──────────────────────────
-# Statbot's structure in the house style (the owner, Dec 11, 2026): one
+# Statbot's structure in the house style (Dec 11, 2026): one
 # card, three views, 1d/7d/14d windows everywhere, an hourly chart
 # booth with smoothed curves, legend peak values, and dated peak
 # dots. The bot computes every number; this only draws.
@@ -4548,7 +4548,7 @@ def render_total_card(data):
 
 @_staff_density
 def render_needs_attention(data):
-    """Needs Attention card (staff panel trial, the owner Dec 19, 2026):
+    """Needs Attention card (staff panel trial, Dec 19, 2026):
     the same six queues and the same words the embed panel carries,
     drawn as a picture with a real reading hierarchy (Dec 19 rework):
     each queue is its own block, the queue name carries the weight,
@@ -4566,7 +4566,7 @@ def render_needs_attention(data):
     name_f = _sans(26, True)
     count_f = _sans(20, True)
     detail_f = _serif(22)
-    cw = W - 2 * MARGIN  # no mascot on staff cards (the owner, Dec 19, 2026): full width
+    cw = W - 2 * MARGIN  # no mascot on staff cards (Dec 19, 2026): full width
     probe = base_canvas(height=10)[1]
     laid = []
     total = 0
@@ -4620,7 +4620,7 @@ def render_needs_attention(data):
 
 # =====================================================================
 # STAFF HUB (the one-card merge: Needs Attention queues + Reminders
-# detail + WOM Sync cases on a single staff card; the owner, Dec 19, 2026:
+# detail + WOM Sync cases on a single staff card; Dec 19, 2026:
 # "Build it"). The v4 treatment throughout: a verdict line at the top,
 # a red START HERE banner naming the single longest wait, wait chips
 # coloured by urgency (blue today, amber days, red two weeks or more)
@@ -4766,8 +4766,8 @@ def render_staff_hub(data):
     oldest first."""
     sections = data.get("sections") or []
     cw = W - 2 * MARGIN
-    # Optional sheet image stacked on top of the card (the owner,
-    # Dec 20, 2026: "Put one card on top of each other"): the CC
+    # Optional sheet image stacked on top of the card (Dec 20,
+    # 2026: "Put one card on top of each other"): the CC
     # rank sheet rides INSIDE the checklist card as one tall
     # picture instead of a second attachment beside it. The sheet
     # covers the wordmark; the card content starts below it.
@@ -4887,7 +4887,7 @@ def render_staff_hub(data):
     return to_png(img)
 
 
-# The Wrapped slide renderer (Dec 19, 2026, the owner: "Go research how
+# The Wrapped slide renderer (Dec 19, 2026, Owner: "Go research how
 # these things look"). Built on the recap language shared by Spotify
 # Wrapped, PlayStation Wrap-Up, Xbox Year in Review, Duolingo's year
 # review and game run-completion screens: one fact per screen, the
@@ -5027,7 +5027,7 @@ def _osrs_color_bg(height, top_rgb, bot_rgb, accent):
     return Image.composite(img, dark, vig.point(lambda v: 120 + v * 135 // 255))
 
 
-# --- Recap deck visual rework (Dec 20, 2026, the owner: the deck
+# --- Recap deck visual rework (Dec 20, 2026, Owner: the deck
 # "needs 100% to be improved visually", readability first). One
 # system for every slide, the /profile card standard: dark stone,
 # bone type, the slide colour carried by accents only, no outlined
@@ -5249,7 +5249,7 @@ def render_wrapped_osrs(data):
 
 
 # --- Comp recap deck: four new OSRS-blend treatments (Dec 19, 2026,
-# the owner: "build it with claude"). Keyed by the payload's `kind`
+# Owner: "build it with claude"). Keyed by the payload's `kind`
 # field; a payload with no kind takes render_wrapped_osrs above,
 # unchanged, so the five live demo treatments stay byte-for-byte.
 #   cover  the boss on its home ground, dark, colour low
@@ -5510,7 +5510,7 @@ def render_recap_toll(data):
 
 
 
-# --- Recap posters, third pass (Dec 20, 2026, the owner: "Try it
+# --- Recap posters, third pass (Dec 20, 2026, Owner: "Try it
 # again", poster-style). Posters, not dashboards: full-bleed colour,
 # one colour story per slide, the boss art treated and cropped
 # into the slide, no tile boxes, no footer, no slide count, no
@@ -5771,7 +5771,7 @@ STORY_LINE = (255, 255, 255, 26)
 STORY_RIBBON = (166, 22, 38)
 STORY_RIBBON_EDGE = (110, 12, 24)
 
-# Per-slide accents (the owner, Dec 20, 2026: every slide the same gold
+# Per-slide accents (Dec 20, 2026: every slide the same gold
 # "feels the same"). The payload's own color field picks the accent;
 # gold stays the fallback and the cover's brand color.
 STORY_ACCENTS = {
@@ -6107,7 +6107,7 @@ def render_recap_photo_stat(data):
     def hero_h(h, base=190):
         if second:
             # Winners layout: the NAME is the hero, not the number
-            # (the owner, Dec 20, 2026: the font does "a shit job showing
+            # (Dec 20, 2026: the font does "a shit job showing
             # who won" — the people get the focus, big and bold).
             n = 116 + 88
             if " · " in str(h.get("sub") or ""):
@@ -6382,7 +6382,7 @@ def render_recap_story(data):
     else:
         if data.get("icon") and kind == "drops":
             # The drop shown the way our own clog cards show it
-            # (the owner, Dec 20, 2026): the item on its brown log
+            # (Dec 20, 2026): the item on its brown log
             # plate, the plate inside a box tinted with the luck
             # color, and the luck score under the plate in the
             # brightened luck color. Same _score_rgb the clog
@@ -6424,7 +6424,7 @@ def render_recap_story(data):
             y += 176
         if data.get("who"):
             # The name the card is about gets its own big line
-            # (the owner, Dec 20, 2026: every card with an RSN gives
+            # (Dec 20, 2026: every card with an RSN gives
             # the name the focus, or nobody knows who it's about).
             wf, _ws = _fit_with(draw, str(data["who"]), cw, 92, lambda sz: _recap_display(sz, heavy=True))
             _story_center(draw, y, str(data["who"]), wf, STORY_BONE)
@@ -6488,8 +6488,8 @@ RECAP_KINDS = {
 def render_wrapped_slide(data):
     from PIL import Image, ImageDraw, ImageFilter
     if str(data.get("theme") or "") == "osrs":
-        # Claude's work pass is the deck renderer now (the owner,
-        # Dec 20, 2026: "Build it"). Deck slides carry their
+        # Claude's work pass is the deck renderer now (Dec 20,
+        # 2026: "Build it"). Deck slides carry their
         # story bar; anything else (winner cards) keeps the
         # renderers below. A shape his pass never saw falls
         # back instead of failing.
@@ -6755,7 +6755,7 @@ def main():
 
 
 # ============================================================
-# CLAUDE PASS renderers (the owner, Dec 20, 2026: "Build it").
+# CLAUDE PASS renderers (Dec 20, 2026: "Build it").
 # A port of Claude's work pass on the recap deck
 # (~/work/claude-deck-pass-src/make_deck.py on muse-vm): square
 # 1200x1200 slides, Inter throughout, names as the focus, boss

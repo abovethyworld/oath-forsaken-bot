@@ -901,7 +901,7 @@ async function updatePanel(client, state, cases, { force = false } = {}) {
   // Keep the page in range, then work out the panel message.
   const pages = pageCount(list.length);
   state.page = Math.min(Math.max(0, state.page || 0), pages - 1);
-  // The card form (the owner, Dec 19, 2026): the same page of cases as a
+  // The card form (Dec 19, 2026): the same page of cases as a
   // picture, the case buttons under it unchanged. The form rides the
   // signature so a card-service outage and recovery each re-render
   // the panel once.

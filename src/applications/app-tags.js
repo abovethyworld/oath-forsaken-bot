@@ -1,4 +1,4 @@
-// Application auto-marking (the owner, Dec 22, 2026: "It should auto
+// Application auto-marking (Dec 22, 2026: "It should auto
 // mark"). Staff never tag application posts by hand; the bot applies
 // the Applications forum's tags itself:
 //

@@ -895,7 +895,7 @@
     "sacrificesChannelId": "1558460747275833434",
     "personalBestChannelId": "1568449239242248277",
     "dropNotes": {
-      "_comment": "Clog luck shown on the recap drop slide (the owner, Dec 20, 2026), keyed by the Loot-Tracker post id. The feed carries no luck score, KC or icon; each note is read off the player's own drop screenshot on that post.",
+      "_comment": "Clog luck shown on the recap drop slide (Dec 20, 2026), keyed by the Loot-Tracker post id. The feed carries no luck score, KC or icon; each note is read off the player's own drop screenshot on that post.",
       "1582894495731556593": {
         "score": 95,
         "kcLine": "AT 25 KC",

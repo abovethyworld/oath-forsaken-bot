@@ -369,11 +369,11 @@ test('parseButtonState: section switch resets the page; window cycles all → d2
 const memberOf = (roleIds) => ({ roles: { cache: new Collection(roleIds.map((r) => [r, { id: r }])) } });
 const fakeGuildForIx = () => {
   const cache = new Collection();
-  const owner = {
-    id: '385447896822054913', displayName: 'the owner',
+  const ownerMember = {
+    id: '385447896822054913', displayName: 'Owner',
     user: { bot: false }, roles: { cache: new Collection() },
   };
-  cache.set(owner.id, owner);
+  cache.set(ownerMember.id, ownerMember);
   return {
     id: config.guildId, name: 'Oath Forsaken',
     members: { cache, fetch: async () => cache },
@@ -424,11 +424,11 @@ test('card button: an owner press re-renders the card in place', async () => {
 // break the render (the gateway member cache is the fallback).
 test('card button: the ack lands before the member fetch, and a rate-limited fetch still renders', async () => {
   const cache = new Collection();
-  const owner = {
-    id: '385447896822054913', displayName: 'the owner',
+  const ownerMember = {
+    id: '385447896822054913', displayName: 'Owner',
     user: { bot: false }, roles: { cache: new Collection() },
   };
-  cache.set(owner.id, owner);
+  cache.set(ownerMember.id, ownerMember);
   const order = [];
   const guild = {
     // A guild id guild-cache has never served: its cache misses, so
@@ -452,7 +452,7 @@ test('card button: the ack lands before the member fetch, and a rate-limited fet
   assert.strictEqual(ix.log.edits.length, 1, 'the card still renders from the member cache');
   assert.strictEqual(ix.log.followUps.length, 0, 'no failure was surfaced for a render that worked');
 });
-// The whole controller set rides the one handler (the owner, Dec 15,
+// The whole controller set rides the one handler (Dec 15,
 // 2026: the Members view failed the same way as the entry tap), so
 // every button kind gets the same end-to-end pass: ack first, then
 // the re-rendered card edited in, showing the state the button asks
@@ -537,7 +537,7 @@ test('the wired handler branch routes an owner octl:quiet tap to the roster post
 
 // ---- Clan chat: the relay parser --------------------------------------
 test('parseCcRsn: the full relay shape gives the speaker', () => {
-  assert.strictEqual(T.parseCcRsn('<:rank_owner:1540562272139616416> <:ironman:1555909692172148917> **PTstud**: 118 kc bruh'), 'PTstud');
+  assert.strictEqual(T.parseCcRsn('<:rank_owner:1540562272139616416> <:ironman:1555909692172148917> **InventedIron**: 118 kc bruh'), 'InventedIron');
   assert.strictEqual(T.parseCcRsn('<:rank_blood:1540564804962361366> <:group_ironman:1555909688711716904> **Ben Lad Iron**: On the solo'), 'Ben Lad Iron');
 });
 test('parseCcRsn: one emoji, no emoji, and animated emoji prefixes all parse', () => {
@@ -559,12 +559,12 @@ test('parseCcRsn: broadcasts in the same channel never parse', () => {
 // ---- Clan chat: counting, windows, coverage -----------------------------
 test('recordCcLine + rosterStats cc: totals, day windows, last-active, floor', () => {
   T.reset(); T.ensureLoaded(NOW);
-  T.recordCcLine('PTstud', NOW - 20 * D); // Nov 22: in d28, not d14
-  T.recordCcLine('PTstud', NOW - 1 * D); // Dec 11
-  T.recordCcLine('PTstud', NOW); // Dec 12
+  T.recordCcLine('InventedIron', NOW - 20 * D); // Nov 22: in d28, not d14
+  T.recordCcLine('InventedIron', NOW - 1 * D); // Dec 11
+  T.recordCcLine('InventedIron', NOW); // Dec 12
   T.recordCcLine('PT is Free', NOW - 2 * D); // an alt is its own RSN at this layer
   const s = T.rosterStats(NOW);
-  const pt = s.cc.byRsn.ptstud;
+  const pt = s.cc.byRsn.inventediron;
   assert.strictEqual(pt.all, 3);
   assert.strictEqual(pt.d28, 3);
   assert.strictEqual(pt.d14, 2, 'the 20-day-old line is outside the 14-day window');
@@ -592,21 +592,21 @@ test('mergeCcBackfill: imports only days before live CC counting started, exactl
   const imp = {
     generatedAt: '2026-12-12T17:00:00.000Z',
     days: {
-      '2026-11-16': { ptstud: 5, mambaa4: 2 },
-      '2026-12-11': { ptstud: 1 },
-      '2026-12-12': { ptstud: 99 }, // the start day itself: live counting owns it
-      '2026-12-13': { ptstud: 99 }, // the future: never imported
+      '2026-11-16': { inventediron: 5, mambaa4: 2 },
+      '2026-12-11': { inventediron: 1 },
+      '2026-12-12': { inventediron: 99 }, // the start day itself: live counting owns it
+      '2026-12-13': { inventediron: 99 }, // the future: never imported
     },
   };
   const res = T.mergeCcBackfill(imp, NOW);
   assert.strictEqual(res.lines, 8);
   assert.strictEqual(res.days, 2);
   const s = T.rosterStats(NOW);
-  assert.strictEqual(s.cc.byRsn.ptstud.all, 6);
+  assert.strictEqual(s.cc.byRsn.inventediron.all, 6);
   assert.strictEqual(s.coverage.ccSince, '2026-11-16');
   const again = T.mergeCcBackfill(imp, NOW);
   assert.deepStrictEqual(again, { days: 0, lines: 0 }, 'a second merge changes nothing');
-  assert.strictEqual(T.rosterStats(NOW).cc.byRsn.ptstud.all, 6);
+  assert.strictEqual(T.rosterStats(NOW).cc.byRsn.inventediron.all, 6);
 });
 
 // ---- Clan chat: the live message gate -------------------------------------
@@ -620,16 +620,16 @@ const relayMsg = (content, extra = {}) => ({
 });
 test('onMessage: a relayed chat line tallies under its RSN and is not a member message', () => {
   T.wipe();
-  activity.onMessage(relayMsg('<:rank_owner:1> <:ironman:2> **PTstud**: hello clan'));
+  activity.onMessage(relayMsg('<:rank_owner:1> <:ironman:2> **InventedIron**: hello clan'));
   const s = T.rosterStats(Date.now());
-  assert.strictEqual(s.cc.byRsn.ptstud.all, 1);
+  assert.strictEqual(s.cc.byRsn.inventediron.all, 1);
   assert.deepStrictEqual(s.users, {}, 'the relay post counts for no Discord user');
 });
 test('onMessage: broadcasts, other channels, and other bots never tally as CC', () => {
   T.wipe();
-  activity.onMessage(relayMsg('<:collection_log:1> PTstud received a new collection log item: Shark'));
-  activity.onMessage(relayMsg('**PTstud**: wrong channel', { channelId: '999999999999999999' }));
-  activity.onMessage(relayMsg('**PTstud**: wrong bot', { author: { id: '1558391167413129216', bot: true } }));
+  activity.onMessage(relayMsg('<:collection_log:1> InventedIron received a new collection log item: Shark'));
+  activity.onMessage(relayMsg('**InventedIron**: wrong channel', { channelId: '999999999999999999' }));
+  activity.onMessage(relayMsg('**InventedIron**: wrong bot', { author: { id: '1558391167413129216', bot: true } }));
   const s = T.rosterStats(Date.now());
   assert.deepStrictEqual(s.cc.byRsn, {});
 });
@@ -639,13 +639,13 @@ test('ccByUserFromStats: every linked RSN folds onto its owner; unlinked RSNs dr
   const stats = {
     cc: {
       byRsn: {
-        ptstud: { all: 10, d14: 4, d28: 8, lastActive: '2026-12-12' },
+        inventediron: { all: 10, d14: 4, d28: 8, lastActive: '2026-12-12' },
         'pt is free': { all: 3, d14: 3, d28: 3, lastActive: '2026-12-10' },
         'in-game guest': { all: 7, d14: 7, d28: 7, lastActive: '2026-12-12' },
       },
     },
   };
-  const links = { U1: { rsns: ['PTstud', 'PT is Free'] }, U2: { rsns: ['Someone Else'] } };
+  const links = { U1: { rsns: ['InventedIron', 'PT is Free'] }, U2: { rsns: ['Someone Else'] } };
   const out = qr.ccByUserFromStats(stats, links);
   assert.deepStrictEqual(out.U1, { all: 13, d14: 7, d28: 11, lastActive: '2026-12-12' });
   assert.strictEqual(out.U2, undefined, 'a person with no CC lines gets no entry');

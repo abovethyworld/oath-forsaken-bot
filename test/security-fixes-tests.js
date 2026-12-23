@@ -104,7 +104,7 @@ function restoreFile(file, orig) {
   // ---- B-9 reversal: a staff-moved Friend CAN become a member ------
   // The Dec 16, 2026 security hunt added a block store: staff Move to
   // Friend wrote a block and the Become a Member flow refused at four
-  // points. the owner ruled the same day: "Friend of the clan can become
+  // points. The owner ruled the same day: "Friend of the clan can become
   // member." The block store, its writes, and all four checks are
   // removed; this test drives the exact state B-9 used to refuse - a
   // Friend whose membership record was cleared by a staff move -

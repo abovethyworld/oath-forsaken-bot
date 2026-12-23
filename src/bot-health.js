@@ -138,7 +138,7 @@ function ensureHealthChannel(client) {
 // Same key at most once an hour. Never throws. opts.suffix replaces the
 // usual current-uptime line (the boot post passes the previous run's
 // figure instead; '' posts no uptime line at all).
-// Failure alerts ping NOBODY (the owner, Dec 20, 2026): error posts land in
+// Failure alerts ping NOBODY (Dec 20, 2026): error posts land in
 // Bot-Health and Muse picks them up from there; the owner hears about an
 // error only when it needs him or in the fix report. opts.pingOwner is
 // the one exception, reserved for an error that needs the owner personally.

@@ -1,6 +1,6 @@
 'use strict';
 
-// Staff thread panel cards (the owner, Dec 19, 2026: "Build it").
+// Staff thread panel cards (Dec 19, 2026: "Build it").
 // The five staff panels render as cards in the Staff Hub's form:
 // names once, waits in plain words, numbered entries matching the
 // numbered buttons, and an embed fallback when the card service is

@@ -1,4 +1,4 @@
-// Member activity: our own Statbot-shaped card (the owner, Dec 11, 2026:
+// Member activity: our own Statbot-shaped card (Dec 11, 2026:
 // "Just copy stat bot"), with the counts kept in OUR data on the bot
 // VM. One command, three views — Mine / Top / Server — switched by
 // buttons on a single card. The card image is drawn by the website
@@ -44,8 +44,8 @@
 //   server card shows CC totals and speaker counts next to the
 //   message/voice totals, and the Top view stays Discord-only.
 // - NOT tracked: presence/status and game/application activity.
-//   Deliberate, permanent exclusion (the owner, Dec 11, 2026).
-// - STAFF LOCATIONS ARE NEVER NAMED on a card (the owner, Dec 12, 2026:
+//   Deliberate, permanent exclusion (Dec 11, 2026).
+// - STAFF LOCATIONS ARE NEVER NAMED on a card (Dec 12, 2026:
 //   "Don't show staff"). The card posts publicly, so a channel only
 //   appears in a top-channels list if a base Member can view it.
 //   Staff channels and staff threads are dropped from every list on
@@ -213,7 +213,7 @@ function recordEmojis(userId, emojis, now = Date.now()) {
 
 // ─── Clan-chat relay counting (counts only; text never kept) ───────
 // A relayed clan-chat line looks like:
-//   <:rank_owner:…> <:ironman:…> **PTstud**: 118 kc bruh
+//   <:rank_owner:…> <:ironman:…> **ExampleIron**: 118 kc bruh
 // The leading clan-rank / account-type emoji codes are optional (a
 // few lines arrive with one or none); the speaker is the bold name
 // at the start of what remains, followed by a colon. Game-event
@@ -512,7 +512,7 @@ function ccAggregates(now = Date.now()) {
 // One member's clan-chat counts, folded over every RSN they have
 // linked (alts included). Null when the member has NO linked RSN
 // at all — the cards show no CC stat then, never a guessed zero
-// (the owner, Dec 12, 2026). A linked-but-silent member gets real zeros.
+// (Dec 12, 2026). A linked-but-silent member gets real zeros.
 function ccForUser(userId, links, now = Date.now(), agg) {
   const rsns = [...new Set(entryRsns((links || {})[userId]).map(normName).filter(Boolean))];
   if (!rsns.length) return null;

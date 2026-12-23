@@ -9,7 +9,7 @@
 //    src/staff/staff-link.js; this module adds only the button)
 //  - Calendar sync: event-calendar.syncCalendar
 //  - Notes: opens the staff-notes picker (src/staff/notes.js
-//    openNotesPicker; this module adds only the button). the owner ruled
+//    openNotesPicker; this module adds only the button). The owner ruled
 //    Dec 11, 2026: the notes button tool lives on Staff Controls
 //    only — nothing in modmail.
 //  - Comp roster + Force unlink (Dec 14, 2026 restructure): the
@@ -234,7 +234,7 @@ async function doRefresh(guild) {
     // thread, so the first refresh here posts fresh.
     if (state.channelId && state.channelId !== thread.id) state.messageId = null;
     const components = buildButtons();
-    // The card form (the owner, Dec 19, 2026): the same tool list as a
+    // The card form (Dec 19, 2026): the same tool list as a
     // picture, the buttons under it unchanged.
     const files = await staffCard.cardFiles('staff-controls.png', staffCard.controlsCard({
       title: 'Staff Controls',

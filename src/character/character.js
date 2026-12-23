@@ -14,7 +14,7 @@
 // sets are synced to the Worker, and the Worker checks ownership again at
 // save time.
 //
-// Stats rule (the owner, Dec 13, 2026): the card's stats block is the member's
+// Stats rule (Dec 13, 2026): the card's stats block is the member's
 // real OSRS account — their active linked RSN read through the bot's Wise
 // Old Man client, the same source as every other stats lookup here. The
 // fitness record's own snapshot numbers (a fresh fitness account sits at

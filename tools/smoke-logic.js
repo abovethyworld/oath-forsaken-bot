@@ -3428,13 +3428,13 @@ function sec(name) {
       lastBumpedAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
       lastBumpedBy: 'u1',
       counts: { u1: 14, u2: 11, u3: 9, u4: 7, u5: 5, u6: 2 },
-      names: { u1: 'Ptstud', u2: 'Kagaku', u3: 'Ben Lad Iron', u4: 'IronClamChow', u5: 'Ferric Niko', u6: 'Extra' },
+      names: { u1: 'InventedIron', u2: 'Kagaku', u3: 'Ben Lad Iron', u4: 'IronClamChow', u5: 'Ferric Niko', u6: 'Extra' },
     };
     const top = BT.topBumpers(st);
     ok('bump panel: leaderboard sorts, everyone listed', top.length === 6 && top[0][0] === 'u1' && top[5][0] === 'u6');
     const emb = BT.publicPanelEmbed(st).toJSON();
     ok('bump panel: ready once the 2h window has passed', emb.description.includes('Status: \u{1F7E2} **Ready to bump**'));
-    ok('bump panel: leader carries the star and the count', emb.description.includes('\u{1F947} Ptstud \u2605 - 14'));
+    ok('bump panel: leader carries the star and the count', emb.description.includes('\u{1F947} InventedIron \u2605 - 14'));
     ok('bump panel: crimson embed, medals on the top 3, no footer or instruction line', emb.color === 0xA31621 && emb.title === '\u{1F4E3} Bump' && !emb.footer && emb.description.includes('\u{1F948} Kagaku') && emb.description.includes('\u{1F949} Ben Lad Iron') && emb.description.includes('by <@u1>') && !emb.description.includes('tap **I bumped**'));
     const emb2 = BT.publicPanelEmbed({}).toJSON();
     ok('bump panel: empty state is ready with no board', emb2.description.includes('Ready to bump') && !emb2.description.includes('Top bumpers'));
@@ -3793,7 +3793,7 @@ function sec(name) {
   }
 
   sec('AI. PvM card on application');
-  // PvM card on application (the owner, Nov 28, 2026): posts at
+  // PvM card on application (Nov 28, 2026): posts at
   // submit right after the skills card, for the one RSN on the
   // application. Data builder checked by shape; the attachment
   // helper is gate-free like the skills one.

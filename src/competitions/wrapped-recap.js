@@ -1,6 +1,6 @@
 'use strict';
 
-// The comp recap deck (Wrapped, OSRS blend). the owner, Dec 19, 2026:
+// The comp recap deck (Wrapped, OSRS blend). Dec 19, 2026:
 // "build it with claude". Design: wrapped-osrs-design.md (Dec 19).
 //
 // One post per finished comp pair: the winners announcement on top,
@@ -11,7 +11,7 @@
 //   the drops, the toll, close calls
 //
 // The personal your-card slide and its button were removed
-// (the owner, Dec 20, 2026: "remove the part about you or whatever
+// (Dec 20, 2026: "remove the part about you or whatever
 // and remove the button for checking your self").
 //
 // One rule runs through everything: no invented numbers. A slide
@@ -97,7 +97,7 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 
 const placeWord = demo.placeWord;
 
-// The week's totals headline names every comp (the owner, Dec 20, 2026:
+// The week's totals headline names every comp (Dec 20, 2026:
 // Low Tier gets its share of the line). "80 Zulrah kills. 6 Barrows
 // chests." A KC metric reads as kills; anything else reads as itself.
 function metricWord(c) {
@@ -405,7 +405,7 @@ function uniqueRate(drop, comp) {
   return null;
 }
 
-// The comp boss a drop's Source names, or null. the owner, Dec 20, 2026:
+// The comp boss a drop's Source names, or null. Dec 20, 2026:
 // "In the drops it can only be ones related to those bosses." A drop
 // shows anywhere in the recap only when its post names one of the
 // comp's own bosses as its source, the same bosses-only rule the
@@ -529,7 +529,7 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null, pbs = 
     });
   }
 
-  // The guess slide is out of the deck (the owner, Dec 20, 2026:
+  // The guess slide is out of the deck (Dec 20, 2026:
   // "Remove slide 2 its dumb"). The guess buttons, the vote
   // store and the answer code stay in place below: an old deck
   // post's buttons still answer "That question has closed.",
@@ -597,7 +597,7 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null, pbs = 
     });
   }
 
-  // 4. Personal best (the owner, Dec 20, 2026: the PB slide swaps
+  // 4. Personal best (Dec 20, 2026: the PB slide swaps
   // in for first on the board). From the Personal-Best posts:
   // one player's fastest arc at a comp boss inside the week.
   const pbData = pbs && pbs.reachedStart && win ? pbOf(pbs.records, win, list) : null;
@@ -661,7 +661,7 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null, pbs = 
     s.theme = 'osrs';
     s.footer = `OATH FORSAKEN · SLIDE ${i + 1} OF ${slides.length}`;
     if (Array.isArray(s.receipts)) s.receipts = s.receipts.filter(Boolean);
-    // Drop notes (the owner, Dec 20, 2026: the drop slide shows the
+    // Drop notes (Dec 20, 2026: the drop slide shows the
     // clog luck): a drop whose post carries a note in config
     // (wrappedRecap.dropNotes, keyed by the Loot-Tracker post id)
     // wears its luck score, its KC line and its item icon on the
@@ -881,7 +881,7 @@ function saveVotes(votes) {
   require('../store').atomicWrite(VOTES_FILE, votes);
 }
 
-// First tap counts (the owner, Dec 20, 2026): a member's first guess on a
+// First tap counts (Dec 20, 2026): a member's first guess on a
 // deck is the vote of record. Later taps change nothing. Pure over
 // the votes map so tests can drive it.
 function recordVote(votes, compId, userId, pick, correct, at) {

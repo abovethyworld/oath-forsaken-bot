@@ -279,7 +279,7 @@ function buildEmbed(entries, page) {
   return embed;
 }
 
-// The card form of the checklist (the owner, Dec 19, 2026): the same
+// The card form of the checklist (Dec 19, 2026): the same
 // page of entries as a picture. Rank names ride plain (the card
 // font carries no rank emojis), entries carry the numbers the
 // check and hold buttons use, and a held entry says so.
@@ -300,7 +300,7 @@ function buildCard(entries, page, now) {
       + `${date ? `, ${date}` : ''}${e.held ? ' · HELD' : ''}`;
     const waited = staffCard.fmtWaited(now - (e.at || 0) * 1000);
     // The card draws the real rank icons beside the rank names
-    // (the owner, Dec 20, 2026): the renderer pastes assets/rank-icons
+    // (Dec 20, 2026): the renderer pastes assets/rank-icons
     // slugs from this line; facts keep the plain text for the embed
     // fallback and the card-down path.
     const slug = (rank) => (rank ? String(rank).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') : null);
@@ -325,7 +325,7 @@ function buildCard(entries, page, now) {
     title: 'CC Rank Checklist',
     verdict,
     // The rank sheet stacks on top of this card inside the one
-    // picture (the owner, Dec 20, 2026: "Put one card on top of each
+    // picture (Dec 20, 2026: "Put one card on top of each
     // other"); the renderer pastes assets/cc-rank-sheet.png above
     // the checklist when this names it.
     topSheet: 'cc-rank-sheet',
@@ -628,7 +628,7 @@ async function addEntry(guild, userId, oldRank, newRank, filed, opts = {}) {
   save(data);
   await refreshChecklist(guild);
   // Ping CC Updaters about the new entry. Seniority rank filings pass
-  // { ping: false } (the owner, Dec 22, 2026): a rank-up entry waits on the
+  // { ping: false } (Dec 22, 2026): a rank-up entry waits on the
   // panel like any other, it just does not ping for attention.
   if (opts && opts.ping === false) return;
   try {
@@ -900,7 +900,7 @@ async function closeRemoveEntriesForUser(guild, userId, rsns = []) {
 }
 
 // Retarget an open title-removal entry to the rank the winner should
-// be set back to (the owner, Dec 22, 2026: the removal must say what to
+// be set back to (Dec 22, 2026: the removal must say what to
 // change them back to). A rank-up that lands while the removal waits
 // rewrites the removal instead of filing a second entry, and any
 // grant entry already open for that same rank is a duplicate of the
@@ -926,7 +926,7 @@ async function updateOpenEntryRank(guild, userId, rsns, toRank) {
   return true;
 }
 
-// Checklist sweep for the Wise Old Man roster (the owner, Dec 22, 2026:
+// Checklist sweep for the Wise Old Man roster (Dec 22, 2026:
 // anyone removed from Wise Old Man is not on the CC checklist). Closes
 // every open entry whose owner is off the group list: userId entries
 // are judged by their link record (all linked RSNs off the list), RSN

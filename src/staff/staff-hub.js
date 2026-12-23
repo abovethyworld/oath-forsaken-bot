@@ -1,8 +1,8 @@
-// Staff Hub card (the owner, Dec 19, 2026: "Build it", on the one-card
+// Staff Hub card (Dec 19, 2026: "Build it", on the one-card
 // merge idea). ONE staff card in Bot-Commands-Staff carrying the six
 // Needs Attention queues as a summary only: how many are waiting in
 // each queue and which one has waited longest. The detail lives in
-// the queue threads, never on this card (the owner, Dec 20, 2026: "This
+// the queue threads, never on this card (Dec 20, 2026: "This
 // should be just needs attention.").
 //
 // The v4 treatment (from the Dec 19, 2026 mock the owner approved):
@@ -18,7 +18,7 @@
 // of them. Its only write is its own panel record (panel-store key
 // 'staff-hub'). It sends no pings: every payload carries
 // allowedMentions { parse: [] }. The hub is a DASHBOARD ONLY
-// (the owner, Dec 19, 2026: "Maybe it's a dashboard and then you go
+// (Dec 19, 2026: "Maybe it's a dashboard and then you go
 // into the different threads to control them"): the card shows,
 // it does not control. Under it sit only the jump links into the
 // queue threads, where the working controls already live, plus

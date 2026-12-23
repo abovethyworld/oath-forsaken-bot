@@ -55,7 +55,7 @@ function computeMemberIds(links, groupNames) {
 // account counts when ANY RSN linked to it is on the group list.
 // Links are made by the bot at approval or by staff, so a link record
 // is already a staff-checked tie between the person and the name
-// (the owner, Dec 22, 2026). Tenure used the verified-only check above
+// (Dec 22, 2026). Tenure used the verified-only check above
 // until Dec 22, 2026; in practice only one member ever held a verified
 // RSN, so every tenure clock but his starved: the other seeded clocks
 // were ended by the Nov 24, 2026 refresh and no later member's clock

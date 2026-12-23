@@ -3,7 +3,7 @@
 // Wrapped demo (Dec 19, 2026): the slide math runs on the real
 // BOTW that ended Dec 18, 2026 (WOM comps 169934 + 169731, pulled
 // the day the demo was built). Final facts those comps hold:
-// Zulrah High Tier, 32 in, 80 KC total, Bax Da Boy 76, Ptstud 4,
+// Zulrah High Tier, 32 in, 80 KC total, Bax Da Boy 76, InventedIron 4,
 // nobody else scored. Barrows Low Tier, 32 in (the same 32), 6
 // chests total, Ben Lad Iron 6, nobody else scored.
 
@@ -11,7 +11,7 @@ const assert = require('assert');
 const wd = require('../src/competitions/wrapped-demo');
 
 // One roster of 32: the same people were in both tiers, most with 0.
-const ROSTER = ['Bax Da Boy', 'Ptstud', 'Ben Lad Iron'];
+const ROSTER = ['Bax Da Boy', 'InventedIron', 'Ben Lad Iron'];
 while (ROSTER.length < 32) ROSTER.push(`Zero${ROSTER.length}`);
 function comp(title, gainsByName, id) {
   return {
@@ -26,7 +26,7 @@ function comp(title, gainsByName, id) {
   };
 }
 
-const high = wd.compModel(comp('Oath Forsaken HT BOTW Zulrah', { 'Bax Da Boy': 76, Ptstud: 4 }, 169934));
+const high = wd.compModel(comp('Oath Forsaken HT BOTW Zulrah', { 'Bax Da Boy': 76, InventedIron: 4 }, 169934));
 const low = wd.compModel(comp('Oath Forsaken LT BOTW Barrows', { 'Ben Lad Iron': 6 }, 169731));
 const model = wd.buildModel(high, low);
 
@@ -63,13 +63,13 @@ const model = wd.buildModel(high, low);
 (function closeCalls() {
   const s3 = model.slides[2];
   assert.strictEqual(s3.hero.value, '2nd');
-  assert.ok(s3.hero.sub.includes('Ptstud') && s3.hero.sub.includes('72 behind Bax Da Boy'), s3.hero.sub);
+  assert.ok(s3.hero.sub.includes('InventedIron') && s3.hero.sub.includes('72 behind Bax Da Boy'), s3.hero.sub);
   assert.ok(s3.note.includes('took all 6 Barrows chests'), s3.note);
-  console.log('ok - close calls: the owner 2nd in High Tier, Low Tier plain about no other scorers');
+  console.log('ok - close calls: Owner 2nd in High Tier, Low Tier plain about no other scorers');
 })();
 
 (function yourCard() {
-  const mine = wd.yourCardModel(model, 'Ptstud');
+  const mine = wd.yourCardModel(model, 'InventedIron');
   assert.strictEqual(mine.theme, 'osrs');
   assert.strictEqual(mine.art, 'zulrah-serpentine');
   assert.strictEqual(mine.hero.value, '2nd');
@@ -84,12 +84,12 @@ const model = wd.buildModel(high, low);
 
 (function firstOnBoard() {
   const snaps = [
-    { compId: 169934, at: '2026-12-11T15:23:17.115Z', ranks: { PTstud: { gained: 0 }, 'Bax Da Boy': { gained: 0 } } },
-    { compId: 169934, at: '2026-12-13T19:36:56.919Z', ranks: { PTstud: { gained: 4 }, 'Bax Da Boy': { gained: 0 } } },
-    { compId: 169934, at: '2026-12-14T06:49:09.979Z', ranks: { PTstud: { gained: 4 }, 'Bax Da Boy': { gained: 1 } } },
+    { compId: 169934, at: '2026-12-11T15:23:17.115Z', ranks: { InventedIron: { gained: 0 }, 'Bax Da Boy': { gained: 0 } } },
+    { compId: 169934, at: '2026-12-13T19:36:56.919Z', ranks: { InventedIron: { gained: 4 }, 'Bax Da Boy': { gained: 0 } } },
+    { compId: 169934, at: '2026-12-14T06:49:09.979Z', ranks: { InventedIron: { gained: 4 }, 'Bax Da Boy': { gained: 1 } } },
   ];
   const first = wd.firstOnBoard(snaps, 169934);
-  assert.strictEqual(first.name, 'PTstud');
+  assert.strictEqual(first.name, 'InventedIron');
   assert.strictEqual(first.gained, 4);
   assert.ok(first.dayText.includes('Sunday, December 13'), first.dayText);
   assert.strictEqual(wd.firstOnBoard(snaps, 169731), null);
@@ -102,14 +102,14 @@ const model = wd.buildModel(high, low);
   assert.ok(withFirst.slides[2].hero.sub.includes('on the board by Sunday, December 13'), withFirst.slides[2].hero.sub);
   assert.ok(withFirst.slides[4].footer.includes('SLIDE 5 OF 5'), withFirst.slides[4].footer);
   assert.strictEqual(model.slides.length, 4, 'no snapshots, no first slide');
-  console.log('ok - first on the board: PTstud by Sunday Dec 13, slide joins the deck');
+  console.log('ok - first on the board: InventedIron by Sunday Dec 13, slide joins the deck');
 })();
 
 (function announcement() {
   const mentions = wd.mentionMap({
     111: { rsns: ['Bax Da Boy'], active: 'Bax Da Boy' },
     222: { rsns: ['Ben Lad Iron'], active: 'Ben Lad Iron' },
-    333: { rsns: ['Ptstud'], active: 'Ptstud' },
+    333: { rsns: ['InventedIron'], active: 'InventedIron' },
   });
   const text = wd.announcementText(model, mentions);
   assert.ok(text.startsWith('# <:botwwinner:1559070945400987740> BOSS OF THE WEEK WINNERS'), text.split('\n')[0]);
@@ -118,7 +118,7 @@ const model = wd.buildModel(high, low);
   assert.ok(text.includes('**76 Zulrah KC.**'), text);
   assert.ok(text.includes('**Clan total: 80 Zulrah KC**'), text);
   assert.ok(text.includes('**Clan total: 6 Barrows chests**'), text);
-  assert.ok(text.includes('<@333> (Ptstud)') && text.includes('2nd in High Tier'), text);
+  assert.ok(text.includes('<@333> (InventedIron)') && text.includes('2nd in High Tier'), text);
   assert.ok(text.includes('<t:1797001200:F>') && text.includes('<t:1797606000:F>'), text);
   assert.ok(!text.includes('—'), 'no em dashes in member-facing text');
   assert.ok(text.length < 2000, 'fits one Discord message');

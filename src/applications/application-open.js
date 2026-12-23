@@ -1,4 +1,4 @@
-// The one open-application rule (the owner, Dec 19, 2026: an APPROVED
+// The one open-application rule (Dec 19, 2026: an APPROVED
 // application counts as closed, whatever the person ended up as).
 //
 // An application record is OPEN only when all of these hold:

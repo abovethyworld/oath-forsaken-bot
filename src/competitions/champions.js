@@ -21,7 +21,7 @@ const SENIORITY_FILE = path.join(__dirname, '..', '..', 'data', 'seniority.json'
 
 // The seniority ranks the last seniority sync published, by Discord
 // id. A title-off removal names the winner's current seniority rank
-// as the rank to set them back to (the owner, Dec 22, 2026: "Says remove
+// as the rank to set them back to (Dec 22, 2026: "Says remove
 // rank but doesn't say what to change them back to"). An unreadable
 // or rank-less record falls back to the plain 'Remove' label.
 function publishedRankMap() {
@@ -149,7 +149,7 @@ function resultsOf(full) {
   }));
 }
 
-// Per-metric podium. the owner's comps are judged per category: a
+// Per-metric podium. The owner's comps are judged per category: a
 // multi-metric comp crowns the top 3 in EACH metric, a single-metric
 // comp the top 3 in its one metric. Rules: the synthetic "total" entry
 // is never a metric; gained must be > 0 (a zero never wins, even with

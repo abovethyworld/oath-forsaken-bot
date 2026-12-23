@@ -241,7 +241,7 @@ check('staff DM embed: red, server author, typed words only, no staff identity',
   assert.strictEqual(e.description, 'hello there');
   assert.strictEqual(e.footer.text, 'Oath Forsaken');
   assert.ok(e.timestamp);
-  assert.ok(!JSON.stringify(e).includes('the owner'));
+  assert.ok(!JSON.stringify(e).includes('Staff Person'));
 });
 
 check('staff thread embed keeps the staff author on the staff side', () => {
@@ -326,7 +326,7 @@ check('grouped ping: one message, ping target mentioned once, tracked people nev
   assert.strictEqual(buildPingMessage([], '<@999>', () => 'x'), null);
 });
 
-check('ping target: owner only - no role is configured for reminders (the owner, Dec 17, 2026)', () => {
+check('ping target: owner only - no role is configured for reminders (Dec 17, 2026)', () => {
   const owner = config.reminders.pingUserId;
   assert.ok(owner, 'the live config carries the owner ping id');
   assert.ok(!config.reminders.pingRoleId, 'no ping role is configured for reminders');

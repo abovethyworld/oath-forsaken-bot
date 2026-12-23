@@ -1,9 +1,9 @@
 'use strict';
 
-// Comp recap deck (Dec 19, 2026, the owner: "build it with claude").
+// Comp recap deck (Dec 19, 2026, Owner: "build it with claude").
 // Fixtures follow the finished BOTW week (WOM comps 169934 HT Zulrah
 // and 169731 LT Barrows, Dec 11 to 18, 2026): Bax Da Boy 76 Zulrah
-// KC, Ptstud 4, Ben Lad Iron 6 Barrows chests, 32 in each tier. The
+// KC, InventedIron 4, Ben Lad Iron 6 Barrows chests, 32 in each tier. The
 // drop and death posts are fixtures in the gallery post shape the
 // readers parse; every expected number below is counted from these
 // fixtures, never typed in as the answer.
@@ -17,7 +17,7 @@ const wr = require('../src/competitions/wrapped-recap');
 
 const START = '2026-12-11T15:00:00.000Z';
 const END = '2026-12-18T15:00:00.000Z';
-const ROSTER = ['Bax Da Boy', 'Ptstud', 'Ben Lad Iron'];
+const ROSTER = ['Bax Da Boy', 'InventedIron', 'Ben Lad Iron'];
 while (ROSTER.length < 32) ROSTER.push(`Zero${ROSTER.length}`);
 
 function rawComp(title, gains, id) {
@@ -29,16 +29,16 @@ function rawComp(title, gains, id) {
     })),
   };
 }
-const RAW_HIGH = rawComp('Oath Forsaken HT BOTW Zulrah', { 'Bax Da Boy': 76, Ptstud: 4 }, 169934);
+const RAW_HIGH = rawComp('Oath Forsaken HT BOTW Zulrah', { 'Bax Da Boy': 76, InventedIron: 4 }, 169934);
 const RAW_LOW = rawComp('Oath Forsaken LT BOTW Barrows', { 'Ben Lad Iron': 6 }, 169731);
 const high = demo.compModel(RAW_HIGH);
 const low = demo.compModel(RAW_LOW);
 
 const SNAPS = [
-  { compId: 169934, at: '2026-12-11T15:23:17.115Z', ranks: { PTstud: { gained: 0 }, 'Bax Da Boy': { gained: 0 } } },
-  { compId: 169934, at: '2026-12-13T19:36:56.919Z', ranks: { PTstud: { gained: 4 }, 'Bax Da Boy': { gained: 0 } } },
-  { compId: 169934, at: '2026-12-14T06:49:09.979Z', ranks: { PTstud: { gained: 4 }, 'Bax Da Boy': { gained: 1 } } },
-  { compId: 169934, at: '2026-12-17T20:00:00.000Z', ranks: { PTstud: { gained: 4 }, 'Bax Da Boy': { gained: 60 } } },
+  { compId: 169934, at: '2026-12-11T15:23:17.115Z', ranks: { InventedIron: { gained: 0 }, 'Bax Da Boy': { gained: 0 } } },
+  { compId: 169934, at: '2026-12-13T19:36:56.919Z', ranks: { InventedIron: { gained: 4 }, 'Bax Da Boy': { gained: 0 } } },
+  { compId: 169934, at: '2026-12-14T06:49:09.979Z', ranks: { InventedIron: { gained: 4 }, 'Bax Da Boy': { gained: 1 } } },
+  { compId: 169934, at: '2026-12-17T20:00:00.000Z', ranks: { InventedIron: { gained: 4 }, 'Bax Da Boy': { gained: 60 } } },
 ];
 
 let seq = 0;
@@ -85,8 +85,8 @@ function deathPost(at, player, killedBy, location = 'Poison Waste') {
 const LOOT_MSGS = [
   lootPost('2026-12-13T10:00:00Z', 'Whuki', 'Dragon warhammer', '12,600,000 gp', 'Lizardman shaman'),
   lootPost('2026-12-14T10:00:00Z', 'Whuki', 'Crystal armour seed', '4,600,000 gp', 'Zalcano'),
-  lootPost('2026-12-16T10:00:00Z', 'PTstud', 'Basilisk jaw', '10,300,000 gp', 'Basilisk Knight'),
-  lootPost('2026-12-17T10:00:00Z', 'PTstud', 'Noxious blade', '10,100,000 gp', 'Araxxor'),
+  lootPost('2026-12-16T10:00:00Z', 'InventedIron', 'Basilisk jaw', '10,300,000 gp', 'Basilisk Knight'),
+  lootPost('2026-12-17T10:00:00Z', 'InventedIron', 'Noxious blade', '10,100,000 gp', 'Araxxor'),
   lootPost('2026-12-12T10:00:00Z', 'Bax Da Boy', 'Fire element staff crown', '3,100,000 gp', 'Tempoross'),
   lootPost('2026-12-16T12:00:00Z', 'Bax Da Boy', 'Uncut onyx', '2,100,000 gp', null),
   lootPost('2026-12-16T13:00:00Z', 'aqui', "Bryophyta's essence", '4,900,000 gp', 'Bryophyta'),
@@ -105,8 +105,8 @@ for (let i = 0; i < 13; i += 1) {
   DEATH_MSGS.push(deathPost(`2026-12-${day}T0${i % 9}:00:00Z`, 'Bax Da Boy', 'Zulrah', i % 2 ? 'Clan Wars' : 'Wilderness'));
 }
 DEATH_MSGS.push(deathPost('2026-12-14T09:30:00Z', 'Bax Da Boy', null));
-DEATH_MSGS.push(deathPost('2026-12-15T09:30:00Z', 'PTstud', null, 'Chambers of Xeric'));
-DEATH_MSGS.push(deathPost('2026-12-15T11:30:00Z', 'PTstud', 'Great Olm', 'Zulrah shrine'));
+DEATH_MSGS.push(deathPost('2026-12-15T09:30:00Z', 'InventedIron', null, 'Chambers of Xeric'));
+DEATH_MSGS.push(deathPost('2026-12-15T11:30:00Z', 'InventedIron', 'Great Olm', 'Zulrah shrine'));
 DEATH_MSGS.push(deathPost('2026-12-19T04:06:00Z', 'Bax Da Boy', 'Zulrah'));
 DEATH_MSGS.push(deathPost('2026-12-16T18:00:00Z', 'Ben Lad Iron', 'Verac the Defiled', 'Barrows'));
 DEATH_MSGS.push(deathPost('2026-12-08T18:00:00Z', 'Someone', 'Zulrah'));
@@ -123,7 +123,7 @@ const PBS = {
     { id: 'pb1', at: WIN.start + 1000, player: 'Bax Da Boy', boss: 'Zulrah', seconds: 128.4 },
     { id: 'pb2', at: WIN.start + 2000, player: 'Bax Da Boy', boss: 'Zulrah', seconds: 112.8 },
     { id: 'pb3', at: WIN.end - 1000, player: 'Bax Da Boy', boss: 'Zulrah', seconds: 67.2 },
-    { id: 'pb4', at: WIN.start + 3000, player: 'PTstud', boss: 'Zulrah', seconds: 300.0 },
+    { id: 'pb4', at: WIN.start + 3000, player: 'InventedIron', boss: 'Zulrah', seconds: 300.0 },
     { id: 'pb5', at: WIN.start + 3000, player: 'Bax Da Boy', boss: 'Shellbane Gryphon', seconds: 88.2 },
     { id: 'pb6', at: WIN.start - 5000, player: 'Bax Da Boy', boss: 'Zulrah', seconds: 999.0 },
   ],
@@ -142,10 +142,10 @@ group('deck order follows the design', () => {
     assert.ok(s.footer.endsWith(`SLIDE ${i + 1} OF ${model.slides.length}`), s.footer);
   });
   assert.strictEqual(byId(model, 'cover').kind, 'cover');
-  assert.ok(!model.slides.some((x) => x.id === 'guess'), 'no guess slide (the owner, Dec 20, 2026)');
+  assert.ok(!model.slides.some((x) => x.id === 'guess'), 'no guess slide (Dec 20, 2026)');
   assert.strictEqual(byId(model, 'drops').kind, 'drops');
   assert.strictEqual(byId(model, 'toll').kind, 'toll');
-  assert.strictEqual(byId(model, 'toll').color, 'gold', 'the toll wears gold (per-slide colours, the owner, Dec 20, 2026)');
+  assert.strictEqual(byId(model, 'toll').color, 'gold', 'the toll wears gold (per-slide colours, Dec 20, 2026)');
   assert.ok(byId(model, 'cover').note.includes('Dec 11 to Dec 18, 2026'), byId(model, 'cover').note);
 });
 
@@ -164,7 +164,7 @@ group('numbers match the fixtures behind them', () => {
   // No PB posts are passed to the base model: no PB slide.
   assert.ok(!model.slides.some((x) => x.id === 'pb'), 'no pb slide without the posts');
 
-  // Drops (the owner, Dec 20, 2026: only drops from the comp's own
+  // Drops (Dec 20, 2026: only drops from the comp's own
   // bosses show). No fixture post names Zulrah or Barrows as its
   // source, so the slide is the dry chase: no drop is crowned, and
   // the week's biggest off-boss drops never appear.
@@ -191,7 +191,7 @@ group('numbers match the fixtures behind them', () => {
 
   const c = byId(model, 'close');
   assert.strictEqual(c.hero.value, '2nd');
-  assert.strictEqual(c.who, 'Ptstud');
+  assert.strictEqual(c.who, 'InventedIron');
   assert.ok(c.hero.sub.includes('72 behind Bax Da Boy'), c.hero.sub);
 });
 
@@ -229,7 +229,7 @@ group('the deck shrinks when a slide\'s data is absent', () => {
   const partial = { records: DROPS.records, reachedStart: false };
   assert.ok(!ids(wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: partial, deaths: partial })).includes('drops'),
     'posts that do not reach back to the window start: no drops slide');
-  const twoAtOnce = [{ compId: 169934, at: '2026-12-12T00:00:00Z', ranks: { PTstud: { gained: 2 }, 'Bax Da Boy': { gained: 3 } } }];
+  const twoAtOnce = [{ compId: 169934, at: '2026-12-12T00:00:00Z', ranks: { InventedIron: { gained: 2 }, 'Bax Da Boy': { gained: 3 } } }];
   assert.strictEqual(wr.firstScorer(twoAtOnce, 169934), null);
   assert.ok(!ids(wr.buildRecap({ comps: [high, low], snapshots: SNAPS, drops: DROPS, deaths: DEATHS, pbs: { records: [], reachedStart: true } })).includes('pb'),
     'no PB posts in the window: no pb slide');
@@ -241,7 +241,7 @@ group('the deck shrinks when a slide\'s data is absent', () => {
   assert.strictEqual(byId(zeroDeaths, 'toll').hero.value, '0', 'a covered window with no boss deaths says 0');
 });
 
-group('drops: a noted drop wears its clog luck (the owner, Dec 20, 2026)', () => {
+group('drops: a noted drop wears its clog luck (Dec 20, 2026)', () => {
   // The onyx post carries a drop note in config (read off the
   // player's own drop screenshot): score, KC line and icon ride
   // the slide and its card payload; the drop id itself stays home.
@@ -272,7 +272,7 @@ group('drops: a real comp unique is crowned with its rate', () => {
   assert.strictEqual(d.who, 'Bax Da Boy');
   assert.ok(d.hero.sub.includes('December 15'), d.hero.sub);
   // Under the crown, only other comp-boss drops ride as tiles. The
-  // week's biggest off-boss drop never shows (the owner, Dec 20, 2026).
+  // week's biggest off-boss drop never shows (Dec 20, 2026).
   assert.ok(d.tiles.some((t) => t.label.includes('Uncut onyx')), JSON.stringify(d.tiles));
   assert.ok(!JSON.stringify(d).includes('Dragon warhammer'), JSON.stringify(d.tiles));
   // A unique item with no source, or another source, is not a comp unique.
@@ -302,10 +302,10 @@ group('guess votes: first tap counts', () => {
   const first = wr.recordVote(votes, 169934, 'user-a', 'Bax Da Boy', true, 1000);
   assert.strictEqual(first.recorded, true);
   assert.deepStrictEqual(first.vote, { pick: 'Bax Da Boy', correct: true, at: 1000 });
-  const second = wr.recordVote(votes, 169934, 'user-a', 'PTstud', false, 2000);
+  const second = wr.recordVote(votes, 169934, 'user-a', 'InventedIron', false, 2000);
   assert.strictEqual(second.recorded, false, 'a later tap changes nothing');
   assert.strictEqual(second.vote.pick, 'Bax Da Boy');
-  wr.recordVote(votes, 169934, 'user-b', 'PTstud', false, 3000);
+  wr.recordVote(votes, 169934, 'user-b', 'InventedIron', false, 3000);
   wr.recordVote(votes, 169731, 'user-a', 'Ben Lad Iron', true, 4000);
   assert.deepStrictEqual(wr.voteTally(votes, 169934), { total: 2, right: 1 });
   assert.deepStrictEqual(wr.voteTally(votes, 169731), { total: 1, right: 1 });
@@ -397,7 +397,7 @@ group('winner cards', () => {
   assert.ok(hc.hero.sub.includes('High Tier') && hc.hero.sub.includes('1st of 32'));
   assert.strictEqual(hc.art, 'zulrah-serpentine');
   assert.strictEqual(wr.winnerCardPayload(model, 'low').art, 'barrows-lineup');
-  // The personal card is gone (the owner, Dec 20, 2026): no yours
+  // The personal card is gone (Dec 20, 2026): no yours
   // slide in the deck and no recap:mine button anywhere.
   assert.ok(!model.slides.some((x) => x.id === 'yours'), 'no yours slide');
 });

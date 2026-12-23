@@ -127,7 +127,7 @@ async function postRankUpStory(guild, member, rankName, isRecordedMemberFn) {
 
 // One rank's section of the promotion digest: the rank's own header
 // and promotion line with every member who rose to it tagged in the
-// one line (the owner, Dec 22, 2026), plus the rank's story. Initiate's
+// one line (Dec 22, 2026), plus the rank's story. Initiate's
 // section is the welcome itself (it carries its own framing and has
 // no separate story).
 function promotionSectionFor(members, rankName) {

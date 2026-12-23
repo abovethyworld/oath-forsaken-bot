@@ -162,12 +162,12 @@ const TEXT = {
   dmFailed: 'Could not DM them. They may have DMs from server members turned off. Nothing was sent.',
   dmAuthor: 'Oath Forsaken Staff',
   // The ONE system-written user message, sent only when the user
-  // opens the conversation by DMing the bot. the owner's signed wording
+  // opens the conversation by DMing the bot. The owner's signed wording
   // (Dec 19, 2026), held once in the conversation engine.
   openedDmBody: conversations.SIGNED.openedDm,
   // Sent when a member's DM could not be delivered, so the message
   // is never dropped in silence (security hunt B-5, Dec 16, 2026).
-  // the owner's signed wording (Dec 19, 2026), held once in the engine.
+  // The owner's signed wording (Dec 19, 2026), held once in the engine.
   openFailedDmBody: conversations.SIGNED.failureNotice,
   closedLogTitle: '⛧ Modmail closed ⛧',
   headerTitle: '⛧ Modmail ⛧',

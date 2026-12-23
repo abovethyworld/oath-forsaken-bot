@@ -1,6 +1,6 @@
 'use strict';
 
-// Shared shaping for the staff thread panel cards (the owner, Dec 19,
+// Shared shaping for the staff thread panel cards (Dec 19,
 // 2026: "Build it" on the card-form pictures). Each staff panel
 // computes its own words and numbers; this module shapes them into
 // the card payload the card service draws (POST /api/cards/

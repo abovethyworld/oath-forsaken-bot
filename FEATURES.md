@@ -239,7 +239,7 @@ Dormant on main, named so nobody mistakes them for live doors:
 - Comp Week in a Box - not in this repo's main at all; it lives on
   the `draft/comp-week-box` branch, draft only by the owner's ruling.
 
-## Keeping it clean (the owner, Dec 22, 2026)
+## Keeping it clean (Dec 22, 2026)
 
 - A new feature gets its branch entry here and its folder before it ships.
 - Every file has one home. Something shared on purpose lives in the

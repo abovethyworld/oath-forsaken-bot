@@ -1,7 +1,7 @@
 // Quiet roster: an Owner Controls card listing every Friend, Guest
 // and Member by how quiet they have been — one pass over the roster
 // to spot dead weight, instead of running /activity person by person
-// (the owner, Dec 12, 2026). The card is drawn by the website card
+// (Dec 12, 2026). The card is drawn by the website card
 // service in the house style, same renderer as /activity; the
 // controls ride on the card as buttons (section switch, window flip,
 // paging), like /activity's.

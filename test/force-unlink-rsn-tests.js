@@ -36,7 +36,7 @@ test('confirm customId round-trips an underscore RSN exactly', async () => {
 });
 
 test('confirm customId round-trips space and hyphen RSNs exactly', async () => {
-  for (const rsn of ['Dake St Farm', 'xX-Pro_ One', 'PTstud']) {
+  for (const rsn of ['Dake St Farm', 'xX-Pro_ One', 'InventedIron']) {
     const id = await pickRsn('111111111111111111', rsn);
     assert.strictEqual(decodeURIComponent(id.split(':')[3]), rsn, rsn);
   }

@@ -71,7 +71,7 @@ test('activeRsnOf: active wins, then first, then legacy, else null', () => {
 
 test('normRsnName folds case, underscores and spacing the same for every caller', () => {
   assert.strictEqual(rl.normRsnName('Dake_st  FARM'), 'dake st farm');
-  assert.strictEqual(rl.normRsnName('  PTstud '), 'ptstud');
+  assert.strictEqual(rl.normRsnName('  InventedIron '), 'inventediron');
   assert.strictEqual(rl.normRsnName(null), '');
 });
 

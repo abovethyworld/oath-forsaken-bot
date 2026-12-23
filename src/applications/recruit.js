@@ -554,7 +554,7 @@ async function finalizeApplication(interaction, p) {
       allowedMentions: { users: [interaction.user.id], roles: [pingRoleId] },
     }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
     // Skills card in the thread as soon as the application lands
-    // (the owner, Nov 28, 2026: at submit, not on approval). Silent on
+    // (Nov 28, 2026: at submit, not on approval). Silent on
     // any failure; must never block the application.
     try {
       const cardRsn = p.answers && p.answers.rsn ? String(p.answers.rsn).split(/[,/]/)[0].trim() : '';
@@ -569,7 +569,7 @@ async function finalizeApplication(interaction, p) {
     } catch (e) {
       console.log(`[recruit.js] Skills card skipped for ${interaction.user.id}: ${e.message}`);
     }
-    // PvM card right after the skills card (the owner, Nov 28, 2026):
+    // PvM card right after the skills card (Nov 28, 2026):
     // top 5 bosses and the six raid boxes for the same RSN.
     // Silent on any failure; must never block the application.
     try {
@@ -1111,7 +1111,7 @@ async function handleDecision(interaction) {
       }
     }
     // Skills card: posted in the thread at submit time, not here
-    // (the owner, Nov 28, 2026 - staff see it while they decide).
+    // (Nov 28, 2026 - staff see it while they decide).
 
     // No approval DM: the #general welcome below is the only greeting on approval.
 

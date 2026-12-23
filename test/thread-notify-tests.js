@@ -1,7 +1,7 @@
 // Tests for the thread-created notification cleanup (src/utils.js).
 // Run with: node test/thread-notify-tests.js
 // Pure logic with fake channels/messages. No Discord connection needed.
-// Standing rule (the owner, Dec 10, 2026): every bot-created thread gets
+// Standing rule (Dec 10, 2026): every bot-created thread gets
 // its "started a thread" system message (type 18) deleted from the
 // parent channel.
 

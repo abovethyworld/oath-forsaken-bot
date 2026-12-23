@@ -727,7 +727,7 @@ async function updatePanel(thread, state, rows, contacted) {
   const pg = panelPage(rows, state.page || 0);
   const embed = buildEmbed(rows, contacted, pg.page);
   const components = buildPanelRows(rows, pg.page);
-  // The card form (the owner, Dec 19, 2026): the same rows as a picture,
+  // The card form (Dec 19, 2026): the same rows as a picture,
   // the contact buttons under it unchanged. The card flag rides the
   // signature so a card-service outage and recovery each re-render
   // the panel once instead of leaving it in the other form.

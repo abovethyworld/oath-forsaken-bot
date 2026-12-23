@@ -1,4 +1,4 @@
-// Needs Attention panel (overnight betterment scan item 2; the owner,
+// Needs Attention panel (overnight betterment scan item 2;
 // Dec 19, 2026: "build the Needs Attention inbox; no new pings, no
 // changed ping targets; it is a window only"). One pinned staff
 // panel in Bot-Commands-Staff (config.staffControls.parentChannelId,
@@ -44,7 +44,7 @@
 //    creation time. No engine store yet is an empty queue, not an
 //    unavailable one; a corrupt one is unavailable.
 //
-//  - Reminders and Gone Quiet (the owner, Dec 19, 2026: "Reminders
+//  - Reminders and Gone Quiet (Dec 19, 2026: "Reminders
 //    counts everyone currently on the Reminders panel as waiting;
 //    Gone Quiet counts everyone past a quiet mark as waiting"). No
 //    store holds these: they are live counts from the Reminders
@@ -73,13 +73,13 @@ const { isOpenApplication } = require('../applications/application-open');
 
 const TAG = '[needs-attention]';
 const PANEL_KEY = 'needs-attention';
-// Trial (the owner, Dec 19, 2026: "Try it."): the panel renders as a
+// Trial (Dec 19, 2026: "Try it."): the panel renders as a
 // picture card in the house style instead of the embed. One-step
 // restore: set this to false and the next refresh puts the embed
 // back (the embed payload clears the picture). If the card service
 // is down, a refresh falls back to the embed on its own.
 const CARD_TRIAL = true;
-// Retired (the owner, Dec 19, 2026): the Staff Hub card replaced this
+// Retired (Dec 19, 2026): the Staff Hub card replaced this
 // panel in Bot-Commands-Staff and holds everything it had. The
 // panel no longer posts or refreshes; the machinery stays in code
 // so it can come back with one flip if the owner ever wants it.

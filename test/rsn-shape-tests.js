@@ -13,7 +13,7 @@ const test = (n, f) => queue.push(async () => { try { await f(); passed++; conso
 const { RSN_SHAPE } = require('../src/membership');
 
 test('the shared pattern accepts the real name alphabet', () => {
-  for (const ok of ['Dake_st_farm', 'xX-Pro One', 'PTstud', 'A', 'Abc def-1_2']) {
+  for (const ok of ['Dake_st_farm', 'xX-Pro One', 'InventedIron', 'A', 'Abc def-1_2']) {
     assert.ok(RSN_SHAPE.test(ok), `accepts ${ok}`);
   }
   for (const bad of ['', 'ThirteenChars', 'Bad!Name', 'Semi;colon', 'Tab\tName']) {

@@ -1,6 +1,6 @@
 'use strict';
 
-// Wrapped demo (Dec 19, 2026, the owner: "Try building it and show me
+// Wrapped demo (Dec 19, 2026, Owner: "Try building it and show me
 // what you think that could be like."): a flip-through recap of the
 // BOTW that ended Dec 18, 2026, posted in Bot-Commands-Staff only.
 // Slides: the winners, the clan's week, first on the board (when
@@ -11,7 +11,7 @@
 // record of that week.
 //
 // This is a demo, not a winner announcement: it never posts on its
-// own and never pings. the owner posts the real winners himself.
+// own and never pings. The owner posts the real winners himself.
 
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const config = require('../config');

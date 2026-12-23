@@ -108,7 +108,7 @@ function endStretch(userId, atMs) {
 
 // Move one user's stretch state to match their membership at atMs.
 // A clock with no history yet starts at the member's recorded
-// membership date when one is known (the owner, Dec 22, 2026: tenure goes
+// membership date when one is known (Dec 22, 2026: tenure goes
 // off the moment they become members), not at the refresh that first
 // notices them; a clock that already has history resumes at atMs, so
 // time away still banks nothing.

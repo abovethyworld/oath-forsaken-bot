@@ -500,7 +500,7 @@ async function runTests() {
     ok('registrations: Refresh routed; job slot removed in the Dec 22 cleanup');
   }
 
-  // ---- 9. the open-application rule (the owner, Dec 19, 2026) ---------------
+  // ---- 9. the open-application rule (Dec 19, 2026) ---------------
   {
     const T_OLD = NOW - 60 * DAY; // a launch-era decision time
     const T_NEW = NOW - 2 * DAY; // a fresh thread time
@@ -557,7 +557,7 @@ async function runTests() {
     ok('open rule: approved counts as closed (friend, guest mark, stats row); re-applications and undecided stay open');
   }
 
-  // ---- 10. the card trial (the owner, Dec 19, 2026) ----------------------
+  // ---- 10. the card trial (Dec 19, 2026) ----------------------
   {
     const f = fixtures();
     // Plain lines carry the same words as the embed, without markdown.
@@ -637,7 +637,7 @@ async function runTests() {
     ok('card trial: plain lines match the embed words; the card payload carries the picture and the same buttons; a dead card service falls back to the embed');
   }
 
-  // ---- 11. retired by default (the owner, Dec 19, 2026) ----------------------------
+  // ---- 11. retired by default (Dec 19, 2026) ----------------------------
   {
     assert.strictEqual(na.PANEL_LIVE, false, 'the panel is retired');
     let posted = 0;
