@@ -1,42 +1,51 @@
 # Oath Forsaken Bot
 
-Discord bot for Oath Forsaken, an Old School RuneScape clan.
-
-**The map of everything this bot does is [FEATURES.md](FEATURES.md)** -
-the trunk, every feature branch, what each one connects to, and what
-sits in the box. If a feature is not listed there, it does not exist.
-
-It handles the server's routine work: application panels and review,
-tenure ranks, competition tracking, bounties, staff conversations,
-and the profile and collection cards members use in chat. Member
-profiles also show on the clan website, oathforsaken.cc.
+The Discord bot for [Oath Forsaken](https://oathforsaken.cc), an Old School RuneScape clan. It runs the server's day-to-day work: membership applications, tenure ranks, weekly competitions, bounties, and the stat cards members post in chat.
 
 ![Collection log card posted by the bot](docs/collection-log-card.png)
 
-## What it does
+## Features
 
-- **Applications:** members apply through a panel; staff approval sets their standing, roles, and starting rank
-- **Ranks:** tenure roles from Initiate to Godslayer, assigned daily from time in the clan, plus a hand-picked top rank
-- **Competitions:** Skill, Boss, and Raid of the Week, tracked on Wise Old Man, with winner roles and in-game titles
-- **Cards:** profile, collection log, boss, gains, and dry-streak cards, posted on request
-- **Staff work:** one conversation engine for Contact Staff and modmail, a checklist for in-game rank changes, and drift checks against Wise Old Man
-- **Bounties:** a rotating bounty board that members claim from
+- **Applications** — Members apply through a panel in Discord. Staff approval sets their standing, roles, and starting rank.
+- **Ranks** — Tenure roles from Initiate to Godslayer, assigned from time in the clan, plus a hand-picked top rank.
+- **Competitions** — Skill, Boss, and Raid of the Week, tracked through Wise Old Man, with winner roles and in-game titles.
+- **Cards** — Profile, character, collection log, boss, gains, and dry-streak cards, rendered on request.
+- **Bounties** — A rotating bounty board that members claim from and get verified.
+- **Staff tools** — One conversation system for Contact Staff and modmail, a checklist for in-game rank changes, and automatic drift checks against Wise Old Man.
 
 ## Commands
 
-14 slash commands cover the cards, the character maker, the live
-comp, the guide, and staff notes. Type `/` in the server to browse
-them.
+| Command | What it does |
+| --- | --- |
+| `/profile` | Posts the profile card for you or another player. |
+| `/character` | Posts the character card for you or another player, and opens the maker on your own. |
+| `/skills` | Posts the skill levels card for you or another player. |
+| `/total` | Posts the in-game skills tab card for you or another player. |
+| `/gains` | Posts the XP and KC gained over the last day, week, month, or year. |
+| `/compare` | Compares two players on one card. |
+| `/kc` | Posts the kill count and collection log card for a boss. |
+| `/clog` | Posts your collection log card, or one page of it. |
+| `/dry` | Posts what you are dry on at a boss, and your luck. |
+| `/comp` | Shows the running clan comp and where you place in it. |
+| `/leaderboard` | Posts the clan leaderboards. |
+| `/activity` | Pulls up your activity card: messages, voice time, clan chat. |
+| `/help` | Lists the bot's commands. |
 
-Built with Node.js and discord.js.
+A full index of the codebase, feature by feature, lives in [FEATURES.md](FEATURES.md).
 
-## Join us
+## Tech
 
-Applications run through the clan website: [oathforsaken.cc](https://oathforsaken.cc)
+Node.js and discord.js, with a SQLite store. Player data comes from the [Wise Old Man](https://wiseoldman.net) API. Cards are rendered by a small Python service in `services/card-service/`.
 
-## About this repo
+## Development
 
-This repo is public so members can see how the bot works. It is written for Oath Forsaken's server and is not set up to run as-is elsewhere.
+```sh
+npm install
+npm start
+```
 
-Scrapped pieces are kept, inactive, on the `archive/scrapped-2026-12`
-branch. Nothing is deleted.
+The test suite runs with `bash tools/run-suites.sh all`.
+
+## The clan
+
+Oath Forsaken is an iron-first clan that takes mains as full members, from a first boss to endgame raids. Applications run through the website: [oathforsaken.cc](https://oathforsaken.cc).
