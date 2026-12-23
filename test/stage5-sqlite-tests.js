@@ -185,6 +185,32 @@ test('sqlite mode: membership and rsn-links publish as files too (the site roste
   }
 });
 
+test('sqlite mode: every store the site pipeline reads as a file is published', () => {
+  // The exporter and the page builders read these stores from the
+  // data folder as files. If any one drops out of the publisher
+  // set, its file freezes at the next backend flip and the site
+  // silently builds from old data (Dec 23, 2026: the roster pair
+  // froze first and approved members stopped getting cards).
+  const PIPELINE_STORES = [
+    'membership', 'rsn-links', 'wom-cache-v3', 'rp-cache-v2',
+    'wom-gains', 'gains-snapshots', 'badges', 'join-dates',
+    'profile-luck', 'profile-luck-units', 'bounties', 'bounty-winners',
+  ];
+  for (const name of PIPELINE_STORES) {
+    assert.ok(db.isContractStore(name), `${name} is in the publisher set`);
+  }
+  setMode('sqlite');
+  try {
+    const cacheFile = path.join(DATA, 'wom-cache-v3.json');
+    const cache = { 'publisher case': { stats: { combat: 100 }, fetchedAt: 5 } };
+    store.atomicWrite(cacheFile, cache);
+    assert.ok(db.deepEqual(JSON.parse(fs.readFileSync(cacheFile, 'utf8')), cache), 'wom-cache-v3.json regenerated as a file');
+  } finally {
+    setMode(null);
+    db._resetForTest();
+  }
+});
+
 test('verify mode: writes dual-land, a tampered file diverges and heals', () => {
   setMode('verify');
   try {

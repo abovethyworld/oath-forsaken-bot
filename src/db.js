@@ -305,10 +305,21 @@ function divergenceStats() {
 // every approval and link written in sqlite mode left the files
 // frozen, so the site never rostered the member and /profile
 // promised a card the builder could never build (Dec 23, 2026).
+// The cache and ledger stores below are here for the same reason:
+// the exporter and the page builders read them as files (the WOM
+// and RuneProfile caches are the builders' skills source, the
+// gains pair feeds the roster rows and pages, badges and join
+// dates ride the profile pages, the luck pair feeds the driest
+// tile, and the bounty pair feeds the bounty hall). Every one is
+// written through the store, so in sqlite mode every one froze
+// the same way; the roster pair was only the first to bite.
 const CONTRACT_STORES = new Set([
   'friends', 'rank-holders', 'seniority', 'champions',
   'comp-results', 'competitions', 'wom-group',
   'membership', 'rsn-links',
+  'wom-cache-v3', 'rp-cache-v2', 'wom-gains', 'gains-snapshots',
+  'badges', 'join-dates', 'profile-luck', 'profile-luck-units',
+  'bounties', 'bounty-winners',
 ]);
 
 function isContractStore(name) {
