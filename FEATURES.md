@@ -81,14 +81,17 @@ defaults. Connects to: WOM API, RuneProfile API, the card service
 (draws the pictures; plain embeds if it is down). Render engine:
 the card service lives in this repo at
 `services/card-service/card_service.py` (the source of truth),
-running live as `/var/www/oathforsaken/tools/card_service.py` on
-the bot VM (127.0.0.1:8902, `oathforsaken-cards.service`); deploy
+running live as `/opt/oath-forsaken-bot/services/card-service/card_service.py`
+on the bot VM (127.0.0.1:8902, `oathforsaken-cards.service`) since
+the Dec 22, 2026 move out of the website's folder; the old
+`/var/www/oathforsaken/tools/` copy stays as a fallback. Deploy
 it with `services/card-service/deploy-card-service.sh`.
 
 ### 2. Character
 Command: /character (card + maker). Files: `src/character/character.js`. Pet sets
-sync from RuneProfile (`pet-sync` job). Connects to: the OSRS Fitness
-Worker, which holds the character records.
+sync from RuneProfile (`pet-sync` job). Connects to: the clan
+website's character service, which holds the character records
+(moved clan-side in the Dec 22, 2026 untwine).
 
 ### 3. Guide
 Command: /help. Files: `src/guide/guide.js`, `src/guide/panel-text.js`. Wording source is
