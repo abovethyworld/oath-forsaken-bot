@@ -1,6 +1,6 @@
 // Website controls: the Set standing flow behind the Owner Controls
 // panel's button (webctl:open): member picker, then standing buttons
-// that edit the recorded membership standing (data/membership.json).
+// that edit the recorded membership standing (the membership record).
 // The record is what the website roster and the seniority sync read
 // a member's standing from. There is no standing panel here any more.
 //

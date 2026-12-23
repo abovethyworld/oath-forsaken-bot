@@ -104,6 +104,20 @@ function saveJson(file, data) {
   atomicWrite(file, data);
 }
 
+// The strict whole-file read the membership snapshot/restore pair
+// below uses: ENOENT reads as empty; anything else throws so the
+// caller aborts and the file on disk is untouched. Same policy as
+// loadJson, without its log line, matching the pair's original
+// behaviour in the promotion flow that calls it.
+function readMembershipFileStrict() {
+  try {
+    return JSON.parse(fs.readFileSync(MEMBERSHIP_FILE, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
 // Drop dead roster records so rosters.json can't grow forever: orphans whose
 // message never posted (messageId still null an hour after creation, e.g. a
 // failed send in postRoster) and rosters whose event time has passed.
@@ -324,6 +338,41 @@ module.exports = {
     const data = loadJson(MEMBERSHIP_FILE);
     if (data[guildId]) delete data[guildId][userId];
     saveJson(MEMBERSHIP_FILE, data);
+  },
+  // ---- Exact standing snapshot/restore (promotion rollback) ----
+  // A failed promotion must leave data/membership.json exactly as
+  // it was before the attempt (Dec 20, 2026, session 3 ruling 8).
+  // The setter above stamps a fresh timestamp, so the snapshot/
+  // restore pair works on the whole record set: the same strict
+  // read (a file that will not parse throws and is left untouched)
+  // and the same atomic write. The pair moved here from the
+  // promotion flow (Stage 3 door closure) so the file is named
+  // only by the store that owns it; tickets.js calls it through
+  // this door, and the write goes through this.atomicWrite, the
+  // same export the flow used before the move.
+  snapshotMembershipRecord(guildId, userId) {
+    const data = readMembershipFileStrict();
+    const map = data[guildId];
+    const guildExisted = !!(map && typeof map === 'object');
+    const existed = guildExisted && Object.prototype.hasOwnProperty.call(map, userId);
+    return { guildExisted, existed, record: existed ? JSON.parse(JSON.stringify(map[userId])) : null };
+  },
+  // Puts the snapshot back, but only over the record this attempt
+  // wrote (anything else changed it meanwhile: leave it). Returns
+  // true when the record is back as it was.
+  restoreMembershipRecord(guildId, userId, snapshot, written) {
+    const data = readMembershipFileStrict();
+    const map = data[guildId] && typeof data[guildId] === 'object' ? data[guildId] : null;
+    const current = map ? map[userId] : undefined;
+    if (JSON.stringify(current) !== JSON.stringify(written)) return false;
+    if (snapshot.existed) {
+      map[userId] = snapshot.record;
+    } else {
+      if (map) delete map[userId];
+      if (map && !snapshot.guildExisted && !Object.keys(map).length) delete data[guildId];
+    }
+    this.atomicWrite(MEMBERSHIP_FILE, data);
+    return true;
   },
 
   // (The poll store lived here until Dec 15, 2026: the /poll

@@ -425,45 +425,11 @@ async function recordMemberPick(client, guildId, userId, gameMode, badge) {
 }
 
 // ---- Exact standing restore (fix pass, Dec 20, 2026) ---------------
-// A failed promotion must leave data/membership.json exactly as it was
-// before the attempt (session 3 ruling 8). The store's setter stamps a
-// fresh timestamp, so the snapshot/restore pair reads and writes the
-// file itself: same path, same strict read (a file that will not parse
-// throws and is left untouched, as store.loadJson does) and the same
-// atomic write the store uses.
-const MEMBERSHIP_FILE = path.join(__dirname, '..', '..', 'data', 'membership.json');
-function readMembershipFileStrict() {
-  try {
-    return JSON.parse(fs.readFileSync(MEMBERSHIP_FILE, 'utf8'));
-  } catch (err) {
-    if (err.code === 'ENOENT') return {};
-    throw err;
-  }
-}
-function snapshotMembershipRecord(guildId, userId) {
-  const data = readMembershipFileStrict();
-  const map = data[guildId];
-  const guildExisted = !!(map && typeof map === 'object');
-  const existed = guildExisted && Object.prototype.hasOwnProperty.call(map, userId);
-  return { guildExisted, existed, record: existed ? JSON.parse(JSON.stringify(map[userId])) : null };
-}
-// Puts the snapshot back, but only over the record this attempt wrote
-// (anything else changed it meanwhile: leave it). Returns true when
-// the record is back as it was.
-function restoreMembershipRecord(guildId, userId, snapshot, written) {
-  const data = readMembershipFileStrict();
-  const map = data[guildId] && typeof data[guildId] === 'object' ? data[guildId] : null;
-  const current = map ? map[userId] : undefined;
-  if (JSON.stringify(current) !== JSON.stringify(written)) return false;
-  if (snapshot.existed) {
-    map[userId] = snapshot.record;
-  } else {
-    if (map) delete map[userId];
-    if (map && !snapshot.guildExisted && !Object.keys(map).length) delete data[guildId];
-  }
-  store.atomicWrite(MEMBERSHIP_FILE, data);
-  return true;
-}
+// A failed promotion must leave the recorded standing exactly as it
+// was before the attempt (session 3 ruling 8). The snapshot/restore
+// pair lives in the store, with the record it restores: this flow
+// calls store.snapshotMembershipRecord before the standing write
+// and store.restoreMembershipRecord on the rollback path below.
 
 // The promotion itself. The interaction is already deferred (reply or
 // update) by whichever path got here.
@@ -496,7 +462,7 @@ async function executePromotion(interaction, choice, badge = null) {
   // promotion writes nothing).
   let snapshot = null;
   try {
-    snapshot = snapshotMembershipRecord(guild.id, member.id);
+    snapshot = store.snapshotMembershipRecord(guild.id, member.id);
   } catch (e) {
     console.error('[tickets.js] Membership snapshot failed:', e.message);
   }
@@ -579,7 +545,7 @@ async function executePromotion(interaction, choice, badge = null) {
       recordNote = 'the Member role could NOT be taken back off, so their standing record was left at member to match it';
     } else if (snapshot && written) {
       try {
-        if (!restoreMembershipRecord(guild.id, member.id, snapshot, written)) {
+        if (!store.restoreMembershipRecord(guild.id, member.id, snapshot, written)) {
           recordNote = 'their standing record changed during the attempt and was left as it now stands';
         }
       } catch (e) {

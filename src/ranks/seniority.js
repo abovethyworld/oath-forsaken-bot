@@ -3,7 +3,7 @@
 // accrued time in the clan chat: Initiate (<1 mo) -> Acolyte (1-2) ->
 // Devout (3-5) -> Zealot (6-8) -> Heretic (9-11) -> Godslayer (1 yr+).
 // Membership and tenure follow the clan rules: standing is recorded
-// at approval (data/membership.json, ruling Nov 6, 2026). Approval
+// at approval (the membership record, ruling Nov 6, 2026). Approval
 // records are the membership source; the WOM group list is not a
 // membership gate. Accrued time comes from the tenure ledger
 // (src/ranks/tenure.js), which banks time across leaves, so time away never
@@ -91,7 +91,7 @@ async function postRankUpStory(guild, member, rankName, isRecordedMemberFn) {
   try {
     const key = storyKey(rankName);
     // Story gate: recorded member standing from an approval only
-    // (data/membership.json), the same source the ranked set uses.
+    // (the membership record), the same source the ranked set uses.
     // The sync passes its run predicate; standalone calls read the
     // records directly.
     const recordedMember = (id) => {
@@ -273,7 +273,7 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       const skipUsers = process.env.AUDIT_CANARY_USER_ID ? [process.env.AUDIT_CANARY_USER_ID] : [];
       if (skipUsers.includes(m.id)) continue;
       // Membership is recorded member standing from an approval only
-      // (data/membership.json). The WOM group list is not consulted.
+      // (the membership record). The WOM group list is not consulted.
       const isMember = isRecordedMember(m.id);
       if (!isMember) continue;
       // Accrued time in the clan chat, from the tenure ledger. A member

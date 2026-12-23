@@ -4,7 +4,7 @@
 // Jagex hiscores. Ruled Nov 27, 2026; the bottom bracket doubles as
 // the ping list for early-game events.
 //
-// Who gets one: recorded clan members (membership.json standing
+// Who gets one: recorded clan members (membership record standing
 // "member") and Friend of the Clan role holders, each with a linked
 // RSN. Guests get none. The bracket follows the active RSN only -
 // alts never count. Anyone no longer eligible, or holding a bracket
@@ -17,12 +17,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
-const { atomicWrite } = require('./store');
+const { atomicWrite, getMembership } = require('./store');
 const { getMembers } = require('./guild-cache');
 const { getRsnEntry } = require('./teams');
 
 const CACHE_FILE = path.join(__dirname, '..', 'data', 'total-levels.json');
-const MEMBERSHIP_FILE = path.join(__dirname, '..', 'data', 'membership.json');
 const CACHE_TTL_MS = 12 * 3600 * 1000;
 const BRACKETS = ['under', 'mid', 'high'];
 
@@ -66,7 +65,7 @@ async function syncTotalRoles(client) {
   if (!guild) return 0;
   const members = await getMembers(guild);
   if (!members) return 0;
-  const standings = (readJson(MEMBERSHIP_FILE, {}) || {})[config.guildId] || {};
+  const standings = getMembership(config.guildId);
   const friendRoleId = (config.roles || {}).friend;
   const cache = readJson(CACHE_FILE, {}) || {};
   let cacheDirty = false;

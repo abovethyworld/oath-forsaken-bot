@@ -91,11 +91,11 @@ const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const DISCORD_EPOCH = 1420070400000n;
 
-// The stores this panel reads (read-only). Membership is read for
+// The stores this panel reads (read-only). Membership is not one
+// of them: it comes through the store door (readStores below), for
 // the applications rule only.
 const FILES = {
   applications: path.join(DATA_DIR, 'applications.json'),
-  membership: path.join(DATA_DIR, 'membership.json'),
   appStats: path.join(DATA_DIR, 'application-stats.json'),
   checklist: path.join(DATA_DIR, 'cc-checklist.json'),
   wom: path.join(DATA_DIR, 'wom-sync-alerts.json'),
@@ -203,6 +203,14 @@ function readStores(files = FILES) {
   const out = {};
   for (const [k, f] of Object.entries(files)) {
     out[k] = k === 'conversations' ? readStoreOrEmpty(f, () => ({ conversations: {} })) : readStore(f);
+  }
+  // Membership comes through the store door, never the file: the
+  // door hands back this guild's record map, so wrap it in the
+  // whole-file shape the counters expect. A caller that passes its
+  // own membership entry in the files map (the test seam) keeps the
+  // file read above.
+  if (!('membership' in out)) {
+    out.membership = { [config.guildId]: store.getMembership(config.guildId) };
   }
   return out;
 }

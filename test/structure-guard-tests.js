@@ -75,6 +75,39 @@ test('FEATURES.md exists and names every branch folder', () => {
   for (const folder of BRANCH_FOLDERS) assert.ok(features.includes(`src/${folder}/`), `FEATURES.md never points into src/${folder}/`);
 });
 
+// Membership door closure (Stage 3, Dec 22, 2026): the recorded
+// standing file is named only by the two files that own it:
+// src/store.js (the door every reader and writer goes through)
+// and src/membership.js (the membership service). Any other src
+// file that needs standing reads it through store.getMembership
+// and writes it through store.setMembershipStanding, so the file
+// keeps exactly one home. One named exception, with its reason:
+// src/commands.js stats the file by name for the owner status
+// embed's freshness line; it never reads the record.
+const MEMBERSHIP_DOOR_FILES = new Set(['store.js', 'membership.js']);
+const MEMBERSHIP_NAME_EXCEPTIONS = new Map([
+  ['commands.js', 'owner status embed stats the file by name for a freshness line; never reads the record'],
+]);
+
+function walkJs(dir) {
+  const out = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...walkJs(p));
+    else if (e.isFile() && e.name.endsWith('.js')) out.push(p);
+  }
+  return out;
+}
+
+test('the membership file is named only by the files that own it', () => {
+  for (const file of walkJs(SRC)) {
+    const rel = path.relative(SRC, file).split(path.sep).join('/');
+    if (MEMBERSHIP_DOOR_FILES.has(rel) || MEMBERSHIP_NAME_EXCEPTIONS.has(rel)) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(!text.includes('membership.json'), `${rel} names the membership file: read standing through store.getMembership instead, or list an exception here with its reason`);
+  }
+});
+
 // The smoke sandbox copies only src/, tools/, and test/, so the
 // services/ checks below stand down there and bite in the real tree.
 test('every folder in services/ is a named service home', () => {

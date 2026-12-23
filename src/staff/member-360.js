@@ -285,8 +285,8 @@ function buildCardData(userId, readers) {
 // (or null when they are not in the server).
 function liveReaders(guildId, member) {
   return {
-    // data/membership.json: the store's own reader (store.js owns the
-    // record; src/membership.js holds no record reader).
+    // The membership record: the store's own reader (store.js owns
+    // the record; src/membership.js holds no record reader).
     standingRecord: (userId) => {
       const map = store.getMembership(guildId);
       return map[userId] || null;

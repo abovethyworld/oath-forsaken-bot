@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('../config');
+const store = require('../store');
 const jobStatus = require('../job-status');
 const { getStats } = require('../cards/wom');
 const { isStaff } = require('../utils');
@@ -19,7 +20,6 @@ const { isStaff } = require('../utils');
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const CSV_FILE = path.join(DATA_DIR, 'comp-roster.csv');
 const NAMES_FILE = path.join(DATA_DIR, 'comp-names.txt');
-const MEMBERSHIP_FILE = path.join(DATA_DIR, 'membership.json');
 const LINKS_FILE = path.join(DATA_DIR, 'rsn-links.json');
 const GROUP_FILE = path.join(DATA_DIR, 'wom-group.json');
 const FRIENDS_FILE = path.join(DATA_DIR, 'friends.json');
@@ -199,8 +199,7 @@ async function refreshCompRoster(guild) {
   }
   refreshing = (async () => {
     try {
-      const membership = readJson(MEMBERSHIP_FILE, {});
-      const guildRecords = membership[config.guildId] || {};
+      const guildRecords = store.getMembership(config.guildId);
       const standings = {};
       for (const [userId, rec] of Object.entries(guildRecords)) {
         if (rec && (rec.standing === 'member' || rec.standing === 'guest')) standings[userId] = rec.standing;

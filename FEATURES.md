@@ -33,6 +33,11 @@ branch quietly reading or writing one of these without saying so.
 1. **The membership record** (`data/membership.json`) - who is a
    member, guest, Friend, or removed. Written by Applications,
    Set Standing, and the role watch. Read by nearly every branch.
+   The door is closed (Stage 3): the file is named only by
+   `src/store.js` and `src/membership.js`; every reader goes
+   through `store.getMembership` (the promotion snapshot/restore
+   pair lives in the store too), and the structure guard holds
+   the line.
 2. **The RSN link store** (`data/rsn-links.json`) - which RuneScape
    names belong to which member. Written by approvals, staff links,
    website link requests, plugin sync, and the rename watch.

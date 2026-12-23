@@ -2402,11 +2402,9 @@ function lbExtras(dataDir) {
   // sources wom-warm uses), so the hand file is only an extra.
   const { entryRsns } = require('../membership');
   const links = rd('rsn-links.json') || {};
-  const recs = rd('membership.json') || {};
-  for (const guild of Object.values(recs)) {
-    for (const [userId, rec] of Object.entries(guild && typeof guild === 'object' ? guild : {})) {
-      if (rec && rec.standing === 'member') out.members.push(...entryRsns(links[userId]));
-    }
+  const recs = require('../store').getMembership(config.guildId);
+  for (const [userId, rec] of Object.entries(recs)) {
+    if (rec && rec.standing === 'member') out.members.push(...entryRsns(links[userId]));
   }
   return out;
 }

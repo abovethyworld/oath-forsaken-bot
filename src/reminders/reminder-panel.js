@@ -11,7 +11,7 @@
 //
 //  - Not applied: members holding the "Not in the Clan Yet" marker
 //    role (src/reminders/not-in-clan.js) with no standing record in
-//    data/membership.json. Stages: Day 1, Day 3, Day 7 after the
+//    the membership record. Stages: Day 1, Day 3, Day 7 after the
 //    server join date (data/join-dates.json first-ever date when
 //    known, else member.joinedAt).
 //  - Guests: members whose recorded standing is "guest". Stages:
