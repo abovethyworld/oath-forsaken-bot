@@ -1,61 +1,68 @@
 #!/usr/bin/env bash
 # Deploy the card service from this repo to the bot VM.
 #
-# The repo copy (card_service.py beside this script) is the source
-# of truth. The live file runs at /var/www/oathforsaken/tools/
-# card_service.py on the bot VM under oathforsaken-cards.service.
+# The repo copies (card_service.py, panel/, board_card_handler.py
+# beside this script) are the source of truth. The live home is
+# /opt/oath-forsaken-bot/services/card-service/ on the bot VM
+# under oathforsaken-cards.service (moved there Dec 23, 2026; the
+# old website-folder copy stays as the fallback).
 #
-# Steps: back up the outgoing live file to a dated .bak beside it,
-# copy the repo file over the live path, restart the service, then
-# verify with a real render (a small /lore card must come back as
-# a PNG). See README.md in this folder for the full picture.
+# Steps: back up the outgoing live files to dated .bak copies in
+# the live home, copy the repo files over, restart the service,
+# then verify with real renders (lore, total, and board cards
+# must each come back as a PNG). See README.md in this folder.
 set -euo pipefail
 
 VM_USER="ubuntu"
 VM_HOST="151.145.33.218"
 SSH_KEY="$HOME/.ssh/oathbreakers/vm.key"
 KNOWN_HOSTS="$HOME/.ssh/oathbreakers/known_hosts"
-LIVE_PATH="/var/www/oathforsaken/tools/card_service.py"
+LIVE_HOME="/opt/oath-forsaken-bot/services/card-service"
 SERVICE="oathforsaken-cards.service"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SOURCE_FILE="$SCRIPT_DIR/card_service.py"
 
 SSH_OPTS=(-i "$SSH_KEY" -o "UserKnownHostsFile=$KNOWN_HOSTS")
 STAMP="$(date +%Y%m%d-%H%M%S)"
-BACKUP_PATH="${LIVE_PATH}.bak-${STAMP}"
 
-echo "Backing up the live file to ${BACKUP_PATH}"
+echo "Backing up the live files with stamp ${STAMP}"
 ssh "${SSH_OPTS[@]}" "${VM_USER}@${VM_HOST}" \
-  "cp '${LIVE_PATH}' '${BACKUP_PATH}'"
+  "sudo cp '${LIVE_HOME}/card_service.py' '${LIVE_HOME}/card_service.py.bak-${STAMP}' && sudo cp '${LIVE_HOME}/board_card_handler.py' '${LIVE_HOME}/board_card_handler.py.bak-${STAMP}' && sudo cp -a '${LIVE_HOME}/panel' '${LIVE_HOME}/panel.bak-${STAMP}'"
 
-echo "Copying the repo file to ${VM_HOST}:${LIVE_PATH}"
-scp "${SSH_OPTS[@]}" "$SOURCE_FILE" "${VM_USER}@${VM_HOST}:${LIVE_PATH}"
+echo "Copying the repo files to ${VM_HOST}:${LIVE_HOME}"
+scp "${SSH_OPTS[@]}" "$SCRIPT_DIR/card_service.py" "$SCRIPT_DIR/board_card_handler.py" "${VM_USER}@${VM_HOST}:/tmp/"
+scp -r "${SSH_OPTS[@]}" "$SCRIPT_DIR/panel" "${VM_USER}@${VM_HOST}:/tmp/card-panel-new"
+ssh "${SSH_OPTS[@]}" "${VM_USER}@${VM_HOST}" \
+  "sudo mv /tmp/card_service.py /tmp/board_card_handler.py '${LIVE_HOME}/' && sudo rm -rf '${LIVE_HOME}/panel' && sudo mv /tmp/card-panel-new '${LIVE_HOME}/panel' && sudo chown -R clan-cards:clan-cards '${LIVE_HOME}'"
 
 echo "Restarting ${SERVICE}"
 ssh "${SSH_OPTS[@]}" "${VM_USER}@${VM_HOST}" \
   "sudo systemctl restart '${SERVICE}'"
 
-echo "Verifying with a render"
+echo "Verifying with renders"
 ssh "${SSH_OPTS[@]}" "${VM_USER}@${VM_HOST}" '
-  out="$(mktemp)"
-  trap "rm -f \"$out\"" EXIT
-  magic=""
+  render() {
+    out="$(mktemp)"
+    code="$(curl -s -o "$out" -w "%{http_code}" -X POST "http://127.0.0.1:8902$1" \
+      -H "Content-Type: application/json" -d "$2" || true)"
+    magic="$(head -c 4 "$out" | od -An -tx1 | tr -d " \n")"
+    rm -f "$out"
+    [ "$code" = "200" ] && [ "$magic" = "89504e47" ]
+  }
+  ok=0
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if curl -sS -X POST "http://127.0.0.1:8902/lore" \
-        -H "Content-Type: application/json" \
-        -d "{\"title\":\"Deploy check\",\"text\":\"Card service render check.\"}" \
-        -o "$out" 2>/dev/null; then
-      magic="$(head -c 4 "$out" | od -An -tx1 | tr -d " \n")"
-      [ "$magic" = "89504e47" ] && break
+    if render /api/cards/lore "{\"title\":\"Deploy check\",\"text\":\"Card service render check.\"}" \
+       && render /api/cards/total "{\"levels\":[50,50,50,50,50,50,50,50,50,50,50,50,50,50,50,50,50,50,50,50,50,50,50,50],\"total\":1200}" \
+       && render /api/cards/board "{\"title\":\"Deploy check\",\"rsn\":\"Tester\",\"done\":0,\"total\":1,\"cols\":5,\"goal\":null,\"tiles\":[{\"label\":\"Tile\",\"detail\":\"\",\"pct\":0,\"done\":false,\"icon\":null,\"letter\":\"T\"}]}"; then
+      ok=1; break
     fi
     sleep 1
   done
-  if [ "$magic" != "89504e47" ]; then
-    echo "render check failed: the service did not return a PNG" >&2
+  if [ "$ok" != "1" ]; then
+    echo "render check failed: lore/total/board did not all return PNGs" >&2
     exit 1
   fi
-  echo "render check ok (PNG returned)"
+  echo "render checks ok (lore, total, board PNGs returned)"
 '
 
-echo "Done. The previous live file is kept at ${BACKUP_PATH}"
+echo "Done. The previous live files are kept in ${LIVE_HOME} with the .bak-${STAMP} stamp."

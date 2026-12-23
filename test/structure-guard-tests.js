@@ -39,7 +39,7 @@ const BRANCH_FOLDERS = new Set([
 // VM). Each home is named here on purpose, with the files it
 // promises to hold, the same way loose src/ files are listed above.
 const SERVICE_HOMES = new Map([
-  ['card-service', ['card_service.py', 'README.md', 'deploy-card-service.sh']],
+  ['card-service', ['card_service.py', 'README.md', 'deploy-card-service.sh', 'board_card_handler.py', 'panel/render_total.py', 'panel/index.json', 'panel/template.png']],
 ]);
 
 const SERVICES = path.join(__dirname, '..', 'services');

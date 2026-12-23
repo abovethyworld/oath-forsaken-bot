@@ -10,16 +10,34 @@ this service is a pure renderer with no data access of its own, so
 there is one card look across the site and the bot. Every response
 is a PNG.
 
+## What lives here
+
+- `card_service.py` - the service itself (routes in its header).
+- `panel/` - the total-level panel renderer (`render_total.py` plus
+  its baked picture pieces), imported by the service for
+  `/api/cards/total`. Homed here Dec 23, 2026; before that it lived
+  only in the website's tools folder.
+- `board_card_handler.py` - the Goal Board share-card renderer
+  (`render_board`, `/api/cards/board`). Its source of truth used to
+  sit in the website repo as a drop-in file; it runs inside this
+  service, so it lives here now. The website keeps only its API
+  call.
+
 ## Where it runs
 
-- Live file: `/var/www/oathforsaken/tools/card_service.py` on the
+- Live home: `/opt/oath-forsaken-bot/services/card-service/` on the
   bot VM (151.145.33.218), under the `oathforsaken-cards.service`
-  systemd unit.
+  systemd unit (moved there Dec 23, 2026; it previously ran from
+  the website's folder, `/var/www/oathforsaken/tools/`, whose copy
+  stays in place as the 24h fallback).
 - Binds `127.0.0.1:8902` (stdlib + Pillow). nginx proxies
   `https://oathforsaken.cc/api/cards/` to it.
-- Card art and fonts come from the site's asset tree
-  (`CARD_ASSETS`, default `/var/www/oathforsaken/assets`); the
-  service reads them in place and ships none of its own.
+- Card art and fonts are the service's own copies in the live
+  home's `assets/` folder (`CARD_ASSETS` points there): the
+  PirataOne and Rye fonts, the Cinzel/Inter font set, the mascot
+  poster, the wax seal, and the skill / boss / rank-icon /
+  wrapped art sets. A website rebuild can no longer break bot
+  cards by renaming its built assets.
 
 ## How the bot calls it
 
@@ -33,22 +51,22 @@ plain embeds.
 
 ## This repo copy is the source of truth
 
-`card_service.py` here is byte-identical to the live file. Edit it
-here, commit, then deploy. Before this home existed the live file
-was kept only on the VM with dated `.bak` backups beside it; those
-backups stay on the VM as history, but no change starts there any
-more.
+`card_service.py`, `panel/`, and `board_card_handler.py` here are
+byte-identical to the live files. Edit them here, commit, then
+deploy. The asset copies in the live home are deployed from the
+website's asset tree once (Dec 23, 2026) and are not tracked here;
+refresh them by copying the same set again.
 
 ## Deploy
 
 Run `deploy-card-service.sh` from this folder (or anywhere; it
 finds its own path). It:
 
-1. Backs up the outgoing live file on the VM to a dated `.bak`
-   beside it (`card_service.py.bak-YYYYMMDD-HHMMSS`).
-2. Copies the repo file over the live path.
+1. Backs up the outgoing live files on the VM to dated `.bak`
+   copies in the live home.
+2. Copies the repo files into the live home.
 3. Restarts `oathforsaken-cards.service`.
-4. Verifies with a real render: POSTs a small `/lore` card to the
-   service on the VM and checks the answer is a PNG. If the check
-   fails, the script says so and the `.bak` is the rollback: copy
-   it back over the live path and restart the service.
+4. Verifies with real renders: a lore card, a total card, and a
+   board card must each come back as a PNG. If a check fails, the
+   script says so and the `.bak` copies are the rollback: copy
+   them back and restart the service.
