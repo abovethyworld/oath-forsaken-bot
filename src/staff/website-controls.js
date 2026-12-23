@@ -154,12 +154,9 @@ async function handleWebsiteControlsButton(interaction) {
     await interaction.reply({ content: 'The record could not be saved. Nothing changed.', ephemeral: true });
     return;
   }
-  // Standing changed: the comp roster follows membership.
-  try {
-    require('../competitions/comp-roster').scheduleRefresh(interaction.guild);
-  } catch (e) {
-    console.error(`${TAG} comp roster refresh failed:`, e.message);
-  }
+  // Standing changed: the comp roster follows membership through
+  // the standing.changed announcement the reconcile below emits
+  // (Dec 23, 2026, fix-all round 2 - no direct call here).
   // And the dependent systems reconcile in the same action
   // (src/leavers/standing-reconcile.js): checklist work and WOM Sync cases
   // the new standing makes stale are closed, not left for a sweep.
@@ -200,11 +197,8 @@ async function handleFriendMove(interaction, targetId) {
     await interaction.reply({ content: 'The record could not be saved. Nothing changed.', ephemeral: true });
     return;
   }
-  try {
-    require('../competitions/comp-roster').scheduleRefresh(interaction.guild);
-  } catch (e) {
-    console.error(`${TAG} comp roster refresh failed:`, e.message);
-  }
+  // The comp roster refresh rides the standing.changed
+  // announcement the reconcile below emits (Dec 23, 2026).
   const reconcile = require('../leavers/standing-reconcile');
   const summary = await reconcile.reconcileStandingSwap(interaction.client, interaction.guild, targetId, 'friend');
   const note = reconcile.summaryLine(summary);

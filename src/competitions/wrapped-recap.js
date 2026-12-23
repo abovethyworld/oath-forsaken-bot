@@ -43,6 +43,10 @@ const compReader = require('./comp-reader');
 // The live example: the BOTW that ended Dec 18, 2026 (HT Zulrah,
 // LT Barrows). These two ids ARE the record of that week.
 const COMP_IDS = [169934, 169731];
+
+// Drop notes store (see the drop-slide read below): keyed by
+// Loot-Tracker post id, one note per drop screenshot.
+const DROP_NOTES_FILE = path.join(__dirname, '..', '..', 'data', 'drop-notes.json');
 const CACHE_MS = 10 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NO_MENTIONS = { parse: [] };
@@ -662,13 +666,17 @@ function buildRecap({ comps, snapshots = [], drops = null, deaths = null, pbs = 
     s.footer = `OATH FORSAKEN · SLIDE ${i + 1} OF ${slides.length}`;
     if (Array.isArray(s.receipts)) s.receipts = s.receipts.filter(Boolean);
     // Drop notes (Dec 20, 2026: the drop slide shows the
-    // clog luck): a drop whose post carries a note in config
-    // (wrappedRecap.dropNotes, keyed by the Loot-Tracker post id)
-    // wears its luck score, its KC line and its item icon on the
-    // slide. The feed itself carries none of the three; the note
-    // is the record, read off the player's own drop screenshot.
+    // clog luck): a drop whose post carries a note in the data
+    // store (data/drop-notes.json, keyed by the Loot-Tracker post
+    // id; moved out of config.json Dec 23, 2026 and read through
+    // the store door, so a corrupt file quarantines and alerts
+    // instead of silently reading as no notes) wears its luck
+    // score, its KC line and its item icon on the slide. The feed
+    // itself carries none of the three; the note is the record,
+    // read off the player's own drop screenshot.
     if (s.id === 'drops' && s.dropId) {
-      const notes = (config && config.wrappedRecap && config.wrappedRecap.dropNotes) || {};
+      const notes = require('../store').loadJsonSafe(DROP_NOTES_FILE, () => ({}),
+        (v) => !!v && typeof v === 'object' && !Array.isArray(v));
       const note = notes[s.dropId];
       if (note) {
         if (Number.isFinite(note.score)) s.score = note.score;

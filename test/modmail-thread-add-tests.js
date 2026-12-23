@@ -8,6 +8,8 @@
 // Stubs only: fake client/guild/thread/user. State writes land in
 // the sandbox data/ when run under tools/run-suites.sh. No Discord.
 const assert = require('node:assert');
+process.env.MODMAIL_OWNER_USER_ID = '100000000000000001'; // synthetic fixture owner (real id lives in env, Dec 23, 2026)
+process.env.MODMAIL_THREAD_ADD_EXCLUDED_USER_IDS = '100000000000000003,100000000000000004';
 
 // deleteThreadNotification would fetch real channel messages; stub
 // it to a recorder. Everything else in utils stays real.
@@ -253,16 +255,16 @@ test('thread member fetch failure: no adds attempted, the open still completes w
 
 test('excluded accounts (owner ruling, Dec 11, 2026) are never added, even holding a staff role', async () => {
   const user = reset();
-  const [itsnickss, nikolai] = [...modmail.THREAD_ADD_EXCLUDED_USER_IDS];
-  assert.ok(itsnickss && nikolai, 'exclusion set holds both accounts');
+  const [exclA, exclB] = [...modmail.THREAD_ADD_EXCLUDED_USER_IDS];
+  assert.ok(exclA && exclB, 'exclusion set holds both accounts');
   const roleMembers = new Map(STAFF.map((r) => [r, new Map()]));
   // Both excluded accounts hold Chaos Machinist alongside a keeper.
-  roleMembers.set(STAFF[4], new Map([[itsnickss, {}], [nikolai, {}], ['nick-free-staff', {}]]));
+  roleMembers.set(STAFF[4], new Map([[exclA, {}], [exclB, {}], ['cm-keeper', {}]]));
   roleMembers.set(STAFF[3], new Map([['louie1', {}]]));
   const { client } = makeClient({ roleMembers });
   await modmail.openConversation(client, user, 'user');
-  assert.deepStrictEqual(adds(), ['louie1', 'nick-free-staff']);
-  assert.ok(!threadMemberIds.has(itsnickss) && !threadMemberIds.has(nikolai));
+  assert.deepStrictEqual(adds(), ['louie1', 'cm-keeper']);
+  assert.ok(!threadMemberIds.has(exclA) && !threadMemberIds.has(exclB));
 });
 
 test('ensure is a no-op and never throws on missing pieces', async () => {

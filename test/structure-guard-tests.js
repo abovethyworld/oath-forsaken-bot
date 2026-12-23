@@ -19,7 +19,7 @@ const LOOSE_OK = new Set([
   'db.js', // the Stage 5 SQLite backend under store.js: storage only, every door stays in store.js
   'events.js', // the Stage 6 trunk event bus: branches announce, subscribers are wired only in this file
   // shared roots (membership record, RSN link store home, CC checklist)
-  'membership.js', 'rsn-links.js', 'cc-checklist.js', 'actionable.js',
+  'membership.js', 'rsn-links.js', 'wom-group.js', 'cc-checklist.js', 'actionable.js',
   'teams.js', // the team finder itself; the RSN link store already moved to src/rsn-links.js (the re-export shim inside teams.js is the leftover bridge)
   // shared helpers
   'utils.js', 'guild-cache.js', 'panel-store.js', 'join-dates.js',
@@ -131,30 +131,19 @@ test('FEATURES.md names every service home', () => {
   for (const home of SERVICE_HOMES.keys()) assert.ok(features.includes(`services/${home}/`), `FEATURES.md never points into services/${home}/`);
 });
 
-// RSN link store and WOM group list doors (Dec 23, 2026): both
-// records have exactly one writer each (src/rsn-links.js and
-// src/website/friends.js), but direct readers exist and are named
-// in FEATURES.md. This guard holds that list: a src file whose code
-// (comments stripped) names either data file must be the owner or
-// on the explicit allow-list below, so a NEW direct reader fails
-// here until it is named in the guard and in FEATURES.md. Routing
-// the listed readers through the doors is held work, not done work.
+// RSN link store and WOM group list doors (Dec 23, 2026; routing
+// completed the same day, fix-all round 2): every reader goes
+// through the door - src/rsn-links.js for the link store,
+// src/wom-group.js for the group list (whose one writer stays
+// src/website/friends.js). The direct-reader allow-lists are
+// EMPTY on purpose: a src file whose code (comments stripped)
+// names either data file must be an owner below, so any new
+// direct reader fails here and must be routed through the door
+// instead.
 const RSN_LINKS_OWNER = 'rsn-links.js';
-const RSN_LINKS_DIRECT_READERS = new Map([
-  ['membership.js', 'names the file for its membership check'],
-  ['character/character.js', 'pet sync reads the link store directly'],
-  ['competitions/comp-roster.js', 'names the file for the comp roster build'],
-  ['staff/rsn-lookup.js', 'the RSN lookup panel reads the link store directly'],
-  ['profile-warm.js', 'the warm-up sweep reads the link store directly'],
-  ['cards/showoff.js', 'leaderboard extras read the link store directly'],
-]);
-const WOM_GROUP_OWNER = 'website/friends.js';
-const WOM_GROUP_DIRECT_READERS = new Map([
-  ['membership.js', 'the membership test reads the group list directly'],
-  ['competitions/comp-roster.js', 'the comp roster build reads the group list directly'],
-  ['profile-warm.js', 'the warm-up sweep reads the group list directly'],
-  ['cards/showoff.js', 'ranked names read the group list directly'],
-]);
+const RSN_LINKS_DIRECT_READERS = new Map([]);
+const WOM_GROUP_OWNERS = new Set(['wom-group.js', 'website/friends.js']);
+const WOM_GROUP_DIRECT_READERS = new Map([]);
 
 function codeOnly(text) {
   return text.split('\n').map((line) => line.split('//')[0]).join('\n');
@@ -164,15 +153,15 @@ test('rsn-links.json is named in code only by its owner or a named direct reader
   for (const file of walkJs(SRC)) {
     const rel = path.relative(SRC, file).split(path.sep).join('/');
     if (rel === RSN_LINKS_OWNER || RSN_LINKS_DIRECT_READERS.has(rel)) continue;
-    assert.ok(!codeOnly(fs.readFileSync(file, 'utf8')).includes('rsn-links.json'), `${rel} names rsn-links.json in code: read through src/rsn-links.js instead, or name it as a direct reader here and in FEATURES.md`);
+    assert.ok(!codeOnly(fs.readFileSync(file, 'utf8')).includes('rsn-links.json'), `${rel} names rsn-links.json in code: read through src/rsn-links.js instead`);
   }
 });
 
-test('wom-group.json is named in code only by its owner or a named direct reader', () => {
+test('wom-group.json is named in code only by its owners', () => {
   for (const file of walkJs(SRC)) {
     const rel = path.relative(SRC, file).split(path.sep).join('/');
-    if (rel === WOM_GROUP_OWNER || WOM_GROUP_DIRECT_READERS.has(rel)) continue;
-    assert.ok(!codeOnly(fs.readFileSync(file, 'utf8')).includes('wom-group.json'), `${rel} names wom-group.json in code: read through the named readers instead, or name it as a direct reader here and in FEATURES.md`);
+    if (WOM_GROUP_OWNERS.has(rel) || WOM_GROUP_DIRECT_READERS.has(rel)) continue;
+    assert.ok(!codeOnly(fs.readFileSync(file, 'utf8')).includes('wom-group.json'), `${rel} names wom-group.json in code: read through src/wom-group.js instead`);
   }
 });
 

@@ -576,11 +576,9 @@ async function handleStandingWatchButton(interaction) {
     await interaction.reply({ content: 'The record could not be saved. Nothing changed.', ephemeral: true });
     return;
   }
-  try {
-    require('../competitions/comp-roster').scheduleRefresh(guild);
-  } catch (e) {
-    console.error(`${TAG} comp roster refresh failed:`, e.message);
-  }
+  // No direct comp-roster call here (Dec 23, 2026, fix-all round
+  // 2): the reconcile below announces standing.changed, and the
+  // roster refresh is one of its subscribers in src/events.js.
   const reconcile = require('./standing-reconcile');
   const summary = await reconcile.reconcileStandingSwap(interaction.client, guild, id, implied);
   const note = reconcile.summaryLine(summary);

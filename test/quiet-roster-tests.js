@@ -370,7 +370,7 @@ const memberOf = (roleIds) => ({ roles: { cache: new Collection(roleIds.map((r) 
 const fakeGuildForIx = () => {
   const cache = new Collection();
   const ownerMember = {
-    id: '385447896822054913', displayName: 'Owner',
+    id: '100000000000000001', displayName: 'Owner',
     user: { bot: false }, roles: { cache: new Collection() },
   };
   cache.set(ownerMember.id, ownerMember);
@@ -425,7 +425,7 @@ test('card button: an owner press re-renders the card in place', async () => {
 test('card button: the ack lands before the member fetch, and a rate-limited fetch still renders', async () => {
   const cache = new Collection();
   const ownerMember = {
-    id: '385447896822054913', displayName: 'Owner',
+    id: '100000000000000001', displayName: 'Owner',
     user: { bot: false }, roles: { cache: new Collection() },
   };
   cache.set(ownerMember.id, ownerMember);

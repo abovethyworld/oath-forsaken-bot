@@ -3,6 +3,10 @@
 // Pure logic only. No Discord connection needed.
 
 const assert = require('node:assert');
+process.env.REMINDERS_PING_USER_ID = '100000000000000001'; // synthetic fixture ids (real ids live in env, Dec 23, 2026)
+process.env.REMINDERS_EXCLUDE_USER_IDS = '100000000000000002';
+process.env.MODMAIL_OWNER_USER_ID = '100000000000000001';
+process.env.MODMAIL_THREAD_ADD_EXCLUDED_USER_IDS = '100000000000000003,100000000000000004';
 const config = require('../src/config');
 const {
   stageFor,

@@ -62,7 +62,7 @@ const config = require('../config');
 const store = require('../store');
 const { safeFetch, buildPromotionWelcome, bottomRankEntry, rankShortName, heldRankShortOf } = require('../utils');
 const { addEntry: addCcEntry } = require('../cc-checklist');
-const { getRsnEntry } = require('../teams');
+const { getRsnEntry } = require('../rsn-links'); // the link store's door directly, not the teams re-export shim
 const { loadSettled, isUserSettled } = require('../wom-sync/sync-settled');
 const panel = require('../ranks/role-sync-panel');
 
@@ -238,11 +238,10 @@ async function applyPromotion(client, guild, userId, member, { welcome }) {
   } else {
     console.error('[role-watch] No bottom tenure rank in config; CC checklist entry skipped for', userId);
   }
-  try {
-    require('../competitions/comp-roster').scheduleRefresh(guild);
-  } catch (e) {
-    console.error('[role-watch] Comp roster refresh failed:', e.message);
-  }
+  // The standing write above is announced, not called out
+  // directly (Dec 23, 2026, fix-all round 2): standing.changed
+  // subscribers (comp roster, WOM Sync) react in src/events.js.
+  await require('../events').emit('standing.changed', { client, guild, userId, to: 'member' });
   if (welcome) await postWelcome(client, guild, userId);
   return true;
 }
@@ -275,11 +274,7 @@ async function applyDemotion(client, guild, userId, member) {
       }
     }
   }
-  try {
-    require('../competitions/comp-roster').scheduleRefresh(guild);
-  } catch (e) {
-    console.error('[role-watch] Comp roster refresh failed:', e.message);
-  }
+  await require('../events').emit('standing.changed', { client, guild, userId, to: 'guest' });
   return rankRemoved;
 }
 

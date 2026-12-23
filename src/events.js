@@ -109,8 +109,12 @@ on('application.decided', 'womSync.clearApplicantCase', async ({ client, userId,
 // ---------------------------------------------------------------------
 // member.left — Leavers (src/leavers/leaver-cleanup.js) announces
 // a case opened for a departure, by server leave or by the staff
-// panel Remove. Payload: { client, guild, userId, via, opened }
-// where opened is the case snapshot (null when nothing opened).
+// panel Remove; Applications (src/applications/recruit.js) also
+// announces it when an applicant with an open application leaves.
+// Payload: { client, guild, userId, via, opened, sweptEntries }
+// where opened is the case snapshot (null when nothing opened)
+// and sweptEntries are the checklist entries the case open swept
+// (for the champions guard clear).
 // member.returned — the matching announcement when a case is
 // restored. Payload: { client, guild, userId }.
 // ---------------------------------------------------------------------
@@ -140,12 +144,52 @@ on('member.left', 'womSync.clanRemoveCase', async ({ client, userId, via, opened
   });
 });
 
+// Competitions: the comp roster follows membership, so a departure
+// (and a restore) rebuilds it. The ONE path for this trigger since
+// Dec 23, 2026 (fix-all round 2): every former direct
+// scheduleRefresh call site now announces member.left /
+// member.returned / standing.changed / application.decided and
+// lands here. The panel snapshot announcement (skipPanelRefresh)
+// is the second announcement of the same departure, so refresh
+// subscribers stand down on it, exactly like the panel refresh.
+async function compRosterRefresh({ guild, skipPanelRefresh }) {
+  if (skipPanelRefresh || !guild) return;
+  require('./competitions/comp-roster').scheduleRefresh(guild);
+}
+on('member.left', 'competitions.compRosterRefresh', compRosterRefresh);
+on('member.returned', 'competitions.compRosterRefresh', compRosterRefresh);
+on('standing.changed', 'competitions.compRosterRefresh', async ({ guild }) => {
+  if (!guild) return;
+  require('./competitions/comp-roster').scheduleRefresh(guild);
+});
+
+// Champions: checklist entries swept by a departure take their
+// ccFiled guards with them, so a restored winner's title can be
+// filed again. The swept entries ride the announcement
+// (sweptEntries); announcements without them clear nothing.
+on('member.left', 'champions.clearFiledGuards', async ({ sweptEntries }) => {
+  if (!Array.isArray(sweptEntries) || !sweptEntries.length) return 0;
+  return require('./competitions/champions').clearFiledGuardsForRemoved(sweptEntries);
+});
+
+// WOM Sync: a departure closes the application-era applicant name
+// case too (the applicant-leave path in recruit announces
+// member.left for exactly this). For a recorded member the case
+// was already cleared at decision time, so the clear is a no-op.
+on('member.left', 'womSync.clearApplicantCase', async ({ client, userId }) => {
+  return !!(await require('./wom-sync/wom-sync-alerts').clearApplicantNameCase(client, userId));
+});
+
 // ---------------------------------------------------------------------
-// standing.changed — the Membership service announces a recorded
-// standing swap (Set standing on the panels, the standing watch).
-// Emitted by src/leavers/standing-reconcile.js after its own legs
-// run. Payload: { client, guild, userId, to } with to one of
-// 'member' | 'guest' | 'friend'.
+// standing.changed — a recorded standing swap (Set standing on
+// the panels, the standing watch, role-watch promotions and
+// demotions, the Become a Member promotion). Emitted by
+// src/leavers/standing-reconcile.js after its own legs run, and
+// directly by the flows that write standing without a reconcile
+// (role-watch, the member promotion). Payload:
+// { client, guild, userId, to, removedEntries } with to one of
+// 'member' | 'guest' | 'friend'; removedEntries carries the grant
+// entries the reconcile closed (away swaps only).
 // ---------------------------------------------------------------------
 
 // WOM Sync: a swap TO member clears the application-era applicant
@@ -161,6 +205,16 @@ on('standing.changed', 'womSync.clearApplicantCase', async ({ client, userId, to
 on('standing.changed', 'womSync.refreshPanel', async ({ client }) => {
   if (!client) return;
   await require('./wom-sync/wom-sync-alerts').refreshPanel(client);
+});
+
+// Champions: grant entries the standing reconcile closed on an
+// away swap take their ccFiled guards with them, the same clear
+// the leaver sweep runs. The closed entries ride the announcement
+// (removedEntries, passed by standing-reconcile); a swap to
+// member passes none and clears nothing.
+on('standing.changed', 'champions.clearFiledGuards', async ({ removedEntries }) => {
+  if (!Array.isArray(removedEntries) || !removedEntries.length) return 0;
+  return require('./competitions/champions').clearFiledGuardsForRemoved(removedEntries);
 });
 
 module.exports = { emit, on, subscribers, bus };

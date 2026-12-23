@@ -11,6 +11,7 @@
 // thread/guild/interaction, Bot Health recorded. No Discord, no
 // data/ writes.
 const assert = require('node:assert');
+process.env.MODMAIL_THREAD_ADD_EXCLUDED_USER_IDS = '100000000000000003,100000000000000004'; // synthetic fixture exclusions (real ids live in env, Dec 23, 2026)
 
 // In-memory ticket records in place of the real store's ticket rows.
 const ticketRecords = new Map();
@@ -273,24 +274,24 @@ test('ensure is a no-op and never throws on missing pieces', async () => {
   assert.deepStrictEqual(adds(), []);
 });
 
-test('exclusion: both of Nick\'s accounts are skipped even as Chaos Machinist holders; a non-Nick Chaos Machinist holder is still added', async () => {
+test('exclusion: both excluded accounts are skipped even as Chaos Machinist holders; a non-excluded Chaos Machinist holder is still added', async () => {
   reset();
-  const NICK_A = '1222683261457797121'; // itsnickss
-  const NICK_B = '102620354731585536'; // nikolai
-  assert.ok(tickets.THREAD_ADD_EXCLUDED_USER_IDS.has(NICK_A), 'exclusion set carries itsnickss (shared config list)');
-  assert.ok(tickets.THREAD_ADD_EXCLUDED_USER_IDS.has(NICK_B), 'exclusion set carries nikolai (shared config list)');
+  const EXCL_A = '100000000000000003';
+  const EXCL_B = '100000000000000004';
+  assert.ok(tickets.THREAD_ADD_EXCLUDED_USER_IDS.has(EXCL_A), 'exclusion set carries excluded account A (shared env list)');
+  assert.ok(tickets.THREAD_ADD_EXCLUDED_USER_IDS.has(EXCL_B), 'exclusion set carries excluded account B (shared env list)');
   const roleMembers = new Map([
     [STAFF[0], new Map([['owner1', {}]])],
     [STAFF[1], new Map()],
     [STAFF[2], new Map()],
     [STAFF[3], new Map([['louie1', {}]])],
-    // Chaos Machinist: both of Nick's accounts plus another holder.
-    [STAFF[4], new Map([[NICK_A, {}], [NICK_B, {}], ['cmOther1', {}]])],
+    // Chaos Machinist: both excluded accounts plus another holder.
+    [STAFF[4], new Map([[EXCL_A, {}], [EXCL_B, {}], ['cmOther1', {}]])],
   ]);
   const guild = makeGuild({ roleMembers });
   await tickets.handleTicketButton(makeInteraction(guild));
-  assert.deepStrictEqual(adds(), ['owner1', 'louie1', 'cmOther1'], 'non-Nick holders added, Nick skipped, the member never');
-  assert.ok(!threadMemberIds.has(NICK_A) && !threadMemberIds.has(NICK_B), 'neither Nick account is a thread member');
+  assert.deepStrictEqual(adds(), ['owner1', 'louie1', 'cmOther1'], 'non-excluded holders added, excluded accounts skipped, the member never');
+  assert.ok(!threadMemberIds.has(EXCL_A) && !threadMemberIds.has(EXCL_B), 'neither excluded account is a thread member');
   assert.strictEqual(pings().length, 1, 'opening ping still posted');
   assert.strictEqual(convRecord('thread1').userId, 'creator1', 'conversation still recorded');
 });

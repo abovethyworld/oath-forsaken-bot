@@ -4,6 +4,7 @@
 // node test/comp-reminders-tests.js
 'use strict';
 const assert = require('node:assert');
+process.env.COMP_REMINDERS_PING_USER_ID = '100000000000000001'; // synthetic fixture owner (real id lives in env, Dec 23, 2026)
 const { _internals } = require('../src/competitions/comp-reminders');
 const { duePosts, fallbackComp } = _internals;
 
@@ -11,7 +12,7 @@ const STAFF_TAIL = 'will be starting this Friday at 10am ET. Make sure you put u
 // Dec 22, 2026: the reminders ping the owner alone (user mention, no
 // role mentions) - they used to lead with the Ritualist and Lord
 // of Chaos role mentions.
-const PINGS = '<@385447896822054913>';
+const PINGS = '<@100000000000000001>';
 
 // Tue Dec 29, 2026, 09:00 ET (14:00 UTC). SOTW starts Fri Jan 1, 2027.
 const TUE = new Date('2026-12-29T14:00:00Z');

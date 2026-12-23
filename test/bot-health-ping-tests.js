@@ -8,6 +8,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Collection } = require('discord.js');
+process.env.REMINDERS_PING_USER_ID = '100000000000000001'; // synthetic fixture owner (real id lives in env, Dec 23, 2026)
 const config = require('../src/config');
 const health = require('../src/bot-health');
 

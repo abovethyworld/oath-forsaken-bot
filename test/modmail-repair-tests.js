@@ -20,6 +20,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+process.env.MODMAIL_OWNER_USER_ID = '100000000000000001'; // synthetic fixture owner (real id lives in env, Dec 23, 2026)
 
 // ─── Stubs, installed before anything requires the modules ───────
 // Bot Health: every alert is recorded (no throttle, no channel).

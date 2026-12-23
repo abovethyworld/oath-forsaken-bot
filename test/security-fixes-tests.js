@@ -8,6 +8,7 @@ const path = require('node:path');
 const { ChannelType, Collection } = require('discord.js');
 
 const DATA = path.join(__dirname, '..', 'data');
+process.env.DROPTRACKER_USER_ID = '100000000000000006'; // synthetic fixture relay (real id lives in env, Dec 23, 2026)
 const config = require('../src/config');
 
 let passed = 0;

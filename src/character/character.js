@@ -221,11 +221,13 @@ async function syncPetsFor(userId) {
 // is quarantined and Bot Health told, per the B-6 policy), and a
 // failed read or a failed Worker push THROWS, so the job records
 // the failure instead of another false OK.
-const LINKS_FILE = path.join(__dirname, '..', '..', 'data', 'rsn-links.json');
 async function syncAllPets() {
-  const links = store.loadJsonSafe(LINKS_FILE, () => null,
-    (v) => !!v && typeof v === 'object' && !Array.isArray(v));
-  if (!links) throw new Error('pet sync: rsn-links.json could not be read');
+  // Through the link store's door (src/rsn-links.js): its strict
+  // reader carries the B20 policy and returns null when the file
+  // is absent or could not be read, which still throws here, so
+  // the job records the failure instead of a false OK.
+  const links = require('../rsn-links').loadLinksOrNull();
+  if (!links) throw new Error('pet sync: the rsn link store could not be read');
   const entries = [];
   for (const [userId, entry] of Object.entries(links)) {
     if (!entry || typeof entry !== 'object') continue;

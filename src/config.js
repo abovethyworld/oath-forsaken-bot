@@ -14,6 +14,41 @@ try {
   process.exit(1);
 }
 
+// User IDs live in the environment, never in the committed config
+// (Dec 23, 2026, fix-all round 2): config.json is public-repo
+// material, so the six member-keyed values below are deleted from
+// the parsed config on load and read from env instead. Code keeps
+// reading the same config paths (config.reminders.pingUserId and
+// friends); with the env unset the keys are simply absent and every
+// reader falls back cleanly (no ping, no exclusions, no owner).
+//   REMINDERS_PING_USER_ID                -> reminders.pingUserId
+//   REMINDERS_EXCLUDE_USER_IDS            -> reminders.excludeUserIds (comma-separated)
+//   MODMAIL_OWNER_USER_ID                 -> modmail.ownerUserId
+//   MODMAIL_THREAD_ADD_EXCLUDED_USER_IDS  -> modmail.threadAddExcludedUserIds (comma-separated)
+//   COMP_REMINDERS_PING_USER_ID           -> compReminders.pingUserId
+//   DROPTRACKER_USER_ID                   -> droptrackerUserId
+const idList = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+if (config.reminders) {
+  delete config.reminders.pingUserId;
+  delete config.reminders.excludeUserIds;
+  if (process.env.REMINDERS_PING_USER_ID) config.reminders.pingUserId = process.env.REMINDERS_PING_USER_ID.trim();
+  const ex = idList(process.env.REMINDERS_EXCLUDE_USER_IDS);
+  if (ex.length) config.reminders.excludeUserIds = ex;
+}
+if (config.modmail) {
+  delete config.modmail.ownerUserId;
+  delete config.modmail.threadAddExcludedUserIds;
+  if (process.env.MODMAIL_OWNER_USER_ID) config.modmail.ownerUserId = process.env.MODMAIL_OWNER_USER_ID.trim();
+  const ex = idList(process.env.MODMAIL_THREAD_ADD_EXCLUDED_USER_IDS);
+  if (ex.length) config.modmail.threadAddExcludedUserIds = ex;
+}
+if (config.compReminders) {
+  delete config.compReminders.pingUserId;
+  if (process.env.COMP_REMINDERS_PING_USER_ID) config.compReminders.pingUserId = process.env.COMP_REMINDERS_PING_USER_ID.trim();
+}
+delete config.droptrackerUserId;
+if (process.env.DROPTRACKER_USER_ID) config.droptrackerUserId = process.env.DROPTRACKER_USER_ID.trim();
+
 const looksPlaceholder = (v) => typeof v !== 'string' || v.includes('PASTE_');
 
 const problems = [];

@@ -733,11 +733,10 @@ async function handleApplicantLeave(client, member) {
     };
     if (!isOpenApplication(member.id, app, openCtx)) return false;
     store.removeApplication(guildId, member.id);
-    try {
-      await require('../wom-sync/wom-sync-alerts').clearApplicantNameCase(client, member.id);
-    } catch (e) {
-      console.error('[recruit] applicant case clear failed:', e.message);
-    }
+    // The applicant case clear is a member.left subscriber now
+    // (Dec 23, 2026, fix-all round 2): this departure announces
+    // the event and src/events.js runs the clear.
+    await events.emit('member.left', { client, guild: member.guild || null, userId: member.id, via: 'leave' });
     if (app.channelId && client) {
       const thread = await client.channels.fetch(app.channelId).catch(() => null);
       if (thread && typeof thread.isThread === 'function' && thread.isThread()) {

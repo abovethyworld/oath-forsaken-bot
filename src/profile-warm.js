@@ -33,15 +33,18 @@ function dedupeNames(rsns) {
 
 function trackedNames() {
   const rsns = [];
-  const group = readJson('wom-group.json');
-  if (Array.isArray(group)) {
-    for (const m of group) rsns.push(m && m.rsn);
+  // The group list and the link store are read through their doors
+  // (src/wom-group.js, src/rsn-links.js); friends.json has no door
+  // and stays a plain snapshot read.
+  const groupNames = require('./wom-group').loadGroupNames();
+  if (Array.isArray(groupNames)) {
+    for (const rsn of groupNames) rsns.push(rsn);
   }
   const friends = readJson('friends.json');
   if (Array.isArray(friends)) {
     for (const f of friends) rsns.push(f && f.rsn);
   }
-  const links = readJson('rsn-links.json');
+  const links = require('./rsn-links').loadLinksSafe();
   if (links && typeof links === 'object') {
     for (const entry of Object.values(links)) {
       if (entry) rsns.push(entry.active || entry.rsn);

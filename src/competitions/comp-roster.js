@@ -20,8 +20,6 @@ const { isStaff } = require('../utils');
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const CSV_FILE = path.join(DATA_DIR, 'comp-roster.csv');
 const NAMES_FILE = path.join(DATA_DIR, 'comp-names.txt');
-const LINKS_FILE = path.join(DATA_DIR, 'rsn-links.json');
-const GROUP_FILE = path.join(DATA_DIR, 'wom-group.json');
 const FRIENDS_FILE = path.join(DATA_DIR, 'friends.json');
 const OVERRIDES_FILE = path.join(DATA_DIR, 'comp-roster-overrides.json');
 const BADGES_FILE = path.join(DATA_DIR, 'badges.json');
@@ -66,6 +64,7 @@ const LIST_ORDER = ['Comp list', 'Check first', 'Not in the WOM group'];
 
 // OSRS names compare loosely: the shared fold (src/rsn-links.js).
 const rsnLinks = require('../rsn-links');
+const womGroup = require('../wom-group');
 function normName(name) { return rsnLinks.normRsnName(name); }
 
 // RSNs from one rsn-links entry, current { rsns: [...] } shape or the
@@ -203,7 +202,7 @@ async function refreshCompRoster(guild) {
         if (rec && (rec.standing === 'member' || rec.standing === 'guest')) standings[userId] = rec.standing;
       }
       const links = rsnLinks.loadLinksSafe();
-      const groupNames = readJson(GROUP_FILE, []).map((e) => e && e.rsn).filter(Boolean);
+      const groupNames = womGroup.loadGroupNames() || [];
       const friendRsns = readJson(FRIENDS_FILE, []).map((e) => e && e.rsn).filter(Boolean);
 
       // Type every RSN the roster might carry, through the bot's

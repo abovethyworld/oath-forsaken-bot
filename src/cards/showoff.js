@@ -2402,7 +2402,9 @@ function lbExtras(dataDir, { handFile = true } = {}) {
   // Derived: RSNs linked to members with recorded standing (the same
   // sources wom-warm uses), so the hand file is only an extra.
   const { entryRsns } = require('../membership');
-  const links = rd('rsn-links.json') || {};
+  // The link store is read through its door (src/rsn-links.js),
+  // not by file name (Dec 23, 2026, fix-all round 2).
+  const links = require('../rsn-links').loadLinksSafe();
   const recs = require('../store').getMembership(config.guildId);
   for (const [userId, rec] of Object.entries(recs)) {
     if (rec && rec.standing === 'member') out.members.push(...entryRsns(links[userId]));
@@ -2418,10 +2420,11 @@ async function rankedNames() {
     if (n && !seen.has(key)) { seen.add(key); names.push(n); }
   };
   const dataDir = path.join(__dirname, '..', '..', 'data');
-  // Stage 5: both published lists are read through the store's
-  // snapshot read, so they follow STORE_BACKEND.
-  const group = require('../store').loadJsonPlain(path.join(dataDir, 'wom-group.json'), () => null);
-  if (Array.isArray(group)) for (const e of group) push(e.rsn);
+  // The group list is read through its door (src/wom-group.js);
+  // the friends list follows STORE_BACKEND through the store's
+  // snapshot read.
+  const groupNames = require('../wom-group').loadGroupNames();
+  if (Array.isArray(groupNames)) for (const rsn of groupNames) push(rsn);
   const extras = lbExtras(dataDir);
   for (const n of extras.members) push(n);
   for (const n of extras.friends) push(n);
@@ -2447,8 +2450,8 @@ async function cardTrackedNames() {
     if (n && !seen.has(key)) { seen.add(key); names.push(n); }
   };
   const dataDir = path.join(__dirname, '..', '..', 'data');
-  const group = require('../store').loadJsonPlain(path.join(dataDir, 'wom-group.json'), () => null);
-  if (Array.isArray(group)) for (const e of group) push(e.rsn);
+  const groupNames = require('../wom-group').loadGroupNames();
+  if (Array.isArray(groupNames)) for (const rsn of groupNames) push(rsn);
   const extras = lbExtras(dataDir, { handFile: false });
   for (const n of extras.members) push(n);
   for (const n of extras.friends) push(n);

@@ -19,10 +19,10 @@ const jobs = require('../src/jobs');
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
-const GONE_A = '102620354731585536';
-const GONE_B = '1222683261457797121';
-const OWNER = '385447896822054913';
-const PRESENT = '444711864006606850';
+const GONE_A = '100000000000000004';
+const GONE_B = '100000000000000003';
+const OWNER = '100000000000000001';
+const PRESENT = '100000000000000007';
 
 function fakeGuild(presentIds) {
   const cache = new Collection(presentIds.map((id) => [id, { id }]));

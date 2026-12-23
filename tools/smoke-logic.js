@@ -3608,16 +3608,16 @@ function sec(name) {
         roles: { fetch: async () => null, cache: new Map() },
         channels: { cache: new Map() },
         members: {
-          cache: new Map([['1222683261457797121', {}]]),
-          fetch: async (id) => { if (id === '102620354731585536') return {}; throw new Error('Unknown Member'); },
+          cache: new Map([['100000000000000003', {}]]),
+          fetch: async (id) => { if (id === '100000000000000004') return {}; throw new Error('Unknown Member'); },
         },
       };
       const posts3 = [];
       const res3 = await J.runConfigProbe(fakeClient, memberGuild, {
         channels: { gone: '123123123123123123' },
-        modmail: { threadAddExcludedUserIds: ['1222683261457797121', '102620354731585536'], ownerUserId: '999999999999999999' },
+        modmail: { threadAddExcludedUserIds: ['100000000000000003', '100000000000000004'], ownerUserId: '999999999999999999' },
       }, async (c, key, text) => { posts3.push({ key, text }); });
-      ok('B40: probe resolves exclusion-list user ids as members and still flags a bad channel id', posts3.length === 1 && posts3[0].text.includes('123123123123123123') && !posts3[0].text.includes('1222683261457797121') && !posts3[0].text.includes('102620354731585536') && res3.missingChannels.length === 1 && res3.missingUsers.length === 1 && res3.missingUsers[0].id === '999999999999999999');
+      ok('B40: probe resolves exclusion-list user ids as members and still flags a bad channel id', posts3.length === 1 && posts3[0].text.includes('123123123123123123') && !posts3[0].text.includes('100000000000000003') && !posts3[0].text.includes('100000000000000004') && res3.missingChannels.length === 1 && res3.missingUsers.length === 1 && res3.missingUsers[0].id === '999999999999999999');
     }
     ok('B40: probe runs in the startup sweep', ix.includes("step('config-probe'"));
     // Guide shadow (Dec 11, 2026): a diverged legacy guide-content.json
@@ -3717,7 +3717,7 @@ function sec(name) {
       const cfg3 = require(path.join(SRC3, 'config.js'));
       const ids3 = J3.collectConfigIds(cfg3);
       ok('B40: real config - Roles channel and CC Checklist thread are probed as channels', ids3.channels.has(cfg3.channels.roles) && !ids3.roles.has(cfg3.channels.roles) && ids3.channels.has(cfg3.ccChecklist.threadId) && !ids3.roles.has(cfg3.ccChecklist.threadId));
-      ok('B40: real config - modmail threadAddExcludedUserIds are collected as users, never as channels', cfg3.modmail.threadAddExcludedUserIds.every((id) => ids3.users.has(id) && !ids3.channels.has(id)));
+      ok('B40: real config - modmail threadAddExcludedUserIds are collected as users, never as channels', (cfg3.modmail.threadAddExcludedUserIds || []).every((id) => ids3.users.has(id) && !ids3.channels.has(id)));
       // B39
       const R = cfg3.roles;
       ok('B39: config.roles has iron, main, guest, friend, owner and a staff list', ['iron', 'main', 'guest', 'friend', 'owner'].every((k) => /^\d{17,20}$/.test(R[k])) && Array.isArray(R.staff) && R.staff.length >= 1 && R.staff.every((x) => /^\d{17,20}$/.test(x)));

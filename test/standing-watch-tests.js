@@ -86,7 +86,15 @@ stub('../src/wom-sync/sync-settled', {
   isUserSettled: (s, id) => s.userIds.has(String(id)),
 });
 stub('../src/leavers/standing-reconcile', {
-  reconcileStandingSwap: async (c, g, id, to) => { reconcileCalls.push([id, to]); return {}; },
+  // The real reconcile announces standing.changed and the comp
+  // roster refresh is that announcement's subscriber (src/events.js);
+  // the stub schedules the refresh directly to model the same
+  // same-action effect.
+  reconcileStandingSwap: async (c, g, id, to) => {
+    reconcileCalls.push([id, to]);
+    require('../src/competitions/comp-roster').scheduleRefresh(g);
+    return {};
+  },
   summaryLine: () => '',
 });
 stub('../src/competitions/comp-roster', { scheduleRefresh: () => { refreshCount++; } });

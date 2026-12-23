@@ -6,16 +6,16 @@
 // to it (data/rsn-links.json) is on that list. Account-type roles
 // (Iron Sworn / Unbound) are labels granted on application approval;
 // they say nothing about membership and gate nothing here.
-const fs = require('fs');
-const path = require('path');
 const store = require('./store');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
-const GROUP_FILE = path.join(DATA_DIR, 'wom-group.json');
-const LINKS_FILE = path.join(DATA_DIR, 'rsn-links.json');
+// Both data files are read through their doors (Dec 23, 2026,
+// fix-all round 2): the group list through src/wom-group.js, the
+// link store through src/rsn-links.js. This module names neither
+// file itself.
 
 // OSRS names compare loosely: the shared fold (src/rsn-links.js).
 const rsnLinks = require('./rsn-links');
+const womGroup = require('./wom-group');
 function normName(name) { return rsnLinks.normRsnName(name); }
 
 // The game's real name alphabet, shared by every path that accepts
@@ -82,23 +82,14 @@ function computeOwnerMap(links) {
   return map;
 }
 
-function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
 // Published WOM group names, or null when the file cannot be read, so
 // callers can fail closed instead of treating everyone as a non-member.
+// The read itself lives in the door (src/wom-group.js), which carries
+// the B20 policy (Dec 16, 2026, security hunt B-6): a corrupt group
+// file is quarantined by the store loader (Bot Health told) instead
+// of silently reading as no group at all.
 function loadGroupNames() {
-  // B20 policy (Dec 16, 2026, security hunt B-6): a corrupt group
-  // file is quarantined by the store loader (Bot Health told)
-  // instead of silently reading as no group at all.
-  const raw = store.loadJsonSafe(GROUP_FILE, () => null, (v) => Array.isArray(v));
-  if (!Array.isArray(raw)) return null;
-  return raw.map((x) => (x && typeof x.rsn === 'string' ? x.rsn : null)).filter(Boolean);
+  return womGroup.loadGroupNames();
 }
 
 function loadLinks() {

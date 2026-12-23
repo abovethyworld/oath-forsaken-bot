@@ -220,14 +220,6 @@ function stampOfferPosted(userId) {
   saveCases(cases);
 }
 
-function refreshCompRoster(guild) {
-  try {
-    require('../competitions/comp-roster').scheduleRefresh(guild);
-  } catch (e) {
-    console.error(`${TAG} comp roster refresh failed:`, e.message);
-  }
-}
-
 // The WOM Sync panel recompute at the end of a leave / restore
 // (Dec 9, 2026) is a subscription now (Stage 6): the case open and
 // the restore announce member.left / member.returned, and the
@@ -329,9 +321,9 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
     }
     await removeEntriesForUser(guild, userId, rsns)
       .catch((e) => console.error(`${TAG} checklist close failed:`, e.message));
-    if (sweptEntries.length) {
-      try { require('../competitions/champions').clearFiledGuardsForRemoved(sweptEntries); } catch { /* best-effort */ }
-    }
+    // The champions guard clear for the swept entries is a
+    // member.left subscriber now (Dec 23, 2026, fix-all round 2):
+    // the swept entries ride the announcement below.
     // File-time re-check (Dec 12, 2026, audit must-fix): a rejoin
     // landing while this open was mid-flight restores the member
     // and closes the case behind us - and the checklist guard
@@ -373,8 +365,7 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
     } else {
       console.log(`${TAG} Remove CC rank filing skipped for ${userId}: the case was restored while the open was in flight`);
     }
-    refreshCompRoster(guild);
-    events.emit('member.left', { client, guild, userId, via });
+    events.emit('member.left', { client, guild, userId, via, sweptEntries });
 
     // A server leave announces itself with the checklist entry
     // alone (Dec 9, 2026 ruling - it mirrors a join entry). Only a
@@ -584,8 +575,6 @@ async function restoreCase(client, guild, userId, member) {
     }
     await removeEntriesForUser(guild, userId)
       .catch((e) => console.error(`${TAG} checklist close failed:`, e.message));
-    refreshCompRoster(guild);
-
     // Delete only THIS case (fix pass, N5): a leave that landed
     // during the restore may have opened a newer case behind it,
     // and deleting by userId alone would take the new case with it.

@@ -14,8 +14,17 @@ const store = require('./store');
 const LINKS_FILE = path.join(__dirname, '..', 'data', 'rsn-links.json');
 
 function loadLinksSafe() {
+  return loadLinksOrNull() || {};
+}
+
+// The strict twin for callers that must tell "no readable store"
+// apart from "a store with nobody linked" (the character pet sync
+// throws on the first, so its job records the failure instead of a
+// false OK): null when the file is absent or could not be read,
+// the link map otherwise.
+function loadLinksOrNull() {
   const raw = store.loadJsonSafe(LINKS_FILE, () => null, (v) => !!v && typeof v === 'object' && !Array.isArray(v));
-  return raw && typeof raw === 'object' ? raw : {};
+  return raw && typeof raw === 'object' ? raw : null;
 }
 
 // Active RSN of one links entry: entry.active when it is one of
@@ -229,7 +238,7 @@ function renameLinkedRsn(userId, oldRsn, newRsn) {
 }
 
 module.exports = {
-  LINKS_FILE, loadLinksSafe, activeRsnOf, activeRsnOfEntry, normRsnName,
+  LINKS_FILE, loadLinksSafe, loadLinksOrNull, activeRsnOf, activeRsnOfEntry, normRsnName,
   loadRsnLinks, saveRsnLinks, getRsn, normalizeRsnEntry, getRsnEntry,
   mutateRsnLinks, addRsn, linkRsnQuiet, setActiveRsn, verifiedOwnerOf,
   otherLinkHolderOf, markVerified, removeRsn, renameLinkedRsn,

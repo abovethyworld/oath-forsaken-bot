@@ -11,6 +11,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { ChannelType, Collection } = require('discord.js');
+process.env.MODMAIL_OWNER_USER_ID = '100000000000000001'; // synthetic fixture owner (real id lives in env, Dec 23, 2026)
 
 const utilsPath = require.resolve('../src/utils');
 const realUtils = require('../src/utils');

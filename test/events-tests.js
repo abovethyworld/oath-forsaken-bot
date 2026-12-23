@@ -25,6 +25,9 @@ const stubs = {
   '../src/competitions/comp-roster': {
     scheduleRefresh: (guild) => { calls.push(`roster:${guild.id}`); },
   },
+  '../src/competitions/champions': {
+    clearFiledGuardsForRemoved: (removed) => { calls.push(`champClear:${removed.length}`); return removed.length; },
+  },
   '../src/wom-sync/wom-sync-alerts': {
     clearApplicantNameCase: async (client, userId) => { calls.push(`clearApplicant:${userId}`); return true; },
     refreshPanel: async () => { calls.push('refreshPanel'); return true; },
@@ -54,11 +57,19 @@ const target = { id: 'u1' };
   assert.deepStrictEqual(events.subscribers('member.left'), [
     'womSync.refreshPanel',
     'womSync.clanRemoveCase',
+    'competitions.compRosterRefresh',
+    'champions.clearFiledGuards',
+    'womSync.clearApplicantCase',
   ]);
-  assert.deepStrictEqual(events.subscribers('member.returned'), ['womSync.refreshPanel']);
+  assert.deepStrictEqual(events.subscribers('member.returned'), [
+    'womSync.refreshPanel',
+    'competitions.compRosterRefresh',
+  ]);
   assert.deepStrictEqual(events.subscribers('standing.changed'), [
+    'competitions.compRosterRefresh',
     'womSync.clearApplicantCase',
     'womSync.refreshPanel',
+    'champions.clearFiledGuards',
   ]);
   console.log('checklist: ok');
 
@@ -98,22 +109,24 @@ const target = { id: 'u1' };
   assert.ok(calls.includes('roster:g1'), 'roster still fired after the failure');
   console.log('subscriber failure isolation: ok');
 
-  // member.left by server leave: panel refresh only.
+  // member.left by server leave: panel refresh, roster refresh
+  // and the applicant-case clear (a no-op for a recorded member).
+  // Swept entries on the announcement clear their champions guards.
   calls.length = 0;
-  await events.emit('member.left', { client, guild, userId: 'u1', via: 'leave' });
-  assert.deepStrictEqual(calls, ['refreshPanel']);
+  await events.emit('member.left', { client, guild, userId: 'u1', via: 'leave', sweptEntries: [{ newRank: 'Zealot' }] });
+  assert.deepStrictEqual(calls, ['refreshPanel', 'roster:g1', 'champClear:1', 'clearApplicant:u1']);
   // member.left by panel removal (the case-open announcement):
   // refresh only; the snapshot announcement then files the WOM
-  // case without a second refresh.
+  // case without a second refresh of panel or roster.
   calls.length = 0;
   await events.emit('member.left', { client, guild, userId: 'u1', via: 'panel', opened: { name: 'N', rsns: ['R'] }, skipPanelRefresh: true });
-  assert.deepStrictEqual(calls, ['clanRemove:u1']);
+  assert.deepStrictEqual(calls, ['clanRemove:u1', 'clearApplicant:u1']);
   console.log('member.left: ok');
 
-  // member.returned: panel refresh.
+  // member.returned: panel refresh and roster refresh.
   calls.length = 0;
   await events.emit('member.returned', { client, guild, userId: 'u1' });
-  assert.deepStrictEqual(calls, ['refreshPanel']);
+  assert.deepStrictEqual(calls, ['refreshPanel', 'roster:g1']);
   console.log('member.returned: ok');
 
   // standing.changed to member: the clear runs and its result
@@ -127,6 +140,12 @@ const target = { id: 'u1' };
   assert.strictEqual(res['womSync.clearApplicantCase'], false);
   assert.ok(!calls.some((c) => c.startsWith('clearApplicant')));
   assert.ok(calls.includes('refreshPanel'), 'panel still recomputes on an away swap');
+  assert.ok(calls.includes('roster:g1'), 'roster refreshes on a standing swap');
+  // Grant entries closed by the reconcile ride the announcement
+  // and clear their champions guards through the same bus path.
+  calls.length = 0;
+  res = await events.emit('standing.changed', { client, guild, userId: 'u1', to: 'guest', removedEntries: [{ newRank: 'Zealot' }, { newRank: 'Initiate' }] });
+  assert.ok(calls.includes('champClear:2'), 'champions guards cleared on an away swap');
   console.log('standing.changed: ok');
 
   console.log('events-tests: all ok');

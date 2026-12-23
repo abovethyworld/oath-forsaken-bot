@@ -26,6 +26,11 @@ as live must be live.
   happened (`application.decided`, `member.left`, `member.returned`,
   `standing.changed`) instead of reaching into each other; every
   subscriber is wired in this one file. Queries stay direct calls.
+  The comp-roster refresh, the WOM applicant-case clear, and the
+  champions filed-guard clear each have exactly one path, this
+  bus (Dec 23, 2026, fix-all round 2): no direct calls to
+  `scheduleRefresh`, `clearApplicantNameCase`, or
+  `clearFiledGuardsForRemoved` remain outside their owner modules.
 - **Storage backend** - `src/db.js` (Stage 5): the SQLite copy of
   every top-level store, behind the store's own primitives.
   `STORE_BACKEND` picks the mode: `json` (default, files only),
@@ -37,6 +42,14 @@ as live must be live.
   `tools/export-from-sqlite.js` (the rollback exporter).
 - **Settings and wording** - `src/config.js` + `config.json`, with
   staff wording overrides in `data/panel-text.json` (Owner Controls).
+  User IDs are not settings: the six member-keyed values (reminder
+  and comp-reminder ping targets and exclusions, the modmail owner
+  and thread-add exclusions, the DropTracker relay account) live
+  in environment variables and are overlaid onto the config by
+  `src/config.js` at load (Dec 23, 2026); the committed config
+  carries none. The recap's drop notes live in the data store
+  (`data/drop-notes.json`, read through `src/store.js`), not in
+  config.
 
 ## The shared roots (what the branches interconnect through)
 
@@ -59,15 +72,14 @@ branch quietly reading or writing one of these without saying so.
    website link requests, plugin sync, and the rename watch.
    The store's code lives in `src/rsn-links.js`: it is the one
    writer (no file outside it writes this record), and it holds the
-   shared reader and entry logic. Direct readers do exist, and they
-   are named here on purpose rather than hidden: `src/membership.js`
-   (names the file for its membership check), `src/character/character.js`
-   (pet sync), `src/competitions/comp-roster.js`, `src/staff/rsn-lookup.js`,
-   `src/profile-warm.js`, and `src/cards/showoff.js` each read the
-   file directly by its own path. The structure guard carries the
-   same list as an explicit allow-list, so a new direct reader
-   fails the guard until it is named in both places. Routing these
-   readers through the door is held work, not done work. The writer moved out of `src/teams.js`,
+   shared reader and entry logic. Every reader goes through this
+   door (Dec 23, 2026, fix-all round 2): membership, the character
+   pet sync, the comp roster, the RSN lookup panel, the profile
+   warm-up sweep, the showoff leaderboards, and the role watch
+   (which takes `getRsnEntry` from here, not the teams shim) all
+   read through `src/rsn-links.js`. The structure guard's
+   direct-reader allow-list for this file is empty, so a new
+   direct reader fails the guard. The writer moved out of `src/teams.js`,
    but `src/teams.js` itself is still a ~3,963-line file holding the
    entire team finder, with the RSN re-export shim inside it
    (~lines 355-362); 19 files in `src/` still require
@@ -76,12 +88,12 @@ branch quietly reading or writing one of these without saying so.
    daily from the WOM API by `src/website/friends.js` (`syncWomGroup`,
    ~line 129, written via `store.atomicWrite`); that file is the one
    writer. The membership test, the tenure clocks, and the drift
-   cases all key off it. Direct readers exist and are named here:
-   `src/membership.js`, `src/competitions/comp-roster.js`,
-   `src/profile-warm.js`, and `src/cards/showoff.js` read the file
-   directly by its own path. The structure guard carries the same
-   list as an explicit allow-list, so a new direct reader fails
-   the guard until it is named in both places.
+   cases all key off it. Every reader goes through the reader door
+   `src/wom-group.js` (Dec 23, 2026, fix-all round 2): membership,
+   the comp roster, the profile warm-up sweep, and the showoff
+   ranked names all read through it. The structure guard's
+   direct-reader allow-list for this file is empty, so a new
+   direct reader fails the guard.
 4. **The CC checklist** (`data/cc-checklist.json`) - the one work queue
    for in-game rank changes staff do by hand. Fed by Seniority,
    Applications, Competitions, the role watch, and Leavers. Every

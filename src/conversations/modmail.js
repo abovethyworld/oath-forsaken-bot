@@ -190,13 +190,13 @@ function doormanRoleId() {
   return (config.tickets && config.tickets.applyPingRoleId) || null;
 }
 
-// Thread-add exclusion (owner ruling, Dec 11, 2026: "Remove nick
-// from mod mail and tickets"): the user IDs in
-// config.modmail.threadAddExcludedUserIds are never added to a
+// Thread-add exclusion (owner ruling, Dec 11, 2026): the user IDs
+// in MODMAIL_THREAD_ADD_EXCLUDED_USER_IDS (env, surfaced as
+// config.modmail.threadAddExcludedUserIds) are never added to a
 // modmail thread by the staff auto-add below, even while they hold
-// a staff role. Both of Nick's accounts (itsnickss, nikolai) - he
-// keeps the Chaos Machinist role; this governs only the thread
-// adds, applied by user ID so it holds for both accounts.
+// a staff role. The excluded person keeps the Chaos Machinist
+// role; this governs only the thread adds, applied by user ID so
+// it holds for both of their accounts.
 // One list, held in the conversation engine (merge session 2): this
 // is the same Set object, not a second read of the config.
 const THREAD_ADD_EXCLUDED_USER_IDS = conversations.THREAD_ADD_EXCLUDED_USER_IDS;

@@ -242,9 +242,19 @@ group('the deck shrinks when a slide\'s data is absent', () => {
 });
 
 group('drops: a noted drop wears its clog luck (Dec 20, 2026)', () => {
-  // The onyx post carries a drop note in config (read off the
-  // player's own drop screenshot): score, KC line and icon ride
-  // the slide and its card payload; the drop id itself stays home.
+  // The onyx post carries a drop note in the drop-notes store
+  // (data/drop-notes.json, read off the player's own drop
+  // screenshot): score, KC line and icon ride the slide and its
+  // card payload; the drop id itself stays home. The fixture note
+  // is written into the sandbox data dir for this group and the
+  // real file is restored after.
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const notesFile = path.join(__dirname, '..', 'data', 'drop-notes.json');
+  const savedNotes = fs.existsSync(notesFile) ? fs.readFileSync(notesFile, 'utf8') : null;
+  fs.writeFileSync(notesFile, JSON.stringify({
+    '1582894495731556593': { score: 95, kcLine: 'AT 25 KC', icon: `data:image/png;base64,${'A'.repeat(256)}` },
+  }));
   const noted = wr.dropFromMessage(lootPost('2026-12-16T12:30:00Z', 'Bax Da Boy', 'Uncut onyx', '2,100,000 gp', 'Zulrah'));
   noted.id = '1582894495731556593';
   const m = wr.buildRecap({ comps: [high, low], drops: { records: [noted], reachedStart: true } });
@@ -261,6 +271,8 @@ group('drops: a noted drop wears its clog luck (Dec 20, 2026)', () => {
   const d2 = byId(m2, 'drops');
   assert.strictEqual(d2.score, undefined);
   assert.strictEqual(d2.icon, undefined);
+  if (savedNotes !== null) fs.writeFileSync(notesFile, savedNotes);
+  else fs.unlinkSync(notesFile);
 });
 
 group('drops: a real comp unique is crowned with its rate', () => {

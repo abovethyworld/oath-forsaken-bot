@@ -580,11 +580,10 @@ async function executePromotion(interaction, choice, badge = null) {
   if (entry) await addCcEntry(guild, member.id, heldRank || 'None', rankShortName(entry.name)).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
   else console.error('[tickets.js] No bottom tenure rank in config; CC checklist entry skipped for', member.id);
 
-  try {
-    require('../competitions/comp-roster').scheduleRefresh(guild);
-  } catch (e) {
-    console.error('[tickets.js] Comp roster refresh failed:', e.message);
-  }
+  // The promotion is announced, not called out directly
+  // (Dec 23, 2026, fix-all round 2): standing.changed subscribers
+  // (comp roster, WOM Sync) react in src/events.js.
+  await require('../events').emit('standing.changed', { client: interaction.client, guild, userId: member.id, to: 'member' });
 
   // Promotion welcome in #general (short, not the new-joiner welcome)
   const generalChan = guild.channels.cache.get(config.recruit?.generalChannelId || config.channels?.general);

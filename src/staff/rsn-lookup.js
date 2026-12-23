@@ -10,7 +10,6 @@ const store = require('../store');
 
 const PARENT_ID = (config.rsnLookup || {}).parentChannelId;
 const THREAD_NAME = 'RSN Lookup';
-const LINKS_FILE = path.join(__dirname, '..', '..', 'data', 'rsn-links.json');
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'rsn-lookup.json');
 const MAX_LINES = 8;
 
@@ -23,9 +22,11 @@ function saveState(state) {
   store.atomicWrite(STATE_FILE, { threadId: state.threadId || null, messageId: state.messageId || null });
 }
 
+// The link store is read through its door (src/rsn-links.js): the
+// B20 policy (quarantine + Bot Health alert on a corrupt file)
+// lives there, not in a local copy.
 function loadLinks() {
-  const d = store.loadJsonSafe(LINKS_FILE, () => ({}));
-  return d && typeof d === 'object' ? d : {};
+  return rsnLinks.loadLinksSafe();
 }
 
 // The shared name fold (src/rsn-links.js).

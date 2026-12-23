@@ -40,10 +40,10 @@
 //   the case exists to chase a name for a pending application,
 //   and a recorded member has no pending application.
 //
-// The comp roster already follows the standing write itself (the
-// panel schedules its refresh), and the site friends / rank files
-// are published from roles on their own sweep, so neither is
-// touched here.
+// The comp roster follows the swap through the standing.changed
+// announcement below (a subscriber in src/events.js, Dec 23, 2026),
+// and the site friends / rank files are published from roles on
+// their own sweep, so neither is touched here.
 //
 // Never throws: the standing write has already landed when this
 // runs, so each leg is guarded and logged, and the summary says
@@ -68,6 +68,7 @@ async function reconcileStandingSwap(client, guild, userId, to) {
   }
 
   const cc = require('../cc-checklist');
+  let removedGrants = [];
   if (to === 'member') {
     try {
       const removed = await cc.closeRemoveEntriesForUser(guild, id, rsns);
@@ -85,19 +86,16 @@ async function reconcileStandingSwap(client, guild, userId, to) {
     } catch (e) {
       console.error(`${TAG} seniority history clear failed for ${id}:`, e.message);
     }
-    let removed = [];
     try {
-      removed = await cc.closeGrantEntriesForUser(guild, id, rsns);
-      summary.closedGrants = removed.length;
+      removedGrants = await cc.closeGrantEntriesForUser(guild, id, rsns);
+      summary.closedGrants = removedGrants.length;
     } catch (e) {
       console.error(`${TAG} grant-entry close failed for ${id}:`, e.message);
     }
-    if (removed.length) {
-      // A swept title entry takes its ccFiled guard with it, so a
-      // future title for the same comp can be filed again - the
-      // same clear the leaver sweep runs.
-      try { require('../competitions/champions').clearFiledGuardsForRemoved(removed); } catch { /* best-effort */ }
-    }
+    // A swept title entry takes its ccFiled guard with it, so a
+    // future title for the same comp can be filed again: the clear
+    // is a standing.changed subscriber now (Dec 23, 2026, fix-all
+    // round 2), and the closed entries ride the announcement below.
     try {
       const open = cc.load().entries || [];
       const hasRemove = open.some((e) => e && e.userId === id && e.newRank === 'Remove');
@@ -122,7 +120,7 @@ async function reconcileStandingSwap(client, guild, userId, to) {
   // recompute that lines the panel up with the new standing in
   // the same action - are subscribers in src/events.js. The
   // clear's result rides back for the summary line.
-  const announced = await events.emit('standing.changed', { client, guild, userId: id, to });
+  const announced = await events.emit('standing.changed', { client, guild, userId: id, to, removedEntries: removedGrants });
   summary.applicantCleared = announced['womSync.clearApplicantCase'] === true;
   return summary;
 }
