@@ -17,6 +17,7 @@ const LOOSE_OK = new Set([
   'index.js', 'commands.js', 'buttons.js', 'jobs.js', 'job-status.js',
   'bot-health.js', 'store.js', 'config.js',
   'db.js', // the Stage 5 SQLite backend under store.js: storage only, every door stays in store.js
+  'events.js', // the Stage 6 trunk event bus: branches announce, subscribers are wired only in this file
   // shared roots (membership record, RSN link store home, CC checklist)
   'membership.js', 'rsn-links.js', 'cc-checklist.js', 'actionable.js',
   'teams.js', // holds the RSN link store until its extraction (FEATURES.md untangle 1)

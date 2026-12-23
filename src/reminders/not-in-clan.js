@@ -50,4 +50,18 @@ async function handleNotInClanUpdate(newMember) {
   }
 }
 
-module.exports = { markerRoleId, standingRoleIds, shouldRemoveMarker, handleNotInClanUpdate };
+// Approval subscription (Stage 6, wired in src/events.js): the
+// marker comes off on every approval, guests included - approval
+// means they are in, one way or the other. Never throws.
+async function removeMarkerOnApproval(target) {
+  try {
+    const markerId = markerRoleId();
+    if (markerId && target && target.roles && target.roles.cache.has(markerId)) {
+      await target.roles.remove(markerId, 'Approved; no longer waiting');
+    }
+  } catch (e) {
+    console.error('[not-in-clan] Marker removal on approval failed:', e.message);
+  }
+}
+
+module.exports = { markerRoleId, standingRoleIds, shouldRemoveMarker, handleNotInClanUpdate, removeMarkerOnApproval };

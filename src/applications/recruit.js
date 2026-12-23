@@ -30,12 +30,12 @@ const {
 } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
-const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, bottomRankEntry, rankShortName, heldRankShortOf } = require('../utils');
+const events = require('../events');
+const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification } = require('../utils');
 const { postOrEdit } = require('../panel-store');
 const { getStats } = require('../cards/wom');
 const { isOpenApplication } = require('./application-open');
 const { addRsn, setActiveRsn, verifiedOwnerOf, otherLinkHolderOf, setStatedBadge, syncModeRoles, BADGES } = require('../teams');
-const { addEntry: addCcEntry } = require('../cc-checklist');
 
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -888,12 +888,11 @@ async function handleDenyReasonSubmit(interaction) {
   // Same reapply rule as a plain deny (ruling 2026-11-21): clear the
   // application record so the submitted flag does not strand them.
   store.removeApplication(guild.id, userId);
-  // The WOM applicant case closes with the application (Dec 9, 2026).
-  try {
-    await require('../wom-sync/wom-sync-alerts').clearApplicantNameCase(interaction.client, userId);
-  } catch (e) {
-    console.error('[recruit] applicant case clear failed:', e.message);
-  }
+  // Announce the decision (Stage 6): the WOM applicant case clear
+  // runs as a subscriber in src/events.js.
+  await events.emit('application.decided', {
+    client: interaction.client, guild, userId, type, decision: 'deny', target,
+  });
   markThreadDecisionDone(interaction.guildId, thread);
 
   await interaction.editReply(dmFailed
@@ -1034,11 +1033,11 @@ async function handleDecision(interaction) {
       submittedAt: leftAppData?.submittedAt || null,
     });
     store.removeApplication(guild.id, userId);
-    try {
-      await require('../wom-sync/wom-sync-alerts').clearApplicantNameCase(interaction.client, userId);
-    } catch (e) {
-      console.error('[recruit] applicant case clear failed:', e.message);
-    }
+    // Announced as the denial it is (Stage 6): the WOM applicant
+    // case clear runs as a subscriber in src/events.js.
+    await events.emit('application.decided', {
+      client: interaction.client, guild, userId, type, decision: 'deny', target: null,
+    });
     markThreadDecisionDone(interaction.guildId, thread);
     await interaction.editReply(`⚠️ <@${userId}> has left the server. Cannot assign roles. Thread renamed to Denied.`);
     // Still rename the thread so it's not stuck
@@ -1077,31 +1076,11 @@ async function handleDecision(interaction) {
     } catch (e) {
       console.error('[recruit.js] Ping role assign failed:', e.message);
     }
-    // Not in the Clan Yet marker comes off on every approval, guests
-    // included: approval means they are in, one way or the other.
-    try {
-      const { markerRoleId } = require('../reminders/not-in-clan');
-      const markerId = markerRoleId();
-      if (markerId && target.roles.cache.has(markerId)) {
-        await target.roles.remove(markerId, 'Approved; no longer waiting');
-      }
-    } catch (e) {
-      console.error('[recruit.js] Not in the Clan Yet removal failed:', e.message);
-    }
-    // Total-level ranks removed 2026-10-13 (age-ranks-only overhaul).
-    // New members start at the bottom of the tenure ladder (not guests).
-    if (type !== 'guest') {
-      const entry = bottomRankEntry();
-      const heldRank = heldRankShortOf(target);
-      if (entry) await target.roles.add(entry.roleId, 'New member tenure rank').catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-      // Queue the CC checklist entry so staff set the in-game rank
-      // too: from the rank the member actually holds (a returning
-      // member may hold one) to the ladder's real bottom rung.
-      // Filed quiet, like seniority's filings (Dec 22, 2026): the
-      // entry waits on the checklist, nobody gets pinged for it.
-      if (entry) await addCcEntry(guild, target.id, heldRank || 'None', rankShortName(entry.name), undefined, { ping: false }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
-      else console.error('[recruit.js] No bottom tenure rank in config; CC checklist entry skipped for', target.id);
-    }
+    // The approval's downstream effects (tenure seed + CC filing,
+    // marker removal, departed clear, comp roster refresh) are no
+    // longer run inline here: they are subscriptions to
+    // application.decided, announced at the end of this decision
+    // and wired in src/events.js (Stage 6).
     // Record the decision (ruling Nov 6, 2026): approval is what makes
     // someone a member or a guest, and this record is what the
     // seniority sync and the website read. Denials record nothing.
@@ -1109,25 +1088,6 @@ async function handleDecision(interaction) {
       store.setMembershipStanding(guild.id, userId, type === 'guest' ? 'guest' : 'member', 'approval');
     } catch (e) {
       console.error('[recruit.js] Membership record failed:', e.message);
-    }
-    // A re-approval starts the tenure ladder fresh (fix pass): the
-    // seniority-assigned marker from a previous membership would
-    // otherwise make the sync treat them as a staff removal and
-    // never rank them. restoreCase cleared it for rejoins; an
-    // ex-member who came back through a new application had no
-    // clearing path.
-    try {
-      store.clearSeniorityAssigned(guild.id, userId);
-    } catch (e) {
-      console.error('[recruit.js] Seniority marker clear failed:', e.message);
-    }
-    // An approval ends any departed record for them (Dec 9, 2026):
-    // a re-applicant who was once removed keeps no stale registry
-    // entry once they are approved back in.
-    try {
-      require('../leavers/departed').clearDeparture(userId);
-    } catch (e) {
-      console.error('[recruit.js] Departed clear failed:', e.message);
     }
     // Auto-nickname: "Nickname [RSN]" (all 3 application types)
     if (appAnswers && appAnswers.nickname && appAnswers.rsn) {
@@ -1152,13 +1112,6 @@ async function handleDecision(interaction) {
     }
     // Skills card: posted in the thread at submit time, not here
     // (the owner, Nov 28, 2026 - staff see it while they decide).
-    // Comp roster follows membership (ruling Nov 20, 2026): a new
-    // member's names belong on it as soon as they are approved.
-    try {
-      require('../competitions/comp-roster').scheduleRefresh(interaction.guild);
-    } catch (e) {
-      console.error('[recruit.js] Comp roster refresh failed:', e.message);
-    }
 
     // No approval DM: the #general welcome below is the only greeting on approval.
 
@@ -1239,13 +1192,15 @@ async function handleDecision(interaction) {
   // the member role blocks re-applying anyway.
   if (decision === 'deny') {
     store.removeApplication(guild.id, userId);
-    // The WOM applicant case closes with the application (Dec 9, 2026).
-    try {
-      await require('../wom-sync/wom-sync-alerts').clearApplicantNameCase(interaction.client, userId);
-    } catch (e) {
-      console.error('[recruit] applicant case clear failed:', e.message);
-    }
   }
+  // Announce the decision (Stage 6): the subscribers in
+  // src/events.js run the downstream effects - tenure seed and CC
+  // filing, marker removal, departed clear and comp roster
+  // refresh on an approval; the WOM applicant case clear on a
+  // denial (the case closes with the application, Dec 9, 2026).
+  await events.emit('application.decided', {
+    client: interaction.client, guild, userId, type, decision, target,
+  });
   // The decision fully landed: stamp the completion flag so the
   // startup recovery never re-opens this thread (Dec 9, 2026).
   markThreadDecisionDone(interaction.guildId, thread);

@@ -49,6 +49,7 @@
 // runs, so each leg is guarded and logged, and the summary says
 // what actually happened for the caller's log line.
 const { safeFetch } = require('../utils');
+const events = require('../events');
 
 const TAG = '[standing-reconcile]';
 
@@ -73,11 +74,6 @@ async function reconcileStandingSwap(client, guild, userId, to) {
       summary.closedRemoves = removed.length;
     } catch (e) {
       console.error(`${TAG} remove-entry close failed for ${id}:`, e.message);
-    }
-    try {
-      summary.applicantCleared = !!(await require('../wom-sync/wom-sync-alerts').clearApplicantNameCase(client, id));
-    } catch (e) {
-      console.error(`${TAG} applicant case clear failed for ${id}:`, e.message);
     }
   } else {
     // Guest/friend standing carries no clan rank: clear the
@@ -121,13 +117,13 @@ async function reconcileStandingSwap(client, guild, userId, to) {
     }
   }
 
-  // The WOM Sync panel lines up with the new standing in the same
-  // action, like it does for a leave / rejoin / case event.
-  try {
-    if (client) await require('../wom-sync/wom-sync-alerts').refreshPanel(client);
-  } catch (e) {
-    console.error(`${TAG} WOM panel refresh failed for ${id}:`, e.message);
-  }
+  // Announce the swap (Stage 6): the WOM Sync legs - the
+  // applicant case clear on a swap to member, and the panel
+  // recompute that lines the panel up with the new standing in
+  // the same action - are subscribers in src/events.js. The
+  // clear's result rides back for the summary line.
+  const announced = await events.emit('standing.changed', { client, guild, userId: id, to });
+  summary.applicantCleared = announced['womSync.clearApplicantCase'] === true;
   return summary;
 }
 

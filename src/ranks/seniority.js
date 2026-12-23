@@ -29,7 +29,7 @@ const config = require('../config');
 const store = require('../store');
 const { addEntry: addCcEntry, updateOpenEntryRank } = require('../cc-checklist');
 const { getMembers } = require('../guild-cache');
-const { MONTH_MS, buildPromotionWelcome, isStaff } = require('../utils');
+const { MONTH_MS, buildPromotionWelcome, isStaff, bottomRankEntry, heldRankShortOf, rankShortName } = require('../utils');
 const membership = require('../membership');
 const tenure = require('./tenure');
 
@@ -581,9 +581,43 @@ function holdResultText(tag, hold) {
     : `${tag}'s seniority hold is released. Sync will resume.`;
 }
 
+// Tenure seed on approval (Stage 6: this is Seniority's
+// subscription to application.decided, wired in src/events.js; it
+// used to run inline inside recruit.js's decision flow). New
+// members (not guests) start at the bottom of the tenure ladder:
+// the bottom rank role lands, and the CC checklist gets the entry
+// so staff set the in-game rank too, filed quiet like the sync's
+// own filings. Every approval, guests included, also clears the
+// seniority-assigned marker: a re-approval starts the ladder
+// fresh, because a marker left over from a previous membership
+// would make the sync treat the person as a staff removal and
+// never rank them. Never throws: the decision has already landed.
+async function seedOnApproval(guild, target, type) {
+  if (!guild || !target) return;
+  if (type !== 'guest') {
+    const entry = bottomRankEntry();
+    const heldRank = heldRankShortOf(target);
+    if (entry) {
+      await target.roles.add(entry.roleId, 'New member tenure rank')
+        .catch((e) => console.error('[seniority] Non-fatal error:', e.message));
+      // Filed quiet (Dec 22, 2026): the entry waits on the
+      // checklist, nobody gets pinged for it.
+      await addCcEntry(guild, target.id, heldRank || 'None', rankShortName(entry.name), undefined, { ping: false })
+        .catch((e) => console.error('[seniority] Non-fatal error:', e.message));
+    } else {
+      console.error('[seniority] No bottom tenure rank in config; CC checklist entry skipped for', target.id);
+    }
+  }
+  try {
+    store.clearSeniorityAssigned(guild.id, target.id);
+  } catch (e) {
+    console.error('[seniority] Seniority marker clear failed:', e.message);
+  }
+}
+
 // No slash commands: /seniority-hold moved to an Owner Controls
 // button in the Dec 14, 2026 restructure; the hold store and the
 // sync's skip logic are untouched.
 const commands = [];
 
-module.exports = { commands, syncSeniority, seedMembership, rankForMonths, RANK_ANNOUNCEMENTS, postRankUpStory, postPromotionDigest, holdsText, holdResultText, setHold, isHeld };
+module.exports = { commands, syncSeniority, seedMembership, seedOnApproval, rankForMonths, RANK_ANNOUNCEMENTS, postRankUpStory, postPromotionDigest, holdsText, holdResultText, setHold, isHeld };

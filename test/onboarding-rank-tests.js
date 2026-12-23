@@ -46,11 +46,22 @@ test('heldRankShortOf reads the held rung, highest wins, none is null', () => {
 });
 
 test('no onboarding path files the literal None -> Initiate pair', () => {
-  for (const f of ['applications/recruit.js', 'conversations/tickets.js', 'staff/role-watch.js']) {
+  for (const f of ['conversations/tickets.js', 'staff/role-watch.js']) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
     assert.ok(!/addCcEntry\([^)]*'None',\s*'Initiate'\)/.test(src), `${f} still files the hardcoded pair`);
     assert.ok(src.includes('bottomRankEntry()'), `${f} does not resolve the bottom rung through the shared helper`);
   }
+  // Stage 6: the approval path's filing moved out of recruit into
+  // seniority.seedOnApproval (announced via application.decided);
+  // recruit files nothing itself, and the seed resolves the bottom
+  // rung through the shared helper like the other paths.
+  const recruitSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'applications', 'recruit.js'), 'utf8');
+  assert.ok(!/addCcEntry\([^)]*'None',\s*'Initiate'\)/.test(recruitSrc), 'recruit still files the hardcoded pair');
+  assert.ok(!recruitSrc.includes('addCcEntry('), 'recruit still files checklist entries inline');
+  assert.ok(recruitSrc.includes("events.emit('application.decided'"), 'recruit does not announce the decision');
+  const senioritySrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'ranks', 'seniority.js'), 'utf8');
+  assert.ok(senioritySrc.includes('bottomRankEntry()'), 'the tenure seed does not resolve the bottom rung through the shared helper');
+  assert.ok(senioritySrc.includes("addCcEntry(guild, target.id, heldRank || 'None', rankShortName(entry.name), undefined, { ping: false })"), 'the tenure seed does not file the resolved entry');
 });
 
 console.log(`Results: ${passed} passed, ${failed} failed`);

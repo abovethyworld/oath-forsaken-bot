@@ -52,6 +52,7 @@ const path = require('path');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, AuditLogEvent } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
+const events = require('../events');
 const { atomicWrite } = require('../store');
 const { safeFetch, isStaff, needChannel } = require('../utils');
 const { loadLinks } = require('../membership');
@@ -227,22 +228,12 @@ function refreshCompRoster(guild) {
   }
 }
 
-// The WOM Sync panel recomputes at the end of a leave / restore
-// (Dec 9, 2026): the panel's picture of who is in the clan changes
-// with every case, and the leave hook alone misses the cases where
-// the WOM fetch finds nothing to file. Only on a real client - the
-// refresh does live WOM calls.
-function refreshWomPanel(client) {
-  try {
-    if (!client || !client.user) return;
-    const p = require('../wom-sync/wom-sync-alerts').refreshPanel(client);
-    if (p && typeof p.catch === 'function') {
-      p.catch((e) => console.error(`${TAG} WOM panel refresh failed:`, e.message));
-    }
-  } catch (e) {
-    console.error(`${TAG} WOM panel refresh failed:`, e.message);
-  }
-}
+// The WOM Sync panel recompute at the end of a leave / restore
+// (Dec 9, 2026) is a subscription now (Stage 6): the case open and
+// the restore announce member.left / member.returned, and the
+// WOM Sync panel refresh is wired in src/events.js. The refresh
+// does live WOM calls, so the announcement stays fire-and-forget
+// exactly like the direct call was.
 
 // ---- Open a case ------------------------------------------------------------
 // Runs the reversible steps for one departure. Returns the case, or
@@ -369,7 +360,7 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
       console.log(`${TAG} Remove CC rank filing skipped for ${userId}: the case was restored while the open was in flight`);
     }
     refreshCompRoster(guild);
-    refreshWomPanel(client);
+    events.emit('member.left', { client, guild, userId, via });
 
     // A server leave announces itself with the checklist entry
     // alone (Dec 9, 2026 ruling - it mirrors a join entry). Only a
@@ -464,13 +455,13 @@ async function onPanelRemove(client, guild, targetId, staffId) {
   } catch { /* not in the server anymore: snapshot from records */ }
   const opened = await openCase(client, guild, { userId: targetId, via: 'panel', byId: staffId, member });
   if (opened) {
-    try {
-      await require('../wom-sync/wom-sync-alerts').onClanRemove(client, {
-        userId: targetId, name: opened.name, rsns: opened.rsns,
-      });
-    } catch (e) {
-      console.error(`${TAG} WOM sync clan-remove alert failed:`, e.message);
-    }
+    // The WOM removal case files as a member.left subscriber
+    // (Stage 6, src/events.js); the case open already announced
+    // the event once for the panel refresh, so this announcement
+    // carries the case snapshot and skips the second refresh.
+    await events.emit('member.left', {
+      client, guild, userId: targetId, via: 'panel', opened, skipPanelRefresh: true,
+    });
   }
   return opened;
 }
@@ -613,7 +604,7 @@ async function restoreCase(client, guild, userId, member) {
       }
     }
 
-    refreshWomPanel(client);
+    events.emit('member.returned', { client, guild, userId });
     console.log(`${TAG} case restored for ${userId}`);
     return true;
   } catch (err) {

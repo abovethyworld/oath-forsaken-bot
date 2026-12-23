@@ -22,6 +22,10 @@ as live must be live.
   Health. Alerts ping nobody.
 - **Data store** - `src/store.js`: every `data/*.json` file is loaded
   and saved through here.
+- **Event bus** - `src/events.js` (Stage 6): branches announce what
+  happened (`application.decided`, `member.left`, `member.returned`,
+  `standing.changed`) instead of reaching into each other; every
+  subscriber is wired in this one file. Queries stay direct calls.
 - **Storage backend** - `src/db.js` (Stage 5): the SQLite copy of
   every top-level store, behind the store's own primitives.
   `STORE_BACKEND` picks the mode: `json` (default, files only),

@@ -518,16 +518,21 @@ function sec(name) {
   {
     const recruitSrc3 = fs.readFileSync(path.join(__dirname, '..', 'src', 'applications', 'recruit.js'), 'utf8');
     const senioritySrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'ranks', 'seniority.js'), 'utf8');
-    ok('ccinit: recruit imports the checklist addEntry', recruitSrc3.includes("require('../cc-checklist')"));
+    const eventsSrc3 = fs.readFileSync(path.join(__dirname, '..', 'src', 'events.js'), 'utf8');
+    // Stage 6: the tenure seed moved out of recruit into
+    // seniority.seedOnApproval, announced via application.decided.
+    ok('ccinit: seniority imports the checklist addEntry', senioritySrc.includes("require('../cc-checklist')"));
+    ok('ccinit: approval announces application.decided to the tenure seed',
+      recruitSrc3.includes("events.emit('application.decided'") && eventsSrc3.includes('seniority.seedOnApproval'));
     // The checklist call must sit in the non-guest tenure block,
     // after the tenure role add.
-    const tenureAt = recruitSrc3.indexOf("if (type !== 'guest') {");
-    const roleAddAt = recruitSrc3.indexOf("'New member tenure rank'", tenureAt);
+    const tenureAt = senioritySrc.indexOf("if (type !== 'guest') {");
+    const roleAddAt = senioritySrc.indexOf("'New member tenure rank'", tenureAt);
     // Session 2 (classes 2/6): the entry resolves the held rank and
     // the ladder's real bottom rung instead of the 'None'/'Initiate'
     // literals; the wiring contract (queued in the tenure block,
     // after the role add) is unchanged.
-    const ccCallAt = recruitSrc3.indexOf("addCcEntry(guild, target.id, heldRank || 'None', rankShortName(entry.name), undefined, { ping: false })", tenureAt);
+    const ccCallAt = senioritySrc.indexOf("addCcEntry(guild, target.id, heldRank || 'None', rankShortName(entry.name), undefined, { ping: false })", tenureAt);
     ok('ccinit: approval queues a None -> Initiate entry after the tenure role add',
       tenureAt >= 0 && roleAddAt > tenureAt && ccCallAt > roleAddAt);
     ok('ccinit: seniority first assignments include Initiate', !senioritySrc.includes("newRankName !== 'Initiate'"));
@@ -986,7 +991,9 @@ function sec(name) {
       NC.shouldRemoveMarker({ isBot: false, roleIds: new Set([marker, cfgN.roles.oathForsakersId]) }) === false);
 
     ok('notinclan: approval path removes the marker',
-      recruitSrcN.includes("require('../reminders/not-in-clan')") && recruitSrcN.includes("target.roles.remove(markerId, 'Approved; no longer waiting')"));
+      fs.readFileSync(path.join(__dirname, '..', 'src', 'reminders', 'not-in-clan.js'), 'utf8').includes("target.roles.remove(markerId, 'Approved; no longer waiting')")
+        && recruitSrcN.includes("events.emit('application.decided'")
+        && fs.readFileSync(path.join(__dirname, '..', 'src', 'events.js'), 'utf8').includes('reminders.removeMarker'));
     ok('notinclan: join path grants the marker',
       indexSrcN.includes("require('./reminders/not-in-clan')") && indexSrcN.includes("member.roles.add(markerRole, 'New joiner; not in the clan yet')"));
     ok('notinclan: update watch is wired in index',
