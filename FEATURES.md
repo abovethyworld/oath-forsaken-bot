@@ -36,9 +36,9 @@ branch quietly reading or writing one of these without saying so.
 2. **The RSN link store** (`data/rsn-links.json`) - which RuneScape
    names belong to which member. Written by approvals, staff links,
    website link requests, plugin sync, and the rename watch.
-   *Cleanup note: the store's code still sits inside `src/teams.js`
-   (the retired team finder). Extracting it into its own module is
-   the next untangle.*
+   The store's code lives in `src/rsn-links.js`: reader, writer, and
+   entry logic in one home (the writer moved out of `src/teams.js`,
+   which now only re-exports the names for one release).
 3. **The Wise Old Man group list** (`data/wom-group.json`) - refreshed
    daily from the WOM API. The membership test, the tenure clocks, and
    the drift cases all key off it.

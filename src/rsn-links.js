@@ -1,4 +1,5 @@
-// The one reader for data/rsn-links.json, plus the shared RSN
+// The one home for data/rsn-links.json: reader, writer, and entry
+// logic, plus the shared RSN
 // helpers every module used to copy (session 2, classes 6/12).
 // Before this module the file was loaded seven-plus ways: most read
 // a corrupt file as "nobody is linked" with no alert, one threw,
@@ -6,6 +7,7 @@
 // everywhere: the store loader quarantines a corrupt or
 // wrong-shaped file and alerts Bot Health, and only a genuinely
 // absent file reads as an empty link map.
+const fs = require('fs');
 const path = require('path');
 const store = require('./store');
 
@@ -41,4 +43,194 @@ function normRsnName(name) {
   return String(name || '').toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-module.exports = { LINKS_FILE, loadLinksSafe, activeRsnOf, activeRsnOfEntry, normRsnName };
+// ─── RSN links (Discord user -> RuneScape name) ──
+// The writer and entry logic moved here from src/teams.js so this
+// store has exactly one home: reader,
+// writer, and entry shape all live in this module. teams.js
+// re-exports these names for one release so no caller changed.
+
+function loadRsnLinks() {
+  // Shared reader (src/rsn-links.js): a corrupt links file used to
+  // throw out of every teams read; now it quarantines and alerts
+  // like every other reader, and only a missing file reads as {}.
+  return loadLinksSafe();
+}
+
+function saveRsnLinks(links) {
+  fs.mkdirSync(path.dirname(LINKS_FILE), { recursive: true });
+  store.atomicWrite(LINKS_FILE, links);
+}
+
+function getRsn(userId) {
+  const entry = normalizeRsnEntry(loadRsnLinks()[userId]);
+  return entry ? entry.active : null;
+}
+
+// RSN links support alts: {userId: {rsns: [...], active}}. Old single-RSN
+// shape {rsn} is normalized on read. Entries also carry `verified` (RSNs
+// proven by a plugin sync under the member's own code, identity redesign
+// Oct 31 2026) and `womIds` ({lowercased rsn: WOM player id}) for the
+// rename watcher; both survive every mutation.
+function normalizeRsnEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  let base = null;
+  if (Array.isArray(entry.rsns)) {
+    const rsns = entry.rsns.filter((r) => typeof r === 'string' && r);
+    if (!rsns.length) return null;
+    base = { rsns, active: rsns.includes(entry.active) ? entry.active : rsns[0] };
+  } else if (typeof entry.rsn === 'string' && entry.rsn) {
+    base = { rsns: [entry.rsn], active: entry.rsn };
+  }
+  if (!base) return null;
+  const verified = Array.isArray(entry.verified)
+    ? entry.verified.filter((r) => base.rsns.includes(r))
+    : [];
+  const womIds = {};
+  if (entry.womIds && typeof entry.womIds === 'object') {
+    for (const r of base.rsns) {
+      const id = entry.womIds[r.toLowerCase()];
+      if (typeof id === 'number') womIds[r.toLowerCase()] = id;
+    }
+  }
+  return { ...base, verified, womIds };
+}
+
+function getRsnEntry(userId) {
+  return normalizeRsnEntry(loadRsnLinks()[userId]) || { rsns: [], active: null, verified: [], womIds: {} };
+}
+
+// ─── Serialized RSN-link mutations ──────────────────────────────────
+// Same load-mutate-save discipline as mutateTeams: the whole
+// read-modify-write runs as one unit against a single load, so two
+// quick taps cannot build on the same stale load and have the last
+// save silently win.
+function mutateRsnLinks(fn) {
+  const links = loadRsnLinks();
+  const result = fn(links);
+  saveRsnLinks(links);
+  return result;
+}
+
+function addRsn(userId, rsn) {
+  return mutateRsnLinks((links) => {
+    const entry = normalizeRsnEntry(links[userId]) || { rsns: [], active: null };
+    if (!entry.rsns.includes(rsn)) entry.rsns.push(rsn);
+    entry.active = rsn;
+    links[userId] = entry;
+    return entry;
+  });
+}
+
+// Append an RSN without moving the active name, for when another system
+// (plugin connect codes) has already established the name is this member's:
+// the link list catches up, the clan name stays put. Returns true when the
+// name was newly linked.
+function linkRsnQuiet(userId, rsn) {
+  return mutateRsnLinks((links) => {
+    const entry = normalizeRsnEntry(links[userId]) || { rsns: [], active: null };
+    if (entry.rsns.includes(rsn)) return false;
+    entry.rsns.push(rsn);
+    if (!entry.active) entry.active = rsn;
+    links[userId] = entry;
+    return true;
+  });
+}
+
+function setActiveRsn(userId, rsn) {
+  const links = loadRsnLinks();
+  const entry = normalizeRsnEntry(links[userId]);
+  if (!entry || !entry.rsns.includes(rsn)) return false;
+  links[userId] = { ...entry, active: rsn };
+  saveRsnLinks(links);
+  return true;
+}
+
+// The Discord user who has verified this RSN (played it under their own
+// plugin code), or null. A verified name is claimed: typed links from
+// anyone else are refused.
+function verifiedOwnerOf(rsn) {
+  const target = String(rsn).toLowerCase();
+  for (const [userId, raw] of Object.entries(loadRsnLinks())) {
+    const entry = normalizeRsnEntry(raw);
+    if (entry && entry.verified.some((r) => r.toLowerCase() === target)) return userId;
+  }
+  return null;
+}
+
+// Any Discord user other than `userId` who has this RSN on their link
+// list, verified or not (security fix H1). Returns the id, or null.
+function otherLinkHolderOf(rsn, userId) {
+  const target = String(rsn).toLowerCase();
+  for (const [id, raw] of Object.entries(loadRsnLinks())) {
+    if (id === userId) continue;
+    const entry = normalizeRsnEntry(raw);
+    if (entry && entry.rsns.some((r) => r.toLowerCase() === target)) return id;
+  }
+  return null;
+}
+
+// Record an RSN as verified for a member (plugin synced it under their
+// code). Quiet-adds the link without moving the active name. Returns
+// true when anything changed. A name already on ANOTHER member's list
+// is never stamped verified here (security fix H2): the conflict is
+// logged and left for staff.
+function markVerified(userId, rsn, womId) {
+  const rival = otherLinkHolderOf(rsn, userId);
+  if (rival) {
+    console.error(`markVerified: skipping ${rsn} for ${userId}: already on ${rival}'s link list`);
+    return false;
+  }
+  return mutateRsnLinks((links) => {
+    const entry = normalizeRsnEntry(links[userId]) || { rsns: [], active: null, verified: [], womIds: {} };
+    let changed = false;
+    if (!entry.rsns.includes(rsn)) { entry.rsns.push(rsn); changed = true; }
+    if (!entry.active) entry.active = rsn;
+    if (!entry.verified.includes(rsn)) { entry.verified.push(rsn); changed = true; }
+    if (typeof womId === 'number' && entry.womIds[rsn.toLowerCase()] !== womId) {
+      entry.womIds[rsn.toLowerCase()] = womId;
+      changed = true;
+    }
+    links[userId] = entry;
+    return changed;
+  });
+}
+
+// Remove one RSN from a member's list entirely (links, verified claim,
+// WOM id). Returns true when it was there.
+function removeRsn(userId, rsn) {
+  return mutateRsnLinks((links) => {
+    const entry = normalizeRsnEntry(links[userId]);
+    if (!entry || !entry.rsns.includes(rsn)) return false;
+    entry.rsns = entry.rsns.filter((r) => r !== rsn);
+    entry.verified = entry.verified.filter((r) => r !== rsn);
+    delete entry.womIds[rsn.toLowerCase()];
+    if (entry.active === rsn) entry.active = entry.rsns[0] || null;
+    if (entry.rsns.length) links[userId] = entry;
+    else delete links[userId];
+    return true;
+  });
+}
+
+// Move a link to a new RSN after a WOM-confirmed rename, keeping the
+// verified claim, the active slot, and the WOM id.
+function renameLinkedRsn(userId, oldRsn, newRsn) {
+  return mutateRsnLinks((links) => {
+    const entry = normalizeRsnEntry(links[userId]);
+    if (!entry || !entry.rsns.includes(oldRsn)) return false;
+    entry.rsns = entry.rsns.map((r) => (r === oldRsn ? newRsn : r));
+    entry.verified = entry.verified.map((r) => (r === oldRsn ? newRsn : r));
+    if (entry.active === oldRsn) entry.active = newRsn;
+    const id = entry.womIds[oldRsn.toLowerCase()];
+    delete entry.womIds[oldRsn.toLowerCase()];
+    if (typeof id === 'number') entry.womIds[newRsn.toLowerCase()] = id;
+    links[userId] = entry;
+    return true;
+  });
+}
+
+module.exports = {
+  LINKS_FILE, loadLinksSafe, activeRsnOf, activeRsnOfEntry, normRsnName,
+  loadRsnLinks, saveRsnLinks, getRsn, normalizeRsnEntry, getRsnEntry,
+  mutateRsnLinks, addRsn, linkRsnQuiet, setActiveRsn, verifiedOwnerOf,
+  otherLinkHolderOf, markVerified, removeRsn, renameLinkedRsn,
+};
