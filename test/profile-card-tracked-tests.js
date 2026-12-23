@@ -42,6 +42,15 @@ function write(f, value) {
     assert.ok(names.includes('cardgap member'), 'standing member link is card-tracked');
     assert.ok(!names.includes('cardgap handonly'), 'lb-extras hand-file-only name is NOT card-tracked');
 
+    // Unreadable group list (file gone): the population is
+    // unknowable, so the answer must be null - the caller turns
+    // that into "isn't ready yet", never "not tracked". A member
+    // was told he was not tracked when a transient store failure
+    // emptied the lists during a deploy (Dec 23, 2026).
+    fs.unlinkSync(path.join(DATA, 'wom-group.json'));
+    assert.strictEqual(await showoff.cardTrackedNames(), null,
+      'unreadable WOM group list reads as null (no evidence), not an empty population');
+
     console.log('profile-card-tracked-tests: all ok');
   } finally {
     for (const f of FILES) {

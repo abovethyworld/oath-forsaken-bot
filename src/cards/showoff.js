@@ -2301,7 +2301,14 @@ async function profilePayload(rsn, userId) {
   // No card. A misspelled name has none either: say that first.
   const st = await getStats(rsn).catch(() => null);
   if (st && st.notFound) return { content: `Could not find the RuneScape name **${rsn}**. Check the spelling and try again.` };
-  const tracked = (await cardTrackedNames()).some((n) => normName(n) === normName(rsn));
+  const trackedNames = await cardTrackedNames();
+  // No readable population (null): the check holds no evidence
+  // either way, so the honest answer is "not ready yet" - never
+  // "not a member" on an unread list (Dec 23, 2026: a transient
+  // store failure during a deploy emptied the lists for a moment
+  // and the owner got the not-tracked answer about himself).
+  if (!trackedNames) return { content: PROFILE_NOT_READY };
+  const tracked = trackedNames.some((n) => normName(n) === normName(rsn));
   return { content: tracked ? PROFILE_NOT_READY : PROFILE_NOT_TRACKED };
 }
 
@@ -2441,6 +2448,11 @@ async function rankedNames() {
 // gets no card built, so /profile must not promise one with the
 // "isn't ready yet" answer (Dec 23, 2026). Leaderboards keep the
 // wider set; only the card promise narrows.
+//
+// Returns null when the group list cannot be read at all (the
+// wom-group door's "no evidence" signal): the population is then
+// unknowable, and the caller must not turn an unread list into a
+// "not tracked" answer.
 async function cardTrackedNames() {
   const names = [];
   const seen = new Set();
@@ -2451,7 +2463,8 @@ async function cardTrackedNames() {
   };
   const dataDir = path.join(__dirname, '..', '..', 'data');
   const groupNames = require('../wom-group').loadGroupNames();
-  if (Array.isArray(groupNames)) for (const rsn of groupNames) push(rsn);
+  if (!Array.isArray(groupNames)) return null;
+  for (const rsn of groupNames) push(rsn);
   const extras = lbExtras(dataDir, { handFile: false });
   for (const n of extras.members) push(n);
   for (const n of extras.friends) push(n);

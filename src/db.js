@@ -77,6 +77,12 @@ function openDb() {
   fs.mkdirSync(dataDir(), { recursive: true });
   const db = new DatabaseSync(dbFile());
   db.exec('PRAGMA journal_mode = WAL');
+  // Wait out a brief write lock instead of throwing SQLITE_BUSY on
+  // the spot: readers that swallow errors (loadJsonPlain and
+  // friends) would otherwise serve a silent empty read, which once
+  // turned a transient lock during a deploy into /profile telling a
+  // member he was not tracked (Dec 23, 2026).
+  db.exec('PRAGMA busy_timeout = 5000');
   db.exec('PRAGMA synchronous = NORMAL');
   db.exec(`CREATE TABLE IF NOT EXISTS store_meta (
     store TEXT PRIMARY KEY, mode TEXT NOT NULL, updated_at INTEGER NOT NULL)`);
