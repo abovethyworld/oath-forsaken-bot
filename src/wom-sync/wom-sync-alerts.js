@@ -984,9 +984,13 @@ async function postLoneRemoveCase(client, issue, who) {
 async function onMemberLeave(client, member) {
   try {
     if (!member || !member.id) return false;
-    const guildId = (member.guild && member.guild.id) || config.guildId;
-    const rec = store.getMembership(guildId)[member.id];
-    if (!rec || (rec.standing !== 'member' && rec.standing !== 'guest')) return false;
+    // Presence here is the RSN link, not the membership record
+    // (Dec 23, 2026): a Friend of the Clan holds no record by
+    // design, and the old record gate skipped their departure
+    // exactly the way the leaver-cleanup gate did - no snapshot,
+    // no removal alert, even with their names still in the group.
+    // The link gate below is the real test: no link, no RSNs to
+    // match against the group, nothing to snapshot or alert on.
     const entry = loadLinks()[member.id];
     if (!entry || !memberRsns(entry).length) return false;
 

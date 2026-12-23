@@ -237,7 +237,7 @@ function refreshCompRoster(guild) {
 
 // ---- Open a case ------------------------------------------------------------
 // Runs the reversible steps for one departure. Returns the case, or
-// null when there is nothing to clean (no member/guest record, or a
+// null when there is nothing to clean (no tracked presence, or a
 // case is already open). Never throws to its callers' detriment:
 // each outside step is guarded and logged, and the snapshot is
 // saved first so a half-finished open can still be restored.
@@ -253,7 +253,21 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
     }
     const guildId = guild.id || config.guildId;
     const rec = store.getMembership(guildId)[userId];
-    if (!rec || (rec.standing !== 'member' && rec.standing !== 'guest')) return null;
+    // Tracked presence (Dec 23, 2026): a case opens for anyone the
+    // clan tracks, not only record holders. A Friend of the Clan
+    // holds NO membership record by design (friend standing is the
+    // cleared record - see standing-watch), so the old record-only
+    // gate let a departing Friend slip through with no case, no
+    // departed entry, and their RSN link left live (m o u z, left
+    // Dec 23, 2026, nothing registered). Presence is any of: a
+    // member/guest record, an RSN link, or the Friend role on the
+    // departing member object. A person with none of the three is
+    // not tracked and stays silent, exactly as before.
+    const priorLink = loadLinks()[userId] || null;
+    const hasRecord = !!rec && (rec.standing === 'member' || rec.standing === 'guest');
+    const friendRoleId = config.roles && config.roles.friend;
+    const hasFriendRole = !!member && !!friendRoleId && roleIdsOf(member).has(String(friendRoleId));
+    if (!hasRecord && !priorLink && !hasFriendRole) return null;
     if (getCase(userId)) return null;
 
     const name = displayNameOf(member, userId);
@@ -264,8 +278,8 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
       by: byId,
       name,
       rsns,
-      priorStanding: rec.standing,
-      priorLink: loadLinks()[userId] || null,
+      priorStanding: hasRecord ? rec.standing : 'friend',
+      priorLink,
       priorRank: heldRankName(userId, member),
       priorRoleIds: restorableRoleIds(member),
     };
@@ -525,7 +539,19 @@ async function restoreCase(client, guild, userId, member) {
         .some((e) => e && e.userId === String(userId) && e.newRank === 'Remove');
     } catch { /* unreadable panel: assume still open, file nothing extra */ }
 
-    store.setMembershipStanding(guildId, userId, theCase.priorStanding || 'member', 'cleanup-restore');
+    // A friend's standing IS the absence of a record: restoring a
+    // friend case clears the 'left' marker the open wrote, rather
+    // than writing a 'friend' record nothing else understands. The
+    // Friend role itself is not in the role snapshot (it is not an
+    // access, label, mode, or rank role), so it comes back by hand
+    // the way it does today - this restore puts back the record
+    // state and the link, and role watch sees a consistent
+    // no-record Friend holder once staff re-add the role.
+    if (theCase.priorStanding === 'friend') {
+      store.clearMembershipStanding(guildId, userId);
+    } else {
+      store.setMembershipStanding(guildId, userId, theCase.priorStanding || 'member', 'cleanup-restore');
+    }
     if (theCase.priorLink) {
       const parked = theCase.priorLink;
       // Never clobber a newer link: if the person (or staff) linked
@@ -706,11 +732,14 @@ async function closeExpiredCases(client, guild, now = Date.now()) {
 // departure was only caught because a title push tripped over it.
 // On startup and daily, the recorded world is compared against a
 // fresh member fetch: a recorded member/guest who is not in the
-// guild gets the full leave processing; a person with an open case
-// who IS in the guild gets the restore path (leave cases) or, for
-// panel/kick cases, the staff offer - posted only when offerPanel
-// is set (startup) and only once per case (the offerPostedAt
-// stamp), so a boot never re-posts an offer that already stands.
+// guild gets the full leave processing, and so does a link holder
+// with no record (a Friend of the Clan - the link store is the
+// only record of their presence, Dec 23, 2026); a person with an
+// open case who IS in the guild gets the restore path (leave
+// cases) or, for panel/kick cases, the staff offer - posted only
+// when offerPanel is set (startup) and only once per case (the
+// offerPostedAt stamp), so a boot never re-posts an offer that
+// already stands.
 //
 // THE BRAKE (fix pass, N1 - the top item of the re-check): this is
 // the one path that can act on the whole roster at once, so it
@@ -763,11 +792,22 @@ async function reconcileMembership(client, guild, opts = {}) {
   const candidates = recorded
     .filter(([userId]) => !present.has(userId) && !getCase(userId))
     .map(([userId]) => userId);
+  // Friend-presence leg (Dec 23, 2026): a link holder with no
+  // member/guest record is tracked too. A Friend of the Clan holds
+  // no record, so the record loop above can never see their missed
+  // departure; the link store is the only place their presence is
+  // written. Their case opens from the link, the same presence the
+  // leave gate accepts. The brake below counts both legs together:
+  // a wrong member list must not mass-open friend cases either.
+  const recordedIds = new Set(recorded.map(([userId]) => userId));
+  const linkCandidates = Object.keys(loadLinks())
+    .filter((userId) => !recordedIds.has(userId) && !present.has(userId) && !getCase(userId));
+  const allCandidates = [...candidates, ...linkCandidates];
 
   const coverage = recorded.length ? present.size / recorded.length : 1;
-  if ((recorded.length >= 10 && coverage < RECONCILE_MIN_COVERAGE) || candidates.length > RECONCILE_MAX_LEAVES) {
+  if ((recorded.length >= 10 && coverage < RECONCILE_MIN_COVERAGE) || allCandidates.length > RECONCILE_MAX_LEAVES) {
     out.aborted = true;
-    const why = `member list covers ${present.size} present vs ${recorded.length} recorded, and ${candidates.length} leave(s) would open (cap ${RECONCILE_MAX_LEAVES})`;
+    const why = `member list covers ${present.size} present vs ${recorded.length} recorded, and ${allCandidates.length} leave(s) would open (cap ${RECONCILE_MAX_LEAVES})`;
     console.error(`${TAG} reconcile BRAKE: ${why} - nothing processed`);
     try {
       await require('../bot-health').alertHealth(client, 'leaver-reconcile-brake',
@@ -796,13 +836,15 @@ async function reconcileMembership(client, guild, opts = {}) {
     if (await restoreCase(client, guild, userId, member)) out.restored.push(userId);
   }
 
-  for (const userId of candidates) {
+  for (const userId of allCandidates) {
     // A departure discovered late gets the same kick check as a
     // live one (fix pass): the audit window is bounded by when the
     // member's standing was last set, so only an entry from THIS
     // membership can match. kick/unknown cases are staff-gated at
     // restore time, exactly like a live kick - a downtime kick no
-    // longer auto-restores as if it were a voluntary leave.
+    // longer auto-restores as if it were a voluntary leave. A
+    // link-only friend has no record to bound the window with, so
+    // theirs is the minimum window, like a fresh record.
     const rec = membership[userId] || {};
     const sinceMs = typeof rec.at === 'number' ? Date.now() - rec.at : 0;
     const windowMs = Math.min(Math.max(sinceMs, 60 * 1000), 30 * 24 * 3600 * 1000);

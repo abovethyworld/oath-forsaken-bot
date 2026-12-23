@@ -82,6 +82,18 @@ require.cache[rosterPath] = {
   id: rosterPath, filename: rosterPath, loaded: true,
   exports: { scheduleRefresh: () => {} },
 };
+// Membership: the real module, with loadLinks pinned to empty.
+// Since the Dec 23, 2026 gate widening, the reconcile reads the
+// link store as a presence source, so these tests must own that
+// input instead of inheriting the sandbox fixture links (whose
+// holders are absent from every fake guild below and would read
+// as a mass friend departure).
+const membershipPath = require.resolve('../src/membership');
+const realMembership = require('../src/membership');
+require.cache[membershipPath] = {
+  id: membershipPath, filename: membershipPath, loaded: true,
+  exports: { ...realMembership, loadLinks: () => ({}) },
+};
 
 const lc = require('../src/leavers/leaver-cleanup');
 const jobs = require('../src/jobs');
