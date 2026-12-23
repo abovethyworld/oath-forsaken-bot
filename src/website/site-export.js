@@ -29,10 +29,15 @@ const TAG = '[site-export]';
 
 // Contract stores: published top-level stores the website reads.
 // Read through the door, so the export is correct in every
-// backend mode.
+// backend mode. membership and rsn-links are in the set: the
+// exporter's roster is built from those two stores alone, and a
+// snapshot without them left the exporter reading frozen data-dir
+// files for the very population the snapshot exists to publish
+// (Dec 23, 2026).
 const CONTRACT_STORES = [
   'friends', 'rank-holders', 'seniority', 'champions',
   'comp-results', 'comp-history', 'competitions', 'wom-group',
+  'membership', 'rsn-links',
 ];
 
 // File sources: [path relative to the data dir, export name].

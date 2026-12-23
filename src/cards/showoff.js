@@ -2301,7 +2301,7 @@ async function profilePayload(rsn, userId) {
   // No card. A misspelled name has none either: say that first.
   const st = await getStats(rsn).catch(() => null);
   if (st && st.notFound) return { content: `Could not find the RuneScape name **${rsn}**. Check the spelling and try again.` };
-  const tracked = (await rankedNames()).some((n) => normName(n) === normName(rsn));
+  const tracked = (await cardTrackedNames()).some((n) => normName(n) === normName(rsn));
   return { content: tracked ? PROFILE_NOT_READY : PROFILE_NOT_TRACKED };
 }
 
@@ -2389,12 +2389,12 @@ function lbVariantInfo(entry) {
 // carries no account names. It deliberately does NOT read
 // ladder-data.json: that file only holds players the cache has
 // complete records for, which runs smaller than the roster.
-function lbExtras(dataDir) {
+function lbExtras(dataDir, { handFile = true } = {}) {
   const out = { members: [], friends: [] };
   // Stage 5: through the store's snapshot read (STORE_BACKEND
   // aware; a caller-passed directory stays a plain file read).
   const rd = (f) => require('../store').loadJsonPlain(path.join(dataDir, f), () => null);
-  const j = rd('lb-extras.json');
+  const j = handFile ? rd('lb-extras.json') : null;
   if (j) {
     if (Array.isArray(j.members)) out.members.push(...j.members);
     if (Array.isArray(j.friends)) out.friends.push(...j.friends);
@@ -2423,6 +2423,33 @@ async function rankedNames() {
   const group = require('../store').loadJsonPlain(path.join(dataDir, 'wom-group.json'), () => null);
   if (Array.isArray(group)) for (const e of group) push(e.rsn);
   const extras = lbExtras(dataDir);
+  for (const n of extras.members) push(n);
+  for (const n of extras.friends) push(n);
+  const friends = require('../store').loadJsonPlain(path.join(dataDir, 'friends.json'), () => null);
+  if (Array.isArray(friends)) for (const e of friends) push(e.rsn);
+  return names;
+}
+
+// The population the website builds profile cards for, as the bot
+// can know it: the WOM group, the friends file, and the RSNs
+// linked to members with recorded standing. rankedNames() also
+// counts the lb-extras hand file, which is a leaderboard extra the
+// site has never read: a name whose only claim is that hand file
+// gets no card built, so /profile must not promise one with the
+// "isn't ready yet" answer (Dec 23, 2026). Leaderboards keep the
+// wider set; only the card promise narrows.
+async function cardTrackedNames() {
+  const names = [];
+  const seen = new Set();
+  const push = (rsn) => {
+    const n = String(rsn || '').trim();
+    const key = n.toLowerCase();
+    if (n && !seen.has(key)) { seen.add(key); names.push(n); }
+  };
+  const dataDir = path.join(__dirname, '..', '..', 'data');
+  const group = require('../store').loadJsonPlain(path.join(dataDir, 'wom-group.json'), () => null);
+  if (Array.isArray(group)) for (const e of group) push(e.rsn);
+  const extras = lbExtras(dataDir, { handFile: false });
   for (const n of extras.members) push(n);
   for (const n of extras.friends) push(n);
   const friends = require('../store').loadJsonPlain(path.join(dataDir, 'friends.json'), () => null);
@@ -6265,4 +6292,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };

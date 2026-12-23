@@ -17,6 +17,8 @@ function seed(dir) {
   fs.mkdirSync(path.join(dir, 'plugin-sync'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'friends.json'), JSON.stringify([{ rsn: 'A' }]));
   fs.writeFileSync(path.join(dir, 'champions.json'), JSON.stringify([{ name: 'B' }]));
+  fs.writeFileSync(path.join(dir, 'membership.json'), JSON.stringify({ g: { u: { standing: 'member' } } }));
+  fs.writeFileSync(path.join(dir, 'rsn-links.json'), JSON.stringify({ u: { rsns: ['A'] } }));
   fs.writeFileSync(path.join(dir, 'plugin-sync', 'codes.json'), JSON.stringify({ h: { discordId: '1' } }));
   fs.writeFileSync(path.join(dir, 'plugin-sync', 'roles-snapshot.json'), JSON.stringify({ roles: [] }));
 }
@@ -33,7 +35,7 @@ function seed(dir) {
     assert.strictEqual(m1.version, 1, 'first snapshot is version 1');
     const dir = exporter.exportDir();
     assert.strictEqual(dir, path.join(tmp, 'site-export'));
-    for (const name of ['friends.json', 'champions.json', 'codes.json', 'roles-snapshot.json', 'manifest.json']) {
+    for (const name of ['friends.json', 'champions.json', 'membership.json', 'rsn-links.json', 'codes.json', 'roles-snapshot.json', 'manifest.json']) {
       assert.ok(fs.existsSync(path.join(dir, name)), `${name} published`);
     }
     // Hashes in the manifest match the published bytes.
@@ -55,7 +57,8 @@ function seed(dir) {
     // The store-door hook knows its set.
     assert.strictEqual(exporter.isExportStore('friends'), true);
     assert.strictEqual(exporter.isExportStore('comp-history'), true);
-    assert.strictEqual(exporter.isExportStore('membership'), false);
+    assert.strictEqual(exporter.isExportStore('membership'), true);
+    assert.strictEqual(exporter.isExportStore('rsn-links'), true);
     assert.strictEqual(exporter.isExportStore(null), false);
 
     // The debounced schedule fires once and lands a snapshot.

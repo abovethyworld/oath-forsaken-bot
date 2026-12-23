@@ -298,9 +298,17 @@ function divergenceStats() {
 // not a top-level store, the plugin-connect writer keeps writing
 // the file itself in every mode, so that contract never freezes
 // either.
+// membership and rsn-links belong here on the same footing: the
+// site roster is built from exactly those two stores (the record
+// is the roster, Nov 26, 2026), and the pipeline's refresh watcher
+// hashes their files to fire. While they sat outside this set,
+// every approval and link written in sqlite mode left the files
+// frozen, so the site never rostered the member and /profile
+// promised a card the builder could never build (Dec 23, 2026).
 const CONTRACT_STORES = new Set([
   'friends', 'rank-holders', 'seniority', 'champions',
   'comp-results', 'competitions', 'wom-group',
+  'membership', 'rsn-links',
 ]);
 
 function isContractStore(name) {

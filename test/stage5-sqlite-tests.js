@@ -102,17 +102,22 @@ test('storeNameForFile: only top-level data .json files are stores', () => {
 
 // ---------- the doors, in the sandbox data dir ----------
 
-test('sqlite mode: membership door writes the database, not the file', () => {
+test('sqlite mode: membership door writes the database and the publisher follows', () => {
   setMode('sqlite');
   try {
     // Seed the store the way the migrator will, from the file.
     const seed = JSON.parse(fs.readFileSync(MEMBERSHIP_FILE, 'utf8'));
     db.writeStore('membership', seed);
-    const fileBefore = fs.readFileSync(MEMBERSHIP_FILE, 'utf8');
     store.setMembershipStanding(GUILD, USER, 'member', 'stage5-test');
     const map = store.getMembership(GUILD);
     assert.strictEqual(map[USER].standing, 'member');
-    assert.strictEqual(fs.readFileSync(MEMBERSHIP_FILE, 'utf8'), fileBefore, 'the JSON file is untouched in sqlite mode');
+    // membership is a website contract store (the site roster is
+    // built from it), so the file is republished with exactly the
+    // database value on every write (Dec 23, 2026). Before that,
+    // the file froze at the Stage 5 flip and the site stopped
+    // rostering approved members.
+    const onDisk = JSON.parse(fs.readFileSync(MEMBERSHIP_FILE, 'utf8'));
+    assert.ok(db.deepEqual(onDisk[GUILD], map), 'membership.json republished with the database value');
     store.clearMembershipStanding(GUILD, USER);
     assert.strictEqual(store.getMembership(GUILD)[USER], undefined);
   } finally {
@@ -158,6 +163,22 @@ test('sqlite mode: the website publisher still writes contract files', () => {
     const onDisk = JSON.parse(fs.readFileSync(FRIENDS_FILE, 'utf8'));
     assert.ok(db.deepEqual(onDisk, friends), 'friends.json regenerated as a file');
     assert.ok(db.deepEqual(db.readStore('friends').value, friends), 'and held in the database');
+  } finally {
+    setMode(null);
+    db._resetForTest();
+  }
+});
+
+test('sqlite mode: membership and rsn-links publish as files too (the site roster stores)', () => {
+  setMode('sqlite');
+  try {
+    const membership = { [GUILD]: { [USER]: { standing: 'member', at: 4, via: 'publisher-test' } } };
+    store.atomicWrite(MEMBERSHIP_FILE, membership);
+    assert.ok(db.deepEqual(JSON.parse(fs.readFileSync(MEMBERSHIP_FILE, 'utf8')), membership), 'membership.json regenerated as a file');
+    const linksFile = path.join(DATA, 'rsn-links.json');
+    const links = { [USER]: { rsns: ['Publisher Case'], active: 'Publisher Case' } };
+    store.atomicWrite(linksFile, links);
+    assert.ok(db.deepEqual(JSON.parse(fs.readFileSync(linksFile, 'utf8')), links), 'rsn-links.json regenerated as a file');
   } finally {
     setMode(null);
     db._resetForTest();
