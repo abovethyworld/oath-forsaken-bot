@@ -168,8 +168,6 @@ function displayNameOf(member) {
   return name || null;
 }
 
-const LINKS_FILE = path.join(__dirname, '..', '..', 'data', 'rsn-links.json');
-
 const rsnLinks = require('../rsn-links');
 function loadLinks() { return rsnLinks.loadLinksSafe(); }
 function activeRsnOf(userId, links) { return rsnLinks.activeRsnOf(userId, links); }

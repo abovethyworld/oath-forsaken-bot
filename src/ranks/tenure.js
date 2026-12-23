@@ -7,7 +7,6 @@
 // Stretches move at the WOM group refresh (src/website/friends.js): a name
 // appearing on the group list starts the linked account's stretch, a
 // name disappearing ends it. Recorded dates are the refresh dates.
-const fs = require('fs');
 const path = require('path');
 const { atomicWrite } = require('../store');
 const store = require('../store');
@@ -24,39 +23,23 @@ function emptyStore() {
 
 function load() {
   if (cache) return cache;
-  // Stage 5: in sqlite mode the cache seeds from the database; in
-  // verify mode the file read below is compared against it.
-  const db = require('../db');
-  if (db.backendMode() === 'sqlite') {
-    try {
-      const res = db.readStore('tenure');
-      const parsed = res.found ? res.value : null;
-      cache = parsed && typeof parsed === 'object' && parsed.users && typeof parsed.users === 'object'
-        ? { users: parsed.users, seededAt: parsed.seededAt || null }
-        : emptyStore();
-    } catch (err) {
-      console.error(`Tenure: failed to read the database copy (${err.message}); starting empty`);
-      cache = emptyStore();
-    }
+  // Through the store like every other data file (Stage 5 backend
+  // dispatch included), the same routing as src/join-dates.js:
+  // loadJsonSafe serves the file or the database copy, and a corrupt
+  // or wrong-shaped store is quarantined aside with a Bot Health
+  // alert. A parsed store without a users map still reads as an
+  // empty ledger, exactly as before.
+  const existed = store.storeExists(FILE);
+  const parsed = store.loadJsonSafe(FILE, () => null,
+    (v) => !!v && typeof v === 'object' && !Array.isArray(v));
+  if (!parsed) {
+    if (existed) console.error(`Tenure: failed to parse ${FILE}; the store moved it aside and started empty`);
+    cache = emptyStore();
     return cache;
   }
-  try {
-    if (fs.existsSync(FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-      if (db.backendMode() === 'verify') db.verifyRead('tenure', parsed);
-      cache = parsed && typeof parsed === 'object' && parsed.users && typeof parsed.users === 'object'
-        ? { users: parsed.users, seededAt: parsed.seededAt || null }
-        : emptyStore();
-    } else {
-      cache = emptyStore();
-    }
-  } catch (err) {
-    console.error(`Tenure: failed to parse ${FILE} (${err.message}); moving it aside and starting empty`);
-    try {
-      fs.renameSync(FILE, `${FILE}.corrupt-${Date.now()}`);
-    } catch {}
-    cache = emptyStore();
-  }
+  cache = parsed.users && typeof parsed.users === 'object'
+    ? { users: parsed.users, seededAt: parsed.seededAt || null }
+    : emptyStore();
   return cache;
 }
 

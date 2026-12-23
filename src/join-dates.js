@@ -2,10 +2,9 @@
 // Discord's member.joinedAt resets when someone leaves and rejoins.
 // This module persists each user's FIRST-EVER join date so seniority
 // ranks survive leave/rejoin cycles.
-const fs = require('fs');
 const path = require('path');
-const { atomicWrite } = require('./store');
-const db = require('./db');
+const store = require('./store');
+const { atomicWrite } = store;
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const DATA_FILE = path.join(DATA_DIR, 'join-dates.json');
@@ -15,34 +14,26 @@ let recoveredFromCorrupt = false;
 
 function load() {
   if (cache) return cache;
-  // Stage 5: in sqlite mode the cache seeds from the database; in
-  // verify mode the file read below is compared against it.
-  if (db.backendMode() === 'sqlite') {
-    try {
-      const res = db.readStore('join-dates');
-      cache = res.found && res.value && typeof res.value === 'object' ? res.value : {};
-    } catch (err) {
-      console.error(`Join dates: failed to read the database copy (${err.message}); starting empty`);
-      recoveredFromCorrupt = true;
-      cache = {};
-    }
+  // Through the store like every other data file (Stage 5 backend
+  // dispatch included): loadJsonSafe serves the file or the database
+  // copy, and a corrupt or wrong-shaped store is quarantined aside
+  // with a Bot Health alert instead of being read here directly.
+  // The cache and the corrupt flag are this module's own: existence
+  // is checked before the load, so a store that existed but came
+  // back empty is the quarantined case, and backfill stays blocked
+  // for it exactly as before (see backfill below).
+  const existed = store.storeExists(DATA_FILE);
+  const raw = store.loadJsonSafe(DATA_FILE, () => null,
+    (v) => !!v && typeof v === 'object' && !Array.isArray(v));
+  if (raw) {
+    cache = raw;
     return cache;
   }
-  try {
-    if (fs.existsSync(DATA_FILE)) {
-      cache = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-      if (db.backendMode() === 'verify') db.verifyRead('join-dates', cache);
-    } else {
-      cache = {};
-    }
-  } catch (err) {
-    console.error(`Join dates: failed to parse ${DATA_FILE} (${err.message}); moving it aside and starting empty`);
+  if (existed) {
+    console.error(`Join dates: failed to parse ${DATA_FILE}; the store moved it aside and started empty`);
     recoveredFromCorrupt = true;
-    try {
-      fs.renameSync(DATA_FILE, `${DATA_FILE}.corrupt-${Date.now()}`);
-    } catch {}
-    cache = {};
   }
+  cache = {};
   return cache;
 }
 

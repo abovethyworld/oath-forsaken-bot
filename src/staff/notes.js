@@ -58,7 +58,6 @@ const { ZAMORAK_RED, isStaff } = require('../utils');
 const { findMatches } = require('./rsn-lookup');
 
 const NOTES_FILE = path.join(__dirname, '..', '..', 'data', 'staff-notes.json');
-const LINKS_FILE = path.join(__dirname, '..', '..', 'data', 'rsn-links.json');
 const NOTE_TEXT_MAX = 1500;
 const ID_RE = /^\d{17,20}$/;
 

@@ -47,7 +47,10 @@ branch quietly reading or writing one of these without saying so.
    member, guest, Friend, or removed. Written by Applications,
    Set Standing, and the role watch. Read by nearly every branch.
    The door is closed (Stage 3): the file is named only by
-   `src/store.js` and `src/membership.js`; every reader goes
+   `src/store.js` and `src/membership.js`, plus one named exception:
+   `src/commands.js` (~line 106) names it for an `fs.statSync`
+   freshness check in the owner status embed (stat only, no
+   contents read); every reader goes
    through `store.getMembership` (the promotion snapshot/restore
    pair lives in the store too), and the structure guard holds
    the line.
@@ -55,11 +58,15 @@ branch quietly reading or writing one of these without saying so.
    names belong to which member. Written by approvals, staff links,
    website link requests, plugin sync, and the rename watch.
    The store's code lives in `src/rsn-links.js`: reader, writer, and
-   entry logic in one home (the writer moved out of `src/teams.js`,
-   which now only re-exports the names for one release).
+   entry logic in one home. The writer moved out of `src/teams.js`,
+   but `src/teams.js` itself is still a ~3,963-line file holding the
+   entire team finder, with the RSN re-export shim inside it
+   (~lines 355-362); 19 files in `src/` still require
+   `src/teams.js`. No importer has been migrated off it yet.
 3. **The Wise Old Man group list** (`data/wom-group.json`) - refreshed
-   daily from the WOM API. The membership test, the tenure clocks, and
-   the drift cases all key off it.
+   daily from the WOM API by `src/website/friends.js` (`syncWomGroup`,
+   ~line 129, written via `store.atomicWrite`). The membership test,
+   the tenure clocks, and the drift cases all key off it.
 4. **The CC checklist** (`data/cc-checklist.json`) - the one work queue
    for in-game rank changes staff do by hand. Fed by Seniority,
    Applications, Competitions, the role watch, and Leavers. Every
@@ -75,7 +82,8 @@ branch quietly reading or writing one of these without saying so.
 Commands: /kc /clog /profile /skills /total /compare /dry /gains
 /leaderboard /activity, plus the same by text command and boss
 shortcuts. Files: `src/cards/showoff.js`, `src/cards/gains.js`, `src/cards/luck.js`, `src/cards/activity.js`,
-`src/cards/wom.js`, `src/cards/runeprofile.js`, `src/cards/item-icons.js`. Data: WOM cache,
+`src/cards/wom.js`, `src/cards/runeprofile.js`, `src/cards/item-icons.js`, `src/cards/party-board.js`
+(shared PNG codec, font atlases, and icon assets for the card commands). Data: WOM cache,
 RuneProfile cache, gains snapshots, luck files, per-user card
 defaults. Connects to: WOM API, RuneProfile API, the card service
 (draws the pictures; plain embeds if it is down). Render engine:
@@ -166,7 +174,12 @@ apply stats, set standing, bounty, quiet roster, seniority hold,
 panel text, repost panels), Staff Hub (`src/staff/staff-hub.js`: one dashboard
 card reading every queue, including the retired Needs Attention
 math in `src/staff/needs-attention.js`). Also: /note and `src/staff/notes.js`,
-`src/staff/member-360.js`, `src/staff/rsn-lookup.js`, `src/staff/wipe.js`, `src/staff/permissions.js` (drift).
+`src/staff/member-360.js`, `src/staff/rsn-lookup.js`, `src/staff/wipe.js`, `src/staff/permissions.js` (drift),
+`src/staff/quiet-roster.js` (the Owner Controls quiet roster, shared with
+Reminders), `src/staff/role-watch.js` (watches hand role moves and lines
+the membership record up behind them), `src/staff/staff-card.js` (shared
+card shaping for the staff thread panels), and `src/staff/staff-link.js`
+(the staff RSN link flow on the Staff Controls panel).
 
 ### 12. Community extras
 Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,
@@ -185,12 +198,29 @@ the version, publish time, and a sha256 per file, written last.
 Any write to a contract source schedules a republish (debounced);
 a full snapshot is also published at startup. Files:
 `src/website/friends.js` publishes `friends.json`
-and `rank-holders.json`; `src/website/plugin-connect.js` keeps the connect-code
+and `rank-holders.json`, and its `syncWomGroup` also refreshes
+`data/wom-group.json` from the WOM API (via `store.atomicWrite`);
+`src/website/plugin-connect.js` keeps the connect-code
 store the site API reads. **Plugin connect is OFF** (`pluginLive`
 flag, default false) and no plugin is released: the store is live
 infrastructure, the member feature is not. Website RSN-link requests
 land in `data/plugin-sync/link-requests/` and are applied every
 minute (`link-requests` job).
+
+### 14. Look-portrait renderer (standalone service)
+Files: `renderer/poll.mjs` (the poller), `renderer/files.json` (the
+wardrobe file list: all 11,152 GLB paths it mirrors), and
+`renderer/README.md` (layout and deploy notes). Service file:
+`renderer/oath-forsaken-renderer.service`, running on the bot VM host
+at `/opt/oath-forsaken-renderer/` (it needs the host's Chromium; the
+bot's Docker image has none), not managed by the bot's autodeploy.
+What it does: renders saved character looks (outfit + design + pet)
+into the portraits the website, the Discord card, and the public
+routes serve. A save (or an editor preview) enqueues the look in the
+fitness Worker's D1 queue; this service polls that queue, renders
+each pending look with the render bundle beside it, and uploads the
+PNG back through the Worker into R2. Until a look is rendered its
+portrait route 404s.
 
 ## The box (inactive, detached, kept)
 
