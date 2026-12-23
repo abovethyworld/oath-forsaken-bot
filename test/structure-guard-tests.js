@@ -32,6 +32,16 @@ const BRANCH_FOLDERS = new Set([
   'community', 'website',
 ]);
 
+// Service homes under services/: standalone services that live in
+// this repo but run elsewhere (the card renderer runs on the bot
+// VM). Each home is named here on purpose, with the files it
+// promises to hold, the same way loose src/ files are listed above.
+const SERVICE_HOMES = new Map([
+  ['card-service', ['card_service.py', 'README.md', 'deploy-card-service.sh']],
+]);
+
+const SERVICES = path.join(__dirname, '..', 'services');
+
 let passed = 0;
 function test(name, fn) {
   try { fn(); passed++; console.log(`ok - ${name}`); }
@@ -63,6 +73,27 @@ test('no branch folder holds a second level of folders', () => {
 test('FEATURES.md exists and names every branch folder', () => {
   const features = fs.readFileSync(path.join(__dirname, '..', 'FEATURES.md'), 'utf8');
   for (const folder of BRANCH_FOLDERS) assert.ok(features.includes(`src/${folder}/`), `FEATURES.md never points into src/${folder}/`);
+});
+
+// The smoke sandbox copies only src/, tools/, and test/, so the
+// services/ checks below stand down there and bite in the real tree.
+test('every folder in services/ is a named service home', () => {
+  if (!fs.existsSync(SERVICES)) return;
+  for (const e of fs.readdirSync(SERVICES, { withFileTypes: true })) {
+    if (e.isDirectory()) assert.ok(SERVICE_HOMES.has(e.name), `${e.name}/ sits in services/ with no decided home: name it in the guard with the files it promises`);
+  }
+});
+
+test('every service home holds the files it promises', () => {
+  if (!fs.existsSync(SERVICES)) return;
+  for (const [home, files] of SERVICE_HOMES) {
+    for (const f of files) assert.ok(fs.existsSync(path.join(SERVICES, home, f)), `services/${home}/${f} is missing from its repo home`);
+  }
+});
+
+test('FEATURES.md names every service home', () => {
+  const features = fs.readFileSync(path.join(__dirname, '..', 'FEATURES.md'), 'utf8');
+  for (const home of SERVICE_HOMES.keys()) assert.ok(features.includes(`services/${home}/`), `FEATURES.md never points into services/${home}/`);
 });
 
 console.log(`structure-guard: ${passed} passed`);

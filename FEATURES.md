@@ -55,8 +55,13 @@ Commands: /kc /clog /profile /skills /total /compare /dry /gains
 shortcuts. Files: `src/cards/showoff.js`, `src/cards/gains.js`, `src/cards/luck.js`, `src/cards/activity.js`,
 `src/cards/wom.js`, `src/cards/runeprofile.js`, `src/cards/item-icons.js`. Data: WOM cache,
 RuneProfile cache, gains snapshots, luck files, per-user card
-defaults. Connects to: WOM API, RuneProfile API, the website card
-service (draws the pictures; plain embeds if it is down).
+defaults. Connects to: WOM API, RuneProfile API, the card service
+(draws the pictures; plain embeds if it is down). Render engine:
+the card service lives in this repo at
+`services/card-service/card_service.py` (the source of truth),
+running live as `/var/www/oathforsaken/tools/card_service.py` on
+the bot VM (127.0.0.1:8902, `oathforsaken-cards.service`); deploy
+it with `services/card-service/deploy-card-service.sh`.
 
 ### 2. Character
 Command: /character (card + maker). Files: `src/character/character.js`. Pet sets
