@@ -6,7 +6,7 @@ const womMod = require('./wom');
 const { getStats, getCachedStats, statsFetchedAt, kcStandings, mergedPlayers, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, beginWriteBatch, endWriteBatch } = require('./wom');
 const { runRefresh, peekRefresh } = require('../refresh');
 const { getClogPageWithItems, getClogPages, getClogTotal, getClogSummary, getProfile, getCachedClogTotal, getCachedClogPage, getCachedClogPageItems, seedCollectionLog, hasCachedClogPages } = require('./runeprofile');
-const { ACTIVITIES, kcColumnsForTeam, getRsn, clogPageForActivity, loadRsnLinks, rsnLinkRow, getRsnEntry, getStatedBadge, setStatedBadge, womBadgeFor, badgeForAccount } = require('../teams');
+const { ACTIVITIES, kcColumnsForTeam, getRsn, clogPageForActivity, loadRsnLinks, rsnLinkRow, getRsnEntry, getStatedBadge, setStatedBadge, womBadgeFor, badgeForAccount, BADGE_WORDS } = require('../teams');
 const { decodePng } = require('./party-board');
 const { getItemIcon } = require('./item-icons');
 const { luckForPage, itemLuckScores, dryReport, scoredCounters, pluginCountersFor, inDryView } = require('./luck');
@@ -2281,6 +2281,10 @@ async function refreshProfileLuck() {
 // The three "no picture" answers. The hub keeps its tabs on all of
 // them (PROFILE_TEXTS), so Skills, PvM and the rest still open.
 const PROFILE_NOT_READY = "That player's card isn't ready yet. Cards are built automatically, so try again in a bit.";
+// PROFILE_NOT_TRACKED is retired as a live answer (Dec 23, 2026):
+// an untracked name now gets the on-demand overview below. The text
+// stays in PROFILE_TEXTS so hubs posted before the change keep
+// their tabs when pressed.
 const PROFILE_NOT_TRACKED = 'Profile cards are only made for clan members and friends of the clan. The other tabs work for any player.';
 const PROFILE_SITE_DOWN = 'Could not reach the website for that profile card. Try again in a bit.';
 const PROFILE_TEXTS = [PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN];
@@ -2309,7 +2313,98 @@ async function profilePayload(rsn, userId) {
   // and the owner got the not-tracked answer about himself).
   if (!trackedNames) return { content: PROFILE_NOT_READY };
   const tracked = trackedNames.some((n) => normName(n) === normName(rsn));
-  return { content: tracked ? PROFILE_NOT_READY : PROFILE_NOT_TRACKED };
+  if (tracked) return { content: PROFILE_NOT_READY };
+  // Not tracked: the website builds no card for this name and a
+  // lookup must never put a stranger on the site, so the overview
+  // is drawn here instead, from the same live sources the other
+  // tabs already use for any player (Dec 23, 2026).
+  return generalProfilePayload(rsn, st);
+}
+
+// The /api/cards/profile body for a player the website does not
+// track: WOM totals and clue count, the RuneProfile bundle (quests,
+// combat tasks, diaries), the collection log total and the pets
+// page, and the driest-item luck unit - the same facts the website
+// share card carries, assembled from the bot's own caches. A source
+// with nothing for the player leaves its section off the card,
+// never a zero. deps is the test seam.
+async function generalProfileCardData(rsn, st, deps = {}) {
+  const getProfileFn = deps.getProfile || getProfile;
+  const getClogTotalFn = deps.getClogTotal || getClogTotal;
+  const getClogPageFn = deps.getClogPageWithItems || getClogPageWithItems;
+  const driestFn = deps.driestItemUnit || driestItemUnit;
+  const loadIconsFn = deps.loadClogItems || loadClogItems;
+  const skillsMap = (st && st.skills) || {};
+  const dataKeys = { runecraft: 'runecrafting' };
+  let totalLevel = 0;
+  let totalXp = 0;
+  let n99 = 0;
+  for (const key of SKILL_ORDER) {
+    const e = skillsMap[key] || skillsMap[dataKeys[key] || key];
+    if (e && typeof e.level === 'number') {
+      totalLevel += e.level;
+      if (e.level >= 99) n99++;
+    }
+    if (e && typeof e.xp === 'number') totalXp += e.xp;
+  }
+  const overall = skillsMap.overall;
+  if (overall && typeof overall.level === 'number') totalLevel = overall.level;
+  if (overall && typeof overall.xp === 'number') totalXp = overall.xp;
+  const badgeId = badgeForAccount(rsn, st ? st.accountType : null);
+  const data = {
+    rsn,
+    badge: cardBadgeFor(rsn, st ? st.accountType : null),
+    badgeWord: badgeId ? (BADGE_WORDS[badgeId] || null) : null,
+    totalLevel,
+    totalXp,
+    combat: st && typeof st.combat === 'number' ? st.combat : null,
+    cluesTotal: st && st.kc && typeof st.kc.clue_scrolls_all === 'number' ? st.kc.clue_scrolls_all : null,
+    skillsTotal: SKILL_ORDER.length,
+    n99,
+  };
+  const pair = (d) => (d && typeof d.done === 'number' && typeof d.total === 'number' && d.total > 0
+    ? { done: d.done, total: d.total } : null);
+  const prof = await getProfileFn(rsn).catch(() => null);
+  if (prof && !prof.notFound) {
+    const q = prof.account && prof.account.quests;
+    if (q && typeof q.completed === 'number' && typeof q.total === 'number' && q.total > 0) {
+      data.quests = { done: q.completed, total: q.total };
+    }
+    const ca = pair(prof.ca);
+    if (ca) data.combatTasks = ca;
+    const diaries = pair(prof.diaries);
+    if (diaries) data.achievements = diaries;
+  }
+  const clog = await getClogTotalFn(rsn).catch(() => null);
+  if (clog && !clog.notFound && typeof clog.obtained === 'number' && typeof clog.total === 'number' && clog.total > 0) {
+    data.clog = { done: clog.obtained, total: clog.total };
+  }
+  const pets = await getClogPageFn(rsn, 'Other', 'All Pets').catch(() => null);
+  if (pets && !pets.notFound && typeof pets.obtained === 'number' && typeof pets.total === 'number' && pets.total > 0) {
+    data.pets = { done: pets.obtained, total: pets.total };
+  }
+  const unit = driestFn(rsn, st);
+  if (unit) {
+    const u = { name: unit.name, score: unit.score, dryness: unit.dryness };
+    try {
+      const drawn = await loadIconsFn({ items: [{ id: unit.id, name: unit.name, quantity: 0 }] });
+      if (drawn && drawn[0] && drawn[0].iconB64) u.icon = drawn[0].iconB64;
+    } catch { /* the icon is decoration; the tile draws without it */ }
+    data.luckUnit = u;
+  }
+  return data;
+}
+
+// The on-demand overview for a name with no website card: rendered
+// by the bot's card service and posted as the reply's picture.
+// Nothing is written to the website - no roster row, no member
+// page, no saved card file; the lookup ends with this reply.
+async function generalProfilePayload(rsn, st) {
+  if (!st) return { content: 'Could not reach the stats service right now. Try again in a bit.' };
+  const data = await generalProfileCardData(rsn, st);
+  const card = await fetchCard('/profile', data);
+  if (card) return { files: [new AttachmentBuilder(card, { name: 'profile.png' })] };
+  return CARD_DOWN;
 }
 
 async function handleProfileCommand(message, args) {
@@ -6308,4 +6403,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
