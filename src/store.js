@@ -151,6 +151,7 @@ function atomicWrite(file, data) {
   if (mode === 'sqlite') {
     db.writeStore(name, data);
     if (db.isContractStore(name)) db.publishContract(name, data);
+    noteExportWrite(file, name);
     return;
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -172,6 +173,26 @@ function atomicWrite(file, data) {
       db.noteDivergence(name, 'db-write-failed', err.message);
     }
   }
+  noteExportWrite(file, name);
+}
+
+// Stage 7: a write to a website contract source schedules a
+// site-export republish (debounced in the exporter). The export
+// set is the contract stores plus the two plugin-sync files the
+// website reads (connect codes, roles snapshot), which arrive
+// here as file paths rather than store names. Never throws: an
+// export problem must not break the write that triggered it.
+function noteExportWrite(file, name) {
+  try {
+    const base = path.basename(file);
+    const isPluginContract = (base === 'codes.json' || base === 'roles-snapshot.json')
+      && path.basename(path.dirname(file)) === 'plugin-sync';
+    if (!isPluginContract) {
+      const exporter = require('./website/site-export');
+      if (!exporter.isExportStore(name)) return;
+    }
+    require('./website/site-export').scheduleSiteExport();
+  } catch { /* the exporter logs its own failures */ }
 }
 
 function loadJson(file) {

@@ -341,6 +341,10 @@ client.once(Events.ClientReady, async (c) => {
       // application threads get their New / Approved / Denied tag
       // from the store; the run stamps itself off in the store.
       await step('application-tag-backfill', () => require('./applications/app-tags').reconcileApplicationTags(client));
+      // Stage 7: publish the website contract snapshot at boot, so
+      // site-export/ is never older than the last restart even if
+      // nothing has written since.
+      await step('site-export', () => require('./website/site-export').exportSiteSnapshot());
       await step('seniority', () => syncSeniority(client));
       // Other one-time checks (don't need member list)
       await step('drift', () => syncDrift(client));

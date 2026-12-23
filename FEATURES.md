@@ -173,9 +173,15 @@ role panels (config-driven), boost thanks (`src/community/boost-thanks.js`), the
 event calendar (`src/community/event-calendar.js`, Google Calendar).
 
 ### 13. Website outputs
-There is no exporter: the website reads the bot's data folder
-directly (roster, ranks, champions, comp history, live comps, plugin
-codes, roles snapshot). Files: `src/website/friends.js` publishes `friends.json`
+The website reads a published contract, not the bot's data folder
+(Stage 7): `src/website/site-export.js` republishes the contract
+set (roster, ranks, champions, comp history, live comps, plugin
+codes, roles snapshot) as a versioned snapshot in
+`data/site-export/` - every file atomic, a `manifest.json` with
+the version, publish time, and a sha256 per file, written last.
+Any write to a contract source schedules a republish (debounced);
+a full snapshot is also published at startup. Files:
+`src/website/friends.js` publishes `friends.json`
 and `rank-holders.json`; `src/website/plugin-connect.js` keeps the connect-code
 store the site API reads. **Plugin connect is OFF** (`pluginLive`
 flag, default false) and no plugin is released: the store is live
