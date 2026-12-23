@@ -867,9 +867,9 @@ function sec(name) {
     ok('stafflink: quiet false still applies addRsn', JSON.stringify(calls[2]) === JSON.stringify(['add', '123456789', 'False Name']));
     ok('stafflink: verified-to-another request dropped, quiet or not', calls.length === 3 && fs.readdirSync(dir).length === 0);
     fs.rmSync(dir, { recursive: true, force: true });
-    const teamsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'teams.js'), 'utf8');
-    const quietBody = teamsSrc.slice(teamsSrc.indexOf('function linkRsnQuiet'), teamsSrc.indexOf('function setActiveRsn'));
-    const addBody = teamsSrc.slice(teamsSrc.indexOf('function addRsn'), teamsSrc.indexOf('function linkRsnQuiet'));
+    const rsnSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'rsn-links.js'), 'utf8');
+    const quietBody = rsnSrc.slice(rsnSrc.indexOf('function linkRsnQuiet'), rsnSrc.indexOf('function setActiveRsn'));
+    const addBody = rsnSrc.slice(rsnSrc.indexOf('function addRsn'), rsnSrc.indexOf('function linkRsnQuiet'));
     ok('stafflink: linkRsnQuiet leaves an existing active name alone',
       !/^\s*entry\.active = rsn;/m.test(quietBody) && quietBody.includes('if (!entry.active) entry.active = rsn;'), quietBody.slice(0, 200));
     ok('stafflink: addRsn moves the active name', /^\s*entry\.active = rsn;/m.test(addBody));
