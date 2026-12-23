@@ -4,7 +4,7 @@
 # The repo copies (card_service.py, panel/, board_card_handler.py
 # beside this script) are the source of truth. The live home is
 # /opt/oath-forsaken-bot/services/card-service/ on the bot VM
-# under oathforsaken-cards.service (moved there Dec 23, 2026; the
+# under oathforsaken-cards.service (moved there Dec 22, 2026; the
 # old website-folder copy stays as the fallback).
 #
 # Steps: back up the outgoing live files to dated .bak copies in
@@ -14,7 +14,13 @@
 set -euo pipefail
 
 VM_USER="ubuntu"
-VM_HOST="151.145.33.218"
+# No committed default: the production host address is supplied by
+# the operator through the environment, never written into this repo.
+VM_HOST="${CARD_SERVICE_HOST:-}"
+if [ -z "$VM_HOST" ]; then
+  echo "CARD_SERVICE_HOST is not set: set it to the card service host address and re-run." >&2
+  exit 1
+fi
 SSH_KEY="$HOME/.ssh/oathbreakers/vm.key"
 KNOWN_HOSTS="$HOME/.ssh/oathbreakers/known_hosts"
 LIVE_HOME="/opt/oath-forsaken-bot/services/card-service"

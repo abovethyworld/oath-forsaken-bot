@@ -30,6 +30,7 @@ The Discord bot for [Oath Forsaken](https://oathforsaken.cc), an Old School Rune
 | `/leaderboard` | Posts the clan leaderboards. |
 | `/activity` | Pulls up your activity card: messages, voice time, clan chat. |
 | `/help` | Lists the bot's commands. |
+| `/note` | Adds, lists, or removes a staff note on a member. |
 
 A full index of the codebase, feature by feature, lives in [FEATURES.md](FEATURES.md).
 

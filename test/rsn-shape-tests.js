@@ -37,9 +37,21 @@ test('staff-link shape gate lets an underscore name through to the lookup', asyn
 test('no module keeps a private narrow copy', () => {
   const fs = require('node:fs');
   const path = require('node:path');
-  for (const f of fs.readdirSync(path.join(__dirname, '..', 'src')).filter((x) => x.endsWith('.js'))) {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
-    assert.ok(!src.includes('[A-Za-z0-9 ]{1,12}'), `${f} still carries the narrow pattern`);
+  // Recurse into the feature folders (Dec 23, 2026): a top-level-only
+  // scan silently skipped every module under src/<branch>/.
+  const walk = (dir) => {
+    const out = [];
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) out.push(...walk(p));
+      else if (e.isFile() && e.name.endsWith('.js')) out.push(p);
+    }
+    return out;
+  };
+  const srcRoot = path.join(__dirname, '..', 'src');
+  for (const full of walk(srcRoot)) {
+    const src = fs.readFileSync(full, 'utf8');
+    assert.ok(!src.includes('[A-Za-z0-9 ]{1,12}'), `${path.relative(srcRoot, full)} still carries the narrow pattern`);
   }
 });
 

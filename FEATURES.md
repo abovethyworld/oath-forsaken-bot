@@ -57,20 +57,38 @@ branch quietly reading or writing one of these without saying so.
 2. **The RSN link store** (`data/rsn-links.json`) - which RuneScape
    names belong to which member. Written by approvals, staff links,
    website link requests, plugin sync, and the rename watch.
-   The store's code lives in `src/rsn-links.js`: reader, writer, and
-   entry logic in one home. The writer moved out of `src/teams.js`,
+   The store's code lives in `src/rsn-links.js`: it is the one
+   writer (no file outside it writes this record), and it holds the
+   shared reader and entry logic. Direct readers do exist, and they
+   are named here on purpose rather than hidden: `src/membership.js`
+   (names the file for its membership check), `src/character/character.js`
+   (pet sync), `src/competitions/comp-roster.js`, `src/staff/rsn-lookup.js`,
+   `src/profile-warm.js`, and `src/cards/showoff.js` each read the
+   file directly by its own path. The structure guard carries the
+   same list as an explicit allow-list, so a new direct reader
+   fails the guard until it is named in both places. Routing these
+   readers through the door is held work, not done work. The writer moved out of `src/teams.js`,
    but `src/teams.js` itself is still a ~3,963-line file holding the
    entire team finder, with the RSN re-export shim inside it
    (~lines 355-362); 19 files in `src/` still require
    `src/teams.js`. No importer has been migrated off it yet.
 3. **The Wise Old Man group list** (`data/wom-group.json`) - refreshed
    daily from the WOM API by `src/website/friends.js` (`syncWomGroup`,
-   ~line 129, written via `store.atomicWrite`). The membership test,
-   the tenure clocks, and the drift cases all key off it.
+   ~line 129, written via `store.atomicWrite`); that file is the one
+   writer. The membership test, the tenure clocks, and the drift
+   cases all key off it. Direct readers exist and are named here:
+   `src/membership.js`, `src/competitions/comp-roster.js`,
+   `src/profile-warm.js`, and `src/cards/showoff.js` read the file
+   directly by its own path. The structure guard carries the same
+   list as an explicit allow-list, so a new direct reader fails
+   the guard until it is named in both places.
 4. **The CC checklist** (`data/cc-checklist.json`) - the one work queue
    for in-game rank changes staff do by hand. Fed by Seniority,
    Applications, Competitions, the role watch, and Leavers. Every
-   filing passes the guard in `src/actionable.js`. Reader
+   filing passes the guard in `src/actionable.js`. The record's
+   owner is `src/cc-checklist.js`: it is the only file that names
+   `data/cc-checklist.json`, and it owns the panel and the filing
+   paths the guard in `src/actionable.js` checks. Reader
    consolidation (Stage 4): this module reads RSN links only through
    `src/rsn-links.js` and leaver cases through the Leavers door
    (`loadCases`), and the Staff Hub queue counts now read every root
@@ -133,10 +151,14 @@ and Friday comp-week posts), `src/competitions/wrapped-recap.js` (the recap deck
 `src/competitions/comp-reader.js` (the comp-history reader and comp model both
 wrapped modules share).
 Comps are created by hand on Wise Old Man; the bot has no WOM write
-access. *Cleanup note: the comp reader was extracted from
-`src/competitions/wrapped-demo.js`, a one-week demo, into `comp-reader.js`;
-the recap and the demo both read through it now. Boxing the demo is gated
-on checking whether any live panel still posts its buttons.*
+access. *Note on `src/competitions/wrapped-demo.js`: it started as a one-week
+demo, but it is LIVE, not dormant. The live recap
+(`src/competitions/wrapped-recap.js`) requires it and uses its
+`placeWord`, `mentionMap`, and `announcementText`, and its buttons
+are routed live in `src/buttons.js`. The comp reader was extracted
+from it into `comp-reader.js`, which the recap and the demo both
+read through, but the demo file itself stays live while the recap
+depends on it.*
 
 ### 7. Conversations (Contact Staff + modmail, one engine)
 Files: `src/conversations/conversations.js` (the engine), `src/conversations/tickets.js` (the Contact
@@ -154,7 +176,11 @@ standing, link, roles, and rank eligibility. Jobs: leaver-close (6h),
 leaver-reconcile (daily).
 
 ### 9. WOM Sync (drift watch)
-Files: `src/wom-sync/wom-sync-alerts.js`. Daily sweep plus join/leave triggers.
+Files: `src/wom-sync/wom-sync-alerts.js`, `src/wom-sync/rename-watch.js`
+(the daily rename watcher: a verified RSN follows its Wise Old Man
+player id across renames), and `src/wom-sync/sync-settled.js` (the
+settled-cases record staff rulings live in, read by the alerts and
+the role watch). Daily sweep plus join/leave triggers.
 Four case kinds: missing, rename, removal, applicant. Staff settle
 cases on the panel; settled names live in `sync-settled.json`. The
 bot never edits the WOM group.
@@ -205,7 +231,9 @@ store the site API reads. **Plugin connect is OFF** (`pluginLive`
 flag, default false) and no plugin is released: the store is live
 infrastructure, the member feature is not. Website RSN-link requests
 land in `data/plugin-sync/link-requests/` and are applied every
-minute (`link-requests` job).
+minute (`link-requests` job) by `src/website/link-requests.js`,
+which re-validates each request and applies it through the shared
+link store.
 
 ### 14. Look-portrait renderer (standalone service)
 Files: `renderer/poll.mjs` (the poller), `renderer/files.json` (the
@@ -222,6 +250,36 @@ each pending look with the render bundle beside it, and uploads the
 PNG back through the Worker into R2. Until a look is rendered its
 portrait route 404s.
 
+### 15. Standalone live features (loose in `src/`, named here)
+
+- **Total-level bracket roles** - `src/total-roles.js`: the Under
+  1250 / 1250-1850 / 1850+ roles, assigned from the active linked
+  RSN's total level.
+- **Card Refresh** - `src/refresh.js`: the member-funded forced
+  update of one player's Wise Old Man snapshot, with the daily
+  count, name lock, and one-pull-at-a-time rules in one home.
+- **RuneProfile warm-up** - `src/profile-warm.js`: the daily sweep
+  that warms the website's tracked names in the RuneProfile cache.
+- **WOM warm-up** - `src/wom-warm.js`: the daily sweep that warms
+  Wise Old Man stats for linked members outside the group.
+- **Thread keep-awake** - `src/thread-keepawake.js`: the daily
+  un-archive that keeps the About the Forsaken thread listed.
+- **Auto-delete** - `src/auto-delete.js`: ephemeral info replies
+  clear themselves after 10 minutes.
+- **Join dates** - `src/join-dates.js`: the first-ever join date
+  store the seniority clocks seed from, so ranks survive
+  leave/rejoin cycles.
+
+### Tooling (not bot features, named so their home is decided)
+
+- `tools/one-shot/` - one-time setup and upload jobs (server setup,
+  role assembly, boss-icon fetch and emoji upload, backfills),
+  kept on main as named tooling, not live bot code.
+- `assets/boss-icons/` - the boss-icon set the `tools/one-shot/`
+  scripts fetch, assemble, and upload. Tooling input only: the
+  runtime reads its boss icons from
+  `assets/party-board/boss-icons/` instead.
+
 ## The box (inactive, detached, kept)
 
 On the `archive/scrapped-2026-12` branch:
@@ -235,7 +293,8 @@ Removed from the trunk Dec 22, 2026:
 Dormant on main, named so nobody mistakes them for live doors:
 - Find-A-Team's panel (`teams.postTeamPanel`) - retired Dec 12, 2026.
   The listings and the link store in the same file are live.
-- `src/competitions/wrapped-demo.js` - one finished comp week; see branch 6.
+- `src/competitions/wrapped-demo.js` is NOT in the box and is not
+  dormant: it is live code the recap depends on; see branch 6.
 - Comp Week in a Box - not in this repo's main at all; it lives on
   the `draft/comp-week-box` branch, draft only by the owner's ruling.
 

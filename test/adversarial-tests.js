@@ -194,9 +194,20 @@ const B = () => ({ vulnerable: false });
     if (fs.existsSync('./src/calendar.js')) {
       return V('src/calendar.js is back: in-Discord event creation needs a timezone confirmation check again.');
     }
-    const allSrc = fs.readdirSync('./src')
-      .filter((f) => f.endsWith('.js'))
-      .map((f) => fs.readFileSync('./src/' + f, 'utf8'))
+    // Recurse into the feature folders (Dec 23, 2026): a top-level-only
+    // scan silently skipped every module under src/<branch>/.
+    const path = require('path');
+    const walk = (dir) => {
+      const out = [];
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) out.push(...walk(p));
+        else if (e.isFile() && e.name.endsWith('.js')) out.push(p);
+      }
+      return out;
+    };
+    const allSrc = walk('./src')
+      .map((f) => fs.readFileSync(f, 'utf8'))
       .join('\n');
     if (allSrc.includes('event-create') || allSrc.includes('event-cancel')) {
       return V('An event creation/cancel command is back in src/ without a timezone check.');
@@ -210,4 +221,8 @@ const B = () => ({ vulnerable: false });
     console.log('\nVULNERABILITIES FOUND:');
     vulns.forEach((v, i) => console.log(`\n${i + 1}. ${v.name}\n   ${v.detail}`));
   }
+  // A vulnerable or crashed attack fails the suite (Dec 23, 2026):
+  // before this line the counts were printed and the file still
+  // exited 0, so the suite could never fail.
+  if (failed > 0 || crashed > 0) process.exitCode = 1;
 })();

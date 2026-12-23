@@ -26,8 +26,10 @@ is a PNG.
 ## Where it runs
 
 - Live home: `/opt/oath-forsaken-bot/services/card-service/` on the
-  bot VM (151.145.33.218), under the `oathforsaken-cards.service`
-  systemd unit (moved there Dec 23, 2026; it previously ran from
+  bot VM (address in the `CARD_SERVICE_HOST` environment variable;
+  no address is committed to this repo), under the
+  `oathforsaken-cards.service`
+  systemd unit (moved there Dec 22, 2026; it previously ran from
   the website's folder, `/var/www/oathforsaken/tools/`, whose copy
   stays in place as the 24h fallback).
 - Binds `127.0.0.1:8902` (stdlib + Pillow). nginx proxies
@@ -60,7 +62,9 @@ refresh them by copying the same set again.
 ## Deploy
 
 Run `deploy-card-service.sh` from this folder (or anywhere; it
-finds its own path). It:
+finds its own path). Set `CARD_SERVICE_HOST` to the bot VM's
+address first; the script stops with a clear message when the
+variable is unset, and no address is committed to this repo. It:
 
 1. Backs up the outgoing live files on the VM to dated `.bak`
    copies in the live home.

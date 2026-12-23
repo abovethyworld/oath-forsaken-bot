@@ -1993,9 +1993,10 @@ async function handleClogCommand(message, args) {
 }
 
 const SITE_BASE = 'https://oathforsaken.cc';
-// The card renderer normally lives on the clan website. CARD_API_URL
-// overrides it (the CI smoke suite points it at a local stub so test
-// runs never burst against the production renderer).
+// The card renderer is the card service in services/card-service/,
+// running on the bot VM (the website proxies to it). CARD_API_URL
+// overrides the base URL (the CI smoke suite points it at a local
+// stub so test runs never burst against the production renderer).
 const CARD_API = process.env.CARD_API_URL || 'https://oathforsaken.cc/api/cards';
 
 // Card calls share one keep-alive agent: the card service is a

@@ -5,7 +5,7 @@
     "luxon": "^3.5.0",
     "undici": "^6.27.0"
   },
-  "description": "Custom Discord bot for an OSRS clan: button roles, rules embeds, welcome messages.",
+  "description": "Custom Discord bot for an OSRS clan: membership applications, tenure ranks, competitions, stat cards, bounties, and staff tools.",
   "license": "MIT",
   "main": "src/index.js",
   "name": "oath-forsaken-bot",

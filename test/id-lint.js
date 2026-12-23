@@ -5,17 +5,33 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const SRC_DIR = path.join(__dirname, '..', 'src');
-// Files allowed to contain hardcoded IDs (config-adjacent, fallbacks, or one-time setup scripts)
-const ALLOWLIST = new Set(['config.js', 'utils.js', 'setup-phase2.js', 'setup-structure.js']);
+// Files allowed to contain hardcoded IDs (config-adjacent or fallbacks),
+// matched by base name anywhere in the tree. The one-shot setup scripts
+// (setup-phase2.js, setup-structure.js) live in tools/one-shot/, outside
+// src/, so they no longer need an entry here.
+const ALLOWLIST = new Set(['config.js', 'utils.js']);
 
 const ID_PATTERN = /\b\d{17,19}\b/g;
 
 let violations = [];
 
-for (const file of fs.readdirSync(SRC_DIR)) {
-  if (!file.endsWith('.js')) continue;
-  if (ALLOWLIST.has(file)) continue;
-  const content = fs.readFileSync(path.join(SRC_DIR, file), 'utf8');
+// Recurse into the feature folders (Dec 23, 2026): the tree moved into
+// src/<branch>/ folders, and a top-level-only scan silently skipped
+// most of the bot.
+function walkJs(dir) {
+  const out = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...walkJs(p));
+    else if (e.isFile() && e.name.endsWith('.js')) out.push(p);
+  }
+  return out;
+}
+
+for (const full of walkJs(SRC_DIR)) {
+  const file = path.relative(SRC_DIR, full).split(path.sep).join('/');
+  if (ALLOWLIST.has(path.basename(full))) continue;
+  const content = fs.readFileSync(full, 'utf8');
   const lines = content.split('\n');
   lines.forEach((line, i) => {
     // Skip comments
