@@ -17,8 +17,8 @@
 // bot's saved group list (the two disagreed over Wolf's case:
 // the saved list read done while the live group still held
 // Rolitin). No panel tap carries the proof. The bot never
-// removes anyone from the group; the card names the owner as the
-// leg's owner, as it names every leg's owner.
+// removes anyone from the group; the card names the owner as
+// the leg's owner, as it names every leg's owner.
 //
 // A return lands on the same card: restore opens a Returned
 // section, the leaving legs the return replaces close as
@@ -615,7 +615,7 @@ function legLine(key, leg, now, labels) {
   const stuck = isStuck(key, leg, now);
   const state = stuck ? `Stuck (${fmtAge(legAgeMs(leg, now))})` : 'Waiting';
   const owner = leg.owner ? ` — owner: ${leg.owner}` : '';
-  const note = leg.note ? `: ${leg.note}` : '';
+  const note = leg.note ? `${leg.owner ? ' — ' : ': '}${leg.note}` : '';
   return `${label} — ${state}${owner}${note}`;
 }
 
