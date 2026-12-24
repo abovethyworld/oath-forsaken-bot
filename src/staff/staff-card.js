@@ -155,7 +155,11 @@ function reminderCard(rows, contacted, now, page = 0) {
       ? { title: 'Reminders', groups }
       : { title: 'Reminders', calm: 'Nothing waiting on reminders.' }],
     refreshedText: 'Reminders panel',
-    footer: 'The named buttons match the people above.',
+    // An empty card carries no named-buttons footer (Dec 24,
+    // 2026, the quiet card's sibling rule): there are no people
+    // above for buttons to match. The calm line says the whole
+    // state.
+    footer: flat.length ? 'The named buttons match the people above.' : '',
   };
 }
 

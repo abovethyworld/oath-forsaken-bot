@@ -88,6 +88,7 @@ const DAY = 24 * 60 * 60 * 1000;
   assert.ok(groups[1].entries[0].facts.includes('contacted December 11, 2026'), 'contacted note rides the guest entry');
   assert.deepStrictEqual(groups[1].entries[0].chip, { text: 'day 14', tone: 'overdue' });
   assert.deepStrictEqual(groups[1].entries[1].chip, { text: 'day 1', tone: 'today' });
+  assert.strictEqual(card.footer, 'The named buttons match the people above.', 'a populated card keeps its footer');
   ok('reminderCard: numbered entries, contacted note, stage rows only');
 }
 {
@@ -124,6 +125,7 @@ const DAY = 24 * 60 * 60 * 1000;
   const card = staffCard.reminderCard({ notApplied: [], guests: [], goneQuiet: [] }, {}, NOW);
   assert.strictEqual(card.verdict, 'Nothing waiting on reminders.');
   assert.strictEqual(card.sections[0].calm, 'Nothing waiting on reminders.');
+  assert.ok(!card.footer, 'an empty card carries no named-buttons footer line');
   ok('reminderCard: empty state is one calm line');
 }
 {
