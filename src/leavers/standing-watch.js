@@ -264,11 +264,19 @@ function entryText({ userId, implied, recorded, actorId }) {
   return lines.join('\n');
 }
 
-function entryButtons(userId, implied) {
+// The Record button names the person it records (Dec 24, 2026,
+// the house style: a button that acts on a person carries their
+// name), and still names the standing it records, since that is
+// the decision on the button. Dismiss keeps its action name: it
+// acts on the entry as a whole and leaves the person untouched.
+// A name that cannot be read falls back to the action-only label.
+function entryButtons(userId, implied, name) {
+  const who = typeof name === 'string' ? name.replace(/[*`]/g, '').trim() : '';
+  const recordLabel = who ? `Record ${who} as ${label(implied)}` : `Record as ${label(implied)}`;
   return [new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`swatch:record:${userId}`)
-      .setLabel(`Record as ${label(implied)}`)
+      .setLabel(recordLabel.slice(0, 80))
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId(`swatch:dismiss:${userId}`)
@@ -311,7 +319,7 @@ async function postOrEditEntry(client, info) {
   const state = loadState();
   const existing = state.open[info.userId];
   const text = entryText(info);
-  const components = entryButtons(info.userId, info.implied);
+  const components = entryButtons(info.userId, info.implied, info.name);
   if (existing && existing.messageId && existing.channelId) {
     try {
       const channel = await safeFetch(client.channels.fetch(existing.channelId), 'standing watch entry channel');
@@ -422,6 +430,7 @@ async function processChange(client, guild, userId, pend, opts = {}) {
     implied,
     recorded: standing,
     actorId: actor.kind === 'human' ? String(actor.user.id) : null,
+    name: member.displayName || (member.user && member.user.username) || null,
     sig,
     at: Math.floor(Date.now() / 1000),
   });

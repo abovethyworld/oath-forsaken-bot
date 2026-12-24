@@ -343,6 +343,12 @@ test('buttonsFor: section row marks the current section; paging disables at the 
   assert.strictEqual(nav[0].label, 'All-time');
   assert.strictEqual(nav[1].disabled, true, 'no Prev on page 1');
   assert.strictEqual(nav[2].disabled, true, 'no Next on the only page');
+  // House shape (Dec 24, 2026): plain Prev/Next labels, arrows as
+  // button emoji, the same as every other paged staff card.
+  assert.strictEqual(nav[1].label, 'Prev');
+  assert.strictEqual(nav[1].emoji.name, '◀️');
+  assert.strictEqual(nav[2].label, 'Next');
+  assert.strictEqual(nav[2].emoji.name, '▶️');
 });
 test('parseButtonState: section switch resets the page; window cycles all → d28 → d14 → all', () => {
   assert.deepStrictEqual(qr.parseButtonState('quiet:s:members:d14:3'.split(':')),

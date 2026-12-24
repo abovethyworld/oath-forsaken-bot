@@ -161,9 +161,22 @@ function pageCount(total) {
   return Math.max(1, Math.ceil(total / PER_PAGE));
 }
 
+// The name a case's Done button carries (Dec 24, 2026, the house
+// style: the person's name on the button, not the case number).
+// Cases built by the sweep carry their display name; a case from
+// stored state predating the field falls back to its first RSN,
+// and only a case with neither falls back to its number.
+function buttonNameOf(c, num) {
+  const name = c && typeof c.name === 'string' ? c.name.trim() : '';
+  if (name) return name.slice(0, 80);
+  const rsn = c && Array.isArray(c.rsns) && c.rsns.length ? String(c.rsns[0]).trim() : '';
+  if (rsn) return rsn.slice(0, 80);
+  return `${num}`;
+}
+
 // The panel payload for an ordered case list: one embed (a page of
 // cases, numbered across pages, grouped under their headings) plus
-// button rows - one check button per case number, page flips when
+// button rows - one named check button per case, page flips when
 // the cases pass one page, and Clear All. It never mentions anyone
 // (the ping is its own message).
 function buildPanelPayload(cases, page = 0) {
@@ -193,7 +206,7 @@ function buildPanelPayload(cases, page = 0) {
     doneRow.addComponents(
       new ButtonBuilder()
         .setCustomId(`womsync:done:${caseId(c.key)}`)
-        .setLabel(`${start + i + 1}`)
+        .setLabel(buttonNameOf(c, start + i + 1))
         .setStyle(ButtonStyle.Success)
         .setEmoji('\u2705'),
     );
@@ -432,6 +445,7 @@ function computeSweep({ membership, links, groupNames, groupIds, inGuild, nameOf
     removals.push({
       ...issue,
       kind: 'remove',
+      name: who,
       line: LINES.leave(who, rsns),
       text: TEXT.leave(who, rsns),
     });
@@ -454,6 +468,7 @@ function computeSweep({ membership, links, groupNames, groupIds, inGuild, nameOf
         removals.push({
           ...issue,
           kind: 'remove',
+          name: resolve(userId),
           line: LINES.leave(resolve(userId), rsns),
           text: TEXT.leave(resolve(userId), rsns),
         });
@@ -474,6 +489,7 @@ function computeSweep({ membership, links, groupNames, groupIds, inGuild, nameOf
           key: `missing:${userId}:${keyPart(missing)}`,
           kind: 'missing',
           userId,
+          name: resolve(userId),
           rsns: missing,
           settle: missing,
           line: LINES.missing(resolve(userId), missing.join(', ')),
@@ -531,6 +547,7 @@ function computeSweep({ membership, links, groupNames, groupIds, inGuild, nameOf
       key: `rename:${candidates[0].userId}:${key}`,
       kind: 'rename',
       userId: candidates[0].userId,
+      name: resolve(candidates[0].userId),
       settle: [...candidates[0].rsns, display],
       line: LINES.rename(resolve(candidates[0].userId), candidates[0].rsns.join(', '), display),
       text: TEXT.rename(resolve(candidates[0].userId), candidates[0].rsns.join(', '), display),
@@ -547,6 +564,7 @@ function computeSweep({ membership, links, groupNames, groupIds, inGuild, nameOf
     issues.push({
       key: `unknown:${keyPart(remainingUnknown)}`,
       kind: 'unknown',
+      name: remainingUnknown.join(', '),
       settle: [...remainingUnknown],
       line: LINES.unknown(remainingUnknown.join(', ')),
       text: TEXT.unknown(remainingUnknown.join(', ')),
@@ -642,6 +660,7 @@ function applicantCase(userId, rec) {
     key: `applicant:${userId}`,
     kind: 'applicant',
     userId,
+    name: names || (rec.typed ? String(rec.typed) : ''),
     line: LINES.applicant(userId, rec.typed, names),
     text: TEXT.applicant(userId, rec.typed, names),
   };
@@ -970,7 +989,7 @@ async function postLoneRemoveCase(client, issue, who) {
     const state = loadState();
     if (state.messageId || state.sent[issue.key]) return false;
     const action = await updatePanel(client, state, [
-      { ...issue, kind: 'remove', line: LINES.leave(who, issue.rsns.join(', ')), text: TEXT.leave(who, issue.rsns.join(', ')) },
+      { ...issue, kind: 'remove', name: who, line: LINES.leave(who, issue.rsns.join(', ')), text: TEXT.leave(who, issue.rsns.join(', ')) },
       ...applicantCases(state),
     ]);
     saveState(state);

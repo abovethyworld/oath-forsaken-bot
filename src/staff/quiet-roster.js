@@ -288,13 +288,15 @@ function buttonsFor(state) {
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId(`quiet:p:${section}:${window}:${page}`)
-      .setLabel('◀ Prev')
+      .setLabel('Prev')
       .setStyle(ButtonStyle.Secondary)
+      .setEmoji('◀️')
       .setDisabled(page <= 1),
     new ButtonBuilder()
       .setCustomId(`quiet:n:${section}:${window}:${page}`)
-      .setLabel('Next ▶')
+      .setLabel('Next')
       .setStyle(ButtonStyle.Secondary)
+      .setEmoji('▶️')
       .setDisabled(page >= pages),
     new ButtonBuilder()
       .setCustomId(`quiet:r:${section}:${window}:${page}`)

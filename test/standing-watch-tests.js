@@ -254,7 +254,7 @@ async function run() {
     assert.strictEqual(seen, true, 'rank held with no record flags');
     const btn = healthSends[0].components[0].components[0];
     assert.strictEqual(btn.data.custom_id, `swatch:record:${id}`);
-    assert.strictEqual(btn.data.label, 'Record as Member');
+    assert.strictEqual(btn.data.label, 'Record User1004 as Member');
   }
 
   // ---- A Guest role alone flags as guest ------------------------------------

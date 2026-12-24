@@ -2154,14 +2154,14 @@ function sec(name) {
       ws.msUntilNextSweep(new Date(Date.UTC(2026, 10, 25, 13, 0, 0))) === HOURW
       && ws.msUntilNextSweep(new Date(Date.UTC(2026, 10, 25, 15, 0, 0))) === 23 * HOURW);
 
-    // The panel payload: numbered cases in heading order, one check
-    // button per case number, Clear All, no mentions in the embed.
+    // The panel payload: numbered cases in heading order, one named
+    // check button per case, Clear All, no mentions in the embed.
     const panelCasesW = [
-      { key: 'u1', kind: 'unknown', line: ws.LINES.unknown('Mystery Name') },
-      { key: 'r1', kind: 'rename', line: ws.LINES.rename('Ren', 'Old Name', 'New Name') },
-      { key: 'm1', kind: 'missing', line: ws.LINES.missing('Marc', 'Forma ultima, Hoadraeus') },
-      { key: 'l1', kind: 'remove', line: ws.LINES.leave('Leaver', 'Leaver Rsn') },
-      { key: 'a1', kind: 'applicant', line: ws.LINES.applicant('990000000000000299', 'Newbie', 'Newbie') },
+      { key: 'u1', kind: 'unknown', name: 'Mystery Name', line: ws.LINES.unknown('Mystery Name') },
+      { key: 'r1', kind: 'rename', name: 'Ren', line: ws.LINES.rename('Ren', 'Old Name', 'New Name') },
+      { key: 'm1', kind: 'missing', name: 'Marc', line: ws.LINES.missing('Marc', 'Forma ultima, Hoadraeus') },
+      { key: 'l1', kind: 'remove', name: 'Leaver', line: ws.LINES.leave('Leaver', 'Leaver Rsn') },
+      { key: 'a1', kind: 'applicant', name: 'Newbie', line: ws.LINES.applicant('990000000000000299', 'Newbie', 'Newbie') },
       { kind: 'missing' },
     ];
     const panelW = ws.buildPanelPayload(panelCasesW, 0);
@@ -2178,16 +2178,17 @@ function sec(name) {
       && panelW.embeds[0].footer.text.includes("Fixed cases aren't posted again")
       && panelW.content === undefined && JSON.stringify(panelW.allowedMentions) === JSON.stringify({ parse: [] }),
       descW);
-    ok('womsync panel: one check button per case number plus Clear All, no page flips at 5 cases',
+    ok('womsync panel: one named check button per case plus Clear All, no page flips at 5 cases',
       rowsW.length === 2 && rowsW[0].length === 5
-      && rowsW[0].every((b, i) => b.label === String(i + 1) && b.custom_id.startsWith('womsync:done:') && b.emoji.name === '✅')
+      && rowsW[0].map((b) => b.label).join(',') === 'Leaver,Marc,Ren,Mystery Name,Newbie'
+      && rowsW[0].every((b) => b.custom_id.startsWith('womsync:done:') && b.emoji.name === '✅')
       && rowsW[1].length === 1 && rowsW[1][0].custom_id === 'womsync:clearall',
       JSON.stringify(rowsW));
-    const manyW = Array.from({ length: 7 }, (_, i) => ({ key: `m${i}`, kind: 'missing', line: ws.LINES.missing(`P${i}`, `R${i}`) }));
+    const manyW = Array.from({ length: 7 }, (_, i) => ({ key: `m${i}`, kind: 'missing', name: `P${i}`, line: ws.LINES.missing(`P${i}`, `R${i}`) }));
     const page2W = ws.buildPanelPayload(manyW, 1);
     const rows2W = page2W.components.map((r) => r.toJSON().components);
-    ok('womsync panel: page flips appear past one page and numbers continue across pages',
-      rows2W[0].map((b) => b.label).join(',') === '6,7'
+    ok('womsync panel: page flips appear past one page and names continue across pages',
+      rows2W[0].map((b) => b.label).join(',') === 'P5,P6'
       && rows2W[1].map((b) => b.custom_id).join(',') === 'womsync:prev,womsync:next,womsync:clearall'
       && rows2W[1][1].disabled === true && rows2W[1][0].disabled === false
       && page2W.embeds[0].footer.text.includes('Page 2 of 2 (7 total).'));
@@ -2438,8 +2439,12 @@ function sec(name) {
       const comps = msg.components.map((r) => (r.toJSON ? r.toJSON() : r).components).flat();
       const lines = msg.embeds[0].description.split('\n');
       const lineNo = lines.find((l) => l.includes(needle));
-      const num = lineNo.match(/^\*\*(\d+)\./)[1];
-      return comps.find((c) => c.label === num).custom_id;
+      const num = Number(lineNo.match(/^\*\*(\d+)\./)[1]);
+      // Buttons carry the case's name now, not its number (Dec 24,
+      // 2026): the Done buttons stand in case order, so the line's
+      // number picks the Done button at that position.
+      const dones = comps.filter((c) => c.custom_id.startsWith('womsync:done:'));
+      return dones[num - 1].custom_id;
     };
     try {
       const leaverMember = { id: UW.leaver, displayName: 'Leaver', user: { username: 'leaver' }, guild: { id: GIDW } };

@@ -141,6 +141,19 @@ test('a bracketed display name renders one bracket group with the full list', as
   assert.ok(!t.includes('Kenna [sunshine4evr] ['), t);
 });
 
+test('per-person buttons carry the person\'s name, not the entry number (Dec 24, 2026)', async () => {
+  const rows = cc.buildButtons([
+    { id: 'e1', userId: '1', name: 'Reap', oldRank: 'None', newRank: 'Initiate', at: 1 },
+    { id: 'e2', filedRsn: 'WinnerRsn', oldRank: 'None', newRank: 'Initiate', at: 1 },
+  ], 0);
+  const done = rows[0].components.map((b) => b.data.label);
+  const hold = rows[1].components.map((b) => b.data.label);
+  assert.deepStrictEqual(done, ['Reap [RuneReap3r]', 'WinnerRsn']);
+  assert.deepStrictEqual(hold, ['Reap [RuneReap3r]', 'WinnerRsn']);
+  assert.ok(rows[0].components.every((b) => b.data.custom_id.startsWith('cc:done:') && b.data.style === 3));
+  assert.ok(rows[1].components.every((b) => b.data.custom_id.startsWith('cc:hold:') && b.data.style === 2));
+});
+
 (async () => {
   for (const f of queue) await f();
   console.log(`${passed} passed, ${failed} failed`);

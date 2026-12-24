@@ -371,23 +371,29 @@ function buildButtons(entries, page) {
   const totalPages = Math.ceil(entries.length / PER_PAGE);
   const start = page * PER_PAGE;
   const pageEntries = entries.slice(start, start + PER_PAGE);
+  const links = loadLinks();
 
+  // Named per-person buttons (Dec 24, 2026, the house style):
+  // the person's name on the button itself, the same name the
+  // card row prints, on both the Done and the Hold button. The
+  // style and emoji carry which action the button is.
   const doneRow = new ActionRowBuilder();
   const holdRow = new ActionRowBuilder();
   for (let i = 0; i < pageEntries.length; i++) {
     const e = pageEntries[i];
-    const num = start + i + 1;
+    const rsn = e.userId ? listTextOf(e, links) : filedRsnOf(e);
+    const name = String(staffCard.cleanWho(e.name, rsn) || '').slice(0, 80) || `${start + i + 1}`;
     doneRow.addComponents(
       new ButtonBuilder()
         .setCustomId(`cc:done:${e.id}`)
-        .setLabel(`${num}`)
+        .setLabel(name)
         .setStyle(ButtonStyle.Success)
         .setEmoji('\u2705')
     );
     holdRow.addComponents(
       new ButtonBuilder()
         .setCustomId(`cc:hold:${e.id}`)
-        .setLabel(`${num}`)
+        .setLabel(name)
         .setStyle(ButtonStyle.Secondary)
         .setEmoji('\u23f8\ufe0f')
     );
@@ -1236,4 +1242,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, listTextOf, buildCard };
+module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, listTextOf, buildCard, buildButtons };
