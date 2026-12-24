@@ -54,7 +54,7 @@ const {
   STAFF_COLOR,
   USER_COLOR,
 } = require('../src/conversations/modmail');
-const { buildEmbed, buildPingMessage, PANEL_COLOR, whoOf, displayNameOf, pingTarget } = require('../src/reminders/reminder-panel');
+const { buildEmbed, buildGoneQuietEmbed, buildPingMessage, PANEL_COLOR, whoOf, displayNameOf, pingTarget, remindersViewOf, goneQuietViewOf, buttonNameOf, GONE_QUIET_TITLE } = require('../src/reminders/reminder-panel');
 
 const DAY = 24 * 3600 * 1000;
 const NOW = 1766000000000;
@@ -173,7 +173,7 @@ check('reminder panel embed: a row with no recorded name renders the ID as text,
     notApplied: [{ userId: '264600770576384000', stage: 1, since: NOW - DAY }],
     guests: [],
   }).toJSON();
-  assert.ok(e.description.includes('**1.** **264600770576384000** — day 1'));
+  assert.ok(e.description.includes('**1.** **264600770576384000** — not applied, day 1 check-in'));
   assert.ok(!e.description.includes('<@264600770576384000>'));
 });
 
@@ -299,14 +299,15 @@ check('reminder panel embed: CC checklist shape - Zamorak red, one description, 
   assert.strictEqual(e.color, 0x6b0e0e); // Zamorak red, the CC Rank Checklist panel's colour
   assert.strictEqual(e.fields, undefined);
   // One line per person, every fact folded in; numbering runs
-  // continuously across the two button-bearing sections, so the
-  // guest is entry 2 here, not a second entry 1.
+  // continuously across the two stage sections, so the guest is
+  // entry 2 here, not a second entry 1. Each row leads with its
+  // reason in plain words (Dec 24, 2026, the split).
   assert.strictEqual(e.description, [
     '**Not applied yet**',
-    `**1.** **NoBody** <@111> — day 1 · joined <t:${Math.floor((NOW - DAY) / 1000)}:R>`,
+    `**1.** **NoBody** <@111> — not applied, day 1 check-in · joined <t:${Math.floor((NOW - DAY) / 1000)}:R>`,
     '',
     '**Guests to check in with**',
-    `**2.** **Gamma** <@222> [Bud Curzon] — day 3 · guest since <t:${Math.floor((NOW - 3 * DAY) / 1000)}:R>`,
+    `**2.** **Gamma** <@222> [Bud Curzon] — guest day 3 check-in · guest since <t:${Math.floor((NOW - 3 * DAY) / 1000)}:R>`,
   ].join('\n'));
   assert.strictEqual(e.footer, undefined); // the checklist carries no instruction footer; neither does this panel
   assert.strictEqual(e.timestamp, undefined);
@@ -438,9 +439,9 @@ check('gone-quiet ping: one message, ping target mentioned once, the quiet perso
   assert.strictEqual(buildGoneQuietPingMessage([], '<@999>', () => 'x'), null);
 });
 
-check('reminder panel embed: the Gone quiet section renders name-first with standing and last active', () => {
+check('gone quiet card embed: the quiet list renders name-first with standing and last active, reason first', () => {
   const lastActive = dayStr(NOW - 60 * DAY);
-  const e = buildEmbed({
+  const e = buildGoneQuietEmbed({
     notApplied: [],
     guests: [],
     goneQuiet: [{
@@ -451,16 +452,19 @@ check('reminder panel embed: the Gone quiet section renders name-first with stan
       days: 95, mark: 90, lastActive: null, spell: 'a:1',
     }],
   }).toJSON();
+  assert.strictEqual(e.title, GONE_QUIET_TITLE);
   assert.strictEqual(e.description, [
     '**Gone quiet**',
-    `**1.** **Berk** <@333> [Berkawits] — 60 days quiet (last active ${fmtDayLong(lastActive)}) · Member`,
-    `**2.** **Limp** <@444> [sheslimp] — 95 days quiet (never active) · Friend of the Clan`,
+    `**1.** **Berk** <@333> [Berkawits] — quiet 60 days (last active ${fmtDayLong(lastActive)}) · Member`,
+    `**2.** **Limp** <@444> [sheslimp] — quiet 95 days (never active) · Friend of the Clan`,
   ].join('\n'));
 });
 
-check('reminder panel embed: no Gone quiet rows, no Gone quiet section', () => {
+check('reminder panel embed: no rows at all, the one-line all-clear', () => {
   const e = buildEmbed({ notApplied: [], guests: [], goneQuiet: [] }).toJSON();
   assert.strictEqual(e.description, '⛧ All caught up. Nobody is waiting on a check-in.');
+  const gq = buildGoneQuietEmbed({ notApplied: [], guests: [], goneQuiet: [] }).toJSON();
+  assert.strictEqual(gq.description, '⛧ All caught up. Nobody is on the quiet list.');
 });
 
 // ---- panel restyle (Dec 11, 2026) -------------------------------------------
@@ -615,11 +619,11 @@ check('only the owner the pings go to can mark contacted', () => {
   assert.strictEqual(canMarkContact(null), false);
 });
 
-check('contact buttons carry kind and userId, label carries the entry number, five to a row', () => {
+check('contact buttons carry kind and userId, the label is the person\'s name, five to a row', () => {
   assert.strictEqual(contactButtonId('guest', '42'), 'remind:contact:guest:42');
   const people = [
-    { kind: 'na', userId: '1', num: 1 }, { kind: 'na', userId: '2', num: 2 }, { kind: 'guest', userId: '3', num: 3 },
-    { kind: 'guest', userId: '4', num: 4 }, { kind: 'guest', userId: '5', num: 5 }, { kind: 'guest', userId: '6', num: 6 },
+    { kind: 'na', userId: '1', name: 'Ana' }, { kind: 'na', userId: '2', name: 'Bo' }, { kind: 'guest', userId: '3', name: 'Cy' },
+    { kind: 'guest', userId: '4', name: 'Di' }, { kind: 'guest', userId: '5', name: 'Ed' }, { kind: 'guest', userId: '6', name: 'Fi' },
   ];
   const rows = buildContactRows(people).map((r) => r.toJSON());
   assert.strictEqual(rows.length, 2);
@@ -627,10 +631,14 @@ check('contact buttons carry kind and userId, label carries the entry number, fi
   assert.strictEqual(rows[1].components.length, 1);
   const first = rows[0].components[0];
   assert.strictEqual(first.custom_id, 'remind:contact:na:1');
-  assert.strictEqual(first.label, 'Mark contacted 1');
-  assert.strictEqual(rows[0].components[2].label, 'Mark contacted 3');
-  assert.strictEqual(rows[1].components[0].label, 'Mark contacted 6');
-  // No number supplied: the plain label, never a dangling number.
+  assert.strictEqual(first.label, 'Ana');
+  // The house per-person shape: green with a check (the CC
+  // checklist's and WOM Sync's done-action style).
+  assert.strictEqual(first.style, 3); // ButtonStyle.Success
+  assert.strictEqual(first.emoji.name, '✅');
+  assert.strictEqual(rows[0].components[2].label, 'Cy');
+  assert.strictEqual(rows[1].components[0].label, 'Fi');
+  // No name on the row: the plain action label, never a raw ID.
   const bare = buildContactRows([{ kind: 'guest', userId: '9' }]).map((r) => r.toJSON());
   assert.strictEqual(bare[0].components[0].label, 'Mark contacted');
   assert.deepStrictEqual(buildContactRows([]), []);
@@ -643,7 +651,7 @@ check('trackedPeople lists not-applied then guests, in panel order, numbered as 
   ]);
 });
 
-check('button numbers and panel line numbers agree, entry for entry', () => {
+check('button names and panel names agree, person for person', () => {
   const rows = {
     notApplied: [{ userId: 'a', name: 'Fresh', rsn: null, stage: 1, since: NOW - DAY }],
     guests: [
@@ -655,8 +663,16 @@ check('button numbers and panel line numbers agree, entry for entry', () => {
   assert.ok(desc.includes('**1.** **Fresh** <@a>'));
   assert.ok(desc.includes('**2.** **Gamma** <@b>'));
   assert.ok(desc.includes('**3.** **haaqo** <@c>'));
-  const labels = buildContactRows(trackedPeople(rows)).flatMap((r) => r.toJSON().components.map((c) => c.label));
-  assert.deepStrictEqual(labels, ['Mark contacted 1', 'Mark contacted 2', 'Mark contacted 3']);
+  const labels = buildPanelRows(rows, 0).flatMap((r) => r.toJSON().components.map((c) => c.label));
+  assert.deepStrictEqual(labels, ['Fresh', 'Gamma', 'haaqo']);
+});
+
+check('buttonNameOf: the cleaned display name, then the RSN, never the ID', () => {
+  assert.strictEqual(buttonNameOf({ name: 'Casval [casval8]', rsns: 'casval8 (active), Casval7' }), 'Casval');
+  assert.strictEqual(buttonNameOf({ name: 'Marc', rsn: 'Forma ultima' }), 'Marc');
+  assert.strictEqual(buttonNameOf({ name: null, rsn: 'SoloRsn' }), 'SoloRsn');
+  assert.strictEqual(buttonNameOf({ name: null, rsn: null }), null);
+  assert.strictEqual(buttonNameOf({ userId: '42' }), null);
 });
 
 check('panel rows fold the contacted state into the same line, only for marked people', () => {
@@ -808,28 +824,41 @@ check('whoOf: one bracket group per row, the full list, active tagged (Dec 23, 2
   );
 });
 
-check('panel buttons: one page of Mark contacted buttons plus the checklist Prev/Next row', () => {
+check('panel buttons: one page of named buttons plus the checklist Prev/Next row, per card', () => {
   const rows = bigRows();
-  const page0 = buildPanelRows(rows, 0).map((r) => r.toJSON());
+  // The Reminders card pages the stage view alone (20 people, 4
+  // pages); its page buttons carry the card's view name.
+  const stageView = remindersViewOf(rows);
+  const page0 = buildPanelRows(stageView, 0).map((r) => r.toJSON());
   assert.strictEqual(page0.length, 2); // contact row + nav row
   assert.deepStrictEqual(
     page0[0].components.map((c) => c.custom_id),
     ['remind:contact:na:na0', 'remind:contact:na:na1', 'remind:contact:na:na2', 'remind:contact:na:na3', 'remind:contact:na:na4'],
   );
+  // bigRows carries no names: the buttons fall back to the plain
+  // action label, never a number and never an ID.
   assert.deepStrictEqual(
     page0[0].components.map((c) => c.label),
-    ['Mark contacted 1', 'Mark contacted 2', 'Mark contacted 3', 'Mark contacted 4', 'Mark contacted 5'],
+    ['Mark contacted', 'Mark contacted', 'Mark contacted', 'Mark contacted', 'Mark contacted'],
   );
   const nav0 = page0[1].components;
-  assert.strictEqual(nav0[0].custom_id, 'remind:page:prev');
+  assert.strictEqual(nav0[0].custom_id, 'remind:page:reminders:prev');
   assert.strictEqual(nav0[0].disabled, true);
-  assert.strictEqual(nav0[1].custom_id, 'remind:page:next');
+  assert.strictEqual(nav0[1].custom_id, 'remind:page:reminders:next');
   assert.ok(!nav0[1].disabled);
-  const last = buildPanelRows(rows, 5).map((r) => r.toJSON());
-  assert.strictEqual(last.length, 2);
-  assert.deepStrictEqual(last[0].components.map((c) => c.custom_id), ['remind:contact:gq:q5', 'remind:contact:gq:q6']);
-  assert.strictEqual(last[1].components[1].disabled, true); // Next off on the last page
-  assert.ok(!last[1].components[0].disabled);
+  const lastStage = buildPanelRows(stageView, 3).map((r) => r.toJSON());
+  assert.strictEqual(lastStage[1].components[1].disabled, true); // Next off on the last page
+  // The Gone Quiet card pages its own view alone (7 people, 2
+  // pages), with its own view name on the page buttons.
+  const gqView = goneQuietViewOf(rows);
+  const gqLast = buildPanelRows(gqView, 1, 'gq').map((r) => r.toJSON());
+  assert.strictEqual(gqLast.length, 2);
+  assert.deepStrictEqual(gqLast[0].components.map((c) => c.custom_id), ['remind:contact:gq:q5', 'remind:contact:gq:q6']);
+  assert.deepStrictEqual(gqLast[0].components.map((c) => c.label), ['Quiet5', 'Quiet6']);
+  assert.strictEqual(gqLast[1].components[0].custom_id, 'remind:page:gq:prev');
+  assert.strictEqual(gqLast[1].components[1].custom_id, 'remind:page:gq:next');
+  assert.strictEqual(gqLast[1].components[1].disabled, true);
+  assert.ok(!gqLast[1].components[0].disabled);
   // A one-page list carries no nav row at all.
   const small = buildPanelRows({ notApplied: [{ userId: 'a', stage: 1, since: NOW - DAY }], guests: [], goneQuiet: [] }, 0);
   assert.strictEqual(small.length, 1);
@@ -837,17 +866,17 @@ check('panel buttons: one page of Mark contacted buttons plus the checklist Prev
   assert.deepStrictEqual(buildPanelRows({ notApplied: [], guests: [], goneQuiet: [] }, 0), []);
 });
 
-check('gone quiet people carry Mark contacted buttons with their own section numbers', () => {
+check('gone quiet people carry named buttons of their own on their own card', () => {
   const rows = {
     notApplied: [], guests: [],
     goneQuiet: [
-      { userId: 'q1', days: 50, mark: 30, standing: 'Member', lastActive: null, spell: 'l:a' },
-      { userId: 'q2', days: 40, mark: 30, standing: 'Guest', lastActive: null, spell: 'l:b' },
+      { userId: 'q1', name: 'Berk', days: 50, mark: 30, standing: 'Member', lastActive: null, spell: 'l:a' },
+      { userId: 'q2', name: 'Limp', days: 40, mark: 30, standing: 'Guest', lastActive: null, spell: 'l:b' },
     ],
   };
-  const comps = buildPanelRows(rows, 0).flatMap((r) => r.toJSON().components);
+  const comps = buildPanelRows(goneQuietViewOf(rows), 0, 'gq').flatMap((r) => r.toJSON().components);
   assert.deepStrictEqual(comps.map((c) => c.custom_id), ['remind:contact:gq:q1', 'remind:contact:gq:q2']);
-  assert.deepStrictEqual(comps.map((c) => c.label), ['Mark contacted 1', 'Mark contacted 2']);
+  assert.deepStrictEqual(comps.map((c) => c.label), ['Berk', 'Limp']);
 });
 
 check('trackedPeople includes gone quiet, numbered within their own section', () => {
@@ -892,14 +921,108 @@ check('a marked gone-quiet row folds the contacted note into its own line', () =
   // At the handled mark itself the row is off the panel (the
   // visibleRows pins above carry that half).
   const contacted = recordContact({}, 'gq', '333', 30, NOW - 2 * DAY, `l:${lastActive}`);
-  const e = buildEmbed({
+  const e = buildGoneQuietEmbed({
     notApplied: [], guests: [],
     goneQuiet: [{
       userId: '333', name: 'Berk', rsn: 'Berkawits', standing: 'Member',
       days: 60, mark: 60, lastActive, spell: `l:${lastActive}`,
     }],
   }, contacted).toJSON();
-  assert.ok(e.description.includes(`**1.** **Berk** <@333> [Berkawits] — 60 days quiet (last active ${fmtDayLong(lastActive)}) · Member · contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
+  assert.ok(e.description.includes(`**1.** **Berk** <@333> [Berkawits] — quiet 60 days (last active ${fmtDayLong(lastActive)}) · Member · contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
+});
+
+// ---- the split (Dec 24, 2026): two cards -------------------------------------
+// The hub's Reminders button opens the stage card only; the Gone
+// Quiet button opens the quiet card only. Each view renders its
+// own group, pages on its own page state, and carries the
+// handled-name rule.
+
+const splitRows = () => ({
+  notApplied: [{ userId: 'na1', name: 'Fresh', rsn: null, stage: 1, since: NOW - DAY }],
+  guests: [{ userId: 'g1', name: 'Gamma', rsn: 'Bud Curzon', stage: 3, since: NOW - 3 * DAY }],
+  goneQuiet: [{
+    userId: 'both', name: 'Dual', rsn: 'DualRsn', standing: 'Member',
+    days: 40, mark: 30, lastActive: null, spell: 'l:dual',
+  }, {
+    userId: 'q2', name: 'QuietOnly', rsn: null, standing: 'Guest',
+    days: 25, mark: 21, lastActive: null, spell: 'l:q2',
+  }],
+});
+
+check('split: each view renders only its own group', () => {
+  const rows = splitRows();
+  const stageDesc = buildEmbed(remindersViewOf(rows)).toJSON().description;
+  assert.ok(stageDesc.includes('**Fresh**'));
+  assert.ok(stageDesc.includes('**Gamma**'));
+  assert.ok(!stageDesc.includes('Dual'), stageDesc);
+  assert.ok(!stageDesc.includes('QuietOnly'), stageDesc);
+  const quietDesc = buildGoneQuietEmbed(goneQuietViewOf(rows)).toJSON().description;
+  assert.ok(quietDesc.includes('**Dual**'));
+  assert.ok(quietDesc.includes('**QuietOnly**'));
+  assert.ok(!quietDesc.includes('Fresh'), quietDesc);
+  assert.ok(!quietDesc.includes('Gamma'), quietDesc);
+});
+
+check('split: a person in both groups appears once on each card', () => {
+  // 'both' sits on the stage card as a guest and on the quiet card
+  // as a quiet member - the same person, one row on each card.
+  const rows = splitRows();
+  rows.guests.push({ userId: 'both', name: 'Dual', rsn: 'DualRsn', stage: 7, since: NOW - 7 * DAY });
+  const stageDesc = buildEmbed(remindersViewOf(rows)).toJSON().description;
+  assert.strictEqual(stageDesc.split('**Dual**').length - 1, 1);
+  const quietDesc = buildGoneQuietEmbed(goneQuietViewOf(rows)).toJSON().description;
+  assert.strictEqual(quietDesc.split('**Dual**').length - 1, 1);
+});
+
+check('split: the handled-name rule holds on both cards', () => {
+  const rows = splitRows();
+  let contacted = recordContact({}, 'guest', 'g1', 3, NOW);
+  contacted = recordContact(contacted, 'gq', 'q2', 21, NOW, 'l:q2');
+  const view = visibleRows(rows, contacted);
+  const stageDesc = buildEmbed(remindersViewOf(view)).toJSON().description;
+  assert.ok(!stageDesc.includes('Gamma'), stageDesc);
+  assert.ok(stageDesc.includes('Fresh'), stageDesc);
+  const quietDesc = buildGoneQuietEmbed(goneQuietViewOf(view)).toJSON().description;
+  assert.ok(!quietDesc.includes('QuietOnly'), quietDesc);
+  assert.ok(quietDesc.includes('Dual'), quietDesc);
+  // A higher quiet mark in the same spell brings the name back.
+  const rows2 = splitRows();
+  rows2.goneQuiet[1].days = 35; rows2.goneQuiet[1].mark = 30;
+  const quiet2 = buildGoneQuietEmbed(goneQuietViewOf(visibleRows(rows2, contacted))).toJSON().description;
+  assert.ok(quiet2.includes('QuietOnly'), quiet2);
+});
+
+check('split: page state is independent per view', () => {
+  const rows = bigRows();
+  const stageView = remindersViewOf(rows);
+  const gqView = goneQuietViewOf(rows);
+  const stageP0 = panelPage(stageView, 0);
+  const stageP2 = panelPage(stageView, 2);
+  const gqP0 = panelPage(gqView, 0);
+  assert.strictEqual(stageP0.totalPages, 4); // 20 stage people
+  assert.strictEqual(gqP0.totalPages, 2);    // 7 quiet people
+  assert.strictEqual(stageP2.notApplied.length + stageP2.guests.length, PER_PAGE);
+  assert.strictEqual(gqP0.goneQuiet.length, PER_PAGE);
+  // Turning one card's page never moves the other's entries.
+  assert.deepStrictEqual(
+    [...stageP0.notApplied, ...stageP0.guests].map((e) => e.userId),
+    ['na0', 'na1', 'na2', 'na3', 'na4'],
+  );
+  assert.deepStrictEqual(gqP0.goneQuiet.map((e) => e.userId), ['q0', 'q1', 'q2', 'q3', 'q4']);
+  const gqButtons = buildPanelRows(gqView, 0, 'gq').map((r) => r.toJSON());
+  const stageButtons = buildPanelRows(stageView, 0, 'reminders').map((r) => r.toJSON());
+  assert.strictEqual(gqButtons[1].components[1].custom_id, 'remind:page:gq:next');
+  assert.strictEqual(stageButtons[1].components[1].custom_id, 'remind:page:reminders:next');
+});
+
+check('split: row reasons lead each row on both cards', () => {
+  const rows = splitRows();
+  const stageDesc = buildEmbed(remindersViewOf(rows)).toJSON().description;
+  assert.ok(stageDesc.includes('— not applied, day 1 check-in'), stageDesc);
+  assert.ok(stageDesc.includes('— guest day 3 check-in'), stageDesc);
+  const quietDesc = buildGoneQuietEmbed(goneQuietViewOf(rows)).toJSON().description;
+  assert.ok(quietDesc.includes('— quiet 40 days'), quietDesc);
+  assert.ok(quietDesc.includes('— quiet 25 days'), quietDesc);
 });
 
 check('buildEmbed pages: the second page of a long list shows its entries with their panel-wide numbers', () => {

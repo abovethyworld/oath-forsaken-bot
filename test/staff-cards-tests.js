@@ -57,10 +57,10 @@ const DAY = 24 * 60 * 60 * 1000;
     // row at all (Dec 24, 2026, visibleRows in reminder-panel).
     goneQuiet: [{ userId: 'u4', name: 'Huddy', rsn: 'HooliganHud', mark: 60, days: 65, standing: 'Member', lastActive: null }],
   };
-  const card = staffCard.reminderCard(rows, { 'gq:u4': { stage: 30, at: eveningET } }, Date.parse('2026-12-24T02:00:00Z'));
+  const card = staffCard.goneQuietCard(rows, { 'gq:u4': { stage: 30, at: eveningET } }, Date.parse('2026-12-24T02:00:00Z'));
   const entry = card.sections[0].groups[0].entries[0];
   assert.ok(entry.facts.includes('contacted December 23, 2026'), entry.facts);
-  ok('longDay/reminderCard: a contacted mark shows its local (ET) date');
+  ok('longDay/goneQuietCard: a contacted mark shows its local (ET) date');
 }
 
 // ---- reminderCard -----------------------------------------------------------------
@@ -79,20 +79,44 @@ const DAY = 24 * 60 * 60 * 1000;
   const contacted = { 'guest:u2': { stage: 7, at: NOW - 8 * DAY } };
   const card = staffCard.reminderCard(rows, contacted, NOW);
   assert.strictEqual(card.title, 'Reminders');
-  assert.strictEqual(card.verdict, '1 not applied, 2 guests to check in with, 1 gone quiet.');
+  assert.strictEqual(card.verdict, '1 not applied, 2 guests to check in with.');
   const groups = card.sections[0].groups;
-  assert.deepStrictEqual(groups.map((g) => g.label), ['Not applied yet', 'Guests to check in with', 'Gone quiet']);
+  assert.deepStrictEqual(groups.map((g) => g.label), ['Not applied yet', 'Guests to check in with']);
   assert.strictEqual(groups[0].entries[0].name, '1. Grub');
   assert.strictEqual(groups[1].entries[0].name, '2. Gamma [Bud Curzon]');
   assert.strictEqual(groups[1].entries[1].name, '3. Katie [Lawdawg]');
   assert.ok(groups[1].entries[0].facts.includes('contacted December 11, 2026'), 'contacted note rides the guest entry');
   assert.deepStrictEqual(groups[1].entries[0].chip, { text: 'day 14', tone: 'overdue' });
   assert.deepStrictEqual(groups[1].entries[1].chip, { text: 'day 1', tone: 'today' });
-  assert.strictEqual(groups[2].entries.length, 1, 'mark 0 quiet rows stay off the card');
-  assert.strictEqual(groups[2].entries[0].name, 'Huddy [HooliganHud]');
-  assert.strictEqual(groups[2].entries[0].facts, 'Friend of the Clan, never active');
-  assert.deepStrictEqual(groups[2].entries[0].chip, { text: '43 days quiet', tone: 'overdue' });
-  ok('reminderCard: numbered entries, contacted note, quiet rows filtered and sorted');
+  ok('reminderCard: numbered entries, contacted note, stage rows only');
+}
+{
+  // The split (Dec 24, 2026): the quiet rows live on their own
+  // card, filtered to mark > 0 and sorted longest-quiet first.
+  const rows = {
+    notApplied: [{ userId: 'u1', name: 'Grub', rsn: null, stage: 1, since: NOW - DAY }],
+    guests: [],
+    goneQuiet: [
+      { userId: 'u4', name: 'Huddy', rsn: 'HooliganHud', mark: 30, days: 43, standing: 'Friend of the Clan', lastActive: null },
+      { userId: 'u5', name: 'Ghost', rsn: null, mark: 0, days: 90, standing: 'Member', lastActive: null },
+    ],
+  };
+  const card = staffCard.goneQuietCard(rows, {}, NOW);
+  assert.strictEqual(card.title, 'Gone Quiet');
+  assert.strictEqual(card.verdict, '1 gone quiet.');
+  const groups = card.sections[0].groups;
+  assert.deepStrictEqual(groups.map((g) => g.label), ['Gone quiet']);
+  assert.strictEqual(groups[0].entries.length, 1, 'mark 0 quiet rows stay off the card');
+  assert.strictEqual(groups[0].entries[0].name, 'Huddy [HooliganHud]');
+  assert.strictEqual(groups[0].entries[0].facts, 'Friend of the Clan, never active');
+  assert.deepStrictEqual(groups[0].entries[0].chip, { text: '43 days quiet', tone: 'overdue' });
+  ok('goneQuietCard: quiet rows only, filtered and sorted');
+}
+{
+  const card = staffCard.goneQuietCard({ notApplied: [], guests: [], goneQuiet: [] }, {}, NOW);
+  assert.strictEqual(card.verdict, 'Nobody is on the quiet list.');
+  assert.strictEqual(card.sections[0].calm, 'Nobody is on the quiet list.');
+  ok('goneQuietCard: empty state is one calm line');
 }
 {
   const card = staffCard.reminderCard({ notApplied: [], guests: [], goneQuiet: [] }, {}, NOW);
@@ -132,10 +156,10 @@ const DAY = 24 * 60 * 60 * 1000;
     goneQuiet: [{ userId: 'u9', name: 'Huddy', rsn: null, mark: 60, days: 65, standing: 'Member', lastActive: null, spell: 'l:x' }],
   };
   const contacted = { 'gq:u9': { stage: 30, at: NOW - 3 * DAY, spell: 'l:x' } };
-  const card = staffCard.reminderCard(rows, contacted, NOW);
+  const card = staffCard.goneQuietCard(rows, contacted, NOW);
   assert.ok(card.sections[0].groups[0].entries[0].facts.includes('contacted December 16, 2026'),
     'a marked gone-quiet entry shows its contacted note on the card');
-  ok('reminderCard: gone-quiet contacted note rides the entry');
+  ok('goneQuietCard: gone-quiet contacted note rides the entry');
 }
 
 // ---- womCard -----------------------------------------------------------------

@@ -166,7 +166,7 @@ test('reminders: a gone-quiet row carries the full list, and the card prints it'
   });
   assert.strictEqual(rows.length, 1);
   assert.strictEqual(rows[0].rsns, 'Forma ultima (active), Hoadraeus, imHCIMmortal');
-  const card = staffCard.reminderCard({ notApplied: [], guests: [], goneQuiet: rows }, {}, NOW);
+  const card = staffCard.goneQuietCard({ notApplied: [], guests: [], goneQuiet: rows }, {}, NOW);
   const entry = card.sections[0].groups
     .flatMap((g) => g.entries)
     .find((e) => e.name.includes('Marc'));

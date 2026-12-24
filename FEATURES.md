@@ -219,6 +219,14 @@ Files: `src/reminders/reminder-panel.js`, `src/reminders/not-in-clan.js`. Three 
 (not applied, guests, gone quiet), staged pings to the owner alone from
 the panel thread. Nothing is ever sent to the tracked people. The
 gone-quiet math is shared with the Quiet Roster (Owner Controls).
+Since Dec 24, 2026 the panel is two cards in the Reminders thread:
+the Reminders card (not applied, guests) and the Gone Quiet card
+(the quiet list alone), each its own message with its own page and
+signature, and the Staff Hub's Reminders and Gone Quiet buttons
+jump to their own card. Every person on either card carries a
+named button (their name is the label) that runs their Mark
+contacted; a name handled at its current stage or quiet mark
+leaves its card until the next stage or mark.
 The panel re-renders when membership changes: the store fires its
 membership-change listener on every membership write, the panel
 answers with a debounced refresh sweep, and a server departure

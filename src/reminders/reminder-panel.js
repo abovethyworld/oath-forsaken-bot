@@ -81,6 +81,29 @@
 // that spell, higher marks still ping, and a new spell (activity,
 // then quiet again) starts clean, the same shape as the stage marks.
 //
+// The split (Dec 24, 2026, owner ruling "I would separate them"):
+// the one combined panel is now TWO cards in the same Reminders
+// thread, one per Staff Hub button. The Reminders card carries the
+// stage groups (not applied, guests); the Gone Quiet card carries
+// the quiet list alone. Each card is its own message with its own
+// page and signature in the state file, so a tap or a page turn on
+// one card never re-renders or re-pages the other. The hub's
+// Reminders link lands on the Reminders card's message and its
+// Gone Quiet link on the Gone Quiet card's message (the queue URLs
+// in src/staff/needs-attention.js read the two message ids from
+// this module's state). The sweep, the contacted store and the
+// ping memory stay shared and unchanged: one loadRows, one
+// visibleRows cut, then one view per card. A person in both groups
+// appears once on each card.
+//
+// Named buttons (Dec 24, 2026, owner order "need buttons like cc
+// updater"): every person on either card carries their own button
+// labelled with their NAME, in the house per-person shape (green
+// with a check, the CC checklist's and WOM Sync's done-action
+// style), and a tap runs that person's Mark contacted. The old
+// numbered "Mark contacted N" labels are gone from the cards and
+// the grouped pings alike: one button shape for the whole module.
+//
 // Presentation (Dec 10, 2026 spruce; Dec 11, 2026 restyle to the
 // CC Updater standard; Dec 15, 2026 rebuilt to the checklist's
 // exact shape, owner order "Make it like cc updater"): the panel is
@@ -123,8 +146,9 @@ const TAG = '[reminder-panel]';
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'reminder-panel.json');
 const PANEL_THREAD_NAME = 'Reminders';
 const PANEL_TITLE = '⛧ Reminders ⛧';
+const GONE_QUIET_TITLE = '⛧ Gone Quiet ⛧';
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
-const STYLE_VERSION = 10; // in the panel signature: a restyle re-renders once (10: one bracket group per row; 9: the CC-pattern paging rebuild)
+const STYLE_VERSION = 11; // in the panel signature: a restyle re-renders once (11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const PER_PAGE = 5; // the CC Rank Checklist panel's page size
 const NOT_APPLIED_STAGES = [1, 3, 7];
@@ -136,12 +160,16 @@ const TEXT = {
   notAppliedHeading: 'Not applied yet',
   guestsHeading: 'Guests to check in with',
   empty: '⛧ All caught up. Nobody is waiting on a check-in.',
-  notAppliedRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? ` · joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
-  guestRow: (n, who, stage, since) => `**${n}.** ${who} — day ${stage}${since ? ` · guest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  goneQuietEmpty: '⛧ All caught up. Nobody is on the quiet list.',
+  // Reason first (Dec 24, 2026, the split): after the person's
+  // name, the row leads with WHY they are listed, in plain words,
+  // so the two cards never read as one blur.
+  notAppliedRow: (n, who, stage, since) => `**${n}.** ${who} — not applied, day ${stage} check-in${since ? ` · joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  guestRow: (n, who, stage, since) => `**${n}.** ${who} — guest day ${stage} check-in${since ? ` · guest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
   pingLead: (lead) => `${lead} New reminders:`,
   pingItem: (name, kind, stage) => `${name} (${kind === 'na' ? 'not applied' : 'guest check-in'}, day ${stage})`,
   goneQuietHeading: 'Gone quiet',
-  goneQuietRow: (n, who, row) => `**${n}.** ${who} — ${row.days} days quiet (${row.lastActive ? `last active ${fmtDayLong(row.lastActive)}` : 'never active'}) · ${row.standing}`,
+  goneQuietRow: (n, who, row) => `**${n}.** ${who} — quiet ${row.days} days (${row.lastActive ? `last active ${fmtDayLong(row.lastActive)}` : 'never active'}) · ${row.standing}`,
   goneQuietPingLead: (lead) => `${lead} Gone quiet:`,
   goneQuietPingItem: (name, standing, mark) => `${name} (${standing}, ${mark} days quiet)`,
   contactedNote: (at) => ` · contacted <t:${Math.floor(at / 1000)}:R>`,
@@ -216,6 +244,20 @@ function whoOf(row) {
   if (name) return `**${name}** <@${row.userId}>${rsn ? ` [${rsn}]` : ''}`;
   if (rsn) return `**${rsn}** <@${row.userId}>`;
   return `**${row.userId}**`;
+}
+
+// The label on a person's own button (Dec 24, 2026): their name,
+// cleaned by the same shared rule whoOf renders with (a bracket
+// the RSN list would repeat comes off), then the RSN itself, then
+// null - the caller falls back to the plain action label, and a
+// raw ID never labels a button.
+function buttonNameOf(row) {
+  if (!row) return null;
+  const rawName = typeof row.name === 'string' && row.name.trim() ? row.name.trim() : null;
+  const rsn = (typeof row.rsns === 'string' && row.rsns.trim())
+    || (typeof row.rsn === 'string' && row.rsn.trim()) || null;
+  const name = rawName && rsn ? rsnLinks.nameForList(rawName) : rawName;
+  return name || rsn || null;
 }
 
 // Highest stage crossed at `now` for a start timestamp, or 0.
@@ -475,6 +517,22 @@ function visibleRows(rows, contacted) {
   };
 }
 
+// The two cards' views of the visible rows (Dec 24, 2026, the
+// split): each view carries ONLY its own groups, the other
+// groups' lists empty, so no row from one group can render on the
+// other group's card - the separation is in the data each render
+// is handed, not in a render-time filter. A person in both groups
+// appears once in each view. Pure.
+function remindersViewOf(view) {
+  const v = view && typeof view === 'object' ? view : {};
+  return { notApplied: v.notApplied || [], guests: v.guests || [], goneQuiet: [] };
+}
+
+function goneQuietViewOf(view) {
+  const v = view && typeof view === 'object' ? view : {};
+  return { notApplied: [], guests: [], goneQuiet: v.goneQuiet || [] };
+}
+
 // Only the clan owner can mark someone contacted (unchanged by the
 // ping repoint: the Inquisitors get the pings, the mark stays his).
 function canMarkContact(userId) {
@@ -486,13 +544,14 @@ function contactButtonId(kind, userId) {
   return `remind:contact:${kind}:${userId}`;
 }
 
-// One "Mark contacted" button per person, in the order given
-// ([{ kind, userId, num }]), packed five to a row up to Discord's
-// cap. The label carries the person's panel entry number when the
-// caller supplies one ("Mark contacted 2"), the checklist's
-// per-entry scheme: two identical unlabelled buttons told staff
-// nothing about which guest each belonged to. Pure: callers pass
-// the people, tests inspect the built rows.
+// One button per person, in the order given ([{ kind, userId,
+// name }]), packed five to a row up to Discord's cap. The button
+// is NAMED: the person's name is the label (Dec 24, 2026, owner
+// order "need buttons like cc updater"), in the house per-person
+// shape - green with a check, the CC checklist's and WOM Sync's
+// done-action style. A person with no name on their row falls
+// back to the plain action label. Pure: callers pass the people,
+// tests inspect the built rows.
 function buildContactRows(people) {
   const rows = [];
   const list = (people || []).slice(0, MAX_CONTACT_BUTTONS);
@@ -501,8 +560,9 @@ function buildContactRows(people) {
     for (const p of list.slice(i, i + 5)) {
       row.addComponents(new ButtonBuilder()
         .setCustomId(contactButtonId(p.kind, p.userId))
-        .setLabel(p.num ? `${TEXT.contactButtonLabel} ${p.num}` : TEXT.contactButtonLabel)
-        .setStyle(ButtonStyle.Secondary));
+        .setLabel(p.name ? String(p.name).slice(0, 80) : TEXT.contactButtonLabel)
+        .setStyle(ButtonStyle.Success)
+        .setEmoji('✅'));
     }
     rows.push(row);
   }
@@ -551,44 +611,60 @@ function prunePinged(rows, pinged) {
   return out;
 }
 
-// The CC Rank Checklist shape: one description, no fields, no
-// footer. Each section is a bold heading line followed by its
-// entries, one line per person, the lines packed tight like the
-// checklist's list; sections are separated by a blank line. Entry
-// numbers run continuously across the Not applied and Guests
-// sections so a number names exactly one person panel-wide - the
-// same numbers the Mark contacted buttons carry. The Gone quiet
-// section numbers its own rows from 1. Only the requested page's
+function contactedNoteFor(contacted, kind, userId) {
+  const rec = contacted && typeof contacted === 'object' ? contacted[contactKey(kind, userId)] : null;
+  return rec && Number.isFinite(rec.at) ? TEXT.contactedNote(rec.at) : '';
+}
+
+// The Reminders card's embed: the CC Rank Checklist shape - one
+// description, no fields, no footer. Each section is a bold
+// heading line followed by its entries, one line per person, the
+// lines packed tight like the checklist's list; sections are
+// separated by a blank line. Entry numbers run continuously
+// across the Not applied and Guests sections so a number names
+// exactly one person on the card. Only the requested page's
 // entries render (panelPage's cut, the checklist's paging); a
 // section heading prints when the page holds that section's rows.
+// The quiet rows are NOT this card's: the caller hands it the
+// reminders view (remindersViewOf), whose quiet list is empty.
 function buildEmbed(rows, contacted, page = 0) {
   const embed = new EmbedBuilder()
     .setColor(PANEL_COLOR)
     .setTitle(PANEL_TITLE);
-  const goneQuiet = Array.isArray(rows.goneQuiet) ? rows.goneQuiet : [];
-  if (!rows.notApplied.length && !rows.guests.length && !goneQuiet.length) {
+  if (!rows.notApplied.length && !rows.guests.length) {
     embed.setDescription(TEXT.empty);
     return embed;
   }
-  const noteFor = (kind, userId) => {
-    const rec = contacted && typeof contacted === 'object' ? contacted[contactKey(kind, userId)] : null;
-    return rec && Number.isFinite(rec.at) ? TEXT.contactedNote(rec.at) : '';
-  };
   const pg = panelPage(rows, page);
   const sections = [];
   if (pg.notApplied.length) {
-    const entries = pg.notApplied.map((e) => TEXT.notAppliedRow(e.num, whoOf(e.row), Math.max(e.row.stage, 1), e.row.since) + noteFor('na', e.userId));
+    const entries = pg.notApplied.map((e) => TEXT.notAppliedRow(e.num, whoOf(e.row), Math.max(e.row.stage, 1), e.row.since) + contactedNoteFor(contacted, 'na', e.userId));
     sections.push(`**${TEXT.notAppliedHeading}**\n${entries.join('\n')}`);
   }
   if (pg.guests.length) {
-    const entries = pg.guests.map((e) => TEXT.guestRow(e.num, whoOf(e.row), Math.max(e.row.stage, 1), e.row.since) + noteFor('guest', e.userId));
+    const entries = pg.guests.map((e) => TEXT.guestRow(e.num, whoOf(e.row), Math.max(e.row.stage, 1), e.row.since) + contactedNoteFor(contacted, 'guest', e.userId));
     sections.push(`**${TEXT.guestsHeading}**\n${entries.join('\n')}`);
   }
-  if (pg.goneQuiet.length) {
-    const entries = pg.goneQuiet.map((e) => TEXT.goneQuietRow(e.num, whoOf(e.row), e.row) + noteFor('gq', e.userId));
-    sections.push(`**${TEXT.goneQuietHeading}**\n${entries.join('\n')}`);
-  }
   embed.setDescription(sections.join('\n\n'));
+  return embed;
+}
+
+// The Gone Quiet card's embed: the same checklist shape, the
+// quiet list alone under its own title. Its rows number from 1
+// within the card. The caller hands it the gone-quiet view
+// (goneQuietViewOf), whose stage lists are empty.
+function buildGoneQuietEmbed(rows, contacted, page = 0) {
+  const embed = new EmbedBuilder()
+    .setColor(PANEL_COLOR)
+    .setTitle(GONE_QUIET_TITLE);
+  const goneQuiet = Array.isArray(rows.goneQuiet) ? rows.goneQuiet : [];
+  if (!goneQuiet.length) {
+    embed.setDescription(TEXT.goneQuietEmpty);
+    return embed;
+  }
+  const pg = panelPage(rows, page);
+  const entries = pg.goneQuiet.map((e) => TEXT.goneQuietRow(e.num, whoOf(e.row), e.row) + contactedNoteFor(contacted, 'gq', e.userId));
+  embed.setDescription(`**${TEXT.goneQuietHeading}**\n${entries.join('\n')}`);
   return embed;
 }
 
@@ -614,12 +690,23 @@ function loadState() {
       messageId: raw.messageId || null,
       sig: raw.sig || null,
       page: Number.isFinite(raw.page) ? raw.page : 0,
+      // The Gone Quiet card's own message, signature and page
+      // (Dec 24, 2026, the split): the two cards never share a
+      // page or a signature, so one card's turn never re-renders
+      // or re-pages the other.
+      messageIdGq: raw.messageIdGq || null,
+      sigGq: raw.sigGq || null,
+      pageGq: Number.isFinite(raw.pageGq) ? raw.pageGq : 0,
       pinged: raw.pinged && typeof raw.pinged === 'object' ? raw.pinged : {},
       contacted: raw.contacted && typeof raw.contacted === 'object' ? raw.contacted : {},
       goneQuiet: raw.goneQuiet && typeof raw.goneQuiet === 'object' ? raw.goneQuiet : {},
     };
   }
-  return { threadId: null, messageId: null, sig: null, page: 0, pinged: {}, contacted: {}, goneQuiet: {} };
+  return {
+    threadId: null, messageId: null, sig: null, page: 0,
+    messageIdGq: null, sigGq: null, pageGq: 0,
+    pinged: {}, contacted: {}, goneQuiet: {},
+  };
 }
 
 function saveState(state) {
@@ -629,6 +716,9 @@ function saveState(state) {
     messageId: state.messageId || null,
     sig: state.sig || null,
     page: Number.isFinite(state.page) ? state.page : 0,
+    messageIdGq: state.messageIdGq || null,
+    sigGq: state.sigGq || null,
+    pageGq: Number.isFinite(state.pageGq) ? state.pageGq : 0,
     pinged: state.pinged || {},
     contacted: state.contacted || {},
     goneQuiet: state.goneQuiet || {},
@@ -678,28 +768,30 @@ function panelPage(rows, page) {
   return out;
 }
 
-// The standing panel's component rows for one page: a "Mark
-// contacted" button per entry on the page (the checklist's
-// per-entry scheme, addressed by kind and userId like the ping
-// buttons), plus - when the list runs past one page - the
-// checklist's Prev / Next row, each end disabled on its own page.
-// Pure: callers pass the rows and the stored page.
-function buildPanelRows(rows, page) {
+// One card's component rows for one page (Dec 24, 2026, the
+// split): a NAMED button per entry on the page (the person's name
+// is the label; the tap runs their Mark contacted), plus - when
+// the card's list runs past one page - the checklist's Prev /
+// Next row, each end disabled on its own page. The page buttons
+// carry the card's view name ('reminders' or 'gq'), so a turn
+// moves only that card's stored page. Pure: callers pass the
+// card's view rows and its stored page.
+function buildPanelRows(rows, page, view = 'reminders') {
   const pg = panelPage(rows, page);
   const entries = [...pg.notApplied, ...pg.guests, ...pg.goneQuiet]
-    .map((e) => ({ kind: e.kind, userId: e.userId, num: e.num }));
+    .map((e) => ({ kind: e.kind, userId: e.userId, name: buttonNameOf(e.row) }));
   const out = buildContactRows(entries);
   if (pg.totalPages > 1) {
     const nav = new ActionRowBuilder();
     nav.addComponents(
       new ButtonBuilder()
-        .setCustomId('remind:page:prev')
+        .setCustomId(`remind:page:${view}:prev`)
         .setLabel('Prev')
         .setStyle(ButtonStyle.Secondary)
         .setEmoji('◀️')
         .setDisabled(pg.page === 0),
       new ButtonBuilder()
-        .setCustomId('remind:page:next')
+        .setCustomId(`remind:page:${view}:next`)
         .setLabel('Next')
         .setStyle(ButtonStyle.Secondary)
         .setEmoji('▶️')
@@ -733,6 +825,8 @@ async function findPanelThread(client, state) {
     state.threadId = null;
     state.messageId = null;
     state.sig = null;
+    state.messageIdGq = null;
+    state.sigGq = null;
   }
   const parent = parentId ? await needChannel(client, parentId, 'reminder panel parent') : null;
   if (!parent || !parent.threads) return null;
@@ -766,26 +860,40 @@ async function findPanelThread(client, state) {
   return found;
 }
 
-async function updatePanel(thread, state, rows, contacted) {
-  // The clamped page (panelPage) drives all three renders - embed,
-  // card and buttons - and rides the signature, so a page turn
-  // re-renders the panel once and an unchanged page never does.
-  const pg = panelPage(rows, state.page || 0);
-  const embed = buildEmbed(rows, contacted, pg.page);
-  const components = buildPanelRows(rows, pg.page);
-  // The card form (Dec 19, 2026): the same rows as a picture,
-  // the contact buttons under it unchanged. The card flag rides the
+// Per-card state keys (Dec 24, 2026, the split): each card reads
+// and writes only its own message id, signature and page.
+const VIEW_STATE = {
+  reminders: { messageId: 'messageId', sig: 'sig', page: 'page' },
+  gq: { messageId: 'messageIdGq', sig: 'sigGq', page: 'pageGq' },
+};
+
+// Refresh ONE card (the Reminders card or the Gone Quiet card)
+// from its view rows. The clamped page (panelPage) drives all
+// three renders - embed, card and buttons - and rides the
+// signature, so a page turn re-renders that card once and an
+// unchanged card never re-renders; the other card is not touched.
+async function updateViewPanel(thread, state, view, rows, contacted) {
+  const keys = VIEW_STATE[view];
+  const pg = panelPage(rows, state[keys.page] || 0);
+  const embed = view === 'gq'
+    ? buildGoneQuietEmbed(rows, contacted, pg.page)
+    : buildEmbed(rows, contacted, pg.page);
+  const components = buildPanelRows(rows, pg.page, view);
+  // The card form (Dec 19, 2026): the same rows as a picture, the
+  // contact buttons under it unchanged. The card flag rides the
   // signature so a card-service outage and recovery each re-render
-  // the panel once instead of leaving it in the other form.
-  const files = await staffCard.cardFiles('reminders.png', staffCard.reminderCard(rows, contacted, Date.now(), pg.page));
-  const sig = JSON.stringify({ v: STYLE_VERSION, page: pg.page, rows, contacted: contacted || {}, card: !!files });
+  // the card once instead of leaving it in the other form.
+  const files = view === 'gq'
+    ? await staffCard.cardFiles('gone-quiet.png', staffCard.goneQuietCard(rows, contacted, Date.now(), pg.page))
+    : await staffCard.cardFiles('reminders.png', staffCard.reminderCard(rows, contacted, Date.now(), pg.page));
+  const sig = JSON.stringify({ v: STYLE_VERSION, view, page: pg.page, rows, contacted: contacted || {}, card: !!files });
   const payload = staffCard.panelMessage(files, components, {
     embeds: [embed],
     components,
     allowedMentions: { parse: [] },
   });
-  if (state.messageId) {
-    const res = await safeFetchResult(thread.messages.fetch(state.messageId), 'reminder panel');
+  if (state[keys.messageId]) {
+    const res = await safeFetchResult(thread.messages.fetch(state[keys.messageId]), 'reminder panel');
     if (res.error && !res.gone) {
       // Transient fetch failure: keep the stored id and skip the
       // update - treating it as deleted posted a fresh panel and
@@ -794,14 +902,24 @@ async function updatePanel(thread, state, rows, contacted) {
       return sig;
     }
     if (res.value) {
-      if (state.sig !== sig) await res.value.edit(payload);
+      if (state[keys.sig] !== sig) await res.value.edit(payload);
       return sig;
     }
-    state.messageId = null; /* proven gone (10008): post a fresh one */
+    state[keys.messageId] = null; /* proven gone (10008): post a fresh one */
   }
   const msg = await thread.send(payload);
-  state.messageId = msg.id;
+  state[keys.messageId] = msg.id;
   return sig;
+}
+
+// The Reminders card's updater (the stage view). Kept under its
+// long-standing name; the Gone Quiet card's is updateGoneQuietPanel.
+async function updatePanel(thread, state, rows, contacted) {
+  return updateViewPanel(thread, state, 'reminders', rows, contacted);
+}
+
+async function updateGoneQuietPanel(thread, state, rows, contacted) {
+  return updateViewPanel(thread, state, 'gq', rows, contacted);
 }
 
 // Recompute the tracked rows from live guild state. Returns
@@ -883,10 +1001,9 @@ async function sweepReminders(client) {
   if (!loaded) { saveState(state); return false; }
   const { members, rows } = loaded;
   // The render view: people handled at the stage or mark they are
-  // sitting on are off the panel (visibleRows). Pings, ping memory
-  // and pruning below keep the unfiltered rows; only the panel
-  // render and the entry numbers a ping's buttons carry read the
-  // view, so a number means the same person on both.
+  // sitting on are off the cards (visibleRows). Pings, ping memory
+  // and pruning below keep the unfiltered rows; only the two
+  // cards' renders read the view, split per card below.
   const view = visibleRows(rows, state.contacted);
 
   const target = pingTarget(members);
@@ -911,13 +1028,12 @@ async function sweepReminders(client) {
     });
     const seen = new Set();
     const people = [];
-    // The ping's buttons carry the same panel entry numbers as the
-    // standing panel's, so a number means the same person on both.
-    const numByKey = new Map(trackedPeople(view).map((p) => [`${p.kind}:${p.userId}`, p.num]));
+    // The ping's buttons are named like the cards' buttons: the
+    // person's name labels their own button (Dec 24, 2026).
     for (const ping of pings) {
       if (seen.has(ping.key)) continue;
       seen.add(ping.key);
-      people.push({ kind: ping.kind, userId: ping.userId, num: numByKey.get(ping.key) });
+      people.push({ kind: ping.kind, userId: ping.userId, name: buttonNameOf(rowById.get(ping.userId)) });
     }
     try {
       await thread.send({ content, components: buildContactRows(people), allowedMentions: target.allowedMentions });
@@ -950,11 +1066,9 @@ async function sweepReminders(client) {
       const member = members.get(id);
       return member ? (member.displayName || member.user.username) : id;
     });
-    // One Mark contacted button per person pinged, carrying their
-    // Gone quiet section number - the same per-person buttons the
-    // grouped stage ping above carries (Dec 23, 2026).
-    const gqNumById = new Map((view.goneQuiet || []).map((r, i) => [r.userId, i + 1]));
-    const gqPeople = gqPings.map((p) => ({ kind: 'gq', userId: p.userId, num: gqNumById.get(p.userId) }));
+    // One named button per person pinged - the same per-person
+    // buttons the grouped stage ping above carries (Dec 24, 2026).
+    const gqPeople = gqPings.map((p) => ({ kind: 'gq', userId: p.userId, name: buttonNameOf(gqRowById.get(p.userId)) }));
     try {
       await thread.send({ content, components: buildContactRows(gqPeople), allowedMentions: target.allowedMentions });
       gqSettled = true;
@@ -967,18 +1081,27 @@ async function sweepReminders(client) {
   state.pinged = prunePinged(rows, state.pinged);
   state.contacted = pruneContacted(rows, state.contacted);
 
-  const usedSig = await updatePanel(thread, state, view, state.contacted);
-  state.sig = usedSig || JSON.stringify({ v: STYLE_VERSION, page: panelPage(view, state.page || 0).page, rows: view, contacted: state.contacted });
+  // The split (Dec 24, 2026): each card refreshes from its own
+  // view, under its own message id, signature and page.
+  const stageView = remindersViewOf(view);
+  const usedSig = await updatePanel(thread, state, stageView, state.contacted);
+  state.sig = usedSig || JSON.stringify({ v: STYLE_VERSION, view: 'reminders', page: panelPage(stageView, state.page || 0).page, rows: stageView, contacted: state.contacted });
+  const gqView = goneQuietViewOf(view);
+  const usedSigGq = await updateGoneQuietPanel(thread, state, gqView, state.contacted);
+  state.sigGq = usedSigGq || JSON.stringify({ v: STYLE_VERSION, view: 'gq', page: panelPage(gqView, state.pageGq || 0).page, rows: gqView, contacted: state.contacted });
   saveState(state);
   return true;
 }
 
-// Panel page turn (customId remind:page:prev / remind:page:next),
-// the checklist's Prev / Next. Owner only, like every button on
-// this panel. The stored page moves one step from its clamped
-// current value, then a normal sweep re-renders the panel on the
-// new page. Nothing is sent to anyone.
-async function handlePageButton(interaction, dir) {
+// Panel page turn (customId remind:page:<view>:prev /
+// remind:page:<view>:next; the pre-split remind:page:prev / next
+// ids read as the Reminders card), the checklist's Prev / Next.
+// Owner only, like every button on these cards. The card's own
+// stored page moves one step from its clamped current value,
+// then a normal sweep re-renders both cards (the other card's
+// signature is unchanged, so it does not re-render). Nothing is
+// sent to anyone.
+async function handlePageButton(interaction, view, dir) {
   if (!canMarkContact(interaction.user.id)) {
     await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true }).catch(() => {});
     return;
@@ -987,8 +1110,11 @@ async function handlePageButton(interaction, dir) {
   const loaded = await loadRows(interaction.client);
   if (loaded) {
     const state = loadState();
-    const pg = panelPage(visibleRows(loaded.rows, state.contacted), state.page || 0);
-    state.page = dir === 'prev'
+    const keys = VIEW_STATE[view] || VIEW_STATE.reminders;
+    const visible = visibleRows(loaded.rows, state.contacted);
+    const viewRows = view === 'gq' ? goneQuietViewOf(visible) : remindersViewOf(visible);
+    const pg = panelPage(viewRows, state[keys.page] || 0);
+    state[keys.page] = dir === 'prev'
       ? Math.max(0, pg.page - 1)
       : Math.min(pg.totalPages - 1, pg.page + 1);
     saveState(state);
@@ -1010,7 +1136,12 @@ async function handlePageButton(interaction, dir) {
 async function handleReminderButton(interaction) {
   const parts = String(interaction.customId || '').split(':');
   if (parts[1] === 'page') {
-    if (parts[2] === 'prev' || parts[2] === 'next') await handlePageButton(interaction, parts[2]);
+    // remind:page:<view>:<dir> since the split; the pre-split
+    // remind:page:<dir> shape reads as the Reminders card.
+    if (parts[2] === 'prev' || parts[2] === 'next') await handlePageButton(interaction, 'reminders', parts[2]);
+    else if ((parts[2] === 'reminders' || parts[2] === 'gq') && (parts[3] === 'prev' || parts[3] === 'next')) {
+      await handlePageButton(interaction, parts[2], parts[3]);
+    }
     return;
   }
   if (parts[1] !== 'contact') return;
@@ -1110,6 +1241,12 @@ module.exports = {
   contactedStage,
   pruneContacted,
   visibleRows,
+  remindersViewOf,
+  goneQuietViewOf,
+  buttonNameOf,
+  GONE_QUIET_TITLE,
+  buildGoneQuietEmbed,
+  updateGoneQuietPanel,
   canMarkContact,
   pingTarget,
   contactButtonId,

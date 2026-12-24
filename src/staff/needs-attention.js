@@ -55,7 +55,9 @@
 //    `since` (earliest start), Gone Quiet by the row's `days`
 //    (largest). This panel only reads what the sweep computes: no
 //    pings, no write to the sweep's state. Both jump to the Reminders
-//    panel thread (data/reminder-panel.json threadId).
+//    panel thread (data/reminder-panel.json threadId) - since the
+//    Dec 24, 2026 split, each to its own card's message in it
+//    (messageId for Reminders, goneQuietMessageId for Gone Quiet).
 const {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -435,7 +437,19 @@ function computeCounts(stores = {}, opts = {}) {
       return link(guildId, (cfg.tickets && cfg.tickets.panelChannelId) || (cfg.modmail && cfg.modmail.parentChannelId));
     },
     reminders: () => reminderPanelUrl(),
-    gonequiet: () => reminderPanelUrl(),
+    // The split (Dec 24, 2026): the Gone Quiet hub button lands on
+    // the Gone Quiet card's own message in the Reminders thread
+    // (the panel state records it as goneQuietMessageId); before
+    // the split's first sweep has run, it falls back to the
+    // Reminders card's message, the old shared target.
+    gonequiet: () => {
+      const st = isObj(s.reminderPanel) ? s.reminderPanel : {};
+      if (typeof st.threadId === 'string' && st.threadId
+        && typeof st.goneQuietMessageId === 'string' && st.goneQuietMessageId) {
+        return link(guildId, st.threadId, st.goneQuietMessageId);
+      }
+      return reminderPanelUrl();
+    },
   };
 
   const counters = {

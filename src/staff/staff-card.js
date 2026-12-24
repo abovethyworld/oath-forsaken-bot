@@ -93,29 +93,23 @@ function contactedNote(contacted, kind, userId) {
 // --- Reminders ---------------------------------------------------------------
 
 // rows/contacted are reminder-panel's own loadRows output and state.
-// Not-applied and guest entries carry the same continuous numbers
-// the Mark contacted buttons use. The card shows ONE page of the
-// panel's flat list (Dec 23, 2026, the CC-pattern rebuild): the
-// same five-at-a-time cut reminder-panel's panelPage makes - flat
-// order not applied, guests, gone quiet; quiet rows filtered to
-// mark > 0 and sorted longest-quiet first, as this card has always
-// drawn them, which is the order the panel lists them in - so the
-// picture shows exactly the people the buttons under it can mark.
-// The verdict still counts the FULL list, with the checklist
-// card's page note when the list runs past one page.
+// The two cards (Dec 24, 2026, the split): reminderCard draws the
+// stage view only (not applied, guests), goneQuietCard the quiet
+// view only; each is handed its own view's rows, so no row from
+// one group can appear on the other group's card. Each card shows
+// ONE page of its own list: the same five-at-a-time cut
+// reminder-panel's panelPage makes over that view - so the picture
+// shows exactly the people the named buttons under it can mark.
+// The verdict still counts the FULL list of its own view, with
+// the checklist card's page note when the list runs past one page.
 const REMINDER_PER_PAGE = 5; // reminder-panel's PER_PAGE, the CC checklist's page size
 function reminderCard(rows, contacted, now, page = 0) {
   const safe = rows && typeof rows === 'object' ? rows : { notApplied: [], guests: [], goneQuiet: [] };
   const naAll = safe.notApplied || [];
   const guestAll = safe.guests || [];
-  const quietAll = (safe.goneQuiet || [])
-    .filter((r) => r && r.mark > 0)
-    .slice()
-    .sort((a, b) => (b.days || 0) - (a.days || 0));
   const flat = [
     ...naAll.map((r, i) => ({ kind: 'na', r, num: i + 1 })),
     ...guestAll.map((r, i) => ({ kind: 'guest', r, num: naAll.length + i + 1 })),
-    ...quietAll.map((r) => ({ kind: 'gq', r })),
   ];
   const totalPages = Math.max(1, Math.ceil(flat.length / REMINDER_PER_PAGE));
   const p = Math.min(Math.max(0, Number.isFinite(page) ? page : 0), totalPages - 1);
@@ -144,7 +138,40 @@ function reminderCard(rows, contacted, now, page = 0) {
       chip: { text: `day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
     };
   });
-  const quietEntries = slice.filter((e) => e.kind === 'gq').map(({ r }) => {
+  const groups = [];
+  if (naEntries.length) groups.push({ label: 'Not applied yet', entries: naEntries });
+  if (guestEntries.length) groups.push({ label: 'Guests to check in with', entries: guestEntries });
+  const parts = [];
+  const applied = naAll.length;
+  const guests = guestAll.length;
+  if (applied) parts.push(`${applied} not applied`);
+  if (guests) parts.push(`${guests} guest${guests === 1 ? '' : 's'} to check in with`);
+  return {
+    title: 'Reminders',
+    verdict: parts.length
+      ? `${parts.join(', ')}.${totalPages > 1 ? ` Page ${p + 1} of ${totalPages}.` : ''}`
+      : 'Nothing waiting on reminders.',
+    sections: [groups.length
+      ? { title: 'Reminders', groups }
+      : { title: 'Reminders', calm: 'Nothing waiting on reminders.' }],
+    refreshedText: 'Reminders panel',
+    footer: 'The named buttons match the people above.',
+  };
+}
+
+// The Gone Quiet card: the quiet list alone. Quiet rows filtered
+// to mark > 0 and sorted longest-quiet first, as this card has
+// always drawn them, which is the order the panel lists them in.
+function goneQuietCard(rows, contacted, now, page = 0) {
+  const safe = rows && typeof rows === 'object' ? rows : { goneQuiet: [] };
+  const quietAll = (safe.goneQuiet || [])
+    .filter((r) => r && r.mark > 0)
+    .slice()
+    .sort((a, b) => (b.days || 0) - (a.days || 0));
+  const totalPages = Math.max(1, Math.ceil(quietAll.length / REMINDER_PER_PAGE));
+  const p = Math.min(Math.max(0, Number.isFinite(page) ? page : 0), totalPages - 1);
+  const slice = quietAll.slice(p * REMINDER_PER_PAGE, p * REMINDER_PER_PAGE + REMINDER_PER_PAGE);
+  const quietEntries = slice.map((r) => {
     const bits = [];
     if (r.standing) bits.push(r.standing);
     bits.push(r.lastActive ? `last active ${fmtDayLong(r.lastActive)}` : 'never active');
@@ -156,26 +183,16 @@ function reminderCard(rows, contacted, now, page = 0) {
       chip: { text: `${r.days} days quiet`, tone: toneForAge((r.days || 0) * DAY_MS) },
     };
   });
-  const groups = [];
-  if (naEntries.length) groups.push({ label: 'Not applied yet', entries: naEntries });
-  if (guestEntries.length) groups.push({ label: 'Guests to check in with', entries: guestEntries });
-  if (quietEntries.length) groups.push({ label: 'Gone quiet', entries: quietEntries });
-  const parts = [];
-  const applied = naAll.length;
-  const guests = guestAll.length;
-  if (applied) parts.push(`${applied} not applied`);
-  if (guests) parts.push(`${guests} guest${guests === 1 ? '' : 's'} to check in with`);
-  if (quietAll.length) parts.push(`${quietAll.length} gone quiet`);
   return {
-    title: 'Reminders',
-    verdict: parts.length
-      ? `${parts.join(', ')}.${totalPages > 1 ? ` Page ${p + 1} of ${totalPages}.` : ''}`
-      : 'Nothing waiting on reminders.',
-    sections: [groups.length
-      ? { title: 'Reminders', groups }
-      : { title: 'Reminders', calm: 'Nothing waiting on reminders.' }],
-    refreshedText: 'Reminders panel',
-    footer: 'The numbered buttons match the numbered people.',
+    title: 'Gone Quiet',
+    verdict: quietAll.length
+      ? `${quietAll.length} gone quiet.${totalPages > 1 ? ` Page ${p + 1} of ${totalPages}.` : ''}`
+      : 'Nobody is on the quiet list.',
+    sections: [quietEntries.length
+      ? { title: 'Gone Quiet', groups: [{ label: 'Gone quiet', entries: quietEntries }] }
+      : { title: 'Gone Quiet', calm: 'Nobody is on the quiet list.' }],
+    refreshedText: 'Gone Quiet panel',
+    footer: 'The named buttons match the people above.',
   };
 }
 
@@ -293,6 +310,7 @@ module.exports = {
   cleanWho,
   caseParts,
   reminderCard,
+  goneQuietCard,
   womCard,
   controlsCard,
   cardFiles,
