@@ -3,9 +3,9 @@
 // membership is any linked RSN on the WOM group list.
 // Run: node tools/sim-tenure.js  (exit 1 on any failure)
 const assert = require('assert');
-const tenure = require('../src/tenure');
+const tenure = require('../src/ranks/tenure');
 const membership = require('../src/membership');
-const { rankForMonths } = require('../src/seniority');
+const { rankForMonths } = require('../src/ranks/seniority');
 const { MONTH_MS } = require('../src/utils');
 
 let passed = 0;

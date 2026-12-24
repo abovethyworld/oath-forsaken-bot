@@ -5,7 +5,7 @@
 // per-channel, per-hour message counts to data/activity-merge.json.
 // The running bot merges that file on its next flush tick — only
 // hours before live tracking started, and only once per channel
-// (see mergeBackfill in src/activity.js), so re-running this script
+// (see mergeBackfill in src/cards/activity.js), so re-running this script
 // can never double-count. Deleted messages are unrecoverable: the
 // sweep counts what still exists. Voice is NOT backfilled — no
 // record of past voice presence exists.

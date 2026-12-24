@@ -5,12 +5,12 @@
 // start and writes per-day, per-RSN clan-chat line counts to
 // data/activity-cc-merge.json. The running bot merges that file on
 // its next flush tick — only days before live CC counting started,
-// and only once (see mergeCcBackfill in src/activity.js), so
+// and only once (see mergeCcBackfill in src/cards/activity.js), so
 // re-running this script can never double-count.
 //
 // Only the DropTracker bridge's own posts are read, and only the
 // ones in the relayed chat shape ("**RSN**: …" — see parseCcRsn in
-// src/activity.js); the game-event broadcasts the bridge posts in
+// src/cards/activity.js); the game-event broadcasts the bridge posts in
 // the same channel are skipped. Counts only: message text is parsed
 // for the speaker name in memory and never written anywhere.
 //
@@ -21,7 +21,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Client, GatewayIntentBits } = require('discord.js');
 const config = require('../../src/config');
-const activity = require('../../src/activity');
+const activity = require('../../src/cards/activity');
 const { normName } = require('../../src/membership');
 
 const { parseCcRsn, DROPTRACKER_BOT_ID } = activity._test;
