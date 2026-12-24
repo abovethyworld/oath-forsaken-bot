@@ -2544,6 +2544,40 @@ async function rankedNames() {
 // "isn't ready yet" answer (Dec 23, 2026). Leaderboards keep the
 // wider set; only the card promise narrows.
 //
+// The population follows standing (Dec 24, 2026), the same rule
+// the site exporter builds the roster by: a member record's
+// linked RSNs are in (the derived leg below counts member
+// standing only); a guest record is neither a member nor a
+// friend source, so a guest's names enter only if the WOM group
+// list carries them, exactly as on the site; the friends file is
+// in. A returner lands at their new standing and the set follows
+// on its own - back as a member, the member leg takes them; as a
+// Friend, the friends file does; as a guest, the guest rule
+// above decides.
+//
+// A departed name leaves this population: the WOM group list is
+// the one leg that lags a departure, because taking a name off
+// the group is a hand step on the WOM site that lands days after
+// the person leaves. Every other leg drops them the moment the
+// leaver cleanup runs (the record reads 'left', the link is
+// parked in the case), and the site roster follows the record
+// and the link, so no card is ever built for them while they
+// are out. Counting the group claim anyway made /profile promise
+// a card that could never exist and made the card population
+// guard flag the name on every run (ironttato, flagged the night
+// he left). The subtraction takes the leaver machinery's own
+// snapshots - the departed registry, the open cases, the day-7
+// tombstones - and drops a snapshot name only when no live claim
+// holds it: a live RSN link (to anyone) or a friends-file entry
+// keeps the name in, so a restored member, a rejoin, or a
+// departed member who is now a Friend of the Clan is tracked
+// exactly as before. 'left' is not a card standing at any point
+// in the leaver flow, so the case being open or closed makes no
+// difference: the departure is processed at case open, and that
+// is the moment the card stops being buildable. A read failure
+// anywhere in the subtraction keeps the unfiltered set - failing
+// toward today's behaviour, never toward hiding a real gap.
+//
 // Returns null when the group list cannot be read at all (the
 // wom-group door's "no evidence" signal): the population is then
 // unknowable, and the caller must not turn an unread list into a
@@ -2565,7 +2599,46 @@ async function cardTrackedNames() {
   for (const n of extras.friends) push(n);
   const friends = require('../store').loadJsonPlain(path.join(dataDir, 'friends.json'), () => null);
   if (Array.isArray(friends)) for (const e of friends) push(e.rsn);
-  return names;
+  return subtractDeparted(names, { extras, friends });
+}
+
+// The departed subtraction above, kept apart so the rule reads on
+// its own. Pure over its inputs: `live` is every name with a live
+// claim (live links, the friends file); `snapshots` is every RSN
+// the leaver machinery recorded for a departed person.
+function dropDepartedOnly(names, live, snapshots) {
+  const liveKeys = new Set((live || []).map((n) => String(n || '').trim().toLowerCase()).filter(Boolean));
+  const goneKeys = new Set((snapshots || []).map((n) => String(n || '').trim().toLowerCase()).filter(Boolean));
+  return (names || []).filter((n) => {
+    const key = String(n || '').trim().toLowerCase();
+    return !goneKeys.has(key) || liveKeys.has(key);
+  });
+}
+
+function subtractDeparted(names, { extras, friends }) {
+  try {
+    const { entryRsns } = require('../membership');
+    const live = [...(extras.members || []), ...(extras.friends || [])];
+    if (Array.isArray(friends)) for (const e of friends) live.push(e && e.rsn);
+    const links = require('../rsn-links').loadLinksSafe();
+    for (const entry of Object.values(links || {})) {
+      live.push(...entryRsns(entry));
+      if (entry && Array.isArray(entry.verified)) live.push(...entry.verified);
+    }
+    const snapshots = [];
+    const departed = require('../leavers/departed').loadDeparted();
+    for (const dep of Object.values(departed || {})) snapshots.push(...(dep.rsns || []));
+    const cleanup = require('../leavers/leaver-cleanup');
+    for (const c of Object.values(cleanup.loadCases() || {})) snapshots.push(...(c.rsns || []));
+    const closed = require('../store').loadJsonPlain(cleanup.CLOSED_FILE, () => null);
+    if (closed && typeof closed === 'object') {
+      for (const c of Object.values(closed)) snapshots.push(...((c && c.rsns) || []));
+    }
+    return dropDepartedOnly(names, live, snapshots);
+  } catch (e) {
+    console.error('[showoff] departed subtraction failed, tracked set unfiltered:', e.message);
+    return names;
+  }
 }
 
 // Account-type badge (same icon set the party board uses). WOM's record
