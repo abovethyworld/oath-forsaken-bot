@@ -54,10 +54,11 @@
 //    a quiet mark (row.mark set). Oldest: Reminders by the row's
 //    `since` (earliest start), Gone Quiet by the row's `days`
 //    (largest). This panel only reads what the sweep computes: no
-//    pings, no write to the sweep's state. Both jump to the Reminders
-//    panel thread (data/reminder-panel.json threadId) - since the
-//    Dec 24, 2026 split, each to its own card's message in it
-//    (messageId for Reminders, messageIdGq for Gone Quiet). The
+//    pings, no write to the sweep's state. Each queue jumps to its
+//    own card's message (data/reminder-panel.json): Reminders to
+//    messageId in the Reminders thread (threadId), and - since
+//    the Dec 24, 2026 thread move - Gone Quiet to messageIdGq in
+//    the Gone Quiet card's own thread (threadIdGq). The
 //    counts follow the cards' visible view (Dec 24, 2026): a name
 //    handled at the stage or mark it sits on is off its card and
 //    out of these counts - see visibleReminderRows below.
@@ -466,16 +467,23 @@ function computeCounts(stores = {}, opts = {}) {
       return link(guildId, (cfg.tickets && cfg.tickets.panelChannelId) || (cfg.modmail && cfg.modmail.parentChannelId));
     },
     reminders: () => reminderPanelUrl(),
-    // The split (Dec 24, 2026): the Gone Quiet hub button lands on
-    // the Gone Quiet card's own message in the Reminders thread
-    // (the panel state records it as messageIdGq); before the
-    // split's first sweep has run, it falls back to the Reminders
-    // card's message, the old shared target.
+    // The thread move (Dec 24, 2026): the Gone Quiet hub button
+    // lands on the Gone Quiet card's message in the card's own
+    // thread (the panel state records threadIdGq + messageIdGq).
+    // A state recorded before the move has no threadIdGq: the
+    // card then still sits in the Reminders thread, so the old
+    // target stands until the first post-move sweep records the
+    // new thread. Before any card message is recorded, it falls
+    // back to the Reminders card's message.
     gonequiet: () => {
       const st = isObj(s.reminderPanel) ? s.reminderPanel : {};
-      if (typeof st.threadId === 'string' && st.threadId
-        && typeof st.messageIdGq === 'string' && st.messageIdGq) {
-        return link(guildId, st.threadId, st.messageIdGq);
+      if (typeof st.messageIdGq === 'string' && st.messageIdGq) {
+        if (typeof st.threadIdGq === 'string' && st.threadIdGq) {
+          return link(guildId, st.threadIdGq, st.messageIdGq);
+        }
+        if (typeof st.threadId === 'string' && st.threadId) {
+          return link(guildId, st.threadId, st.messageIdGq);
+        }
       }
       return reminderPanelUrl();
     },

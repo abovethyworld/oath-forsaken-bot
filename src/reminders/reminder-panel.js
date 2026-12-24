@@ -96,6 +96,17 @@
 // visibleRows cut, then one view per card. A person in both groups
 // appears once on each card.
 //
+// The thread move (Dec 24, 2026, owner correction "Why did gone
+// quiet not get its on thread?"): separate cards meant separate
+// homes. The Gone Quiet card now lives in its own "Gone Quiet"
+// thread beside the Reminders thread, under the same parent, and
+// the grouped gone-quiet pings post there with it; stage pings
+// stay in the Reminders thread. The panel state holds the second
+// thread's id as threadIdGq beside messageIdGq, and the hub's
+// Gone Quiet link reads it (src/staff/needs-attention.js). The
+// first sweep after the move takes the old card copy down out of
+// the Reminders thread.
+//
 // Named buttons (Dec 24, 2026, owner order "need buttons like cc
 // updater"): every person on either card carries their own button
 // labelled with their NAME, in the house per-person shape (green
@@ -145,10 +156,11 @@ const staffCard = require('../staff/staff-card');
 const TAG = '[reminder-panel]';
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'reminder-panel.json');
 const PANEL_THREAD_NAME = 'Reminders';
+const GONE_QUIET_THREAD_NAME = 'Gone Quiet';
 const PANEL_TITLE = '⛧ Reminders ⛧';
 const GONE_QUIET_TITLE = '⛧ Gone Quiet ⛧';
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
-const STYLE_VERSION = 11; // in the panel signature: a restyle re-renders once (11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
+const STYLE_VERSION = 12; // in the panel signature: a restyle re-renders once (12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const PER_PAGE = 5; // the CC Rank Checklist panel's page size
 const NOT_APPLIED_STAGES = [1, 3, 7];
@@ -687,6 +699,9 @@ function loadState() {
   if (raw) {
     return {
       threadId: raw.threadId || null,
+      // The Gone Quiet card's own thread (Dec 24, 2026, the
+      // thread move): recorded beside its message id below.
+      threadIdGq: raw.threadIdGq || null,
       messageId: raw.messageId || null,
       sig: raw.sig || null,
       page: Number.isFinite(raw.page) ? raw.page : 0,
@@ -703,7 +718,7 @@ function loadState() {
     };
   }
   return {
-    threadId: null, messageId: null, sig: null, page: 0,
+    threadId: null, threadIdGq: null, messageId: null, sig: null, page: 0,
     messageIdGq: null, sigGq: null, pageGq: 0,
     pinged: {}, contacted: {}, goneQuiet: {},
   };
@@ -713,6 +728,7 @@ function saveState(state) {
   fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
   atomicWrite(STATE_FILE, {
     threadId: state.threadId || null,
+    threadIdGq: state.threadIdGq || null,
     messageId: state.messageId || null,
     sig: state.sig || null,
     page: Number.isFinite(state.page) ? state.page : 0,
@@ -802,62 +818,98 @@ function buildPanelRows(rows, page, view = 'reminders') {
   return out;
 }
 
-// The "Reminders" thread under Bot-Commands-Staff, found the same way
-// the WOM Sync panel finds its home: stored id first, then a search
-// of active and archived threads by name in that parent only, else a
-// new thread. Never Staff-Chat.
-async function findPanelThread(client, state) {
+// One of this panel's threads under Bot-Commands-Staff, found the
+// same way the WOM Sync panel finds its home: stored id first, then
+// a search of active and archived threads by name in that parent
+// only, else a new thread. Never Staff-Chat. A transient Discord
+// error on the stored id comes back as { transient: true } so the
+// caller keeps every stored id and skips the pass - wiping them
+// here posted a duplicate panel (Dec 12, 2026, the panel class fix).
+async function findThreadByName(client, name, storedId, reason) {
   const parentId = (config.reminders && config.reminders.panelChannelId)
     || (config.womSync && config.womSync.panelChannelId);
-  if (state.threadId) {
+  if (storedId) {
     let existing = null;
     let fetchErr = null;
-    try { existing = await client.channels.fetch(state.threadId); } catch (err) { fetchErr = err; }
+    try { existing = await client.channels.fetch(storedId); } catch (err) { fetchErr = err; }
     if (!existing && fetchErr && fetchErr.code !== 10003 && fetchErr.code !== 10008) {
-      // Transient Discord error: keep every stored id and skip
-      // this pass. Wiping them here posted a duplicate panel
-      // (Dec 12, 2026, the panel class fix).
-      console.error(`${TAG} panel thread fetch failed (transient), stored ids kept:`, fetchErr.message);
-      return null;
+      return { transient: true, error: fetchErr };
     }
     if (existing && parentId && existing.parentId !== parentId) existing = null;
-    if (existing) return existing;
-    state.threadId = null;
-    state.messageId = null;
-    state.sig = null;
-    state.messageIdGq = null;
-    state.sigGq = null;
+    if (existing) return { thread: existing };
   }
   const parent = parentId ? await needChannel(client, parentId, 'reminder panel parent') : null;
-  if (!parent || !parent.threads) return null;
+  if (!parent || !parent.threads) return { thread: null };
   let found = null;
   try {
     const active = await parent.threads.fetchActive();
-    found = [...active.threads.values()].find((t) => t.name === PANEL_THREAD_NAME) || null;
+    found = [...active.threads.values()].find((t) => t.name === name) || null;
   } catch { /* fall through to archived */ }
   if (!found) {
     try {
       const archived = await parent.threads.fetchArchived({ limit: 100 });
-      found = [...archived.threads.values()].find((t) => t.name === PANEL_THREAD_NAME) || null;
+      found = [...archived.threads.values()].find((t) => t.name === name) || null;
     } catch { /* fall through to create */ }
   }
   if (!found) {
     try {
       found = await parent.threads.create({
-        name: PANEL_THREAD_NAME,
+        name,
         autoArchiveDuration: 10080,
         type: ChannelType.PublicThread,
-        reason: 'Reminder panel',
+        reason,
       });
       await deleteThreadNotification(parent, found);
     } catch (err) {
-      console.error(`${TAG} could not create the Reminders thread:`, err.message);
-      return null;
+      console.error(`${TAG} could not create the ${name} thread:`, err.message);
+      return { thread: null };
     }
   }
   if (found.archived) { try { await found.setArchived(false); } catch { /* keepawake will retry */ } }
-  state.threadId = found.id;
-  return found;
+  return { thread: found };
+}
+
+// The "Reminders" thread. When the stored thread is gone and a
+// fresh one stands in its place, the card messages that lived in
+// the old thread are gone with it: the Reminders card's ids clear,
+// and the Gone Quiet card's ids clear only while that card still
+// lives in this thread - once it holds its own thread
+// (state.threadIdGq), its ids are its own.
+async function findPanelThread(client, state) {
+  const res = await findThreadByName(client, PANEL_THREAD_NAME, state.threadId, 'Reminder panel');
+  if (res.transient) {
+    console.error(`${TAG} panel thread fetch failed (transient), stored ids kept:`, res.error.message);
+    return null;
+  }
+  if (!res.thread) return null;
+  if (state.threadId && res.thread.id !== state.threadId) {
+    state.messageId = null;
+    state.sig = null;
+    if (!state.threadIdGq) {
+      state.messageIdGq = null;
+      state.sigGq = null;
+    }
+  }
+  state.threadId = res.thread.id;
+  return res.thread;
+}
+
+// The "Gone Quiet" thread (Dec 24, 2026, the thread move): the
+// Gone Quiet card's own home beside the Reminders thread, found
+// and held the same way, under its own stored id.
+async function findGoneQuietThread(client, state) {
+  const res = await findThreadByName(client, GONE_QUIET_THREAD_NAME, state.threadIdGq, 'Gone Quiet panel');
+  if (res.transient) {
+    console.error(`${TAG} gone quiet thread fetch failed (transient), stored ids kept:`, res.error.message);
+    return null;
+  }
+  if (!res.thread) return null;
+  if (state.threadIdGq && res.thread.id !== state.threadIdGq) {
+    state.messageIdGq = null;
+    state.sigGq = null;
+  }
+  state.threadIdGq = res.thread.id;
+  return res.thread;
 }
 
 // Per-card state keys (Dec 24, 2026, the split): each card reads
@@ -996,6 +1048,11 @@ async function sweepReminders(client) {
   const state = loadState();
   const thread = await findPanelThread(client, state);
   if (!thread) { saveState(state); return false; }
+  // The Gone Quiet card's own thread (Dec 24, 2026, the thread
+  // move). A pass that cannot reach it still refreshes the
+  // Reminders card and the stage pings; the quiet card, its
+  // pings and the move's take-down wait for a later pass.
+  const gqThread = await findGoneQuietThread(client, state);
 
   const loaded = await loadRows(client);
   if (!loaded) { saveState(state); return false; }
@@ -1057,7 +1114,7 @@ async function sweepReminders(client) {
   // landed one never repeats for the same spell.
   const gqPings = target ? newGoneQuietPings(rows.goneQuiet, state.goneQuiet, state.contacted) : [];
   let gqSettled = !gqPings.length;
-  if (gqPings.length) {
+  if (gqPings.length && gqThread) {
     const gqRowById = new Map(rows.goneQuiet.map((r) => [r.userId, r]));
     const content = buildGoneQuietPingMessage(gqPings, target.lead, (id) => {
       const row = gqRowById.get(id);
@@ -1070,7 +1127,9 @@ async function sweepReminders(client) {
     // buttons the grouped stage ping above carries (Dec 24, 2026).
     const gqPeople = gqPings.map((p) => ({ kind: 'gq', userId: p.userId, name: buttonNameOf(gqRowById.get(p.userId)) }));
     try {
-      await thread.send({ content, components: buildContactRows(gqPeople), allowedMentions: target.allowedMentions });
+      // The gone-quiet ping posts in the Gone Quiet thread, with
+      // the card it belongs to (Dec 24, 2026, the thread move).
+      await gqThread.send({ content, components: buildContactRows(gqPeople), allowedMentions: target.allowedMentions });
       gqSettled = true;
     } catch (err) {
       console.error(`${TAG} gone-quiet ping failed:`, err.message);
@@ -1087,8 +1146,30 @@ async function sweepReminders(client) {
   const usedSig = await updatePanel(thread, state, stageView, state.contacted);
   state.sig = usedSig || JSON.stringify({ v: STYLE_VERSION, view: 'reminders', page: panelPage(stageView, state.page || 0).page, rows: stageView, contacted: state.contacted });
   const gqView = goneQuietViewOf(view);
-  const usedSigGq = await updateGoneQuietPanel(thread, state, gqView, state.contacted);
-  state.sigGq = usedSigGq || JSON.stringify({ v: STYLE_VERSION, view: 'gq', page: panelPage(gqView, state.pageGq || 0).page, rows: gqView, contacted: state.contacted });
+  if (gqThread) {
+    // The thread move's take-down: a Gone Quiet card message
+    // recorded before the move still sits in the Reminders
+    // thread. Delete that copy, then the update below posts the
+    // card fresh in its own thread. A proven-gone fetch clears
+    // the id the same way; a transient error keeps it, and the
+    // update still lands the card in the new thread (its fetch
+    // of the old id there reads as gone).
+    if (gqThread.id !== thread.id && state.messageIdGq) {
+      const res = await safeFetchResult(thread.messages.fetch(state.messageIdGq), 'gone quiet card (thread move)');
+      if (res.value) {
+        let deleted = false;
+        try { await res.value.delete(); deleted = true; } catch (err) {
+          console.warn(`${TAG} old gone quiet card delete failed:`, err.message);
+        }
+        if (deleted) { state.messageIdGq = null; state.sigGq = null; }
+      } else if (res.gone) {
+        state.messageIdGq = null;
+        state.sigGq = null;
+      }
+    }
+    const usedSigGq = await updateGoneQuietPanel(gqThread, state, gqView, state.contacted);
+    state.sigGq = usedSigGq || JSON.stringify({ v: STYLE_VERSION, view: 'gq', page: panelPage(gqView, state.pageGq || 0).page, rows: gqView, contacted: state.contacted });
+  }
   saveState(state);
   return true;
 }
@@ -1218,6 +1299,7 @@ function armPanelRefresh(client) {
 module.exports = {
   TEXT,
   PANEL_THREAD_NAME,
+  GONE_QUIET_THREAD_NAME,
   PANEL_COLOR,
   NOT_APPLIED_STAGES,
   GUEST_STAGES,
@@ -1263,6 +1345,7 @@ module.exports = {
   pokePanelRefresh,
   handleReminderButton,
   findPanelThread,
+  findGoneQuietThread,
   updatePanel,
   loadRows,
 };

@@ -192,7 +192,10 @@ function goneQuietCard(rows, contacted, now, page = 0) {
       ? { title: 'Gone Quiet', groups: [{ label: 'Gone quiet', entries: quietEntries }] }
       : { title: 'Gone Quiet', calm: 'Nobody is on the quiet list.' }],
     refreshedText: 'Gone Quiet panel',
-    footer: 'The named buttons match the people above.',
+    // An empty card carries no named-buttons footer (Dec 24,
+    // 2026, owner correction): there are no people above for
+    // buttons to match. The calm line says the whole state.
+    footer: quietAll.length ? 'The named buttons match the people above.' : '',
   };
 }
 

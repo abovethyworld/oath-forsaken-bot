@@ -184,6 +184,18 @@ async function runTests() {
     assert.strictEqual(sr.reminders.url, `https://discord.com/channels/${GUILD}/${sf.reminderPanel.threadId}/${sf.reminderPanel.messageId}`);
     ok('gone quiet: with its own card message recorded, the hub button links that message');
 
+    // The thread move (Dec 24, 2026): once the panel state
+    // records the Gone Quiet card's own thread, the hub button
+    // lands on the card in that thread; the Reminders link does
+    // not move.
+    const tf = fixtures();
+    tf.reminderPanel.messageIdGq = idAt(NOW - 48 * DAY);
+    tf.reminderPanel.threadIdGq = idAt(NOW - 47 * DAY);
+    const tr = byKey(na.computeCounts(tf, { guildId: GUILD, now: NOW, nameFor }));
+    assert.strictEqual(tr.gonequiet.url, `https://discord.com/channels/${GUILD}/${tf.reminderPanel.threadIdGq}/${tf.reminderPanel.messageIdGq}`);
+    assert.strictEqual(tr.reminders.url, `https://discord.com/channels/${GUILD}/${tf.reminderPanel.threadId}/${tf.reminderPanel.messageId}`);
+    ok('gone quiet: with its own thread recorded, the hub button links the card in that thread');
+
     for (const row of rows) {
       assert.ok(!ID_LIKE.test(row.oldestLabel || ''), `no user id in a label: ${row.oldestLabel}`);
     }

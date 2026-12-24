@@ -251,6 +251,48 @@ test('reminder panel update: a transient message fetch posts no duplicate', asyn
   assert.strictEqual(state.messageId, 'rp-m1', 'stored message id kept');
 });
 
+test('gone quiet thread: created beside Reminders under its own name, recorded, and the card posts there', async () => {
+  const created = [];
+  let gqSends = 0;
+  const gqThread = {
+    id: 'gq-t1', name: 'Gone Quiet', archived: false,
+    parentId: config.reminders.panelChannelId,
+    send: async () => { gqSends++; return { id: 'gq-m1' }; },
+    messages: { fetch: async () => { throw errWith(10008, 'Unknown Message'); } },
+  };
+  const parent = {
+    id: config.reminders.panelChannelId,
+    threads: {
+      fetchActive: async () => ({ threads: new Collection() }),
+      fetchArchived: async () => ({ threads: new Collection() }),
+      create: async (opts) => { created.push(opts); return gqThread; },
+    },
+    messages: { fetch: async () => new Collection() },
+  };
+  const client = {
+    channels: { fetch: async (id) => (id === config.reminders.panelChannelId ? parent : null) },
+    guilds: { cache: new Collection() },
+  };
+  const state = { threadIdGq: null, messageIdGq: null, sigGq: null };
+  const out = await reminderPanel.findGoneQuietThread(client, state);
+  assert.strictEqual(out, gqThread, 'the new thread is the card home');
+  assert.strictEqual(created.length, 1, 'one thread created');
+  assert.strictEqual(created[0].name, 'Gone Quiet', 'named in the panel-thread pattern');
+  assert.strictEqual(state.threadIdGq, 'gq-t1', 'thread id recorded in the panel state');
+  await reminderPanel.updateGoneQuietPanel(gqThread, state, { notApplied: [], guests: [], goneQuiet: [] }, {});
+  assert.strictEqual(gqSends, 1, 'the quiet card posted into its own thread');
+  assert.strictEqual(state.messageIdGq, 'gq-m1', 'card message id recorded');
+});
+
+test('gone quiet thread: a transient fetch error keeps every stored id', async () => {
+  const state = { threadIdGq: 'gq-t1', messageIdGq: 'gq-m1', sigGq: 'sig' };
+  const client = { channels: { fetch: async () => { throw errWith(500, 'Internal Server Error'); } } };
+  const out = await reminderPanel.findGoneQuietThread(client, state);
+  assert.strictEqual(out, null, 'the pass is skipped');
+  assert.strictEqual(state.threadIdGq, 'gq-t1');
+  assert.strictEqual(state.messageIdGq, 'gq-m1');
+});
+
 test('rsn-lookup panel: a transient fetch keeps the standing message, a proven-gone one heals', async () => {
   let sends = 0;
   const transientThread = {

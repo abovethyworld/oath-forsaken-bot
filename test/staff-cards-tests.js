@@ -110,12 +110,14 @@ const DAY = 24 * 60 * 60 * 1000;
   assert.strictEqual(groups[0].entries[0].name, 'Huddy [HooliganHud]');
   assert.strictEqual(groups[0].entries[0].facts, 'Friend of the Clan, never active');
   assert.deepStrictEqual(groups[0].entries[0].chip, { text: '43 days quiet', tone: 'overdue' });
+  assert.strictEqual(card.footer, 'The named buttons match the people above.', 'a populated card keeps its footer');
   ok('goneQuietCard: quiet rows only, filtered and sorted');
 }
 {
   const card = staffCard.goneQuietCard({ notApplied: [], guests: [], goneQuiet: [] }, {}, NOW);
   assert.strictEqual(card.verdict, 'Nobody is on the quiet list.');
   assert.strictEqual(card.sections[0].calm, 'Nobody is on the quiet list.');
+  assert.ok(!card.footer, 'an empty card carries no named-buttons footer line');
   ok('goneQuietCard: empty state is one calm line');
 }
 {
