@@ -37,9 +37,10 @@ as live must be live.
   `verify` (files serve, database dual-written and compared, any
   divergence logged to `data/stage5-divergences.jsonl` and Bot
   Health), `sqlite` (database serves; the website contract files
-  are still published as files). Tools: `tools/migrate-to-sqlite.js`
-  (one-shot import with a per-store count check) and
-  `tools/export-from-sqlite.js` (the rollback exporter).
+  are still published as files). The one-shot import and rollback
+  tools (`tools/migrate-to-sqlite.js`,
+  `tools/export-from-sqlite.js`) moved to the box on Dec 24, 2026;
+  see The box below.
 - **Settings and wording** - `src/config.js` + `config.json`, with
   staff wording overrides in `data/panel-text.json` (Owner Controls).
   User IDs are not settings: the six member-keyed values (reminder
@@ -306,21 +307,23 @@ portrait route 404s.
   store the seniority clocks seed from, so ranks survive
   leave/rejoin cycles.
 
-### Tooling (not bot features, named so their home is decided)
-
-- `tools/one-shot/` - one-time setup and upload jobs (server setup,
-  role assembly, boss-icon fetch and emoji upload, backfills),
-  kept on main as named tooling, not live bot code.
-- `assets/boss-icons/` - the boss-icon set the `tools/one-shot/`
-  scripts fetch, assemble, and upload. Tooling input only: the
-  runtime reads its boss icons from
-  `assets/party-board/boss-icons/` instead.
-
 ## The box (inactive, detached, kept)
 
 On the `archive/scrapped-2026-12` branch:
 - `src/tickets-archive.js` - old ticket engine, retired Dec 20, 2026.
 - `src/modmail-archive.js` - old /modmail handler, retired Dec 19, 2026.
+- The Dec 24, 2026 inventory leftovers (55 files, boxed by the
+  owner's ruling the same day): the launch countdown banners
+  (`assets/countdown/`), the one-time setup and upload jobs
+  (`tools/one-shot/`), the boss-icon set only those jobs read
+  (`assets/boss-icons/`), the Stage 5 migration and rollback
+  tools (`tools/migrate-to-sqlite.js`,
+  `tools/export-from-sqlite.js`), the tenure simulator
+  (`tools/sim-tenure.js`), and three standalone tools nothing ran
+  (`tools/warm-item-icons.js`, `tools/vm-emoji-upload.py`,
+  `tools/vm-update-embeds.py`) plus the offline bounty check
+  (`tools/test-bounty-verify.js`). The full list sits in the
+  branch's `ARCHIVE.md`.
 
 Removed from the trunk Dec 22, 2026:
 - The Needs Attention job slot (30-min no-op reporting green). The

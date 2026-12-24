@@ -5,10 +5,8 @@ data/
 work/
 
 # Source art lives outside the repo (local archive). Only the assets the
-# bot loads at runtime are tracked: countdown and party-board (the runtime
-# reads its boss icons from assets/party-board/boss-icons/). The separate
-# assets/boss-icons/ set is tracked for the tools/one-shot/ scripts only;
-# the bot never reads it at runtime.
+# bot loads at runtime are tracked: party-board (the runtime reads its
+# boss icons from assets/party-board/boss-icons/).
 assets/banner-art/
 assets/emoji-drafts/
 assets/emoji-preview/

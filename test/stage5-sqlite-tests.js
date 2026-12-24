@@ -2,14 +2,13 @@
 // Covers the backend module directly (shape classification and
 // round-trips in a temp data dir) and the doors the brief names —
 // store.js membership, rsn-links, cc-checklist — in sqlite and
-// verify modes against the sandbox data dir, plus the migrator
-// and exporter tools end to end. Runs in the suite sandbox like
-// every other test file; the real data/ is never touched.
+// verify modes against the sandbox data dir. Runs in the suite
+// sandbox like every other test file; the real data/ is never
+// touched.
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 
 const db = require('../src/db');
 const store = require('../src/store');
@@ -249,34 +248,6 @@ test('json mode (default): the backend stays out of the way', () => {
   } finally {
     db._resetForTest();
     fs.rmSync(tmp, { recursive: true, force: true });
-  }
-});
-
-// ---------- the tools ----------
-
-test('migrator and exporter: fixture stores round-trip with the count check', () => {
-  const src = tmpDir();
-  const out = tmpDir();
-  try {
-    const fixtures = {
-      'membership.json': { [GUILD]: { [USER]: { standing: 'member', at: 1, via: 'tool-test' } } },
-      'wom-group.json': [{ rsn: 'Zezima' }],
-      'job-status.json': { champions: { lastOk: 1, lastFail: 0, lastError: null } },
-    };
-    for (const [f, v] of Object.entries(fixtures)) {
-      fs.writeFileSync(path.join(src, f), JSON.stringify(v, null, 2));
-    }
-    const mig = execFileSync(process.execPath, [path.join(ROOT, 'tools', 'migrate-to-sqlite.js'), '--data-dir', src], { encoding: 'utf8' });
-    assert.ok(mig.includes('TOTAL rows == TOTAL keys'), 'migrator totals line present');
-    assert.ok(fs.existsSync(path.join(src, 'bot.db')), 'the database was created in the data dir');
-    const exp = execFileSync(process.execPath, [path.join(ROOT, 'tools', 'export-from-sqlite.js'), '--data-dir', src, '--out', out], { encoding: 'utf8' });
-    assert.ok(exp.includes('all verified'), 'exporter verified line present');
-    for (const [f, v] of Object.entries(fixtures)) {
-      assert.ok(db.deepEqual(JSON.parse(fs.readFileSync(path.join(out, f), 'utf8')), v), `${f} exported identical`);
-    }
-  } finally {
-    fs.rmSync(src, { recursive: true, force: true });
-    fs.rmSync(out, { recursive: true, force: true });
   }
 });
 
