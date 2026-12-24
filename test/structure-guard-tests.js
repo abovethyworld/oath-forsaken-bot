@@ -188,7 +188,6 @@ test('wom-group.json is named in code only by its owners', () => {
 // list is updated on purpose.
 const NAME_FOLD_OWNER = 'rsn-links.js';
 const NAME_FOLD_EXCEPTIONS = new Map([
-  ['staff/role-watch.js', { count: 1, reason: 'linkedRsns keys its RSN merge on rsn.trim().toLowerCase(): a pre-existing twin of leaver-cleanup\'s rsnsOf merge, named and deferred by the Dec 24, 2026 modular grade. A later pass folds linkedRsns into normRsnName and deletes this entry' }],
   ['cards/wom.js', { count: 8, reason: 'WOM response cache keys (memberRsnKeys, the cache reads and player stores): written and read only inside this module with the same fold, so a key cannot drift against another lane. Pre-existing, cleared by the Dec 24, 2026 modular grade' }],
   ['cards/runeprofile.js', { count: 8, reason: 'RuneProfile cache keys: written and read only inside this module with the same fold. Pre-existing, cleared Dec 24, 2026' }],
   ['cards/showoff.js', { count: 3, reason: 'the rankedNames and isCold dedupe/seed keys inside this module\'s own derivations, plus the playerNameChoices autocomplete query: self-consistent keys and a substring query, never matched against another lane\'s fold. Cleared Dec 24, 2026' }],

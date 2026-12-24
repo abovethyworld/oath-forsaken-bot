@@ -70,7 +70,7 @@ const config = require('../config');
 const store = require('../store');
 const { safeFetch, buildPromotionWelcome, bottomRankEntry, rankShortName, heldRankShortOf } = require('../utils');
 const { addEntry: addCcEntry } = require('../cc-checklist');
-const { getRsnEntry } = require('../rsn-links'); // the link store's door directly, not the teams re-export shim
+const { getRsnEntry, normRsnName } = require('../rsn-links'); // the link store's door directly, not the teams re-export shim
 const { loadSettled, isUserSettled } = require('../wom-sync/sync-settled');
 const panel = require('../ranks/role-sync-panel');
 
@@ -155,7 +155,8 @@ function classify({ standing, roleIds, isBot }) {
 }
 
 // The member's linked RSNs: the link list plus the plugin-verified
-// list, deduped, in recorded order.
+// list, deduped, in recorded order (same merge as leaver cleanup's
+// rsnsOf, keyed through the one name fold, normRsnName).
 function linkedRsns(userId) {
   const entry = getRsnEntry(userId);
   const out = [];
@@ -163,7 +164,7 @@ function linkedRsns(userId) {
   const lists = [...(entry.rsns || []), ...(entry.verified || [])];
   for (const rsn of lists) {
     if (typeof rsn !== 'string' || !rsn.trim()) continue;
-    const key = rsn.trim().toLowerCase();
+    const key = normRsnName(rsn);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(rsn.trim());
