@@ -272,7 +272,7 @@ test('cleanup notices: the day-7 close and a finished restore post nothing; a re
   // (leaver tracking design B): the leg gate gives a cardless
   // case its card, and the card's own tests pin its posts. Filter
   // the card renders out; every other post stays covered.
-  const notices = sends.filter((p) => !/^\*\*Leaver case —/.test(p.content || ''));
+  const notices = sends.filter((p) => !/^\*\*Leaver case —|^\*\*[^\n]+\nLeft <t:/.test(p.content || ''));
   assert.ok(!notices.some((p) => /Gone/.test(p.content || '')), `no post for either: ${JSON.stringify(notices)}`);
   sends.length = 0;
   await lc.onMemberRejoin(client, person('9203'));

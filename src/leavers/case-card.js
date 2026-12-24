@@ -622,6 +622,10 @@ function legLine(key, leg, now, labels) {
   return `${label} — ${state}${owner}${note}`;
 }
 
+// The full record render: every leg with its proof. This is
+// what the case record carries and what comes out when someone
+// asks for the proofs. The staff thread does NOT get this render
+// (Dec 23, 2026 ruling): the thread gets renderStaffCard below.
 function renderCard(card) {
   const now = Date.now();
   const who = card.who || {};
@@ -652,6 +656,67 @@ function renderCard(card) {
       lines.push(`Case closed ${fmtDate(card.closedAt)} — thirty-day archive with legs unproven: ${(card.unprovenLegs || []).join(', ')}. Tombstone written.`);
     } else {
       lines.push(`Case closed ${fmtDate(card.closedAt)} — every leg proven. Tombstone written.`);
+    }
+  }
+  return lines.join('\n').slice(0, 1990);
+}
+
+// The staff-thread render (Dec 23, 2026 ruling, on the first
+// live cards): short, in the house card style. The person's name
+// comes first and biggest; a raw user id never appears (a case
+// whose recorded name is only the id placeholder falls back to
+// the RSN). The card shows only the legs still open, each with
+// its owner named, in plain words. When every leg is proven the
+// card collapses to one closing line - the full proof lines stay
+// in the case record (renderCard) and come out when asked for,
+// they do not stack in the staff thread.
+function staffNameOf(card) {
+  const who = card.who || {};
+  const name = who.name && !/^user \d+$/.test(who.name) ? who.name : null;
+  return name || (who.rsns && who.rsns[0]) || 'Former member';
+}
+
+function renderStaffCard(card) {
+  const now = Date.now();
+  const who = card.who || {};
+  const rsns = (who.rsns || []).join(', ');
+  const name = staffNameOf(card);
+  const kindBits = [];
+  if (who.openedBy === 'panel') kindBits.push('staff removal');
+  else kindBits.push('server leave');
+  if (who.banned) kindBits.push('banned');
+  else if (who.leaveKind === 'kick') kindBits.push('kick');
+  else if (who.leaveKind === 'unknown') kindBits.push('leave kind unconfirmed');
+  const lines = [];
+  lines.push(`**${name}${rsns && rsns !== name ? ` (${rsns})` : ''}**`);
+  lines.push(`Left ${fmtDate(who.openedAt)} · ${kindBits.join(' · ')} · was ${who.priorRank || 'no rank'}, standing ${who.priorStanding || 'unknown'}`);
+
+  const openLines = (legs, labels) => Object.keys(labels)
+    .filter((key) => legs && legs[key] && legs[key].state !== 'Proven')
+    .map((key) => legLine(key, legs[key], now, labels));
+  const openLeaving = openLines(card.legs, LEG_LABELS);
+  if (openLeaving.length) lines.push(...openLeaving);
+
+  let openReturn = [];
+  if (card.returned) {
+    openReturn = openLines(card.returned.legs, RETURN_LEG_LABELS);
+    if (openReturn.length) {
+      lines.push(`**Returned** ${fmtDate(card.returned.at)} — still open:`);
+      lines.push(...openReturn);
+    }
+  }
+
+  if (!openLeaving.length && !openReturn.length) {
+    if (card.closedAt && card.closeKind === 'hard-archive') {
+      const labels = { ...LEG_LABELS, ...RETURN_LEG_LABELS };
+      const names = (card.unprovenLegs || []).map((k) => labels[k] || k).join(', ');
+      lines.push(`Case closed ${fmtDate(card.closedAt)} — archived at thirty days with steps unproven: ${names}.`);
+    } else if (card.closedAt) {
+      lines.push(`Case closed ${fmtDate(card.closedAt)} — every step proven.`);
+    } else if (card.returned) {
+      lines.push(`Returned ${fmtDate(card.returned.at)} — every return step proven.`);
+    } else {
+      lines.push('Every step proven — nothing left open.');
     }
   }
   return lines.join('\n').slice(0, 1990);
@@ -691,7 +756,7 @@ async function syncCardMessage(client, cards, userId, deps = {}) {
     if (!card) return;
     const thread = await ensureThread(client, cards);
     if (!thread) return;
-    const text = renderCard(card);
+    const text = renderStaffCard(card);
     if (card.messageId) {
       // The card already has a message: edit it in place. A
       // fetch that cannot find it (a transient failure, or the
@@ -719,5 +784,5 @@ module.exports = {
   gatherFacts, deriveLegs, deriveReturnLegs,
   openCard, refreshCase, refreshAllCards, ensureCardsForOpenCases,
   markReturned, markClosed, legGate, cardLegProofs,
-  renderCard, syncCardMessage,
+  renderCard, renderStaffCard, staffNameOf, syncCardMessage,
 };

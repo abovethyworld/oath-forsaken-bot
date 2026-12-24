@@ -391,6 +391,65 @@ test('migration: a named proof override stays the recorded proof over a later li
   assert.ok(/8:35 PM ET/.test(after.legs.group.proof));
 });
 
+async function openMemberCard() {
+  reset();
+  membershipFixture = { 'u-mem': { standing: 'member', at: 1, via: 'test' } };
+  linksFixture = { 'u-mem': clone(MEMBER_LINK) };
+  await lc.openCase(client, guild, {
+    userId: 'u-mem', via: 'leave', member: memberObj('u-mem', 'Casey', [MEMBER_ROLE]), leaveKind: 'voluntary',
+  });
+  return cc.getCard('u-mem');
+}
+
+test('the staff card is short: open legs only, owners named, never a raw id', async () => {
+  const card = await openMemberCard();
+  for (const key of ['ccRank', 'website', 'trackedSet']) card.legs[key] = cc.proven(Date.now(), 'done');
+  card.legs.group = cc.waiting('the owner', Date.now(), 'Case Main still in the group');
+  const text = cc.renderStaffCard(card);
+  const lines = text.split('\n');
+  assert.ok(lines[0].startsWith('**Casey'), 'the name comes first and biggest');
+  assert.ok(!/u-mem/.test(text), 'no raw user id anywhere on the card');
+  assert.ok(/Wise Old Man group — Waiting/.test(text), 'the open leg shows with its state');
+  assert.ok(/owner: the owner/.test(text), 'the open leg names its owner');
+  assert.ok(!/Membership record/.test(text), 'proven legs do not appear');
+  assert.ok(!/Remove CC rank entry closed/.test(text), 'proof lines stay in the record, not the thread');
+  assert.strictEqual(lines.length, 3, 'header, facts, and the one open leg only');
+});
+
+test('the staff card falls back to the RSN when the recorded name is only an id', async () => {
+  const card = await openMemberCard();
+  card.who.name = 'user 1222683261457797121';
+  card.who.rsns = ['Ferric Niko'];
+  const text = cc.renderStaffCard(card);
+  assert.ok(text.startsWith('**Ferric Niko**'), 'the RSN carries the card');
+  assert.ok(!/1222683261457797121/.test(text), 'the raw id never renders');
+});
+
+test('a fully proven case posts as one closing line on the staff card', async () => {
+  const card = await openMemberCard();
+  const proven = await cc.refreshCase(client, guild, 'u-mem', provingDeps);
+  const text = cc.renderStaffCard(proven);
+  const lines = text.split('\n');
+  assert.strictEqual(lines.length, 3, 'header, facts, and the one closing line');
+  assert.ok(/Every step proven/.test(lines[2]));
+  assert.ok(!/Proven ·/.test(text), 'no per-leg proof wall');
+});
+
+test('the staff card shows open return legs and closes the return in one line', async () => {
+  const card = await openMemberCard();
+  for (const key of Object.keys(card.legs)) card.legs[key] = cc.proven(Date.now(), 'done');
+  card.returned = { at: Date.now(), standing: 'member', legs: {
+    groupAdd: cc.waiting('the owner', Date.now(), 'Name is out of the group'),
+    rankState: cc.proven(Date.now(), 'ok'), cardBuild: cc.proven(Date.now(), 'ok'), linkState: cc.proven(Date.now(), 'ok'),
+  } };
+  let text = cc.renderStaffCard(card);
+  assert.ok(/\*\*Returned\*\*/.test(text), 'the return shows while a return leg is open');
+  assert.ok(/Group add/.test(text), 'the open return leg shows');
+  card.returned.legs.groupAdd = cc.proven(Date.now(), 'ok');
+  text = cc.renderStaffCard(card);
+  assert.ok(/Returned .*every return step proven/.test(text), 'a finished return is one closing line');
+});
+
 test('a guest return owes no card: the card leg proves with the reason', async () => {
   reset();
   seedMemberCase('u-mem', Date.now());
