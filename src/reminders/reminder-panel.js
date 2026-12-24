@@ -58,9 +58,12 @@
 // the standing panel carry a "Mark contacted" button per tracked
 // person. Only the owner can tap one. A tap records { stage, at } in
 // the state file under `contacted`: the stage current at tap time is
-// treated as handled and never pings, the panel row gains a
-// "Contacted <date>" note, and later stages still ping as normal.
-// Tapping again refreshes the record to the newest stage and date.
+// treated as handled and never pings, and later stages still ping
+// as normal. Tapping again refreshes the record to the newest stage
+// and date. Since Dec 24, 2026 (owner order), a handled stage or
+// mark also takes the person off the panel itself (visibleRows):
+// the row renders again only at the next stage or mark, carrying
+// its "Contacted <date>" note.
 //
 // CC-pattern rebuild (Dec 23, 2026, owner order "Make all these
 // staff things work like cc updater if they require it"): the
@@ -432,6 +435,10 @@ function contactedStage(contacted, key) {
 }
 
 // Drop contacted records for people no longer tracked, keep the rest.
+// Callers pass the UNFILTERED rows from loadRows: pruning against
+// the rendered view would delete the very marks that hide people
+// (a hidden person's record is what keeps them hidden), so the
+// sweep prunes first and only then takes the view.
 function pruneContacted(rows, contacted) {
   const live = new Set();
   for (const r of rows.notApplied) live.add(`na:${r.userId}`);
@@ -442,6 +449,39 @@ function pruneContacted(rows, contacted) {
     if (live.has(key) && rec && Number.isFinite(rec.at)) out[key] = rec;
   }
   return out;
+}
+
+// The panel's view of the tracked rows (Dec 24, 2026, owner order):
+// a person the owner has marked contacted at the stage (or Gone
+// quiet mark) they are sitting on comes OFF the panel until they
+// cross the next one. Before this, the contacted record only
+// silenced pings - the row itself rendered at the handled stage
+// forever, so a handled name never left the panel. The scope is
+// the one the pings already use: for a stage row, a record at or
+// above the row's current stage hides it (a record from a lower
+// stage does not - the person resurfaces at the higher stage,
+// note and all); for a Gone quiet row, a record for the row's
+// current spell at or above its current mark hides it, the exact
+// suppression rule newGoneQuietPings applies. Only the render
+// (embed, card, buttons, page cut, signature) reads this view;
+// pings, ping memory and pruneContacted keep the unfiltered rows.
+// Pure.
+function visibleRows(rows, contacted) {
+  const rec = (kind, userId) => (contacted && typeof contacted === 'object'
+    ? contacted[contactKey(kind, userId)] : null);
+  const stageHidden = (kind, row) => {
+    const r = rec(kind, row.userId);
+    return !!(r && Number.isFinite(r.stage) && r.stage >= row.stage);
+  };
+  return {
+    notApplied: (rows.notApplied || []).filter((row) => !stageHidden('na', row)),
+    guests: (rows.guests || []).filter((row) => !stageHidden('guest', row)),
+    goneQuiet: (rows.goneQuiet || []).filter((row) => {
+      const r = rec('gq', row.userId);
+      const handled = r && r.spell === row.spell && Number.isFinite(r.stage) ? r.stage : 0;
+      return handled < row.mark;
+    }),
+  };
 }
 
 // Only the clan owner can mark someone contacted (unchanged by the
@@ -851,6 +891,12 @@ async function sweepReminders(client) {
   const loaded = await loadRows(client);
   if (!loaded) { saveState(state); return false; }
   const { members, rows } = loaded;
+  // The render view: people handled at the stage or mark they are
+  // sitting on are off the panel (visibleRows). Pings, ping memory
+  // and pruning below keep the unfiltered rows; only the panel
+  // render and the entry numbers a ping's buttons carry read the
+  // view, so a number means the same person on both.
+  const view = visibleRows(rows, state.contacted);
 
   const target = pingTarget(members);
   const pings = target ? newStagePings(rows, state.pinged, state.contacted) : [];
@@ -876,7 +922,7 @@ async function sweepReminders(client) {
     const people = [];
     // The ping's buttons carry the same panel entry numbers as the
     // standing panel's, so a number means the same person on both.
-    const numByKey = new Map(trackedPeople(rows).map((p) => [`${p.kind}:${p.userId}`, p.num]));
+    const numByKey = new Map(trackedPeople(view).map((p) => [`${p.kind}:${p.userId}`, p.num]));
     for (const ping of pings) {
       if (seen.has(ping.key)) continue;
       seen.add(ping.key);
@@ -916,7 +962,7 @@ async function sweepReminders(client) {
     // One Mark contacted button per person pinged, carrying their
     // Gone quiet section number - the same per-person buttons the
     // grouped stage ping above carries (Dec 23, 2026).
-    const gqNumById = new Map((rows.goneQuiet || []).map((r, i) => [r.userId, i + 1]));
+    const gqNumById = new Map((view.goneQuiet || []).map((r, i) => [r.userId, i + 1]));
     const gqPeople = gqPings.map((p) => ({ kind: 'gq', userId: p.userId, num: gqNumById.get(p.userId) }));
     try {
       await thread.send({ content, components: buildContactRows(gqPeople), allowedMentions: target.allowedMentions });
@@ -930,8 +976,8 @@ async function sweepReminders(client) {
   state.pinged = prunePinged(rows, state.pinged);
   state.contacted = pruneContacted(rows, state.contacted);
 
-  const usedSig = await updatePanel(thread, state, rows, state.contacted);
-  state.sig = usedSig || JSON.stringify({ v: STYLE_VERSION, page: panelPage(rows, state.page || 0).page, rows, contacted: state.contacted });
+  const usedSig = await updatePanel(thread, state, view, state.contacted);
+  state.sig = usedSig || JSON.stringify({ v: STYLE_VERSION, page: panelPage(view, state.page || 0).page, rows: view, contacted: state.contacted });
   saveState(state);
   return true;
 }
@@ -950,7 +996,7 @@ async function handlePageButton(interaction, dir) {
   const loaded = await loadRows(interaction.client);
   if (loaded) {
     const state = loadState();
-    const pg = panelPage(loaded.rows, state.page || 0);
+    const pg = panelPage(visibleRows(loaded.rows, state.contacted), state.page || 0);
     state.page = dir === 'prev'
       ? Math.max(0, pg.page - 1)
       : Math.min(pg.totalPages - 1, pg.page + 1);
@@ -968,8 +1014,8 @@ async function handlePageButton(interaction, dir) {
 // the person's current stage as handled - for a Gone quiet row
 // (kind 'gq'), the current mark and the row's spell - answers
 // ephemerally, then refreshes the panel through a normal sweep so
-// the row gains its Contacted note. Nothing is ever sent to the
-// tracked person.
+// the handled row comes off the panel (visibleRows). Nothing is
+// ever sent to the tracked person.
 async function handleReminderButton(interaction) {
   const parts = String(interaction.customId || '').split(':');
   if (parts[1] === 'page') {
@@ -1072,6 +1118,7 @@ module.exports = {
   recordContact,
   contactedStage,
   pruneContacted,
+  visibleRows,
   canMarkContact,
   pingTarget,
   contactButtonId,

@@ -52,7 +52,10 @@ const DAY = 24 * 60 * 60 * 1000;
   assert.strictEqual(staffCard.longDay(eveningET), 'December 23, 2026');
   const rows = {
     notApplied: [], guests: [],
-    goneQuiet: [{ userId: 'u4', name: 'Huddy', rsn: 'HooliganHud', mark: 30, days: 43, standing: 'Member', lastActive: null }],
+    // Resurfaced past the handled mark (marked at 30, now at 60):
+    // at the handled mark itself the panel no longer renders the
+    // row at all (Dec 24, 2026, visibleRows in reminder-panel).
+    goneQuiet: [{ userId: 'u4', name: 'Huddy', rsn: 'HooliganHud', mark: 60, days: 65, standing: 'Member', lastActive: null }],
   };
   const card = staffCard.reminderCard(rows, { 'gq:u4': { stage: 30, at: eveningET } }, Date.parse('2026-12-24T02:00:00Z'));
   const entry = card.sections[0].groups[0].entries[0];
@@ -123,7 +126,10 @@ const DAY = 24 * 60 * 60 * 1000;
 {
   const rows = {
     notApplied: [], guests: [],
-    goneQuiet: [{ userId: 'u9', name: 'Huddy', rsn: null, mark: 30, days: 40, standing: 'Member', lastActive: null, spell: 'l:x' }],
+    // Resurfaced past the handled mark (marked at 30, now at 60):
+    // at the handled mark itself the panel no longer renders the
+    // row at all (Dec 24, 2026, visibleRows in reminder-panel).
+    goneQuiet: [{ userId: 'u9', name: 'Huddy', rsn: null, mark: 60, days: 65, standing: 'Member', lastActive: null, spell: 'l:x' }],
   };
   const contacted = { 'gq:u9': { stage: 30, at: NOW - 3 * DAY, spell: 'l:x' } };
   const card = staffCard.reminderCard(rows, contacted, NOW);

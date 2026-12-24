@@ -16,6 +16,7 @@ const {
   recordContact,
   contactedStage,
   pruneContacted,
+  visibleRows,
   canMarkContact,
   contactButtonId,
   buildContactRows,
@@ -659,15 +660,87 @@ check('button numbers and panel line numbers agree, entry for entry', () => {
 });
 
 check('panel rows fold the contacted state into the same line, only for marked people', () => {
+  // The marked guest has resurfaced past the handled stage (marked
+  // at 3, now at 7): the row renders again and the note rides its
+  // line. At the handled stage itself the row is off the panel -
+  // the visibleRows pins below carry that half.
   const contacted = recordContact({}, 'guest', '222', 3, NOW - 2 * DAY);
   const e = buildEmbed({
     notApplied: [{ userId: '111', stage: 1, since: NOW - DAY }],
-    guests: [{ userId: '222', stage: 3, since: NOW - 3 * DAY }],
+    guests: [{ userId: '222', stage: 7, since: NOW - 7 * DAY }],
   }, contacted).toJSON();
   const desc = e.description;
   assert.ok(desc.includes(`· contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
   assert.strictEqual((desc.match(/contacted/g) || []).length, 1);
   assert.ok(!desc.includes('\nContacted')); // no second line: the note rides the entry's own line
+});
+
+// ---- Handled names leave the panel (Dec 24, 2026) ---------------------------
+// visibleRows is the sweep's render cut: a person handled at the
+// stage or mark they are sitting on is not rendered; crossing the
+// next stage or mark brings the row back.
+check('visibleRows: a guest handled at their current stage is off the panel, back at the next stage', () => {
+  const rows = {
+    notApplied: [],
+    guests: [
+      { userId: 'g1', stage: 7, since: NOW - 7 * DAY },
+      { userId: 'g2', stage: 3, since: NOW - 3 * DAY },
+    ],
+    goneQuiet: [],
+  };
+  const contacted = recordContact({}, 'guest', 'g1', 7, NOW);
+  assert.deepStrictEqual(visibleRows(rows, contacted).guests.map((r) => r.userId), ['g2'],
+    'handled at the stage she sits on: hidden');
+  const resurfaced = {
+    ...rows,
+    guests: [{ userId: 'g1', stage: 14, since: NOW - 7 * DAY }, rows.guests[1]],
+  };
+  assert.deepStrictEqual(visibleRows(resurfaced, contacted).guests.map((r) => r.userId), ['g1', 'g2'],
+    'a higher stage than the handled one: back on the panel');
+  // A record from a lower stage never hides; no record never hides.
+  const lower = recordContact({}, 'guest', 'g2', 1, NOW);
+  assert.deepStrictEqual(visibleRows(rows, lower).guests.map((r) => r.userId), ['g1', 'g2']);
+  assert.deepStrictEqual(visibleRows(rows, {}).guests.map((r) => r.userId), ['g1', 'g2']);
+  // The not-applied section follows the same rule.
+  const naRows = { notApplied: [{ userId: 'n1', stage: 3, since: NOW - 3 * DAY }], guests: [], goneQuiet: [] };
+  const naContacted = recordContact({}, 'na', 'n1', 3, NOW);
+  assert.deepStrictEqual(visibleRows(naRows, naContacted).notApplied, []);
+});
+
+check('visibleRows: a gone-quiet name handled at its mark is off the panel for that spell, back at a higher mark', () => {
+  const row = {
+    userId: 'q1', name: 'Quiet', rsn: null, standing: 'Member',
+    days: 47, mark: 30, lastActive: null, spell: 'a:1000',
+  };
+  const rows = { notApplied: [], guests: [], goneQuiet: [row] };
+  const contacted = recordContact({}, 'gq', 'q1', 30, NOW, 'a:1000');
+  assert.deepStrictEqual(visibleRows(rows, contacted).goneQuiet, [],
+    'handled at the mark he sits on, same spell: hidden');
+  const higher = { ...rows, goneQuiet: [{ ...row, days: 65, mark: 60 }] };
+  assert.deepStrictEqual(visibleRows(higher, contacted).goneQuiet.map((r) => r.userId), ['q1'],
+    'a higher mark than the handled one: back on the panel');
+  // A mark recorded against an older spell hides nothing now.
+  const stale = recordContact({}, 'gq', 'q1', 30, NOW, 'a:older');
+  assert.deepStrictEqual(visibleRows(rows, stale).goneQuiet.map((r) => r.userId), ['q1']);
+});
+
+check('a contacted record survives a sweep for a person the view hides (the prune trap)', () => {
+  // pruneContacted reads the UNFILTERED rows: the hidden guest is
+  // still tracked, so her record - the thing keeping her hidden -
+  // survives the sweep that hides her.
+  const rows = {
+    notApplied: [],
+    guests: [{ userId: 'g1', stage: 7, since: NOW - 7 * DAY }],
+    goneQuiet: [{ userId: 'q1', mark: 30, spell: 'a:1000' }],
+  };
+  const contacted = {
+    ...recordContact({}, 'guest', 'g1', 7, NOW),
+    ...recordContact({}, 'gq', 'q1', 30, NOW, 'a:1000'),
+  };
+  assert.deepStrictEqual(visibleRows(rows, contacted), { notApplied: [], guests: [], goneQuiet: [] },
+    'both handled people are off the panel');
+  assert.deepStrictEqual(pruneContacted(rows, contacted), contacted,
+    'and both records survive pruning against the unfiltered rows');
 });
 
 // ---- CC-pattern paging (Dec 23, 2026) ---------------------------------------
@@ -814,7 +887,11 @@ check('pruneContacted keeps gone-quiet records for listed people only', () => {
 
 check('a marked gone-quiet row folds the contacted note into its own line', () => {
   const lastActive = dayStr(NOW - 60 * DAY);
-  const contacted = recordContact({}, 'gq', '333', 60, NOW - 2 * DAY, `l:${lastActive}`);
+  // Marked at the 30-day mark, now sitting on the 60-day mark:
+  // resurfaced, so the row renders and the note rides its line.
+  // At the handled mark itself the row is off the panel (the
+  // visibleRows pins above carry that half).
+  const contacted = recordContact({}, 'gq', '333', 30, NOW - 2 * DAY, `l:${lastActive}`);
   const e = buildEmbed({
     notApplied: [], guests: [],
     goneQuiet: [{
