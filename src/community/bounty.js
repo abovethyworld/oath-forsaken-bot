@@ -20,7 +20,7 @@ const path = require('path');
 const config = require('../config');
 const { verifyProof, resolveRsn, dropsTrustedFor } = require('./bounty-verify');
 const { atomicWrite, loadJsonSafe } = require('../store');
-const { isStaff, ZAMORAK_RED, getRoleById, DAY_MS, deleteThreadNotification } = require('../utils');
+const { isStaff, ZAMORAK_RED, getRoleById, DAY_MS, HOUR_MS, deleteThreadNotification } = require('../utils');
 
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'bounties.json');
 const CLAIM_ARCHIVE_MIN = 4320; // 3 days
@@ -1012,7 +1012,7 @@ async function handleLock(interaction, threadId) {
   await interaction.reply({ content: 'Thread locked and archived.', ephemeral: true }).catch(() => {});
 }
 
-const LAST_CALL_MS = 48 * 3600 * 1000;
+const LAST_CALL_MS = 48 * HOUR_MS;
 
 // Periodic sweep with a pulse. Inside the final 48 hours a contract
 // gets one last call: the board post is marked, a notice lands on the

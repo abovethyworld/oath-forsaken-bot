@@ -54,7 +54,7 @@ const config = require('../config');
 const store = require('../store');
 const events = require('../events');
 const { atomicWrite } = require('../store');
-const { safeFetch, isStaff, needChannel } = require('../utils');
+const { safeFetch, isStaff, needChannel, DAY_MS } = require('../utils');
 const { loadLinks } = require('../membership');
 const { getRsnEntry, mutateRsnLinks } = require('../teams');
 const { addEntry: addCcEntry, removeEntriesForUser } = require('../cc-checklist');
@@ -72,7 +72,7 @@ const staffGatedKind = (kind) => kind === 'kick' || kind === 'ban' || kind === '
 const CASES_FILE = path.join(__dirname, '..', '..', 'data', 'cleanup-cases.json');
 const RANKS_FILE = path.join(__dirname, '..', '..', 'data', 'rank-holders.json');
 const CLOSED_FILE = path.join(__dirname, '..', '..', 'data', 'cleanup-closed.json');
-const CLOSE_AFTER_MS = 7 * 24 * 3600 * 1000;
+const CLOSE_AFTER_MS = 7 * DAY_MS;
 const TAG = '[leaver-cleanup]';
 
 // =====================================================================
@@ -715,7 +715,7 @@ function dropApplicationRecord(guild, userId) {
 // finish (Design C's backstop - a banned account with a group
 // name nobody can remove, say). The archive records which legs
 // were unproven and posts one Bot Health entry; no pings.
-const HARD_ARCHIVE_MS = 30 * 24 * 3600 * 1000;
+const HARD_ARCHIVE_MS = 30 * DAY_MS;
 
 async function closeExpiredCases(client, guild, now = Date.now(), deps = {}) {
   const closedIds = [];

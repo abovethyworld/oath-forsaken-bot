@@ -29,7 +29,7 @@ const config = require('../config');
 const store = require('../store');
 const { addEntry: addCcEntry, updateOpenEntryRank } = require('../cc-checklist');
 const { getMembers } = require('../guild-cache');
-const { MONTH_MS, buildPromotionWelcome, isStaff, bottomRankEntry, heldRankShortOf, rankShortName } = require('../utils');
+const { MONTH_MS, buildPromotionWelcome, isStaff, bottomRankEntry, heldRankShortOf, heldRankOf, rankShortName } = require('../utils');
 const membership = require('../membership');
 const tenure = require('./tenure');
 
@@ -377,17 +377,10 @@ async function syncSeniority(client, { dryRun = false } = {}) {
     // keyed by Discord id, read back off the roles as they now stand.
     if (!dryRun) {
       try {
-        const ladder = ['godslayer', 'heretic', 'zealot', 'devout', 'acolyte', 'initiate'];
         const published = {};
         for (const m of members.values()) {
           if (m.user.bot || !isRecordedMember(m.id)) continue;
-          let rank = null;
-          for (const key of ladder) {
-            if (RANK_IDS[key] && m.roles.cache.has(RANK_IDS[key])) {
-              rank = key.charAt(0).toUpperCase() + key.slice(1);
-              break;
-            }
-          }
+          const rank = heldRankOf(m, RANK_IDS);
           const rec = tenure.getRecord(m.id);
           published[m.id] = {
             rank,

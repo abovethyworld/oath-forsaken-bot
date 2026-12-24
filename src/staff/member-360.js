@@ -33,10 +33,9 @@ const store = require('../store');
 const rsnLinks = require('../rsn-links');
 const tenure = require('../ranks/tenure');
 const departed = require('../leavers/departed');
-const { ZAMORAK_RED, MONTH_MS, isStaff } = require('../utils');
+const { ZAMORAK_RED, MONTH_MS, DAY_MS, isStaff } = require('../utils');
 
 const ID_RE = /^\d{17,20}$/;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const TEXT = {
   staffOnly: 'This is for staff.',

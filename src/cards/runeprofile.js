@@ -6,17 +6,18 @@
 const fs = require('fs');
 const path = require('path');
 const { atomicWrite } = require('../store');
+const { DAY_MS } = require('../utils');
 
 const BASE = 'https://api.runeprofile.com/v1';
 const USER_AGENT = 'OathForsaken-Bot/1.0 (https://oathforsaken.cc)';
 const CACHE_FILE = path.join(__dirname, '..', '..', 'data', 'rp-cache-v2.json');
-const CACHE_MS = 24 * 3600 * 1000;
+const CACHE_MS = DAY_MS;
 // Entries stay in the file far longer than the freshness window:
 // boards render the last known count and refresh it in the
 // background, so a page nobody has opened in a day must not vanish
 // and read as "no clog". Only the prune uses this longer window;
 // fetches still treat 24h as stale.
-const RETAIN_MS = 30 * 24 * 3600 * 1000;
+const RETAIN_MS = 30 * DAY_MS;
 const MIN_GAP_MS = 2500; // keyed tier is 120 req/min; pacing stays deliberately conservative
 
 let cacheMemo = null;

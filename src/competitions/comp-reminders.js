@@ -11,6 +11,7 @@
 const path = require('node:path');
 const config = require('../config');
 const store = require('../store');
+const { DAY_MS } = require('../utils');
 
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'comp-reminders.json');
 // The owner only (Dec 22, 2026): these reminders used to ping the
@@ -46,7 +47,7 @@ function addDaysYmd(ymd, days) {
 }
 
 function daysBetween(aYmd, bYmd) {
-  return Math.round((Date.parse(`${bYmd}T12:00:00Z`) - Date.parse(`${aYmd}T12:00:00Z`)) / 86400000);
+  return Math.round((Date.parse(`${bYmd}T12:00:00Z`) - Date.parse(`${aYmd}T12:00:00Z`)) / DAY_MS);
 }
 
 // "10am ET" style label for a start instant, in America/New_York.

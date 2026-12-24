@@ -7,8 +7,32 @@ const config = require('./config');
 const ZAMORAK_RED = 0x6b0e0e;
 
 // ─── Time constants ─────────────────────────────────────────────────
-const DAY_MS = 24 * 3600 * 1000;
+// The one home for the length constants (Dec 24, 2026 fold): every
+// file reads these through here; a local re-declaration of a minute,
+// hour, day, or month length anywhere else fails the structure
+// guard's time rule.
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
 const MONTH_MS = 30.44 * DAY_MS;
+
+// ─── Date formatting ────────────────────────────────────────────────
+// The calendar-day long form (Dec 24, 2026 fold): a 'YYYY-MM-DD'
+// day string rendered as "October 16, 2026". The day is a calendar
+// day, not an instant, so it renders in UTC on purpose (the rule
+// the Dec 24 Reminders fix pinned: instants render in
+// America/New_York, calendar days in UTC). The staff card, the
+// Reminders panel, and the quiet roster each carried a copy of
+// this exact function; a fourth copy fails the structure guard's
+// time rule.
+function fmtDayLong(day) {
+  if (!day) return null;
+  const dt = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt.toLocaleDateString('en-US', {
+    month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+  });
+}
 
 // ─── Staff check ────────────────────────────────────────────────────
 // Single source of truth. Was duplicated in recruit.js and tickets.js.
@@ -336,6 +360,43 @@ function rankShortName(name) {
   return name ? String(name).split(' ')[0] : null;
 }
 
+// The rank precedence list: the ladder keys, highest first, derived
+// from config.seniorityRanks by minMonths and keyed through a
+// rank-id map (config.seniority.rankIds). The one home for the
+// precedence rule (Dec 24, 2026 fold): the seniority publish pass
+// and the website friends sweep used to each carry their own copy
+// of the ordered key list; a third copy anywhere fails the
+// structure guard's rank rule.
+function rankPrecedenceKeys(rankIdMap) {
+  const ids = rankIdMap || (config.seniority || {}).rankIds || {};
+  const keyByRoleId = new Map(Object.entries(ids).map(([k, id]) => [id, k]));
+  const ladder = Array.isArray(config.seniorityRanks) ? [...config.seniorityRanks] : [];
+  return ladder
+    .filter((r) => r && r.roleId && keyByRoleId.has(r.roleId))
+    .sort((a, b) => (b.minMonths || 0) - (a.minMonths || 0))
+    .map((r) => keyByRoleId.get(r.roleId));
+}
+
+// The highest ladder rank a guild member holds right now, from
+// their roles, as the capitalized key name ("Acolyte"): the form
+// the website roster publishes (seniority.json, rank-holders.json).
+// rankIdMap maps ladder keys to role ids (config.seniority.rankIds).
+// Null when they hold none or the member's roles cannot be read.
+function heldRankOf(member, rankIdMap) {
+  try {
+    if (!member || !member.roles || !member.roles.cache || typeof member.roles.cache.has !== 'function') return null;
+    const ids = rankIdMap || (config.seniority || {}).rankIds || {};
+    for (const key of rankPrecedenceKeys(ids)) {
+      if (ids[key] && member.roles.cache.has(ids[key])) {
+        return key.charAt(0).toUpperCase() + key.slice(1);
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // The ladder rank a guild member holds right now, from their roles,
 // in short form. Highest rung held wins. Null when they hold none
 // or the member's roles cannot be read.
@@ -356,7 +417,10 @@ function heldRankShortOf(member) {
 module.exports = {
   bottomRankEntry,
   rankShortName,
+  rankPrecedenceKeys,
+  heldRankOf,
   heldRankShortOf,
+  fmtDayLong,
   fetchChannelById,
   needChannel,
   THREAD_CREATED_TYPE,
@@ -365,6 +429,8 @@ module.exports = {
   sweepThreadNotifications,
   clampDesc,
   ZAMORAK_RED,
+  MINUTE_MS,
+  HOUR_MS,
   DAY_MS,
   MONTH_MS,
   isStaff,

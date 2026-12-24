@@ -12,6 +12,7 @@ const path = require('path');
 const config = require('../config');
 const { atomicWrite, loadJsonSafe } = require('../store');
 const { getGroupCompetitions, getCompetition } = require('../cards/wom');
+const { DAY_MS } = require('../utils');
 const { totalGainedOf, perMetricOf } = require('./competitions');
 
 const CHAMPIONS_FILE = path.join(__dirname, '..', '..', 'data', 'champions.json');
@@ -45,7 +46,7 @@ function hasLiveTitle(userId, rsns, now) {
   const rsnSet = new Set((rsns || []).map(normName).filter(Boolean));
   for (const entry of loadChampions()) {
     const end = endMs(entry);
-    if (end == null || now >= end + TITLE_DAYS * DAY) continue;
+    if (end == null || now >= end + TITLE_DAYS * DAY_MS) continue;
     if (userId && (entry.ccFiled || []).includes(userId)) return true;
     if (rsnSet.size) {
       const filed = new Set((entry.ccFiledRsns || []).map(normName));
@@ -298,7 +299,6 @@ async function postStaffNotice(client, content, deps) {
   }
 }
 
-const DAY = 24 * 60 * 60 * 1000;
 const ROLE_DAYS = 42; // winner role window, from the comp's end
 const TITLE_DAYS = 14; // clan chat title window, from the comp's end
 
@@ -361,7 +361,7 @@ async function syncWinnerRoles(client, recorded, deps = {}) {
       const unmatchedByEntry = new Map(); // entry -> RSNs to report
       for (const entry of entries) {
         const end = endMs(entry);
-        const isOpen = now >= end && now < end + ROLE_DAYS * DAY;
+        const isOpen = now >= end && now < end + ROLE_DAYS * DAY_MS;
         const { matched, unmatched } = matchWinners(entry, owners, norm);
         for (const userId of matched.keys()) {
           if (!wins.has(userId)) wins.set(userId, []);
@@ -402,12 +402,12 @@ async function syncWinnerRoles(client, recorded, deps = {}) {
       const lines = [`${role.name} update.`];
       for (const id of given) {
         const w = open.get(id);
-        lines.push(`Given to <@${id}> for "${w.entry.title}". Held for 6 weeks, until ${isoDay(w.end + ROLE_DAYS * DAY)}.`);
+        lines.push(`Given to <@${id}> for "${w.entry.title}". Held for 6 weeks, until ${isoDay(w.end + ROLE_DAYS * DAY_MS)}.`);
       }
       for (const id of removed) {
         const last = (wins.get(id) || []).sort((a, b) => b.end - a.end)[0];
         lines.push(last
-          ? `Removed from <@${id}>: the 6 weeks ended (last win: "${last.entry.title}", ${isoDay(last.end + ROLE_DAYS * DAY)}).`
+          ? `Removed from <@${id}>: the 6 weeks ended (last win: "${last.entry.title}", ${isoDay(last.end + ROLE_DAYS * DAY_MS)}).`
           : `Removed from <@${id}>: not a recorded winner.`);
       }
       for (const [entry, add] of fresh) {
@@ -586,7 +586,7 @@ async function fileTitleSets(client, entries, deps = {}) {
       // written, so nothing about the skip is permanent state. An
       // unreadable end date files as before.
       const end = endMs(entry);
-      if (end != null && now >= end + TITLE_DAYS * DAY) continue;
+      if (end != null && now >= end + TITLE_DAYS * DAY_MS) continue;
       for (const t of titleTargets(entry, owners, norm)) {
         if (t.filed) continue;
         if (t.userId && (!staff || staff.has(t.userId))) continue; // staff/owner: no entry, no guard
@@ -680,7 +680,7 @@ async function fileTitleOffs(client, recorded, deps = {}) {
           winsByKey.get(k).push({ entry, end, userId, rsn });
           const cur = latestKindByKey.get(k);
           if (!cur || end >= cur.end) latestKindByKey.set(k, { end, name: wkAny.name });
-          if (now < end + TITLE_DAYS * DAY) liveKeys.add(k);
+          if (now < end + TITLE_DAYS * DAY_MS) liveKeys.add(k);
         };
         for (const t of titleTargets(entry, owners, norm)) {
           if (!(ids.has(t.userId) || rsns.has(norm(t.rsn)))) continue;
@@ -710,7 +710,7 @@ async function fileTitleOffs(client, recorded, deps = {}) {
         for (const id of ids) if (!seen.has(`u:${id}`)) addWin(`u:${id}`, { entry, end: endMs(entry), userId: id, rsn: null });
       }
       for (const [k, wins] of filedWins) {
-        if (wins.some((w) => now < w.end + TITLE_DAYS * DAY)) continue; // renewed by a newer win, or not lapsed yet
+        if (wins.some((w) => now < w.end + TITLE_DAYS * DAY_MS)) continue; // renewed by a newer win, or not lapsed yet
         if (liveKeys.has(k)) continue; // a newer title of ANY kind is still live (Dec 22, 2026)
         if (filedPersons.has(k)) continue; // one removal per person per sweep
         const userId = k.startsWith('u:') ? k.slice(2) : null;

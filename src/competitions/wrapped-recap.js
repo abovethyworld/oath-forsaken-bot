@@ -34,6 +34,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const config = require('../config');
+const { DAY_MS } = require('../utils');
 const wom = require('../cards/wom');
 const rsnLinks = require('../rsn-links');
 const staffCard = require('../staff/staff-card');
@@ -48,7 +49,6 @@ const COMP_IDS = [169934, 169731];
 // Loot-Tracker post id, one note per drop screenshot.
 const DROP_NOTES_FILE = path.join(__dirname, '..', '..', 'data', 'drop-notes.json');
 const CACHE_MS = 10 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const NO_MENTIONS = { parse: [] };
 // The loot board's "valuable" line (design section 5): the recap
 // uses the same line so the two never disagree.

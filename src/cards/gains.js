@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { mergedPlayers } = require('./wom');
 const { atomicWrite, loadJsonPlain } = require('../store');
+const { DAY_MS } = require('../utils');
 
 const FILE = path.join(__dirname, '..', '..', 'data', 'gains-snapshots.json');
 const KEEP_DAYS = 40;
@@ -56,14 +57,14 @@ function baselineFor(days) {
   const snaps = loadSnaps();
   const keys = Object.keys(snaps).sort();
   if (!keys.length) return null;
-  const target = Date.now() - days * 86400000;
+  const target = Date.now() - days * DAY_MS;
   let best = null;
   for (const k of keys) {
     if (new Date(`${k}T00:00:00Z`).getTime() <= target) best = k;
   }
   const key = best || keys[0];
   const spanDays = Math.round(
-    (Date.now() - new Date(`${key}T00:00:00Z`).getTime()) / 86400000);
+    (Date.now() - new Date(`${key}T00:00:00Z`).getTime()) / DAY_MS);
   return { key, snap: snaps[key], spanDays, isToday: key === todayKey() };
 }
 

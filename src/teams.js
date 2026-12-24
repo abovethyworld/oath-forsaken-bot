@@ -32,7 +32,7 @@ const STATE_FILE = path.join(__dirname, '..', 'data', 'teams.json');
 // emoji rotation only needs one edit.
 const EMOJI = (config.teams && config.teams.emojis) || {};
 const emojiTag = (name) => `<:${name}:${EMOJI[name]}>`;
-const EXPIRE_MS = 24 * 3600 * 1000; // unfilled teams and closed listings die after 24h
+const EXPIRE_MS = DAY_MS; // unfilled teams and closed listings die after 24h
 
 // BA role emojis (default Discord emojis, no server slots used).
 const BA_ROLE_EMOJI = { Attacker: '⚔️', Collector: '🥚', Defender: '🛡️', Healer: '➕', Flex: '🃏' };

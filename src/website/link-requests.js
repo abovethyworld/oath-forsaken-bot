@@ -20,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const { addRsn, linkRsnQuiet, verifiedOwnerOf, otherLinkHolderOf } = require('../teams');
 const { RSN_SHAPE } = require('../membership');
+const { DAY_MS } = require('../utils');
 
 const REQ_DIR = path.join(__dirname, '..', '..', 'data', 'plugin-sync', 'link-requests');
 const RSN_RE = RSN_SHAPE;
@@ -34,7 +35,7 @@ function drop(file, name, why) {
 // to read, so a request queued just before a departure - or one
 // that can never merge - sat in the folder retrying every minute
 // forever. 24 hours is far past any legitimate queue wait.
-const MAX_REQUEST_AGE_MS = 24 * 3600 * 1000;
+const MAX_REQUEST_AGE_MS = DAY_MS;
 
 // The deps are injectable for the smoke test, which drives the
 // merge against a scratch folder with recording writers instead of

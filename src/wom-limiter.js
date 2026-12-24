@@ -21,12 +21,10 @@
 const fs = require('fs');
 const path = require('path');
 const { atomicWrite, loadJsonPlain } = require('./store');
+const { MINUTE_MS, HOUR_MS, DAY_MS } = require('./utils');
 
-const MINUTE_MS = 60 * 1000;
-const HOUR_MS = 3600 * 1000;
-const DAY_MS = 24 * 3600 * 1000;
 const MAX_WAIT_MS = 120 * 1000;
-const MAX_BACKOFF_MS = 3600 * 1000;
+const MAX_BACKOFF_MS = HOUR_MS;
 
 function capsFor(keyed) {
   return keyed

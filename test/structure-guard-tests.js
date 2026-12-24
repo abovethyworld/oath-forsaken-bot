@@ -176,9 +176,11 @@ test('wom-group.json is named in code only by its owners', () => {
 // standing exceptions with an exact count, a reason, and an
 // expiry. Adding a shared rule to the product means adding its
 // line here. Rules whose logic genuinely lives in more than one
-// place today are NOT on this list; they are named findings in
-// the widening report (rank mapping, time handling) until a later
-// pass folds them into one home.
+// place today are NOT on this list; they stay named findings in
+// the reports until a pass folds them into one home. (Rank
+// mapping and time handling were the widening report's two named
+// findings; the Dec 24, 2026 fold pass homed both, and they are
+// rules 3 and 4 below.)
 //
 // Rule 1: the RSN name fold. One fold decides RSN name matching,
 // normRsnName in src/rsn-links.js (case, underscores, and spacing
@@ -220,6 +222,63 @@ const NAME_FOLD_CHAIN = /\.toLowerCase\(\)(?:\s*\.replace\([^()]*\))*\s*\.trim\(
 // home combining the two.
 const LUCK_SCORE_SHAPE = /\bluck\b[^;]*\bdryness\b|\bdryness\b[^;]*\bluck\b/g;
 
+// Rule 3: rank mapping (the precedence walk). The ladder's data
+// has one home (config.seniorityRanks + config.seniority.rankIds),
+// and since the Dec 24, 2026 fold the precedence rule itself lives
+// in one home too: rankPrecedenceKeys and heldRankOf in
+// src/utils.js, deriving the ordered keys from the ladder by
+// minMonths. Before the fold, the ordered key list and the
+// highest-held walk were written out in seniority.js (the website
+// publish pass) and website/friends.js (heldRank). The shape
+// scanned for is the precedence list itself: an array literal
+// naming at least three ladder keys. Single-key reads
+// (RANK_IDS.acolyte and friends) are uses, not the walk, and never
+// trip it. No standing exceptions: the survey found the two
+// copies, both now folded.
+const RANK_PRECEDENCE_SHAPE = /\[(?:\s*'(?:godslayer|heretic|zealot|devout|acolyte|initiate)'\s*,?){3,}\]/g;
+
+// Rule 4: time handling (the length constants and the calendar-day
+// long form). The constants have one home since the Dec 24, 2026
+// fold: MINUTE_MS, HOUR_MS, DAY_MS, and MONTH_MS in src/utils.js.
+// Before the fold, a dozen files declared their own DAY_MS or
+// HOUR_MS, champions kept the same length under the name DAY, a
+// row of purpose-named durations (cache TTLs, keep windows) spelled
+// the length from parts, and gains and comp-reminders divided by
+// the raw literal 86400000. The shapes scanned for, all outside
+// utils.js:
+//   - a declaration naming one of the four length constants;
+//   - a declaration whose value IS a whole hour or day spelled
+//     from parts (3600 * 1000, 60 * 60 * 1000, 24 * ... * 1000),
+//     optionally scaled by a leading count (30 * 24 * 3600 * 1000);
+//   - the raw literals 86400000 and 3600000 anywhere in code.
+// The guard's edge, stated plainly: inline duration arithmetic
+// inside expressions (a setInterval period, a Math.min window)
+// is not a declaration and is not this rule; minute-scale
+// declarations (N * 60 * 1000) and second-scale constants are
+// not hour or day lengths and stay outside it.
+//   The folded formatter: fmtDayLong in src/utils.js renders a
+// 'YYYY-MM-DD' day string as "October 16, 2026" (long month, UTC -
+// a calendar day, not an instant). The staff card, the Reminders
+// panel, and the quiet roster each carried a copy. The shape is
+// the formatter's options signature: a long-month date render in
+// UTC. One standing exception, activity.js, below.
+const TIME_DECL_SHAPE = /\bconst\s+(?:DAY_MS|HOUR_MS|MONTH_MS|MINUTE_MS)\s*=/g;
+const TIME_SPELLING_SHAPE = /\bconst\s+\w+\s*=\s*(?:\d+\s*\*\s*)*(?:3600\s*\*\s*1000|60\s*\*\s*60\s*\*\s*1000|24\s*\*\s*(?:3600|60\s*\*\s*60)\s*\*\s*1000)\s*;/g;
+const TIME_RAW_SHAPE = /\b(?:86400000|3600000)\b/g;
+const FMT_DAY_LONG_SHAPE = /month:\s*'long'[^}\n]*timeZone:\s*'UTC'/g;
+
+function timeHits(text) {
+  const hits = [];
+  for (const shape of [TIME_DECL_SHAPE, TIME_SPELLING_SHAPE, TIME_RAW_SHAPE, FMT_DAY_LONG_SHAPE]) {
+    hits.push(...shapeHits(shape)(text));
+  }
+  return hits.sort((a, b) => a.line - b.line);
+}
+
+const TIME_EXCEPTIONS = new Map([
+  ['cards/activity.js', { count: 1, reason: 'activity fmtDate renders a Date object (not a day string) with the same long-month UTC options and a "-" fallback: a different input contract from fmtDayLong, one copy on its own surface. The constants in this file read through utils since the Dec 24, 2026 fold; only the formatter shape stands here', expires: '2027-01-23' }],
+]);
+
 function shapeHits(shape) {
   return (text) => {
     const hits = [];
@@ -246,6 +305,20 @@ const SHARED_RULES = [
     hits: shapeHits(LUCK_SCORE_SHAPE),
     exceptions: new Map(),
     advice: 'read scores through the exports of src/cards/luck.js instead',
+  },
+  {
+    id: 'rank-precedence',
+    home: 'utils.js',
+    hits: shapeHits(RANK_PRECEDENCE_SHAPE),
+    exceptions: new Map(),
+    advice: 'walk ranks through heldRankOf and rankPrecedenceKeys in src/utils.js instead',
+  },
+  {
+    id: 'time-constants',
+    home: 'utils.js',
+    hits: timeHits,
+    exceptions: TIME_EXCEPTIONS,
+    advice: 'read the length constants and fmtDayLong through src/utils.js instead',
   },
 ];
 
@@ -297,6 +370,18 @@ test('no src file folds an RSN name outside the rsn-links door', () => {
 test('no src file recomputes the luck score outside the luck.js home', () => {
   const bad = sharedRuleViolations(REPO_ROOT).filter((v) => v.rule === 'luck-score');
   assert.ok(bad.length === 0, bad.map((v) => `${v.rel}:${v.line} combines luck and dryness in one statement (${v.text}): ${v.advice}, or list an exception here with its reason`).join('; '));
+});
+
+test('no src file writes its own rank precedence list outside the utils home', () => {
+  const bad = sharedRuleViolations(REPO_ROOT).filter((v) => v.rule === 'rank-precedence');
+  assert.ok(bad.length === 0, bad.map((v) => `${v.rel}:${v.line} writes out the rank precedence list (${v.text}): ${v.advice}, or list an exception here with its reason`).join('; '));
+});
+
+test('no src file declares its own time lengths or day formatter outside the utils home', () => {
+  const bad = sharedRuleViolations(REPO_ROOT).filter((v) => v.rule === 'time-constants');
+  assert.ok(bad.length === 0, bad.map((v) => (v.problem === 'count'
+    ? `${v.rel} holds time-rule shape(s) at line(s) ${v.lines.join(', ') || 'none'}, the guard lists ${v.expected} (${v.reason}): if a listed shape moved or a new one landed, update the list here on purpose`
+    : `${v.rel}:${v.line} writes its own time length or day formatter (${v.text}): ${v.advice}, or list an exception here with its reason`)).join('; '));
 });
 
 // Index-completeness guard (Dec 24, 2026, the adopted drift
@@ -372,6 +457,7 @@ function expiredExceptions(lists, today) {
 const GUARD_EXCEPTION_LISTS = [
   ['membership name exceptions', MEMBERSHIP_NAME_EXCEPTIONS],
   ['name fold exceptions', NAME_FOLD_EXCEPTIONS],
+  ['time exceptions', TIME_EXCEPTIONS],
   ['rsn-links direct readers', RSN_LINKS_DIRECT_READERS],
   ['wom-group direct readers', WOM_GROUP_DIRECT_READERS],
 ];
@@ -435,6 +521,32 @@ test('canary: the index guard catches planted unindexed surfaces', () => {
     for (const want of ['command /canarycmd', 'job canary-job', 'panel canary-panel']) {
       assert.ok(gaps.includes(want), `the index guard did not catch the planted ${want} (gaps: ${gaps.join(', ') || 'none'})`);
     }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('canary: the shared-rule guard catches a planted rank precedence list', () => {
+  const root = canaryRoot({
+    'src/utils.js': 'module.exports = {};\n',
+    'src/plant.js': "const ORDER = ['godslayer', 'heretic', 'zealot', 'devout', 'acolyte', 'initiate'];\nfunction held(member) { for (const key of ORDER) { if (member.roles.cache.has(key)) return key; } return null; }\nmodule.exports = held;\n",
+  });
+  try {
+    const bad = sharedRuleViolations(root).filter((v) => v.rule === 'rank-precedence' && v.rel === 'plant.js');
+    assert.ok(bad.length === 1, `the guard did not catch the planted rank precedence list (violations: ${JSON.stringify(sharedRuleViolations(root))})`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('canary: the shared-rule guard catches planted time lengths and a day formatter', () => {
+  const root = canaryRoot({
+    'src/utils.js': 'module.exports = {};\n',
+    'src/plant.js': "const DAY_MS = 24 * 3600 * 1000;\nfunction fmtDayLong(day) { const dt = new Date(`${day}T00:00:00Z`); return dt.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }); }\nmodule.exports = { DAY_MS, fmtDayLong };\n",
+  });
+  try {
+    const bad = sharedRuleViolations(root).filter((v) => v.rule === 'time-constants' && v.rel === 'plant.js');
+    assert.ok(bad.length >= 2, `the guard did not catch the planted time shapes (violations: ${JSON.stringify(sharedRuleViolations(root))})`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

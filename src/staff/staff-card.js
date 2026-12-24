@@ -17,9 +17,7 @@
 const { AttachmentBuilder } = require('discord.js');
 const showoff = require('../cards/showoff');
 const rsnLinks = require('../rsn-links');
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-const HOUR_MS = 60 * 60 * 1000;
+const { DAY_MS, HOUR_MS, fmtDayLong } = require('../utils');
 
 // --- shared words -----------------------------------------------------------
 
@@ -34,20 +32,15 @@ function fmtWaited(ms) {
   return `${d} day${d === 1 ? '' : 's'}`;
 }
 
-function fmtDayLong(day) {
-  if (!day) return null;
-  const dt = new Date(`${day}T00:00:00Z`);
-  if (Number.isNaN(dt.getTime())) return null;
-  return dt.toLocaleDateString('en-US', {
-    month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
-  });
-}
+// fmtDayLong (the calendar-day long form) lives in utils and is
+// re-exported below; it stays UTC on purpose - its input is a
+// calendar day string, not an instant.
 
 // Instants render on the house clock, America/New_York (Dec 23,
 // 2026 fix): a mark made on a December 23 evening ET read as
 // "December 24" because the day was taken in UTC, a day ahead of
-// the local date. fmtDayLong above stays UTC on purpose - its
-// input is a calendar day string, not an instant.
+// the local date. fmtDayLong stays UTC on purpose - its input is
+// a calendar day string, not an instant.
 const HOUSE_TIME_ZONE = 'America/New_York';
 function longDay(ms) {
   if (!Number.isFinite(ms)) return null;

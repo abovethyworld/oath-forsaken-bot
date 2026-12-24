@@ -37,10 +37,10 @@ const config = require('../config');
 const store = require('../store');
 const { entryRsns } = require('../membership');
 const { normRsnName, nameForList } = require('../rsn-links');
+const { DAY_MS } = require('../utils');
 
 const CARDS_FILE = path.join(__dirname, '..', '..', 'data', 'case-cards.json');
 const TAG = '[case-card]';
-const DAY_MS = 24 * 3600 * 1000;
 
 const LEG_LABELS = {
   record: 'Membership record',

@@ -18,6 +18,7 @@ const { getMembers } = require('../guild-cache');
 const { getRsnEntry } = require('../teams');
 const { getGroupMembers, getGroupMemberships } = require('../cards/wom');
 const tenure = require('../ranks/tenure');
+const { heldRankOf } = require('../utils');
 
 let lastStallKey = ''; // tenure watchdog dedupe (Dec 22, 2026)
 
@@ -25,20 +26,10 @@ const FRIENDS_FILE = path.join(__dirname, '..', '..', 'data', 'friends.json');
 const RANKS_FILE = path.join(__dirname, '..', '..', 'data', 'rank-holders.json');
 const GROUP_FILE = path.join(__dirname, '..', '..', 'data', 'wom-group.json');
 const FRIEND_ROLE_ID = (config.roles || {}).friend;
-// Seniority rank roles, highest first, so a member holding more than one
-// is published under the highest. Keys in config are lowercase.
-const RANK_ORDER = ['godslayer', 'heretic', 'zealot', 'devout', 'acolyte', 'initiate'];
+// Seniority rank roles: the highest-held walk lives in utils
+// (heldRankOf over the precedence keys), so a member holding more
+// than one rank is published under the highest.
 const RANK_ROLE_IDS = (config.seniority || {}).rankIds || {};
-
-function heldRank(member) {
-  for (const key of RANK_ORDER) {
-    const roleId = RANK_ROLE_IDS[key];
-    if (roleId && member.roles.cache.has(roleId)) {
-      return key.charAt(0).toUpperCase() + key.slice(1);
-    }
-  }
-  return null;
-}
 
 async function syncFriends(client) {
   if (!FRIEND_ROLE_ID) return 0;
@@ -50,7 +41,7 @@ async function syncFriends(client) {
   const rankHolders = [];
   for (const member of members.values()) {
     const isFriend = member.roles.cache.has(FRIEND_ROLE_ID);
-    const rank = heldRank(member);
+    const rank = heldRankOf(member, RANK_ROLE_IDS);
     if (!isFriend && !rank) continue;
     const entry = getRsnEntry(member.id);
     if (!entry.active) continue; // a roster row needs a linked RSN

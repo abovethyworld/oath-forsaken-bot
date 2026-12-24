@@ -58,7 +58,7 @@ const crypto = require('crypto');
 const config = require('../config');
 const store = require('../store');
 const { atomicWrite } = require('../store');
-const { safeFetch, safeFetchResult, needChannel, isStaff, deleteThreadNotification } = require('../utils');
+const { safeFetch, safeFetchResult, needChannel, isStaff, deleteThreadNotification, DAY_MS } = require('../utils');
 const { normName, entryRsns, loadLinks } = require('../membership');
 const { isOpenApplication } = require('../applications/application-open');
 const staffCard = require('../staff/staff-card');
@@ -70,7 +70,7 @@ const ccChecklist = require('../cc-checklist');
 
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'wom-sync-alerts.json');
 const SNAPSHOT_FILE = path.join(__dirname, '..', '..', 'data', 'plugin-sync', 'roles-snapshot.json');
-const APPROVAL_AGE_MS = 24 * 3600 * 1000;
+const APPROVAL_AGE_MS = DAY_MS;
 const SWEEP_HOUR_UTC = 14;
 const PANEL_THREAD_NAME = 'WOM Sync';
 const PER_PAGE = 5; // same page size as the CC Rank Checklist panel

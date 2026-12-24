@@ -114,7 +114,7 @@ const path = require('node:path');
 const config = require('../config');
 const store = require('../store');
 const { atomicWrite } = require('../store');
-const { needChannel, deleteThreadNotification, safeFetchResult, ZAMORAK_RED } = require('../utils');
+const { needChannel, deleteThreadNotification, safeFetchResult, ZAMORAK_RED, DAY_MS, fmtDayLong } = require('../utils');
 const { markerRoleId } = require('./not-in-clan');
 const { getOriginalJoinDate } = require('../join-dates');
 const staffCard = require('../staff/staff-card');
@@ -127,7 +127,6 @@ const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
 const STYLE_VERSION = 10; // in the panel signature: a restyle re-renders once (10: one bracket group per row; 9: the CC-pattern paging rebuild)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const PER_PAGE = 5; // the CC Rank Checklist panel's page size
-const DAY_MS = 24 * 3600 * 1000;
 const NOT_APPLIED_STAGES = [1, 3, 7];
 const GUEST_STAGES = [3, 7, 14];
 const GONE_QUIET_MARKS = [30, 60, 90];
@@ -229,16 +228,8 @@ function stageFor(startMs, stages, now) {
   return stage;
 }
 
-// 'YYYY-MM-DD' -> 'October 16, 2026' (the card family's date style,
-// same rendering as quiet-roster's fmtDay).
-function fmtDayLong(day) {
-  if (!day) return null;
-  const dt = new Date(`${day}T00:00:00Z`);
-  if (Number.isNaN(dt.getTime())) return null;
-  return dt.toLocaleDateString('en-US', {
-    month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
-  });
-}
+// The 'YYYY-MM-DD' -> 'October 16, 2026' rendering (fmtDayLong)
+// lives in utils; this panel reads it through there.
 
 // ---- Gone quiet -----------------------------------------------------------
 // Rows for the Gone quiet section, built from the quiet roster's

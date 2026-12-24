@@ -76,6 +76,7 @@ const {
 } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
+const { HOUR_MS, DAY_MS } = require('../utils');
 const { normName, loadLinks, entryRsns, computeOwnerMap } = require('../membership');
 const { fmtNum } = require('./party-board');
 
@@ -88,8 +89,6 @@ const CC_MERGE_FILE = path.join(__dirname, '..', '..', 'data', 'activity-cc-merg
 // in the channel is posted by this account, directly, not via
 // webhook).
 const DROPTRACKER_BOT_ID = config.droptrackerUserId;
-const HOUR_MS = 3600 * 1000;
-const DAY_MS = 24 * HOUR_MS;
 const KEEP_HOURS_MS = 35 * DAY_MS; // hourly buckets older than this fold into the daily rollup
 const FLUSH_MS = 60 * 1000;
 // Emoji growth guard: at most this many distinct emojis are kept per

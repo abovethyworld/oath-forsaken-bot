@@ -49,7 +49,7 @@ const config = require('../config');
 const store = require('../store');
 const activity = require('../cards/activity');
 const { loadLinks, computeOwnerMap } = require('../membership');
-const { isOwner } = require('../utils');
+const { isOwner, fmtDayLong } = require('../utils');
 
 const TAG = '[quiet-roster]';
 
@@ -214,15 +214,10 @@ function paginate(entries, page, pageSize = PAGE_SIZE) {
   return { rows: (entries || []).slice(start, start + pageSize), page: p, pages, total };
 }
 
-// 'YYYY-MM-DD' -> 'November 20, 2026' (the card family's date style).
-function fmtDay(day) {
-  if (!day) return null;
-  const dt = new Date(`${day}T00:00:00Z`);
-  if (Number.isNaN(dt.getTime())) return null;
-  return dt.toLocaleDateString('en-US', {
-    month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
-  });
-}
+// 'YYYY-MM-DD' -> 'November 20, 2026' (the card family's date
+// style): the rendering lives in utils as fmtDayLong; this
+// module's long-standing export name rides on it.
+const fmtDay = fmtDayLong;
 
 function fmtVoice(seconds) {
   const h = (seconds || 0) / 3600;

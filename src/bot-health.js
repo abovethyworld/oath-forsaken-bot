@@ -4,10 +4,11 @@ const path = require('node:path');
 const { ChannelType } = require('discord.js');
 const config = require('./config');
 const store = require('./store');
+const { HOUR_MS } = require('./utils');
 
 const FILE = path.join(__dirname, '..', 'data', 'bot-health.json');
 const CHANNEL_NAME = '𝐁𝐨𝐭 𝐇𝐞𝐚𝐥𝐭𝐡';
-const THROTTLE_MS = 60 * 60 * 1000;
+const THROTTLE_MS = HOUR_MS;
 
 const lastSent = new Map();
 

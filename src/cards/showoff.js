@@ -2170,7 +2170,7 @@ function driestItemText(rsn, st) {
 // that the caches carry it. A name whose pages already exist
 // with a fresh total (plugin members, seeded names) is warm
 // and costs no calls.
-const SEED_TTL_MS = 24 * 3600 * 1000;
+const SEED_TTL_MS = require('../utils').DAY_MS;
 const seedInFlight = new Map();
 
 function seedMarkers() {

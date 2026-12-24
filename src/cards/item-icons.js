@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { decodePng } = require('./party-board');
+const { HOUR_MS } = require('../utils');
 
 const DIR = path.join(__dirname, '..', '..', 'data', 'item-icons');
 const UA = 'DiscordBot (https://oathforsaken.cc, 1.0)';
@@ -35,7 +36,7 @@ async function tryFetch(url) {
 // (brand-new item RuneLite has not cached, or a name mismatch on both
 // wiki forms). Remember it in memory for a while so every card that
 // includes the item does not re-run all the fetches.
-const MISS_TTL_MS = 60 * 60 * 1000;
+const MISS_TTL_MS = HOUR_MS;
 const iconMisses = new Map();
 
 async function fetchIcon(id, name) {

@@ -35,7 +35,7 @@ const path = require('path');
 const config = require('../config');
 const store = require('../store');
 const { postOrEdit } = require('../panel-store');
-const { isStaff } = require('../utils');
+const { isStaff, DAY_MS } = require('../utils');
 const { fetchCard } = require('../cards/showoff');
 const na = require('./needs-attention');
 
@@ -43,7 +43,6 @@ const TAG = '[staff-hub]';
 const PANEL_KEY = 'staff-hub';
 const PANEL_FILE = path.join(__dirname, '..', '..', 'data', 'panel-messages.json');
 const REFRESH_MS = 30 * 60 * 1000;
-const DAY_MS = 24 * 3600 * 1000;
 const ZAMORAK_RED = 0xA31621;
 
 const TEXT = {

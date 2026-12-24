@@ -6,12 +6,12 @@
 // pinned ones. Discord refuses bulk deletes for messages older
 // than 14 days, so those are counted and left.
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
-const { isStaff } = require('../utils');
+const { isStaff, DAY_MS } = require('../utils');
 
 // Public #bot-commands: the channel this panel wipes.
 const TARGET_CHANNEL_ID = require('../config').botIds?.wipeChannelId;
 
-const FOURTEEN_DAYS = 14 * 24 * 60 * 60 * 1000;
+const FOURTEEN_DAYS = 14 * DAY_MS;
 const wiping = new Set();
 
 async function handleWipeButton(interaction) {

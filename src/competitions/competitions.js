@@ -11,14 +11,15 @@ const path = require('path');
 const config = require('../config');
 const { atomicWrite } = require('../store');
 const { getGroupCompetitions, getCompetition } = require('../cards/wom');
+const { HOUR_MS, DAY_MS } = require('../utils');
 
 const COMPETITIONS_FILE = path.join(__dirname, '..', '..', 'data', 'competitions.json');
 const HISTORY_FILE = path.join(__dirname, '..', '..', 'data', 'comp-history.json');
 
 const MAX_DETAIL_FETCHES = 5;
-const SNAPSHOT_GAP_MS = 3 * 3600 * 1000;
-const SNAPSHOT_KEEP_MS = 45 * 24 * 3600 * 1000;
-const ENDED_KEEP_MS = 2 * 24 * 3600 * 1000;
+const SNAPSHOT_GAP_MS = 3 * HOUR_MS;
+const SNAPSHOT_KEEP_MS = 45 * DAY_MS;
+const ENDED_KEEP_MS = 2 * DAY_MS;
 
 function timeOf(value) {
   const t = value ? new Date(value).getTime() : NaN;

@@ -17,7 +17,7 @@ const path = require('node:path');
 const config = require('../config');
 const { atomicWrite } = require('../store');
 
-const { ZAMORAK_RED, safeFetch, safeFetchResult, clampDesc, needChannel } = require('../utils');
+const { ZAMORAK_RED, safeFetch, safeFetchResult, clampDesc, needChannel, HOUR_MS } = require('../utils');
 const EVENT_CALENDAR_CHANNEL_ID = config.eventCalendar?.channelId; // #event-calendar
 const BOT_COMMANDS_CHANNEL_ID = config.eventCalendar?.botCommandsChannelId; // #bot-commands
 const CALENDAR_ID = process.env.GCAL_CALENDAR_ID || '';
@@ -33,7 +33,7 @@ const BANNER_URL = process.env.GCAL_BANNER_URL || '';
 // Cache resolved image URLs for 12h — signed CDN URLs last ~24h,
 // so no need to re-fetch the source message on every daily sync.
 let imageUrlCache = { thumbnail: null, banner: null, at: 0 };
-const IMAGE_CACHE_TTL = 12 * 3600 * 1000;
+const IMAGE_CACHE_TTL = 12 * HOUR_MS;
 
 // Resolve the embed image URL. A configured static URL (Drive) wins;
 // otherwise fetch a fresh signed attachment URL from a #bot-commands source message.

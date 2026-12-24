@@ -32,7 +32,7 @@ const { syncSeniority, seedMembership } = require('./ranks/seniority');
 const { syncCalendar } = require('./community/event-calendar');
 const { backfill, recordJoin } = require('./join-dates');
 const { syncDrift } = require('./staff/permissions');
-const { getPingRole } = require('./utils');
+const { getPingRole, HOUR_MS } = require('./utils');
 const { scheduleEphemeralDelete, scheduleMessageDelete, isPlainEphemeralNote, delayForNote } = require('./auto-delete');
 const store = require('./store');
 const { handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleAutocomplete, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapModal, handleLeaderboardSelect, handleDryPickSelect, handleHubSelect, handleHubModal, handleLbProfileSelect, kcEntry, refreshProfileLuck, syncWomGains } = require('./cards/showoff');
@@ -474,7 +474,7 @@ client.once(Events.ClientReady, async (c) => {
   if (!gainsLastOk || Date.now() - gainsLastOk >= 20 * 3600 * 1000) {
     setTimeout(() => { run('wom-gains', () => syncWomGains(), 'WOM gains sync failed'); }, 180 * 1000);
   } else {
-    console.log(`[boot] wom-gains boot run skipped: last good sync ${Math.round((Date.now() - gainsLastOk) / 3600000)}h ago; the daily interval keeps it fresh.`);
+    console.log(`[boot] wom-gains boot run skipped: last good sync ${Math.round((Date.now() - gainsLastOk) / HOUR_MS)}h ago; the daily interval keeps it fresh.`);
   }
   setInterval(() => run('wom-gains', () => syncWomGains(), 'WOM gains sync failed'), 24 * 3600 * 1000);
   // Event-loop watchdog: a starved loop misses Discord's

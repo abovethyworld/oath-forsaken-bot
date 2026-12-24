@@ -9,6 +9,7 @@ const path = require('path');
 const store = require('../store');
 const { atomicWrite } = store;
 const { createLimiter } = require('../wom-limiter');
+const { HOUR_MS, DAY_MS } = require('../utils');
 
 const limiter = createLimiter();
 
@@ -16,8 +17,8 @@ const BASE = 'https://api.wiseoldman.net/v2';
 const USER_AGENT = 'OathForsaken-Bot/1.0 (https://oathforsaken.cc)';
 const CACHE_FILE = path.join(__dirname, '..', '..', 'data', 'wom-cache-v3.json');
 const VAULT_FILE = path.join(__dirname, '..', '..', 'data', 'player-vault.json');
-const CACHE_MS = 24 * 3600 * 1000;
-const NOTFOUND_MS = 6 * 3600 * 1000; // unknown names re-check after 6h, not 24h
+const CACHE_MS = DAY_MS;
+const NOTFOUND_MS = 6 * HOUR_MS; // unknown names re-check after 6h, not 24h
 const MIN_GAP_MS = 1200; // min time between WOM requests
 
 const SKILLS = ['attack', 'strength', 'defence', 'ranged', 'prayer', 'magic', 'hitpoints'];
@@ -72,7 +73,7 @@ function saveCache(cache) {
 // are fresh enough to serve without a fetch; the vault is what the
 // clan remembers. Entries refresh only when a real lookup fetches
 // fresh stats - the vault never polls on its own.
-const VAULT_MAX_AGE_MS = 180 * 24 * 3600 * 1000;
+const VAULT_MAX_AGE_MS = 180 * DAY_MS;
 let vaultPruned = false;
 
 function memberRsnKeys() {
@@ -663,7 +664,7 @@ async function getCompetition(competitionId) {
 // keeps both warm.
 const GAINS_PERIODS = ['day', 'week', 'month', 'year'];
 const GAINS_FILE = path.join(__dirname, '..', '..', 'data', 'wom-gains.json');
-const GAINS_TTL_MS = 3600 * 1000;
+const GAINS_TTL_MS = HOUR_MS;
 
 function loadGains() {
   if (pendingGains) return pendingGains;

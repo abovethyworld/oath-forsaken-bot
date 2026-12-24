@@ -31,13 +31,11 @@ const {
 const config = require('../config');
 const store = require('../store');
 const events = require('../events');
-const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification } = require('../utils');
+const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, DAY_MS, HOUR_MS } = require('../utils');
 const { postOrEdit } = require('../panel-store');
 const { getStats } = require('../cards/wom');
 const { isOpenApplication } = require('./application-open');
 const { addRsn, setActiveRsn, verifiedOwnerOf, otherLinkHolderOf, setStatedBadge, syncModeRoles, BADGES } = require('../teams');
-
-const DAY_MS = 24 * 3600 * 1000;
 
 // In-progress decision locks: userId -> true. Prevents double-decision races
 // when two staff click approve/deny on the same application simultaneously.
@@ -1316,7 +1314,7 @@ function buildApplyStatsEmbed(guildId, days) {
   let avgTime = 'n/a';
   if (withTimes.length) {
     const avgMs = withTimes.reduce((sum, s) => sum + (s.decidedAt - s.submittedAt), 0) / withTimes.length;
-    const hours = Math.round(avgMs / 3600000);
+    const hours = Math.round(avgMs / HOUR_MS);
     avgTime = hours < 1 ? '<1 hour' : `${hours} hour${hours === 1 ? '' : 's'}`;
   }
 

@@ -68,7 +68,7 @@ const path = require('node:path');
 const config = require('../config');
 const store = require('../store');
 const { postOrEdit, recordFor } = require('../panel-store');
-const { ZAMORAK_RED, isStaff } = require('../utils');
+const { ZAMORAK_RED, isStaff, HOUR_MS, DAY_MS } = require('../utils');
 const { isOpenApplication } = require('../applications/application-open');
 
 const TAG = '[needs-attention]';
@@ -86,8 +86,6 @@ const CARD_TRIAL = true;
 const PANEL_LIVE = false;
 const REFRESH_MS = 30 * 60 * 1000;
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
-const HOUR_MS = 3600 * 1000;
-const DAY_MS = 24 * HOUR_MS;
 const DISCORD_EPOCH = 1420070400000n;
 
 // The stores this panel reads (read-only). A null path means the

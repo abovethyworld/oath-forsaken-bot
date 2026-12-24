@@ -11,8 +11,7 @@
 //   runConfigProbe also flags a diverged legacy guide shadow copy
 //   (data/guide-content.json) in the same Bot Health post.
 
-const HOUR_MS = 3600 * 1000;
-const DAY_MS = 24 * HOUR_MS;
+const { HOUR_MS, DAY_MS } = require('./utils');
 const DUE_CHECK_MS = 10 * 60 * 1000;
 
 // A job is due when it has never succeeded (no usable lastOk) or its
