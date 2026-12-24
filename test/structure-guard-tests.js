@@ -88,7 +88,7 @@ test('FEATURES.md exists and names every branch folder', () => {
 // embed's freshness line; it never reads the record.
 const MEMBERSHIP_DOOR_FILES = new Set(['store.js', 'membership.js']);
 const MEMBERSHIP_NAME_EXCEPTIONS = new Map([
-  ['commands.js', 'owner status embed stats the file by name for a freshness line; never reads the record'],
+  ['commands.js', { reason: 'owner status embed stats the file by name for a freshness line; never reads the record', expires: '2027-01-23' }],
 ]);
 
 function walkJs(dir) {
@@ -165,64 +165,285 @@ test('wom-group.json is named in code only by its owners', () => {
   }
 });
 
-// RSN name fold door (Dec 24, 2026, the owner's "don't let this
-// happen again" after the fresh-eyes modular grade): one fold
-// decides RSN name matching, normRsnName in src/rsn-links.js
-// (case, underscores, and spacing folded the same way for every
-// caller). A src file that writes its own trim/lowercase fold
-// chain over a name grows a second copy of that rule, and copies
-// drift: the case-card and card-population copies the grade found
-// had already lost the underscore and whitespace folding. The
-// chain this scans for is the fold's shape in code (comments
-// stripped): toLowerCase and trim in one expression, in either
-// order, with any replaces between them. Delegating wrappers
-// (const fold = (n) => normRsnName(n); membership's normName,
-// notes' foldName, rsn-lookup's fold, cc-checklist's rsnKey)
-// carry no chain and never trip it, and folds of a different
-// shape (a slug fold, a strip-non-letters fold, a plain
-// toLowerCase comparison) are not this rule. The door's own
-// file is skipped. Every standing chain is listed below with an
-// exact count and its reason; the count is exact on purpose, so
-// adding a fold to a listed file, editing one of its listed
-// lines, or writing a fold anywhere else fails here until the
-// list is updated on purpose.
-const NAME_FOLD_OWNER = 'rsn-links.js';
+// Shared-rule guard (Dec 24, 2026: the name-fold guard widened to
+// every shared rule with one home, per the adopted drift system).
+// A shared rule lives in exactly one home; a file outside the home
+// that reimplements the rule grows a second copy, and copies drift
+// (the case-card and card-population name folds the modular grade
+// found had already lost the home's underscore and whitespace
+// folding). Each rule below names its home, the shape its
+// reimplementation takes in code (comments stripped), and the
+// standing exceptions with an exact count, a reason, and an
+// expiry. Adding a shared rule to the product means adding its
+// line here. Rules whose logic genuinely lives in more than one
+// place today are NOT on this list; they are named findings in
+// the widening report (rank mapping, time handling) until a later
+// pass folds them into one home.
+//
+// Rule 1: the RSN name fold. One fold decides RSN name matching,
+// normRsnName in src/rsn-links.js (case, underscores, and spacing
+// folded the same way for every caller). The shape scanned for is
+// the fold's chain: toLowerCase and trim in one expression, in
+// either order, with any replaces between them. Delegating
+// wrappers (const fold = (n) => normRsnName(n); membership's
+// normName, notes' foldName, rsn-lookup's fold, cc-checklist's
+// rsnKey) carry no chain and never trip it, and folds of a
+// different shape (a slug fold, a strip-non-letters fold, a plain
+// toLowerCase comparison) are not this rule. Every standing chain
+// is listed with an exact count on purpose, so adding a fold to a
+// listed file, editing one of its listed lines, or writing a fold
+// anywhere else fails here until the list is updated on purpose.
 const NAME_FOLD_EXCEPTIONS = new Map([
-  ['cards/wom.js', { count: 8, reason: 'WOM response cache keys (memberRsnKeys, the cache reads and player stores): written and read only inside this module with the same fold, so a key cannot drift against another lane. Pre-existing, cleared by the Dec 24, 2026 modular grade' }],
-  ['cards/runeprofile.js', { count: 8, reason: 'RuneProfile cache keys: written and read only inside this module with the same fold. Pre-existing, cleared Dec 24, 2026' }],
-  ['cards/showoff.js', { count: 3, reason: 'the rankedNames and isCold dedupe/seed keys inside this module\'s own derivations, plus the playerNameChoices autocomplete query: self-consistent keys and a substring query, never matched against another lane\'s fold. Cleared Dec 24, 2026' }],
-  ['refresh.js', { count: 2, reason: 'refresh lock and in-flight keys (peekRefresh, runRefresh): written and read only inside this module. Pre-existing, cleared Dec 24, 2026' }],
-  ['teams.js', { count: 1, reason: 'parseSizeInput folds a team-size input (mass or digits), not a name. Cleared Dec 24, 2026' }],
-  ['community/bounty.js', { count: 1, reason: 'the bounty target search query: a substring query over this module\'s own list, not identity matching. Cleared Dec 24, 2026' }],
-  ['community/bounty-verify.js', { count: 4, reason: 'item-name search and feed-text substring folds (itemIdsForName, findFeedHit, clogHasInPages): they search inside text and item lists and never key a store another lane reads. Cleared Dec 24, 2026' }],
-  ['competitions/wrapped-demo.js', { count: 1, reason: 'the demo card model\'s own lookup key, self-consistent inside the demo module. Pre-existing, cleared Dec 24, 2026' }],
-  ['competitions/wrapped-recap.js', { count: 1, reason: 'the recap slug fold: the chain runs on into a separator collapse ([\\s_-]+ to one space), a different rule from the name fold. Cleared Dec 24, 2026' }],
+  ['cards/wom.js', { count: 8, reason: 'WOM response cache keys (memberRsnKeys, the cache reads and player stores): written and read only inside this module with the same fold, so a key cannot drift against another lane. Pre-existing, cleared by the Dec 24, 2026 modular grade', expires: '2027-01-23' }],
+  ['cards/runeprofile.js', { count: 8, reason: 'RuneProfile cache keys: written and read only inside this module with the same fold. Pre-existing, cleared Dec 24, 2026', expires: '2027-01-23' }],
+  ['cards/showoff.js', { count: 3, reason: 'the rankedNames and isCold dedupe/seed keys inside this module\'s own derivations, plus the playerNameChoices autocomplete query: self-consistent keys and a substring query, never matched against another lane\'s fold. Cleared Dec 24, 2026', expires: '2027-01-23' }],
+  ['refresh.js', { count: 2, reason: 'refresh lock and in-flight keys (peekRefresh, runRefresh): written and read only inside this module. Pre-existing, cleared Dec 24, 2026', expires: '2027-01-23' }],
+  ['teams.js', { count: 1, reason: 'parseSizeInput folds a team-size input (mass or digits), not a name. Cleared Dec 24, 2026', expires: '2027-01-23' }],
+  ['community/bounty.js', { count: 1, reason: 'the bounty target search query: a substring query over this module\'s own list, not identity matching. Cleared Dec 24, 2026', expires: '2027-01-23' }],
+  ['community/bounty-verify.js', { count: 4, reason: 'item-name search and feed-text substring folds (itemIdsForName, findFeedHit, clogHasInPages): they search inside text and item lists and never key a store another lane reads. Cleared Dec 24, 2026', expires: '2027-01-23' }],
+  ['competitions/wrapped-demo.js', { count: 1, reason: 'the demo card model\'s own lookup key, self-consistent inside the demo module. Pre-existing, cleared Dec 24, 2026', expires: '2027-01-23' }],
+  ['competitions/wrapped-recap.js', { count: 1, reason: 'the recap slug fold: the chain runs on into a separator collapse ([\\s_-]+ to one space), a different rule from the name fold. Cleared Dec 24, 2026', expires: '2027-01-23' }],
 ]);
 
 const NAME_FOLD_CHAIN = /\.toLowerCase\(\)(?:\s*\.replace\([^()]*\))*\s*\.trim\(\)|\.trim\(\)(?:\s*\.replace\([^()]*\))*\s*\.toLowerCase\(\)/g;
 
-function nameFoldHits(text) {
-  const hits = [];
-  const re = new RegExp(NAME_FOLD_CHAIN.source, 'g');
-  let m;
-  while ((m = re.exec(text))) {
-    hits.push({ line: text.slice(0, m.index).split('\n').length, text: m[0].replace(/\s+/g, ' ') });
-  }
-  return hits;
+// Rule 2: the luck score (the product's points). One formula turns
+// luck and dryness into the 0-100 score: scoreEntry in
+// src/cards/luck.js, Math.round(((luck - dryness + 1) / 2) * 100),
+// with the tuning beside it. Every consumer reads scores through
+// luck.js's exports (showoff requires luckForPage, itemLuckScores,
+// dryReport). The shape scanned for is the formula's signature:
+// the identifiers luck and dryness combined inside one statement
+// (no semicolon between them) in a file outside the home. Display
+// code that carries a dryness value alone never trips it. No
+// standing exceptions: the survey found no statement outside the
+// home combining the two.
+const LUCK_SCORE_SHAPE = /\bluck\b[^;]*\bdryness\b|\bdryness\b[^;]*\bluck\b/g;
+
+function shapeHits(shape) {
+  return (text) => {
+    const hits = [];
+    const re = new RegExp(shape.source, 'g');
+    let m;
+    while ((m = re.exec(text))) {
+      hits.push({ line: text.slice(0, m.index).split('\n').length, text: m[0].replace(/\s+/g, ' ').slice(0, 80) });
+    }
+    return hits;
+  };
 }
 
-test('no src file folds an RSN name outside the rsn-links door', () => {
-  for (const file of walkJs(SRC)) {
-    const rel = path.relative(SRC, file).split(path.sep).join('/');
-    if (rel === NAME_FOLD_OWNER) continue;
-    const hits = nameFoldHits(codeOnly(fs.readFileSync(file, 'utf8')));
-    const listed = NAME_FOLD_EXCEPTIONS.get(rel);
-    if (listed) {
-      assert.strictEqual(hits.length, listed.count, `${rel} holds name fold chain(s) at line(s) ${hits.map((h) => h.line).join(', ') || 'none'}, the guard lists ${listed.count} (${listed.reason}): if a listed fold moved or a new one landed, update the list here on purpose`);
-      continue;
-    }
-    assert.ok(hits.length === 0, `${rel}:${hits.length ? hits[0].line : '?'} writes its own RSN name fold (${hits.length ? hits[0].text : ''}): match names through normRsnName in src/rsn-links.js instead, or list an exception here with its reason`);
+const SHARED_RULES = [
+  {
+    id: 'rsn-name-fold',
+    home: 'rsn-links.js',
+    hits: shapeHits(NAME_FOLD_CHAIN),
+    exceptions: NAME_FOLD_EXCEPTIONS,
+    advice: 'match names through normRsnName in src/rsn-links.js instead',
+  },
+  {
+    id: 'luck-score',
+    home: 'cards/luck.js',
+    hits: shapeHits(LUCK_SCORE_SHAPE),
+    exceptions: new Map(),
+    advice: 'read scores through the exports of src/cards/luck.js instead',
+  },
+];
+
+function walkJsFrom(dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...walkJsFrom(p));
+    else if (e.isFile() && e.name.endsWith('.js')) out.push(p);
   }
+  return out;
+}
+
+// Every shared-rule violation under a repo root (the real tree, or
+// a canary's planted tree): unlisted reimplementations, and listed
+// files whose standing count no longer matches the exception.
+function sharedRuleViolations(root) {
+  const srcDir = path.join(root, 'src');
+  const out = [];
+  for (const file of walkJsFrom(srcDir)) {
+    const rel = path.relative(srcDir, file).split(path.sep).join('/');
+    const text = codeOnly(fs.readFileSync(file, 'utf8'));
+    for (const rule of SHARED_RULES) {
+      if (rel === rule.home) continue;
+      const hits = rule.hits(text);
+      const listed = rule.exceptions.get(rel);
+      if (listed) {
+        if (hits.length !== listed.count) {
+          out.push({ rule: rule.id, rel, problem: 'count', expected: listed.count, found: hits.length, lines: hits.map((h) => h.line), reason: listed.reason, advice: rule.advice });
+        }
+        continue;
+      }
+      for (const h of hits) out.push({ rule: rule.id, rel, problem: 'unlisted', line: h.line, text: h.text, advice: rule.advice });
+    }
+  }
+  return out;
+}
+
+const REPO_ROOT = path.join(__dirname, '..');
+
+test('no src file folds an RSN name outside the rsn-links door', () => {
+  const bad = sharedRuleViolations(REPO_ROOT).filter((v) => v.rule === 'rsn-name-fold');
+  assert.ok(bad.length === 0, bad.map((v) => (v.problem === 'count'
+    ? `${v.rel} holds name fold chain(s) at line(s) ${v.lines.join(', ') || 'none'}, the guard lists ${v.expected} (${v.reason}): if a listed fold moved or a new one landed, update the list here on purpose`
+    : `${v.rel}:${v.line} writes its own RSN name fold (${v.text}): ${v.advice}, or list an exception here with its reason`)).join('; '));
+});
+
+test('no src file recomputes the luck score outside the luck.js home', () => {
+  const bad = sharedRuleViolations(REPO_ROOT).filter((v) => v.rule === 'luck-score');
+  assert.ok(bad.length === 0, bad.map((v) => `${v.rel}:${v.line} combines luck and dryness in one statement (${v.text}): ${v.advice}, or list an exception here with its reason`).join('; '));
+});
+
+// Index-completeness guard (Dec 24, 2026, the adopted drift
+// system): the surfaces in the code are listed from the code's own
+// registrations, never a hand-kept copy here - slash commands
+// from their SlashCommandBuilder names, scheduled jobs from the
+// index.js scheduler table and run/runSync calls plus the
+// job-status track/record names across src/, and panels from the
+// panel-store keys (postOrEdit literals, PANEL_KEY constants, and
+// the applications template prefix). FEATURES.md must name every
+// one: a command as /name, a job or panel key by its name. A
+// surface missing from the index fails the build, so a new
+// feature cannot land unlisted. There is no name-mapping table:
+// where the index and the code disagreed, the index was corrected
+// (Dec 24, 2026: FEATURES.md now names all 35 jobs and the
+// team-panel key in their branches).
+function surfacesFromCode(srcDir) {
+  const commands = new Set();
+  const jobs = new Set();
+  const panels = new Set();
+  const files = walkJsFrom(srcDir);
+  for (const file of files) {
+    const text = codeOnly(fs.readFileSync(file, 'utf8'));
+    for (const m of text.matchAll(/new SlashCommandBuilder\(\)\s*\.setName\('([a-z0-9-]+)'\)/g)) commands.add(m[1]);
+    for (const m of text.matchAll(/\b(?:track|trackSync|recordOk|recordFail)\(\s*'([a-z0-9-]+)'/g)) jobs.add(m[1]);
+    for (const m of text.matchAll(/postOrEdit(?:Many)?\(\s*[A-Za-z$_][\w$]*\s*,\s*'([a-z0-9-]+)'/g)) panels.add(m[1]);
+    for (const m of text.matchAll(/const PANEL_KEY = '([a-z0-9-]+)'/g)) panels.add(m[1]);
+    for (const m of text.matchAll(/postOrEdit(?:Many)?\(\s*[A-Za-z$_][\w$]*\s*,\s*`([a-z0-9-]+):/g)) panels.add(m[1]);
+    for (const m of text.matchAll(/seedRecord\(\s*'([a-z0-9-]+)'/g)) panels.add(m[1]);
+  }
+  const indexFile = path.join(srcDir, 'index.js');
+  if (fs.existsSync(indexFile)) {
+    const text = codeOnly(fs.readFileSync(indexFile, 'utf8'));
+    for (const m of text.matchAll(/\{\s*name:\s*'([a-z0-9-]+)'/g)) jobs.add(m[1]);
+    for (const m of text.matchAll(/\brun(?:Sync)?\(\s*'([a-z0-9-]+)'/g)) jobs.add(m[1]);
+  }
+  return { commands, jobs, panels };
+}
+
+function indexGaps(root) {
+  const features = fs.readFileSync(path.join(root, 'FEATURES.md'), 'utf8');
+  const { commands, jobs, panels } = surfacesFromCode(path.join(root, 'src'));
+  const gaps = [];
+  for (const c of commands) if (!features.includes(`/${c}`)) gaps.push(`command /${c}`);
+  for (const j of jobs) if (!features.includes(j)) gaps.push(`job ${j}`);
+  for (const p of panels) if (!features.includes(p)) gaps.push(`panel ${p}`);
+  return gaps;
+}
+
+test('every command, job, and panel surface in the code is named in FEATURES.md', () => {
+  const gaps = indexGaps(REPO_ROOT);
+  assert.ok(gaps.length === 0, `surface(s) in the code missing from FEATURES.md: ${gaps.join(', ')}: name each in its branch entry in FEATURES.md`);
+});
+
+// Expiring exceptions (Dec 24, 2026, the adopted drift system):
+// every guard exception carries a reason and an expiry date. An
+// expired exception fails the build until it is renewed (a new
+// date, on purpose) or removed (the exception folded away). The
+// check is a pure function so the canary below can prove it fires.
+function expiredExceptions(lists, today) {
+  const out = [];
+  for (const [listName, map] of lists) {
+    for (const [key, entry] of map) {
+      const expires = entry && entry.expires;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(expires || '') || expires < today) {
+        out.push(`${listName}: ${key} (expires ${expires || 'unset'})`);
+      }
+    }
+  }
+  return out;
+}
+
+const GUARD_EXCEPTION_LISTS = [
+  ['membership name exceptions', MEMBERSHIP_NAME_EXCEPTIONS],
+  ['name fold exceptions', NAME_FOLD_EXCEPTIONS],
+  ['rsn-links direct readers', RSN_LINKS_DIRECT_READERS],
+  ['wom-group direct readers', WOM_GROUP_DIRECT_READERS],
+];
+
+test('every guard exception carries an expiry that has not passed', () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const expired = expiredExceptions(GUARD_EXCEPTION_LISTS, today);
+  assert.ok(expired.length === 0, `expired guard exception(s): ${expired.join('; ')}: renew the date on purpose or remove the exception`);
+});
+
+// Canaries (Dec 24, 2026, the adopted drift system): a guard that
+// stops catching its violation must fail the suite, so each guard
+// is proven against a planted tree in a temp folder. The plant is
+// removed with the folder; nothing is left behind in the repo.
+const os = require('node:os');
+
+function canaryRoot(files) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'structure-guard-canary-'));
+  for (const [rel, text] of Object.entries(files)) {
+    const p = path.join(root, rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, text);
+  }
+  return root;
+}
+
+test('canary: the shared-rule guard catches a planted name fold', () => {
+  const root = canaryRoot({
+    'src/rsn-links.js': 'module.exports = {};\n',
+    'src/plant.js': "const fold = (n) => String(n || '').trim().toLowerCase();\nmodule.exports = fold;\n",
+  });
+  try {
+    const bad = sharedRuleViolations(root).filter((v) => v.rule === 'rsn-name-fold' && v.rel === 'plant.js');
+    assert.ok(bad.length === 1, `the guard did not catch the planted name fold (violations: ${JSON.stringify(sharedRuleViolations(root))})`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('canary: the shared-rule guard catches a planted luck score', () => {
+  const root = canaryRoot({
+    'src/cards/luck.js': 'module.exports = {};\n',
+    'src/plant.js': 'function score(luck, dryness) { return Math.round(((luck - dryness + 1) / 2) * 100); }\nmodule.exports = score;\n',
+  });
+  try {
+    const bad = sharedRuleViolations(root).filter((v) => v.rule === 'luck-score' && v.rel === 'plant.js');
+    assert.ok(bad.length === 1, `the guard did not catch the planted luck score (violations: ${JSON.stringify(sharedRuleViolations(root))})`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('canary: the index guard catches planted unindexed surfaces', () => {
+  const root = canaryRoot({
+    'FEATURES.md': '# The Bot, Organized\n\nNothing named here yet.\n',
+    'src/index.js': "const DAILY = [{ name: 'canary-job', periodMs: 1000 }];\nconst cmd = new SlashCommandBuilder().setName('canarycmd');\nmodule.exports = { DAILY, cmd };\n",
+    'src/panel-plant.js': "const PANEL_KEY = 'canary-panel';\nmodule.exports = PANEL_KEY;\n",
+  });
+  try {
+    const gaps = indexGaps(root);
+    for (const want of ['command /canarycmd', 'job canary-job', 'panel canary-panel']) {
+      assert.ok(gaps.includes(want), `the index guard did not catch the planted ${want} (gaps: ${gaps.join(', ') || 'none'})`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('canary: the expiry check fires on an expired exception', () => {
+  const lists = [['canary list', new Map([['plant.js', { reason: 'canary', expires: '2000-01-01' }]])]];
+  const expired = expiredExceptions(lists, '2026-12-24');
+  assert.ok(expired.length === 1 && expired[0].includes('plant.js'), `the expiry check did not fire on the planted expired exception (got: ${expired.join('; ') || 'none'})`);
 });
 
 console.log(`structure-guard: ${passed} passed`);

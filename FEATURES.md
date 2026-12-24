@@ -12,8 +12,9 @@ as live must be live.
 ## The trunk (core - every branch hangs off these)
 
 - **Boot and routing** - `src/index.js`: starts the bot, registers the
-  14 slash commands, routes every button, select, modal, and message,
-  runs the ~35-step startup sweep and the two schedulers.
+  14 slash commands (the `command-registration` job), routes every
+  button, select, modal, and message, runs the ~35-step startup
+  sweep (the `startup-sweep` job) and the two schedulers.
 - **Routing tables** - `src/commands.js` (commands), `src/buttons.js`
   (buttons, selects, modals by prefix).
 - **Scheduling and health** - `src/jobs.js`, `src/job-status.js`,
@@ -88,7 +89,9 @@ branch quietly reading or writing one of these without saying so.
    but `src/teams.js` itself is still a ~3,963-line file holding the
    entire team finder, with the RSN re-export shim inside it
    (~lines 355-362); 19 files in `src/` still require
-   `src/teams.js`. No importer has been migrated off it yet.
+   `src/teams.js`. No importer has been migrated off it yet. The
+  `links-reconcile` job re-checks verified links and held posts
+  hourly.
 3. **The Wise Old Man group list** (`data/wom-group.json`) - refreshed
    daily from the WOM API by `src/website/friends.js` (`syncWomGroup`,
    ~line 129, written via `store.atomicWrite`); that file is the one
@@ -119,8 +122,9 @@ Commands: /kc /clog /profile /skills /total /compare /dry /gains
 shortcuts. Files: `src/cards/showoff.js`, `src/cards/gains.js`, `src/cards/luck.js`, `src/cards/activity.js`,
 `src/cards/wom.js`, `src/cards/runeprofile.js`, `src/cards/item-icons.js`, `src/cards/party-board.js`
 (shared PNG codec, font atlases, and icon assets for the card commands). Data: WOM cache,
-RuneProfile cache, gains snapshots, luck files, per-user card
-defaults. Connects to: WOM API, RuneProfile API, the card service
+RuneProfile cache, gains snapshots (kept by the `gains-snapshot`
+and `wom-gains` jobs), luck files (kept by the `luck-refresh`
+job), per-user card defaults. Connects to: WOM API, RuneProfile API, the card service
 (draws the pictures; plain embeds if it is down). Render engine:
 the card service lives in this repo at
 `services/card-service/card_service.py` (the source of truth),
@@ -204,7 +208,8 @@ Files: `src/wom-sync/wom-sync-alerts.js`, `src/wom-sync/rename-watch.js`
 (the daily rename watcher: a verified RSN follows its Wise Old Man
 player id across renames), and `src/wom-sync/sync-settled.js` (the
 settled-cases record staff rulings live in, read by the alerts and
-the role watch). Daily sweep plus join/leave triggers.
+the role watch). Daily sweep (the `wom-sync-sweep` job, with the
+`role-watch-sweep` running alongside it) plus join/leave triggers.
 Four case kinds: missing, rename, removal, applicant. Staff settle
 cases on the panel; settled names live in `sync-settled.json`. The
 bot never edits the WOM group.
@@ -238,7 +243,8 @@ card shaping for the staff thread panels), and `src/staff/staff-link.js`
 
 ### 12. Community extras
 Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,
-`src/community/bounty-verify.js` - proof checks), suggestions (`src/community/suggestions.js`),
+`src/community/bounty-verify.js` - proof checks; expired ones are
+swept by the `bounties-sweep` job), suggestions (`src/community/suggestions.js`),
 bump tool (`src/community/bump-tool.js`), event rosters (`src/community/roster.js`), self-serve
 role panels (config-driven), boost thanks (`src/community/boost-thanks.js`), the
 event calendar (`src/community/event-calendar.js`, Google Calendar).
@@ -247,7 +253,8 @@ event calendar (`src/community/event-calendar.js`, Google Calendar).
 The website reads a published contract, not the bot's data folder
 (Stage 7): `src/website/site-export.js` republishes the contract
 set (roster, ranks, champions, comp history, live comps, plugin
-codes, roles snapshot) as a versioned snapshot in
+codes, roles snapshot - published by the `roles-snapshot` job) as
+a versioned snapshot in
 `data/site-export/` - every file atomic, a `manifest.json` with
 the version, publish time, and a sha256 per file, written last.
 Any write to a contract source schedules a republish (debounced);
@@ -260,7 +267,7 @@ store the site API reads. **Plugin connect is OFF** (`pluginLive`
 flag, default false) and no plugin is released: the store is live
 infrastructure, the member feature is not. Website RSN-link requests
 land in `data/plugin-sync/link-requests/` and are applied every
-minute (`link-requests` job) by `src/website/link-requests.js`,
+minute (the `site-link-merge` job) by `src/website/link-requests.js`,
 which re-validates each request and applies it through the shared
 link store. The card population guard
 (`src/website/card-population.js`, `card-population` job, every
@@ -296,7 +303,8 @@ portrait route 404s.
   update of one player's Wise Old Man snapshot, with the daily
   count, name lock, and one-pull-at-a-time rules in one home.
 - **RuneProfile warm-up** - `src/profile-warm.js`: the daily sweep
-  that warms the website's tracked names in the RuneProfile cache.
+  (the `profiles` job) that warms the website's tracked names in
+  the RuneProfile cache.
 - **WOM warm-up** - `src/wom-warm.js`: the daily sweep that warms
   Wise Old Man stats for linked members outside the group.
 - **Thread keep-awake** - `src/thread-keepawake.js`: the daily
@@ -330,8 +338,10 @@ Removed from the trunk Dec 22, 2026:
   module stays on main: the Staff Hub reads its queue math.
 
 Dormant on main, named so nobody mistakes them for live doors:
-- Find-A-Team's panel (`teams.postTeamPanel`) - retired Dec 12, 2026.
-  The listings and the link store in the same file are live.
+- Find-A-Team's panel (`teams.postTeamPanel`, panel-store key
+  `team-panel`) - retired Dec 12, 2026.
+  The listings and the link store in the same file are live, and
+  the `teams-sweep` job clears expired listings hourly.
 - `src/competitions/wrapped-demo.js` is NOT in the box and is not
   dormant: it is live code the recap depends on; see branch 6.
 - Comp Week in a Box - not in this repo's main at all; it lives on
