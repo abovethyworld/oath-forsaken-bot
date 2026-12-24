@@ -267,7 +267,13 @@ test('cleanup notices: the day-7 close and a finished restore post nothing; a re
   const person = (id) => ({ id, guild, displayName: 'Gone', user: { username: 'gone', bot: false }, roles: { cache: new Collection(), add: async () => {} } });
   assert.deepStrictEqual(await lc.closeExpiredCases(client, guild, now), ['9201']);
   assert.strictEqual(await lc.onMemberRejoin(client, person('9202')), true, 'restored');
-  assert.ok(!sends.some((p) => /Gone/.test(p.content || '')), `no post for either: ${JSON.stringify(sends)}`);
+  // The assertion covers cleanup NOTICES (the Dec 21, 2026 rule).
+  // Case-card renders are a separate surface since Dec 24, 2026
+  // (leaver tracking design B): the leg gate gives a cardless
+  // case its card, and the card's own tests pin its posts. Filter
+  // the card renders out; every other post stays covered.
+  const notices = sends.filter((p) => !/^\*\*Leaver case —/.test(p.content || ''));
+  assert.ok(!notices.some((p) => /Gone/.test(p.content || '')), `no post for either: ${JSON.stringify(notices)}`);
   sends.length = 0;
   await lc.onMemberRejoin(client, person('9203'));
   assert.strictEqual(sends.length, 1);

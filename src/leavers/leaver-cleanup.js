@@ -59,7 +59,14 @@ const { loadLinks } = require('../membership');
 const { getRsnEntry, mutateRsnLinks } = require('../teams');
 const { addEntry: addCcEntry, removeEntriesForUser } = require('../cc-checklist');
 const { recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('./departed');
+const { logDeparture } = require('./departure-log');
+const caseCard = require('./case-card');
 const { ACCESS_ROLE_IDS, roleIdsOf } = require('../staff/role-watch');
+
+// Leave kinds whose undo is a staff decision, never an automatic
+// restore: a kick, a ban, and an unclassified leave (the audit log
+// could not be read, so nobody restores on a guess).
+const staffGatedKind = (kind) => kind === 'kick' || kind === 'ban' || kind === 'unknown';
 
 const CASES_FILE = path.join(__dirname, '..', '..', 'data', 'cleanup-cases.json');
 const RANKS_FILE = path.join(__dirname, '..', '..', 'data', 'rank-holders.json');
@@ -233,9 +240,21 @@ function stampOfferPosted(userId) {
 // case is already open). Never throws to its callers' detriment:
 // each outside step is guarded and logged, and the snapshot is
 // saved first so a half-finished open can still be restored.
+//
+// Every call writes one departure log line (Dec 24, 2026): the
+// outcome and, for a no-case outcome, the reason the gate read -
+// a skipped departure used to leave no mark anywhere (Gap 1 and
+// Gap 4 of the leaver tracking design). The case card opens at
+// the end of a successful open (src/leavers/case-card.js).
 async function openCase(client, guild, { userId, via, byId = null, member = null, leaveKind = null }) {
+  const logLine = (outcome, reason, name) => {
+    const best = name || displayNameOf(member, userId);
+    logDeparture({
+      userId, name: best === `user ${userId}` ? null : best, via, leaveKind, outcome, reason,
+    });
+  };
   try {
-    if (!guild || !userId) return null;
+    if (!guild || !userId) { logLine('error', 'no guild or user id'); return null; }
     // A restore of this same person may be mid-flight (leave ->
     // rejoin -> leave inside a few seconds). Wait for it to settle
     // so the snapshot below reads the finished state, not the
@@ -259,8 +278,14 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
     const hasRecord = !!rec && (rec.standing === 'member' || rec.standing === 'guest');
     const friendRoleId = config.roles && config.roles.friend;
     const hasFriendRole = !!member && !!friendRoleId && roleIdsOf(member).has(String(friendRoleId));
-    if (!hasRecord && !priorLink && !hasFriendRole) return null;
-    if (getCase(userId)) return null;
+    if (!hasRecord && !priorLink && !hasFriendRole) {
+      logLine('no-case', 'no tracked presence: no member or guest record, no RSN link, no Friend role');
+      return null;
+    }
+    if (getCase(userId)) {
+      logLine('already-open', 'a cleanup case is already open for this person');
+      return null;
+    }
 
     const name = displayNameOf(member, userId);
     const rsns = rsnsOf(userId);
@@ -377,10 +402,17 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
       // it, so the startup reconcile never re-posts the offer.
       if (posted) stampOfferPosted(userId);
     }
+    logLine('case-opened', null, name);
+    // The case card (Dec 24, 2026): one card per leaving in the
+    // leaver thread, legs seeded from this open's own writes. The
+    // card never fails the case - openCard guards itself.
+    await caseCard.openCard(client, guild, theCase, userId)
+      .catch((e) => console.error(`${TAG} case card open failed:`, e.message));
     console.log(`${TAG} case opened for ${userId} (${via})`);
     return theCase;
   } catch (err) {
     console.error(`${TAG} case open failed:`, err.message);
+    logLine('error', `case open failed: ${err.message}`);
     return null;
   }
 }
@@ -409,12 +441,19 @@ async function classifyLeave(member, opts = {}) {
   const windowMs = typeof opts.auditWindowMs === 'number' ? opts.auditWindowMs : 60 * 1000;
   try {
     const fetchLogs = opts.fetchAuditLogs || ((q) => guild.fetchAuditLogs(q));
-    for (const type of [AuditLogEvent.MemberKick, AuditLogEvent.MemberBanAdd]) {
+    // A ban is recorded as its own kind (Dec 24, 2026): the two
+    // are staff-gated alike at restore, but the record says which
+    // one it was. A ban usually also drops the member, yet it
+    // writes only the ban entry, so checking kick first is safe:
+    // a kick-only leave matches the kick pass, a ban matches the
+    // ban pass, and a leave with both reads as the kick that the
+    // log shows first.
+    for (const [type, kind] of [[AuditLogEvent.MemberKick, 'kick'], [AuditLogEvent.MemberBanAdd, 'ban']]) {
       const logs = await fetchLogs({ type, limit });
       const entries = logs && logs.entries ? [...logs.entries.values()] : [];
       const hit = entries.find((e) => e && e.target && String(e.target.id) === String(member.id)
         && Math.abs(Date.now() - (e.createdTimestamp || 0)) < windowMs);
-      if (hit) return 'kick';
+      if (hit) return kind;
     }
     return 'voluntary';
   } catch (err) {
@@ -438,6 +477,10 @@ async function onMemberLeave(client, member, opts = {}) {
     const back = await safeFetch(guild.members.fetch(member.id), 'leaver-cleanup leave recheck');
     if (back) {
       console.log(`${TAG} leave for ${member.id} skipped: they are already back in the server`);
+      logDeparture({
+        userId: member.id, name: displayNameOf(member, member.id), via: 'leave', leaveKind,
+        outcome: 'skipped-returned', reason: 'already back in the server when the leave was processed',
+      });
       return false;
     }
   }
@@ -482,11 +525,11 @@ async function onMemberRejoin(client, member) {
     if (!member || !member.id) return false;
     const theCase = getCase(member.id);
     if (!theCase) return false;
-    // Panel removals and kick/unclassified leaves are staff calls:
-    // their undo stays a staff tap on the offer. A plain voluntary
-    // leave restores itself.
+    // Panel removals and kick/ban/unclassified leaves are staff
+    // calls: their undo stays a staff tap on the offer. A plain
+    // voluntary leave restores itself.
     const staffGated = theCase.openedBy === 'panel'
-      || theCase.leaveKind === 'kick' || theCase.leaveKind === 'unknown';
+      || staffGatedKind(theCase.leaveKind);
     if (!staffGated) {
       const guild = member.guild || (client && client.guilds.cache.get(config.guildId));
       return restoreCase(client, guild, member.id, member);
@@ -619,6 +662,12 @@ async function restoreCase(client, guild, userId, member) {
       }
     }
 
+    // The case card gains its Returned section (Dec 24, 2026):
+    // the return lands on the same card, under the same proof
+    // rules, instead of the card vanishing with the case.
+    await caseCard.markReturned(client, guild, userId)
+      .catch((e) => console.error(`${TAG} case card return mark failed:`, e.message));
+
     events.emit('member.returned', { client, guild, userId });
     console.log(`${TAG} case restored for ${userId}`);
     return true;
@@ -661,7 +710,13 @@ function dropApplicationRecord(guild, userId) {
 // records, write the tombstone (no priorLink / priorRoleIds), delete the
 // live case. Nothing is posted to staff. A failure in the first two leaves the
 // case open. Idempotent; never throws. Returns the closed user ids.
-async function closeExpiredCases(client, guild, now = Date.now()) {
+// Thirty days: the hard archive for a case with a leg nobody can
+// finish (Design C's backstop - a banned account with a group
+// name nobody can remove, say). The archive records which legs
+// were unproven and posts one Bot Health entry; no pings.
+const HARD_ARCHIVE_MS = 30 * 24 * 3600 * 1000;
+
+async function closeExpiredCases(client, guild, now = Date.now(), deps = {}) {
   const closedIds = [];
   store.setHealthClient(client); // B20: hand Bot Health the client so queued corrupt-file alerts go out
   try {
@@ -681,7 +736,7 @@ async function closeExpiredCases(client, guild, now = Date.now()) {
           const present = await presenceOf(guild, userId);
           if (present === true) {
             console.log(`${TAG} day-7 close skipped for ${userId}: they are in the server`);
-            if (c.leaveKind !== 'kick' && c.leaveKind !== 'unknown') {
+            if (!staffGatedKind(c.leaveKind)) {
               let member = null;
               try {
                 member = await safeFetch(guild.members.fetch(userId), 'leaver-cleanup close presence fetch');
@@ -691,12 +746,28 @@ async function closeExpiredCases(client, guild, now = Date.now()) {
             continue;
           }
         }
+        // Leg gate (Dec 24, 2026, leaver tracking design B): the
+        // timer alone no longer closes a case. The case card is
+        // refreshed from the stores and live reads, and the case
+        // archives only when every leg reads Proven - the
+        // tombstone is written from the card and carries a proof
+        // time per leg. A case past thirty days with legs still
+        // unproven hard-archives instead, with the unproven legs
+        // recorded and one Bot Health entry (no pings).
+        const gate = await caseCard.legGate(client, guild, userId, c, deps);
+        const hardArchive = !gate.proven && now - c.openedAt >= HARD_ARCHIVE_MS;
+        if (!gate.proven && !hardArchive) {
+          console.log(`${TAG} day-7 close held for ${userId}: legs unproven (${gate.unproven.join(', ')})`);
+          continue;
+        }
         const rsns = Array.isArray(c.rsns) ? c.rsns : [];
         require('../website/plugin-connect').archiveRecordsFor(rsns);
         const closed = loadClosed();
         closed[userId] = {
           name: c.name, rsns, priorStanding: c.priorStanding, priorRank: c.priorRank,
           openedBy: c.openedBy, openedAt: c.openedAt, closedAt: now, closedBy: 'day-7 sweep',
+          legs: caseCard.cardLegProofs(userId),
+          ...(hardArchive ? { unprovenLegs: gate.unproven } : {}),
         };
         fs.mkdirSync(path.dirname(CLOSED_FILE), { recursive: true });
         atomicWrite(CLOSED_FILE, closed);
@@ -705,7 +776,17 @@ async function closeExpiredCases(client, guild, now = Date.now()) {
         saveCases(cases);
         closedIds.push(userId);
         dropApplicationRecord(guild, userId);
-        console.log(`${TAG} case closed for ${userId} (day-7)`);
+        caseCard.markClosed(userId, hardArchive ? 'hard-archive' : 'proven', hardArchive ? gate.unproven : null);
+        if (hardArchive) {
+          const label = { record: 'Membership record', link: 'RSN link', connectCode: 'Plugin connect code', ccRank: 'CC rank', roles: 'Server roles', group: 'Wise Old Man group', website: 'Website card', trackedSet: 'Tracked set', seniority: 'Seniority clock', card: 'Case card' };
+          await require('../bot-health').alertHealth(client, `case-hard-archive-${userId}`,
+            `Leaver case: ${c.name || `user ${userId}`} archived at thirty days with legs unproven: `
+            + `${gate.unproven.map((k) => label[k] || k).join(', ')}. The tombstone records the legs; the case card in the leaver thread carries the state.`)
+            .catch(() => {});
+          console.log(`${TAG} case hard-archived for ${userId} (30d, unproven: ${gate.unproven.join(', ')})`);
+        } else {
+          console.log(`${TAG} case closed for ${userId} (day-7, every leg proven)`);
+        }
       } catch (err) {
         console.error(`${TAG} day-7 close failed for ${userId}, case stays open:`, err.message);
       }
@@ -808,7 +889,7 @@ async function reconcileMembership(client, guild, opts = {}) {
   for (const [userId, c] of Object.entries(loadCases())) {
     if (!present.has(userId)) continue;
     const member = members.get(userId);
-    const staffGated = c.openedBy === 'panel' || c.leaveKind === 'kick' || c.leaveKind === 'unknown';
+    const staffGated = c.openedBy === 'panel' || staffGatedKind(c.leaveKind);
     if (staffGated) {
       if (opts.offerPanel && !c.offerPostedAt) {
         const posted = await postToChecklist(client, {
@@ -903,6 +984,9 @@ module.exports = {
   closeExpiredCases,
   reconcileMembership,
   classifyLeave,
+  staffGatedKind,
+  CLOSE_AFTER_MS,
+  HARD_ARCHIVE_MS,
   RECONCILE_MAX_LEAVES,
   RECONCILE_MIN_COVERAGE,
   CLOSED_FILE,

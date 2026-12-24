@@ -186,10 +186,15 @@ the old modules - a draining lane, not a second system.
 
 ### 8. Leavers and restores
 Files: `src/leavers/leaver-cleanup.js`, `src/leavers/departed.js`, `src/leavers/standing-reconcile.js`,
-`src/leavers/standing-watch.js`. A leave or a removal opens a case with a full
-snapshot; the link parks inside the case; rejoining restores
-standing, link, roles, and rank eligibility. Jobs: leaver-close (6h),
-leaver-reconcile (daily).
+`src/leavers/standing-watch.js`, `src/leavers/case-card.js` (one case card per
+leaving in the leaver thread: every leg Proven with its proof, Waiting with
+its owner, or Stuck past its age limit; the day-7 close reads the card, and
+the tombstone is written from it), `src/leavers/departure-log.js` (one line
+per departure the bot sees, with the outcome and the gate's reason). A leave
+or a removal opens a case with a full snapshot; the link parks inside the
+case; rejoining restores standing, link, roles, and rank eligibility, and
+the return lands on the same case card as a Returned section. Jobs:
+leaver-close (6h), leaver-reconcile (daily), case-cards (12h).
 
 ### 9. WOM Sync (drift watch)
 Files: `src/wom-sync/wom-sync-alerts.js`, `src/wom-sync/rename-watch.js`

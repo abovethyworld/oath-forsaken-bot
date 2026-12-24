@@ -1454,10 +1454,16 @@ function sec(name) {
       ok('cleanup: the leave sweep clears the leaver\'s other entries, RSN-keyed included (Dec 9 gate)',
         !entriesCl.some((e) => !e.userId) && !entriesCl.some((e) => e.newRank === 'Initiate'),
         JSON.stringify(entriesCl));
+      // The Dec 9 ruling covers the cleanup paragraph post. The
+      // case card (Dec 24, 2026, leaver tracking design B) is a
+      // separate surface in the same thread - its render carries
+      // a "Roles left the server" proof line - so card renders
+      // are filtered out here and pinned by the card's own tests.
+      const noticesCl = sentCl.filter((m) => !/^\*\*Leaver case —/.test((m && m.content) || ''));
       ok('cleanup: a leave posts no cleanup paragraph and no restore button (Dec 9 ruling)',
-        !sentCl.some((m) => typeof m.content === 'string' && m.content.includes('left the server'))
-        && !sentCl.some((m) => JSON.stringify(m.components || []).includes(`cleanup:restore:${UCL.leaver}`)),
-        JSON.stringify(sentCl.map((m) => m.content)));
+        !noticesCl.some((m) => typeof m.content === 'string' && m.content.includes('left the server'))
+        && !noticesCl.some((m) => JSON.stringify(m.components || []).includes(`cleanup:restore:${UCL.leaver}`)),
+        JSON.stringify(noticesCl.map((m) => m.content)));
       ok('cleanup: the leave announcement is the join-shaped one-line ping (Remove CC rank)',
         sentCl.some((m) => typeof m.content === 'string' && m.content.includes('New CC update needed')
           && m.content.includes(`<@${UCL.leaver}>`) && m.content.includes('Remove CC rank')),
@@ -1547,6 +1553,21 @@ function sec(name) {
       priorStanding: 'member', priorLink: { rsns: [rsn], active: rsn }, priorRank: 'Initiate', priorRoleIds: ['r1'],
     });
     const sent2 = [];
+    // The close is proof-driven since Dec 24, 2026 (leaver
+    // tracking design B): the sweep archives a case only when
+    // every leg reads Proven. This sandbox has no live reads, so
+    // the scenario injects the proving reads through the deps
+    // seam - a live group read with none of the names in it, a
+    // card probe finding no card built, an empty tracked set.
+    // "Posts nothing" assertions below cover staff notices; the
+    // case-card render is a separate surface, filtered out and
+    // pinned by the card's own tests.
+    const proveDeps2 = {
+      groupNames: [],
+      cardByName: { 'part2 young rsn': false, 'part2 old rsn': false, 'part2 fail rsn': false },
+      trackedNames: [], memberRoles: null,
+    };
+    const notices2 = () => sent2.filter((m) => !/^\*\*Leaver case —/.test((m && m.content) || ''));
     const thread2 = { send: async (o) => { sent2.push(o); return { id: 'p2' }; } };
     const client2 = { channels: { fetch: async () => thread2 }, guilds: { cache: new Map() } };
     const cases2 = () => (fs.existsSync(LC2.CASES_FILE) ? JSON.parse(fs.readFileSync(LC2.CASES_FILE, 'utf8')) : {});
@@ -1560,28 +1581,31 @@ function sec(name) {
         [U2.old]: mkCase2('Old', rsnO, 7 * DAY2),
       }));
 
-      await LC2.closeExpiredCases(client2, null, NOW2);
+      await LC2.closeExpiredCases(client2, null, NOW2, proveDeps2);
       ok('cleanup2: a 6d23h case is untouched',
         !!cases2()[U2.young] && fs.existsSync(PC2.recordPath(rsnY)) && !closed2()[U2.young]);
       const t2 = closed2()[U2.old];
-      ok('cleanup2: a 7d case leaves the live file',
+      ok('cleanup2: a 7d case with every leg proven leaves the live file',
         !cases2()[U2.old] && LC2.getCase(U2.old) === null);
       ok('cleanup2: tombstone has no priorLink or priorRoleIds',
         !!t2 && t2.closedBy === 'day-7 sweep' && t2.closedAt === NOW2 && t2.name === 'Old'
         && t2.priorStanding === 'member' && t2.priorRank === 'Initiate' && t2.openedBy === 'leave'
         && !('priorLink' in t2) && !('priorRoleIds' in t2), JSON.stringify(t2));
+      ok('cleanup2: the tombstone carries a proof time per leg (design B)',
+        !!t2 && !!t2.legs && typeof t2.legs.group.at === 'number' && typeof t2.legs.record.at === 'number',
+        JSON.stringify(t2 && t2.legs));
       ok('cleanup2: the plugin record moved to archive/',
         !fs.existsSync(PC2.recordPath(rsnO))
         && fs.existsSync(path.join(archiveDir2, path.basename(PC2.recordPath(rsnO)))));
       // Owner ruling, Dec 21, 2026: no staff action, no post.
-      ok('cleanup2: the day-7 close posts nothing to staff', sent2.length === 0, JSON.stringify(sent2));
+      ok('cleanup2: the day-7 close posts nothing to staff', notices2().length === 0, JSON.stringify(notices2()));
 
       const casesBefore2 = fs.readFileSync(LC2.CASES_FILE, 'utf8');
       const closedBefore2 = fs.readFileSync(LC2.CLOSED_FILE, 'utf8');
-      await LC2.closeExpiredCases(client2, null, NOW2 + 1000);
+      await LC2.closeExpiredCases(client2, null, NOW2 + 1000, proveDeps2);
       ok('cleanup2: a second sweep changes nothing',
         fs.readFileSync(LC2.CASES_FILE, 'utf8') === casesBefore2
-        && fs.readFileSync(LC2.CLOSED_FILE, 'utf8') === closedBefore2 && sent2.length === 0);
+        && fs.readFileSync(LC2.CLOSED_FILE, 'utf8') === closedBefore2 && notices2().length === 0);
 
       // Forced archive failure: the case stays open.
       const orig2 = PC2.archiveRecordsFor;
@@ -1592,13 +1616,13 @@ function sec(name) {
         const c = cases2();
         c[U2.fail] = mkCase2('Fail', rsnF, 8 * DAY2);
         fs.writeFileSync(LC2.CASES_FILE, JSON.stringify(c));
-        await LC2.closeExpiredCases(client2, null, NOW2);
+        await LC2.closeExpiredCases(client2, null, NOW2, proveDeps2);
       } finally {
         PC2.archiveRecordsFor = orig2;
         console.error = errOrig2;
       }
       ok('cleanup2: a failed archive keeps the case open',
-        !!cases2()[U2.fail] && !closed2()[U2.fail] && fs.existsSync(PC2.recordPath(rsnF)) && sent2.length === 0);
+        !!cases2()[U2.fail] && !closed2()[U2.fail] && fs.existsSync(PC2.recordPath(rsnF)) && notices2().length === 0);
 
       // Once closed, restore has nothing to act on and rejoin posts no offer.
       ok('cleanup2: getCase on a closed case is null (Restore answers already-closed)', LC2.getCase(U2.old) === null);

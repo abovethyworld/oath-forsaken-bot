@@ -243,6 +243,13 @@ client.once(Events.ClientReady, async (c) => {
     // boundary.
     { name: 'leaver-close', fn: () => require('./leavers/leaver-cleanup').closeExpiredCases(client, guildNow()), periodMs: 6 * jobs.HOUR_MS },
     { name: 'leaver-reconcile', fn: () => require('./leavers/leaver-cleanup').reconcileMembership(client, guildNow()) },
+    // Case cards walk twice a day (Dec 24, 2026, leaver tracking
+    // design B): every open case's card is refreshed from the
+    // stores and live reads, stuck legs surface, and returns are
+    // detected for closed cards. Leg events (case open, restore,
+    // the close gate) refresh the card on their own; this walk is
+    // the cadence that catches the legs nobody touches.
+    { name: 'case-cards', fn: () => require('./leavers/case-card').refreshAllCards(client, guildNow()), periodMs: 12 * jobs.HOUR_MS },
     { name: 'friends', fn: () => syncFriends(client) },
     { name: 'total-roles', fn: () => syncTotalRoles(client) },
     { name: 'wom-group', fn: () => syncWomGroup() },

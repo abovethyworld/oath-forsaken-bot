@@ -70,11 +70,20 @@ Object.assign(teams, {
 Object.assign(icons, { getItemIcon: async () => null });
 const store = require('../src/store');
 store.atomicWrite = () => {};
+const config = require('../src/config');
 const realRead = fs.readFileSync;
 fs.readFileSync = (file, ...rest) => {
   const f = String(file);
   if (f.endsWith('wom-group.json')) return JSON.stringify(TRACKED.map((rsn) => ({ rsn })));
-  if (/(lb-extras|friends|cold-seeds|membership|rsn-links)\.json$/.test(f)) { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; }
+  // Live claims for the tracked names (Dec 24, 2026, leaver
+  // tracking design C): 'Clan Member' is tracked through a
+  // member record and its live link, 'Clan Friend' through the
+  // friends file. The group list above carries both names too,
+  // but the group list alone is never a claim.
+  if (f.endsWith('membership.json')) return JSON.stringify({ [config.guildId]: { '111222': { standing: 'member', at: 1, via: 'test' } } });
+  if (f.endsWith('rsn-links.json')) return JSON.stringify({ '111222': { rsns: ['Clan Member'], active: 'Clan Member' } });
+  if (f.endsWith('friends.json')) return JSON.stringify([{ rsn: 'Clan Friend', discordId: '333444' }]);
+  if (/(lb-extras|cold-seeds)\.json$/.test(f)) { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; }
   return realRead(file, ...rest);
 };
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
