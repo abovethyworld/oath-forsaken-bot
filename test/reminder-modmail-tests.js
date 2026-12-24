@@ -703,6 +703,38 @@ check('panelPage cuts the full list into checklist pages; every person lands on 
   assert.strictEqual(panelPage(rows, -3).page, 0);
 });
 
+check('whoOf: one bracket group per row, the full list, active tagged (Dec 23, 2026)', () => {
+  // The live shapes from the owner's screenshot: the recorded
+  // display name carries its own bracket (the approval nickname
+  // is "Nickname [RSN]"), and the row used to print it AND the
+  // list bracket. Marc's row - a name with no bracket - already
+  // read right and is the control.
+  assert.strictEqual(
+    whoOf({ userId: '1', name: 'Casval [casval8]', rsns: 'casval8 (active), Casval7' }),
+    '**Casval** <@1> [casval8 (active), Casval7]',
+  );
+  assert.strictEqual(
+    whoOf({ userId: '2', name: 'Pearls [Dr.Tim]', rsns: 'PearlsToo' }),
+    '**Pearls** <@2> [PearlsToo]',
+    'a name bracket that is not the RSN comes off too: the list group is the one group',
+  );
+  assert.strictEqual(
+    whoOf({ userId: '3', name: 'Marc', rsns: 'Forma ultima (active), Hoadraeus, imHCIMmortal' }),
+    '**Marc** <@3> [Forma ultima (active), Hoadraeus, imHCIMmortal]',
+    'the control row renders exactly as before',
+  );
+  assert.strictEqual(
+    whoOf({ userId: '4', name: 'Kenna [sunshine4evr]', rsn: 'sunshine4evr' }),
+    '**Kenna** <@4> [sunshine4evr]',
+    'a single-RSN row drops the repeated bracket too',
+  );
+  assert.strictEqual(
+    whoOf({ userId: '5', name: 'Pearls [Dr.Tim]', rsn: null }),
+    '**Pearls [Dr.Tim]** <@5>',
+    'no list follows, so the name keeps its own bracket',
+  );
+});
+
 check('panel buttons: one page of Mark contacted buttons plus the checklist Prev/Next row', () => {
   const rows = bigRows();
   const page0 = buildPanelRows(rows, 0).map((r) => r.toJSON());

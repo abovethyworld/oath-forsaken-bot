@@ -16,6 +16,7 @@
 
 const { AttachmentBuilder } = require('discord.js');
 const showoff = require('../cards/showoff');
+const rsnLinks = require('../rsn-links');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -42,9 +43,17 @@ function fmtDayLong(day) {
   });
 }
 
+// Instants render on the house clock, America/New_York (Dec 23,
+// 2026 fix): a mark made on a December 23 evening ET read as
+// "December 24" because the day was taken in UTC, a day ahead of
+// the local date. fmtDayLong above stays UTC on purpose - its
+// input is a calendar day string, not an instant.
+const HOUSE_TIME_ZONE = 'America/New_York';
 function longDay(ms) {
   if (!Number.isFinite(ms)) return null;
-  return fmtDayLong(new Date(ms).toISOString().slice(0, 10));
+  return new Date(ms).toLocaleDateString('en-US', {
+    month: 'long', day: 'numeric', year: 'numeric', timeZone: HOUSE_TIME_ZONE,
+  });
 }
 
 function toneForAge(ms) {
@@ -60,35 +69,25 @@ function toneForStage(stage) {
   return 'overdue';
 }
 
-// One name per person: the display name, with the RSN in brackets
-// once where it differs. Rows can arrive with the name already
-// carrying the bracketed RSN; strip it (repeatedly) before adding
-// it once.
+// One name per person: the display name, with the RSN list in
+// brackets once. The rule (Dec 23, 2026, shared with the panel
+// embeds through src/rsn-links.js nameForList): a row carries
+// exactly one bracket group, and the group carries the list text
+// exactly as the shared list render produces it - so when a list
+// follows, the name's own trailing bracket groups come off first
+// (the approval nickname is "Nickname [RSN]", and a name bracket
+// that is not the list, like "Pearls [Dr.Tim]", doubles the same
+// way). A name that is only brackets falls back to the list; a
+// name equal to the list needs no bracket at all.
 function cleanWho(name, rsn) {
-  let n = typeof name === 'string' ? name.trim() : '';
   const r = typeof rsn === 'string' ? rsn.trim() : '';
+  let n = typeof name === 'string' ? name.trim() : '';
   if (r) {
-    // Drop every trailing bracket that repeats the RSN (rows can
-    // arrive pre-bracketed, sometimes twice), then add it back
-    // once, keeping the filed casing: "Odin [Bax Da Boy]" filed
-    // with "Bax da boy" linked is the same RSN shown once.
-    let filedBracket = null;
-    for (;;) {
-      const m = / \[([^\]]+)\]$/.exec(n);
-      if (!m || m[1].toLowerCase() !== r.toLowerCase()) break;
-      if (filedBracket === null) filedBracket = m[1];
-      n = n.slice(0, -m[0].length).trim();
-    }
-    if (filedBracket !== null) {
-      // When the name itself IS the RSN ("Ben Lad Iron" filed as
-      // "Ben Lad Iron [Ben Lad Iron]"), the bracket adds nothing.
-      if (!n) return filedBracket;
-      return n.toLowerCase() === r.toLowerCase() ? n : `${n} [${filedBracket}]`;
-    }
+    n = rsnLinks.nameForList(n);
+    if (!n) return r;
+    return n.toLowerCase() === r.toLowerCase() ? n : `${n} [${r}]`;
   }
-  if (!n) n = r;
-  if (!n) return 'Someone';
-  return r && r.toLowerCase() !== n.toLowerCase() ? `${n} [${r}]` : n;
+  return n || 'Someone';
 }
 
 function contactedNote(contacted, kind, userId) {

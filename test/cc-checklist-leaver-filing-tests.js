@@ -89,9 +89,14 @@ test('leaver filing: the case snapshot names the entry and stamps the RSN', asyn
   assert.strictEqual(entry('42').name, 'Not Niko [Not Niko]');
   assert.strictEqual(entry('42').filedRsn, 'Not Niko');
   const t = panelText();
-  assert.ok(t.includes('**Not Niko [Not Niko]** <@42> [Not Niko]'), t);
+  // One bracket group per row (Dec 23, 2026): the recorded name
+  // is the approval-nickname form "Not Niko [Not Niko]", and the
+  // row used to print the name bracket AND the list bracket. The
+  // name bracket comes off when the list follows.
+  assert.ok(t.includes('**Not Niko** <@42> [Not Niko]'), t);
   assert.ok(t.includes('Remove CC rank'), t);
-  assert.ok(pingText().includes('Not Niko [Not Niko]'), pingText());
+  assert.ok(pingText().includes('**Not Niko** <@42> [Not Niko]'), pingText(),
+    'the filing ping names the person the same way the row does: one bracket group');
 });
 
 test('reconcile heals a bare leaver entry from the open case', async () => {
@@ -112,7 +117,7 @@ test('reconcile heals a bare leaver entry from the open case', async () => {
   assert.strictEqual(entry('42').name, 'Not Niko [Not Niko]', 'name healed from the case');
   assert.strictEqual(entry('42').filedRsn, 'Not Niko', 'RSN healed from the case');
   const t = panelText();
-  assert.ok(t.includes('**Not Niko [Not Niko]** <@42> [Not Niko]'), t);
+  assert.ok(t.includes('**Not Niko** <@42> [Not Niko]'), t);
   assert.ok(!t.includes('**42**'), t);
   assert.strictEqual(healthPosts.length, 0, 'already alerted: no second post');
 });

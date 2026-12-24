@@ -19,8 +19,8 @@ const DAY = 24 * 60 * 60 * 1000;
 // ---- cleanWho -----------------------------------------------------------------
 {
   assert.strictEqual(staffCard.cleanWho('Gamma [Bud Curzon]', 'Bud Curzon'), 'Gamma [Bud Curzon]');
-  assert.strictEqual(staffCard.cleanWho('Odin [Bax Da Boy]', 'Bax da boy'), 'Odin [Bax Da Boy]',
-    'a filed bracket in different casing is the same RSN, shown once');
+  assert.strictEqual(staffCard.cleanWho('Odin [Bax Da Boy]', 'Bax da boy'), 'Odin [Bax da boy]',
+    'the bracket carries the list text exactly as the shared list render produces it, so the card and the embed rows agree word for word (Dec 23, 2026: the filed-casing bracket this pin used to expect made the two disagree)');
   assert.strictEqual(staffCard.cleanWho('Ben Lad Iron [Ben Lad Iron]', 'Ben Lad Iron'), 'Ben Lad Iron',
     'a name that is the RSN shows once, bracket dropped');
   assert.strictEqual(staffCard.cleanWho('Gamma [Bud Curzon] [Bud Curzon]', 'Bud Curzon'), 'Gamma [Bud Curzon]');
@@ -29,6 +29,35 @@ const DAY = 24 * 60 * 60 * 1000;
   assert.strictEqual(staffCard.cleanWho('', 'Solo'), 'Solo');
   assert.strictEqual(staffCard.cleanWho(null, null), 'Someone');
   ok('cleanWho: a name shows once, the RSN in brackets once');
+}
+{
+  // One bracket group with the full list (Dec 23, 2026), the
+  // live shapes from the Reminders screenshot: a name bracket
+  // that repeats the active RSN, and one that is not the RSN at
+  // all, both used to print alongside the list bracket.
+  assert.strictEqual(
+    staffCard.cleanWho('Casval [casval8]', 'casval8 (active), Casval7'),
+    'Casval [casval8 (active), Casval7]',
+  );
+  assert.strictEqual(staffCard.cleanWho('Pearls [Dr.Tim]', 'PearlsToo'), 'Pearls [PearlsToo]');
+  assert.strictEqual(staffCard.cleanWho('Pearls [Dr.Tim]', null), 'Pearls [Dr.Tim]',
+    'no list follows, so the name keeps its own bracket');
+  ok('cleanWho: one bracket group per row, carrying the full list');
+}
+{
+  // Dates of instants render on the house clock (Dec 23, 2026
+  // fix): an 8 PM ET mark is that evening's date, not the UTC
+  // day that has already rolled over.
+  const eveningET = Date.parse('2026-12-24T01:00:00Z'); // Dec 23, 2026, 8:00 PM ET
+  assert.strictEqual(staffCard.longDay(eveningET), 'December 23, 2026');
+  const rows = {
+    notApplied: [], guests: [],
+    goneQuiet: [{ userId: 'u4', name: 'Huddy', rsn: 'HooliganHud', mark: 30, days: 43, standing: 'Member', lastActive: null }],
+  };
+  const card = staffCard.reminderCard(rows, { 'gq:u4': { stage: 30, at: eveningET } }, Date.parse('2026-12-24T02:00:00Z'));
+  const entry = card.sections[0].groups[0].entries[0];
+  assert.ok(entry.facts.includes('contacted December 23, 2026'), entry.facts);
+  ok('longDay/reminderCard: a contacted mark shows its local (ET) date');
 }
 
 // ---- reminderCard -----------------------------------------------------------------

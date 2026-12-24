@@ -61,7 +61,7 @@ const { syncChampions } = require('./competitions/champions');
 const { syncCompetitions } = require('./competitions/competitions');
 const { warmMemberStats } = require('./wom-warm');
 const { onMemberLeave: onWomSyncLeave, onMemberRejoin: onWomSyncRejoin, startWomSyncAlerts } = require('./wom-sync/wom-sync-alerts');
-const { ensureReminderPanel, sweepReminders } = require('./reminders/reminder-panel');
+const { ensureReminderPanel, sweepReminders, armPanelRefresh, pokePanelRefresh } = require('./reminders/reminder-panel');
 const { ensureModmailPanel } = require('./conversations/modmail');
 // The one conversation engine (merge session 2, Dec 20, 2026): every
 // DM and Contact Staff / Modmail thread message goes through its
@@ -506,7 +506,11 @@ client.once(Events.ClientReady, async (c) => {
   // seeds open voice sessions, and runs its own tick/flush loop.
   require('./cards/activity').start(client);
   // Reminder panel: hourly sweep posts stage pings (owner only) and
-  // refreshes the panel (src/reminders/reminder-panel.js).
+  // refreshes the panel (src/reminders/reminder-panel.js). The
+  // change refresh is armed alongside it: every membership write
+  // (a standing change, a departure's 'left' mark) re-renders the
+  // panel at once through the store's change listener.
+  armPanelRefresh(client);
   // A skipped sweep (panel thread unreachable, member list
   // unavailable) returns false without throwing; turn that into a
   // recorded failure so job status never claims a success that did
@@ -898,6 +902,12 @@ client.on(Events.GuildMemberRemove, (member) => {
   // Runs after the WOM sync snapshot above, which reads the link
   // before the case parks it.
   onCleanupLeave(client, member).catch((e) => console.error('[leave] cleanup case failed:', e.message));
+  // Reminders panel: a departure takes the person off the panel
+  // at once, not at the next hourly sweep. The cleanup's 'left'
+  // mark pokes the panel through the store listener on its own;
+  // this poke covers the departure that writes no record (a
+  // not-applied holder of the marker role has none).
+  pokePanelRefresh();
   // Applications self-manage (Dec 9, 2026): an applicant who leaves
   // with an application still open has it closed by the recruit
   // flow itself - record cleared, WOM case cleared, thread stamped.

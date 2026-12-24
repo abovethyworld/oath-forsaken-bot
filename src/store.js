@@ -31,6 +31,23 @@ const MEMBERSHIP_FILE = path.join(__dirname, '..', 'data', 'membership.json');
 const pendingHealthAlerts = [];
 let healthClientRef = null;
 
+// Membership-change listener (Dec 23, 2026): every standing
+// write, clear and rollback restore below notifies the one
+// registered listener after the write lands. The Reminders panel
+// registers at startup (reminder-panel's armPanelRefresh) so a
+// removal - a standing change, or the 'left' mark a departure
+// writes - re-renders the panel from the live record at once
+// instead of waiting for the hourly sweep. Fire-and-forget: a
+// listener failure never reaches the writer.
+let membershipChangeListener = null;
+function setMembershipChangeListener(fn) {
+  membershipChangeListener = typeof fn === 'function' ? fn : null;
+}
+function noteMembershipChange(guildId, userId) {
+  if (!membershipChangeListener) return;
+  try { membershipChangeListener(guildId, userId); } catch { /* the writer never hears it */ }
+}
+
 function flushHealthAlerts(client) {
   if (client) healthClientRef = client;
   if (!healthClientRef || !pendingHealthAlerts.length) return;
@@ -287,6 +304,7 @@ module.exports = {
   storeExists,
   quarantineCorrupt,
   setHealthClient,
+  setMembershipChangeListener,
   _pendingHealthAlerts: pendingHealthAlerts,
   flushHealthAlerts,
   // ---- Tickets: { guildId: { byUser: { userId: channelId }, byChannel: { channelId: userId } } } ----
@@ -491,6 +509,7 @@ module.exports = {
     data[guildId] ??= {};
     data[guildId][userId] = { standing, at: Date.now(), via };
     saveJson(MEMBERSHIP_FILE, data);
+    noteMembershipChange(guildId, userId);
   },
   // The Website controls panel's hand fix: drop one member's
   // record entirely. Only ever run by a staff tap; nothing calls
@@ -499,6 +518,7 @@ module.exports = {
     const data = loadJson(MEMBERSHIP_FILE);
     if (data[guildId]) delete data[guildId][userId];
     saveJson(MEMBERSHIP_FILE, data);
+    noteMembershipChange(guildId, userId);
   },
   // ---- Exact standing snapshot/restore (promotion rollback) ----
   // A failed promotion must leave data/membership.json exactly as
@@ -533,6 +553,7 @@ module.exports = {
       if (map && !snapshot.guildExisted && !Object.keys(map).length) delete data[guildId];
     }
     this.atomicWrite(MEMBERSHIP_FILE, data);
+    noteMembershipChange(guildId, userId);
     return true;
   },
 

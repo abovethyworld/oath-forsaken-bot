@@ -131,7 +131,11 @@ function listTextOf(e, links) {
 function whoOf(e, links) {
   if (e.userId) {
     const rsn = listTextOf(e, links);
-    const name = typeof e.name === 'string' && e.name.trim() ? e.name.trim() : null;
+    const rawName = typeof e.name === 'string' && e.name.trim() ? e.name.trim() : null;
+    // One bracket group per row (Dec 23, 2026), the shared rule
+    // in src/rsn-links.js: when the list bracket follows, the
+    // recorded name's own trailing brackets come off first.
+    const name = rawName && rsn ? rsnLinks.nameForList(rawName) : rawName;
     if (name) return `**${name}** <@${e.userId}>${rsn ? ` [${rsn}]` : ''}`;
     if (e.unresolvable) {
       if (rsn) return `**${rsn}** <@${e.userId}>`;
@@ -548,8 +552,9 @@ async function reconcileEntryResolution(guild) {
     // instead of being swallowed.
     for (const e of toAlert) {
       const rsn = listTextOf(e, links);
-      const who = e.name
-        ? `**${e.name}**${rsn ? ` [${rsn}]` : ''}`
+      const alertName = e.name && rsn ? rsnLinks.nameForList(e.name) : e.name;
+      const who = alertName
+        ? `**${alertName}**${rsn ? ` [${rsn}]` : ''}`
         : (rsn ? `**${rsn}**` : `**${e.userId}**`);
       const sent = await require('./bot-health').alertHealth(
         guild.client,

@@ -203,9 +203,14 @@ function rsnListTextOf(userId, links) { return rsnLinks.rsnListTextOf(userId, li
 // that name a person in one short phrase. Fallbacks: the RSN as
 // the name, then the raw ID as bold text - never a bare mention.
 function whoOf(row) {
-  const name = row && typeof row.name === 'string' && row.name.trim() ? row.name.trim() : null;
+  const rawName = row && typeof row.name === 'string' && row.name.trim() ? row.name.trim() : null;
   const list = row && typeof row.rsns === 'string' && row.rsns.trim() ? row.rsns.trim() : null;
   const rsn = list || (row && typeof row.rsn === 'string' && row.rsn.trim() ? row.rsn.trim() : null);
+  // One bracket group per row (Dec 23, 2026): when the RSN list
+  // bracket follows, the display name's own trailing brackets
+  // (the approval nickname carries one) come off first, through
+  // the shared rule in src/rsn-links.js.
+  const name = rawName && rsn ? rsnLinks.nameForList(rawName) : rawName;
   if (name) return `**${name}** <@${row.userId}>${rsn ? ` [${rsn}]` : ''}`;
   if (rsn) return `**${rsn}** <@${row.userId}>`;
   return `**${row.userId}**`;
@@ -1009,6 +1014,39 @@ async function ensureReminderPanel(client) {
   return sweepReminders(client);
 }
 
+// Change-driven refresh (Dec 23, 2026 fix): the panel renders
+// from the live record on every sweep, but nothing told it to
+// re-render when a removal landed - a standing change or a
+// departure only reached the panel at the next hourly sweep, so
+// a person staff had already removed sat on the panel for up to
+// an hour. Now every membership write pokes this module through
+// the store's change listener (armed once at startup), and the
+// GuildMemberRemove handler pokes it directly for the departure
+// that writes no record (a not-applied holder of the marker role
+// has no record to mark 'left'). Pokes coalesce: a burst of
+// writes (a reconcile, a backfill) lands as one sweep a moment
+// after the last write, and the sweep's own signature check
+// keeps an unchanged panel from re-posting.
+let armedClient = null;
+let refreshTimer = null;
+const REFRESH_DEBOUNCE_MS = 1500;
+
+function pokePanelRefresh() {
+  if (!armedClient) return;
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    sweepReminders(armedClient).catch((err) => console.error(`${TAG} change refresh failed:`, err.message));
+  }, REFRESH_DEBOUNCE_MS);
+  if (refreshTimer.unref) refreshTimer.unref();
+}
+
+function armPanelRefresh(client) {
+  if (!client || armedClient) return;
+  armedClient = client;
+  store.setMembershipChangeListener(() => pokePanelRefresh());
+}
+
 module.exports = {
   TEXT,
   PANEL_THREAD_NAME,
@@ -1046,6 +1084,8 @@ module.exports = {
   buildPingMessage,
   sweepReminders,
   ensureReminderPanel,
+  armPanelRefresh,
+  pokePanelRefresh,
   handleReminderButton,
   findPanelThread,
   updatePanel,

@@ -83,6 +83,25 @@ function formatRsnList(list) {
   return items.map((x) => (x.active ? `${x.rsn.trim()} (active)` : x.rsn.trim())).join(', ');
 }
 
+// The name a row prints when the RSN list bracket follows it.
+// Server display names often carry a bracket of their own - the
+// approval auto-nickname is "Nickname [RSN]" - and a row that
+// appends the full list after such a name prints two bracket
+// groups ("Casval [casval8] [casval8 (active), Casval7]"). The
+// rule (Dec 23, 2026): a row carries exactly one bracket group,
+// the full list, so when a list follows, the name's own trailing
+// bracket groups come off. Callers apply this only when a list
+// actually follows; a name with no list keeps its brackets.
+function nameForList(name) {
+  let n = typeof name === 'string' ? name.trim() : '';
+  for (;;) {
+    const m = / \[([^\]]+)\]$/.exec(n);
+    if (!m) break;
+    n = n.slice(0, -m[0].length).trim();
+  }
+  return n;
+}
+
 function rsnListTextOf(userId, links) {
   return formatRsnList(rsnListOf(userId, links));
 }
@@ -282,7 +301,7 @@ function renameLinkedRsn(userId, oldRsn, newRsn) {
 
 module.exports = {
   LINKS_FILE, loadLinksSafe, loadLinksOrNull, activeRsnOf, activeRsnOfEntry, normRsnName,
-  rsnListOfEntry, rsnListOf, formatRsnList, rsnListTextOf,
+  rsnListOfEntry, rsnListOf, formatRsnList, rsnListTextOf, nameForList,
   loadRsnLinks, saveRsnLinks, getRsn, normalizeRsnEntry, getRsnEntry,
   mutateRsnLinks, addRsn, linkRsnQuiet, setActiveRsn, verifiedOwnerOf,
   otherLinkHolderOf, markVerified, removeRsn, renameLinkedRsn,

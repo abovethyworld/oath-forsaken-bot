@@ -8,6 +8,7 @@ const LINKS = {
   '3': { rsns: ['Alt One', 'Main Two'], active: 'Main Two' },
   '4': { rsn: 'Legacy' },
   '9': { rsns: ['aqui'], active: 'aqui' },
+  '10': { rsns: ['sunshine4evr', 'Laviella'], active: 'sunshine4evr' },
 };
 const storePath = require.resolve('../src/store');
 const realStore = require('../src/store');
@@ -115,6 +116,29 @@ test('batch message rows include [ActiveRSN] for linked winners', async () => {
   assert.ok(ping, 'ping message sent');
   assert.ok(ping.content.includes('- <@1> [RuneReap3r] - title set'), ping.content);
   assert.ok(ping.content.includes('- <@2> - title set'), ping.content);
+});
+
+// A member whose server display name carries its own bracket
+// (the approval nickname is "Nickname [RSN]"): the row used to
+// print the name bracket AND the list bracket. One bracket group
+// per row (Dec 23, 2026), the full list, active tagged.
+const bracketGuild = {
+  id: 'g',
+  client: {},
+  members: {
+    cache: new Map([['10', { id: '10', displayName: 'Kenna [sunshine4evr]' }]]),
+    fetch: async (id) => {
+      if (id === '10') return { id: '10', displayName: 'Kenna [sunshine4evr]' };
+      const e = new Error('Unknown Member'); e.code = 10007; throw e;
+    },
+  },
+};
+test('a bracketed display name renders one bracket group with the full list', async () => {
+  reset();
+  await cc.addEntry(bracketGuild, '10', 'None', 'Initiate');
+  const t = panelText();
+  assert.ok(t.includes('**Kenna** <@10> [sunshine4evr (active), Laviella]'), t);
+  assert.ok(!t.includes('Kenna [sunshine4evr] ['), t);
 });
 
 (async () => {
