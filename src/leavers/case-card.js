@@ -36,7 +36,7 @@ const path = require('path');
 const config = require('../config');
 const store = require('../store');
 const { entryRsns } = require('../membership');
-const { normRsnName } = require('../rsn-links');
+const { normRsnName, nameForList } = require('../rsn-links');
 
 const CARDS_FILE = path.join(__dirname, '..', '..', 'data', 'case-cards.json');
 const TAG = '[case-card]';
@@ -626,6 +626,25 @@ function legLine(key, leg, now, labels) {
   return `${label} — ${state}${owner}${note}`;
 }
 
+// The title both renders print: a display name and the RSN
+// list that follows it, or no list. The name comes through
+// staffNameOf, so the placeholder guard covers both renders -
+// a stored "user <id>" name never prints; the RSN carries the
+// card instead. When the list follows, the name goes through
+// the shared nameForList rule in src/rsn-links.js (the rule the
+// Reminders panel and the CC checklist follow): a recorded
+// nickname already carries its RSN in brackets ("Imoen
+// [ImoenImoen]"), so the name's own bracket comes off and the
+// title carries exactly one bracket group, the full list. A
+// list that is just the display name itself does not follow.
+function titleOf(card) {
+  const who = card.who || {};
+  const joined = (who.rsns || []).join(', ');
+  const base = staffNameOf(card);
+  const show = Boolean(joined) && joined !== base;
+  return { name: show ? nameForList(base) : base, rsns: show ? joined : '' };
+}
+
 // The full record render: every leg with its proof. This is
 // what the case record carries and what comes out when someone
 // asks for the proofs. The staff thread does NOT get this render
@@ -633,7 +652,7 @@ function legLine(key, leg, now, labels) {
 function renderCard(card) {
   const now = Date.now();
   const who = card.who || {};
-  const rsns = (who.rsns || []).join(', ');
+  const title = titleOf(card);
   const kindBits = [];
   if (who.openedBy === 'panel') kindBits.push('staff removal');
   else kindBits.push('server leave');
@@ -641,7 +660,7 @@ function renderCard(card) {
   else if (who.leaveKind === 'kick') kindBits.push('kick');
   else if (who.leaveKind === 'unknown') kindBits.push('leave kind unconfirmed');
   const lines = [];
-  lines.push(`**Leaver case — ${who.name || 'Unknown'}${rsns ? ` (${rsns})` : ''}**`);
+  lines.push(`**Leaver case — ${title.name}${title.rsns ? ` (${title.rsns})` : ''}**`);
   lines.push(`Left ${fmtDate(who.openedAt)} · ${kindBits.join(' · ')} · was ${who.priorRank || 'no rank'}, standing ${who.priorStanding || 'unknown'}`);
   for (const key of Object.keys(LEG_LABELS)) {
     if (card.legs && card.legs[key]) lines.push(legLine(key, card.legs[key], now, LEG_LABELS));
@@ -683,8 +702,7 @@ function staffNameOf(card) {
 function renderStaffCard(card) {
   const now = Date.now();
   const who = card.who || {};
-  const rsns = (who.rsns || []).join(', ');
-  const name = staffNameOf(card);
+  const title = titleOf(card);
   const kindBits = [];
   if (who.openedBy === 'panel') kindBits.push('staff removal');
   else kindBits.push('server leave');
@@ -692,7 +710,7 @@ function renderStaffCard(card) {
   else if (who.leaveKind === 'kick') kindBits.push('kick');
   else if (who.leaveKind === 'unknown') kindBits.push('leave kind unconfirmed');
   const lines = [];
-  lines.push(`**${name}${rsns && rsns !== name ? ` (${rsns})` : ''}**`);
+  lines.push(`**${title.name}${title.rsns ? ` (${title.rsns})` : ''}**`);
   lines.push(`Left ${fmtDate(who.openedAt)} · ${kindBits.join(' · ')} · was ${who.priorRank || 'no rank'}, standing ${who.priorStanding || 'unknown'}`);
 
   const openLines = (legs, labels) => Object.keys(labels)

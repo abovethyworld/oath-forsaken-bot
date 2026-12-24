@@ -85,8 +85,11 @@ stubModule('../src/membership', {
 stubModule('../src/rsn-links', {
   loadLinksSafe: () => clone(linksFixture),
   // case-card folds names through the rsn-links door; the stub
-  // passes the real fold through so the tests exercise it.
+  // passes the real fold through so the tests exercise it. The
+  // card titles go through the same door's nameForList rule;
+  // the real one passes through too.
   normRsnName: realRsnLinks.normRsnName,
+  nameForList: realRsnLinks.nameForList,
 });
 stubModule('../src/teams', {
   getRsnEntry: (userId) => {
@@ -429,6 +432,46 @@ test('the staff card falls back to the RSN when the recorded name is only an id'
   const text = cc.renderStaffCard(card);
   assert.ok(text.startsWith('**Ferric Niko**'), 'the RSN carries the card');
   assert.ok(!/1222683261457797121/.test(text), 'the raw id never renders');
+});
+
+function titleCard(name, rsns) {
+  return {
+    who: { name, rsns, openedAt: Date.now(), openedBy: 'leave', leaveKind: 'voluntary', banned: false, priorStanding: 'member', priorRank: 'Initiate' },
+    createdAt: Date.now(), messageId: null,
+    legs: {}, returned: null, closedAt: null, closeKind: null, unprovenLegs: null,
+  };
+}
+
+test('card titles carry one bracket group: a nickname name sheds its own bracket', async () => {
+  // The recorded name is the clan nickname form, "Nickname
+  // [RSN]": the title used to print the RSN twice, once in the
+  // name's brackets and once in the list. Through the shared
+  // nameForList rule the name's bracket comes off and the list
+  // is the one bracket group, on both renders.
+  const card = titleCard('Imoen [ImoenImoen]', ['ImoenImoen']);
+  assert.strictEqual(cc.renderStaffCard(card).split('\n')[0], '**Imoen (ImoenImoen)**',
+    'the staff title prints the RSN once');
+  const full = cc.renderCard(card);
+  assert.strictEqual(full.split('\n')[0], '**Leaver case — Imoen (ImoenImoen)**',
+    'the full title prints the RSN once');
+  assert.ok(!/\[ImoenImoen\]/.test(full), 'no bracketed copy of the RSN survives');
+
+  const multi = titleCard('Marc [Forma ultima]', ['Forma ultima', 'Hoadraeus']);
+  assert.strictEqual(cc.renderStaffCard(multi).split('\n')[0], '**Marc (Forma ultima, Hoadraeus)**',
+    'the one bracket group carries the full list');
+
+  const plain = titleCard('Wolf', ['Rolitin']);
+  assert.strictEqual(cc.renderStaffCard(plain).split('\n')[0], '**Wolf (Rolitin)**',
+    'a plain name renders as it always did');
+  assert.strictEqual(cc.renderCard(plain).split('\n')[0], '**Leaver case — Wolf (Rolitin)**');
+});
+
+test('the full render falls back like the staff render when the recorded name is only an id', async () => {
+  const card = titleCard('user 1222683261457797121', ['Ferric Niko']);
+  const full = cc.renderCard(card);
+  assert.strictEqual(full.split('\n')[0], '**Leaver case — Ferric Niko**',
+    'the RSN carries the full title, with no list doubling it');
+  assert.ok(!/1222683261457797121/.test(full), 'the raw id never renders on the full card either');
 });
 
 test('a fully proven case posts as one closing line on the staff card', async () => {
