@@ -59,6 +59,7 @@ const { loadLinks } = require('../membership');
 const { getRsnEntry, mutateRsnLinks } = require('../teams');
 const { addEntry: addCcEntry, removeEntriesForUser } = require('../cc-checklist');
 const { recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('./departed');
+const { normRsnName } = require('../rsn-links');
 const { logDeparture } = require('./departure-log');
 const caseCard = require('./case-card');
 const { ACCESS_ROLE_IDS, roleIdsOf } = require('../staff/role-watch');
@@ -130,7 +131,7 @@ function rsnsOf(userId) {
   const seen = new Set();
   for (const rsn of [...(entry.rsns || []), ...(entry.verified || [])]) {
     if (typeof rsn !== 'string' || !rsn.trim()) continue;
-    const key = rsn.trim().toLowerCase();
+    const key = normRsnName(rsn);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(rsn.trim());

@@ -22,6 +22,7 @@ const config = require('../src/config');
 const GID = config.guildId;
 const realStore = require('../src/store');
 const MEMBER_ROLE = '1576431386410221789';
+const realRsnLinks = require('../src/rsn-links');
 
 let membershipFixture = {};
 let casesFixture = {};
@@ -81,7 +82,12 @@ stubModule('../src/membership', {
   entryRsns: (e) => (e && Array.isArray(e.rsns) ? e.rsns : []),
   computeOwnerMap: () => new Map(),
 });
-stubModule('../src/rsn-links', { loadLinksSafe: () => clone(linksFixture) });
+stubModule('../src/rsn-links', {
+  loadLinksSafe: () => clone(linksFixture),
+  // case-card folds names through the rsn-links door; the stub
+  // passes the real fold through so the tests exercise it.
+  normRsnName: realRsnLinks.normRsnName,
+});
 stubModule('../src/teams', {
   getRsnEntry: (userId) => {
     const e = linksFixture[userId];

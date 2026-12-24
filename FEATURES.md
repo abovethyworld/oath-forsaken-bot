@@ -213,6 +213,11 @@ Files: `src/reminders/reminder-panel.js`, `src/reminders/not-in-clan.js`. Three 
 (not applied, guests, gone quiet), staged pings to the owner alone from
 the panel thread. Nothing is ever sent to the tracked people. The
 gone-quiet math is shared with the Quiet Roster (Owner Controls).
+The panel re-renders when membership changes: the store fires its
+membership-change listener on every membership write, the panel
+answers with a debounced refresh sweep, and a server departure
+pokes the same refresh, so a removal leaves the panel at once
+instead of on the next cycle.
 
 ### 11. Staff surfaces
 Panels: Staff Controls (`src/staff/staff-controls.js`: bounty reload, RSN link,
@@ -260,7 +265,11 @@ link store. The card population guard
 (`src/website/card-population.js`, `card-population` job, every
 3 hours) compares the bot's tracked names against the cards the
 site has actually built and raises a no-ping Bot Health entry
-when they diverge.
+when they diverge. Tracked follows one rule wherever it is
+derived: a name counts only while a live claim holds it, an RSN
+linked to a member-standing record or a friends-file entry. The
+WOM group list alone is never a claim, and a departed name drops
+out of the tracked set unless a live claim still holds it.
 
 ### 14. Look-portrait renderer (standalone service)
 Files: `renderer/poll.mjs` (the poller), `renderer/files.json` (the

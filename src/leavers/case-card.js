@@ -36,6 +36,7 @@ const path = require('path');
 const config = require('../config');
 const store = require('../store');
 const { entryRsns } = require('../membership');
+const { normRsnName } = require('../rsn-links');
 
 const CARDS_FILE = path.join(__dirname, '..', '..', 'data', 'case-cards.json');
 const TAG = '[case-card]';
@@ -72,7 +73,10 @@ const LEG_OWNERS = {
   groupAdd: 'the owner', rankState: 'CC Updaters', cardBuild: 'Website export', linkState: 'the member',
 };
 
-const fold = (n) => String(n || '').trim().toLowerCase();
+// The one RSN name fold lives in rsn-links (normRsnName); this
+// lane calls it like every other surface instead of keeping a
+// local copy with a narrower rule.
+const fold = (n) => normRsnName(n);
 
 // ---- Store ---------------------------------------------------------------
 

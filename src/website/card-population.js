@@ -23,12 +23,16 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const store = require('../store');
+const { normRsnName } = require('../rsn-links');
 
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'card-population.json');
 const ALERT_KEY = 'card-population';
 const MAX_NAMED = 15;
 
-const fold = (n) => String(n || '').trim().toLowerCase();
+// The one RSN name fold lives in rsn-links (normRsnName); this
+// guard calls it like every other surface instead of keeping a
+// local copy with a narrower rule.
+const fold = (n) => normRsnName(n);
 
 // The divergence, pure: tracked names with no built card, in
 // tracked order. `built` is the set of folded names the probe
