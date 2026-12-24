@@ -727,11 +727,11 @@ function saveState(state) {
 
 // Everyone currently tracked, in panel order (not applied, then
 // guests, then gone quiet): every person the panel lists, each of
-// whom the standing panel shows a button for on their page. Each
-// carries `num`, the entry number the panel prints on their line -
+// whom their card shows a named button for on their page. Each
+// carries `num`, the entry number the card prints on their line -
 // the same running count buildEmbed uses (the Gone quiet section
-// numbers its own rows from 1) - so their button can carry the
-// number and the two can never disagree.
+// numbers its own rows from 1) - so the embed, the card picture
+// and the page cut can never disagree about who sits where.
 function trackedPeople(rows) {
   let n = 0;
   return [

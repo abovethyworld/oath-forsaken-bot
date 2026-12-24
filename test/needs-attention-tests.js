@@ -174,6 +174,16 @@ async function runTests() {
     assert.strictEqual(r.gonequiet.url, r.reminders.url);
     ok('gone quiet: rows past a quiet mark only; oldest by largest days; links the Reminders panel');
 
+    // The split (Dec 24, 2026): once the panel state records the
+    // Gone Quiet card's own message, the hub's Gone Quiet button
+    // lands on that message, not the Reminders card's.
+    const sf = fixtures();
+    sf.reminderPanel.messageIdGq = idAt(NOW - 48 * DAY);
+    const sr = byKey(na.computeCounts(sf, { guildId: GUILD, now: NOW, nameFor }));
+    assert.strictEqual(sr.gonequiet.url, `https://discord.com/channels/${GUILD}/${sf.reminderPanel.threadId}/${sf.reminderPanel.messageIdGq}`);
+    assert.strictEqual(sr.reminders.url, `https://discord.com/channels/${GUILD}/${sf.reminderPanel.threadId}/${sf.reminderPanel.messageId}`);
+    ok('gone quiet: with its own card message recorded, the hub button links that message');
+
     for (const row of rows) {
       assert.ok(!ID_LIKE.test(row.oldestLabel || ''), `no user id in a label: ${row.oldestLabel}`);
     }
