@@ -476,11 +476,14 @@ async function refreshAllCards(client, guild, deps = {}) {
 async function ensureCardsForOpenCases(client, guild, deps = {}) {
   const cleanup = require('./leaver-cleanup');
   const done = [];
-  // A named proof override lands on the freshly opened card
-  // BEFORE the refresh: proofs are sticky, so the human read the
-  // migration names stays the leg's recorded proof instead of a
-  // later live read overwriting the attribution. The post-refresh
-  // pass below still covers a leg the refresh could not prove.
+  // A named proof override is the proof of record for its leg:
+  // the migration names a human read, and the card carries that
+  // read, with its time - even when a walker read has already
+  // proven the leg in the meantime (the named read is usually
+  // the earlier, truer proof; the walker merely confirmed it).
+  // Stickiness governs the walker's own reads, never this door.
+  // Applied before the refresh so the refresh cannot overwrite
+  // it, and again after, for a leg the refresh moved first.
   const applyOverrides = (userId, overrides) => {
     if (!overrides) return false;
     const cards = loadCards();
@@ -488,7 +491,7 @@ async function ensureCardsForOpenCases(client, guild, deps = {}) {
     if (!live) return false;
     let touched = false;
     for (const [key, o] of Object.entries(overrides)) {
-      if (live.legs[key] && live.legs[key].state !== 'Proven') {
+      if (live.legs[key] && (live.legs[key].proof !== o.proof || live.legs[key].at !== o.at)) {
         live.legs[key] = proven(o.at, o.proof);
         touched = true;
       }

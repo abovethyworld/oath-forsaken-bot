@@ -372,6 +372,23 @@ test('migration: a named proof override stays the recorded proof over a later li
   assert.strictEqual(card.legs.group.state, 'Proven');
   assert.strictEqual(card.legs.group.at, namedAt, 'the override time is the proof time');
   assert.ok(/8:35 PM ET/.test(card.legs.group.proof), 'the named read is the recorded proof, not the refresh read');
+
+  // A walker refresh never overwrites the recorded proof.
+  const walked = await cc.refreshCase(client, guild, 'u-mem', provingDeps);
+  assert.ok(/8:35 PM ET/.test(walked.legs.group.proof), 'the refresh kept the named proof');
+  // And the override is the proof of record even when a walker
+  // read already proved the leg with its own later read.
+  cardsFixture['u-mem'].legs.group = cc.proven(Date.now(), 'Live group read: a later walker confirmation');
+  const done2 = await cc.ensureCardsForOpenCases(client, guild, {
+    ...provingDeps,
+    legProofOverrides: {
+      'u-mem': { group: { at: namedAt, proof: 'Live group read at 8:35 PM ET: name out of the group' } },
+    },
+  });
+  assert.deepStrictEqual(done2, ['u-mem']);
+  const after = cc.getCard('u-mem');
+  assert.strictEqual(after.legs.group.at, namedAt, 'the named earlier read wins over the walker confirmation');
+  assert.ok(/8:35 PM ET/.test(after.legs.group.proof));
 });
 
 test('a guest return owes no card: the card leg proves with the reason', async () => {
