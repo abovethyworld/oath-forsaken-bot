@@ -165,4 +165,65 @@ test('wom-group.json is named in code only by its owners', () => {
   }
 });
 
+// RSN name fold door (Dec 24, 2026, the owner's "don't let this
+// happen again" after the fresh-eyes modular grade): one fold
+// decides RSN name matching, normRsnName in src/rsn-links.js
+// (case, underscores, and spacing folded the same way for every
+// caller). A src file that writes its own trim/lowercase fold
+// chain over a name grows a second copy of that rule, and copies
+// drift: the case-card and card-population copies the grade found
+// had already lost the underscore and whitespace folding. The
+// chain this scans for is the fold's shape in code (comments
+// stripped): toLowerCase and trim in one expression, in either
+// order, with any replaces between them. Delegating wrappers
+// (const fold = (n) => normRsnName(n); membership's normName,
+// notes' foldName, rsn-lookup's fold, cc-checklist's rsnKey)
+// carry no chain and never trip it, and folds of a different
+// shape (a slug fold, a strip-non-letters fold, a plain
+// toLowerCase comparison) are not this rule. The door's own
+// file is skipped. Every standing chain is listed below with an
+// exact count and its reason; the count is exact on purpose, so
+// adding a fold to a listed file, editing one of its listed
+// lines, or writing a fold anywhere else fails here until the
+// list is updated on purpose.
+const NAME_FOLD_OWNER = 'rsn-links.js';
+const NAME_FOLD_EXCEPTIONS = new Map([
+  ['staff/role-watch.js', { count: 1, reason: 'linkedRsns keys its RSN merge on rsn.trim().toLowerCase(): a pre-existing twin of leaver-cleanup\'s rsnsOf merge, named and deferred by the Dec 24, 2026 modular grade. A later pass folds linkedRsns into normRsnName and deletes this entry' }],
+  ['cards/wom.js', { count: 8, reason: 'WOM response cache keys (memberRsnKeys, the cache reads and player stores): written and read only inside this module with the same fold, so a key cannot drift against another lane. Pre-existing, cleared by the Dec 24, 2026 modular grade' }],
+  ['cards/runeprofile.js', { count: 8, reason: 'RuneProfile cache keys: written and read only inside this module with the same fold. Pre-existing, cleared Dec 24, 2026' }],
+  ['cards/showoff.js', { count: 3, reason: 'the rankedNames and isCold dedupe/seed keys inside this module\'s own derivations, plus the playerNameChoices autocomplete query: self-consistent keys and a substring query, never matched against another lane\'s fold. Cleared Dec 24, 2026' }],
+  ['refresh.js', { count: 2, reason: 'refresh lock and in-flight keys (peekRefresh, runRefresh): written and read only inside this module. Pre-existing, cleared Dec 24, 2026' }],
+  ['teams.js', { count: 1, reason: 'parseSizeInput folds a team-size input (mass or digits), not a name. Cleared Dec 24, 2026' }],
+  ['community/bounty.js', { count: 1, reason: 'the bounty target search query: a substring query over this module\'s own list, not identity matching. Cleared Dec 24, 2026' }],
+  ['community/bounty-verify.js', { count: 4, reason: 'item-name search and feed-text substring folds (itemIdsForName, findFeedHit, clogHasInPages): they search inside text and item lists and never key a store another lane reads. Cleared Dec 24, 2026' }],
+  ['competitions/wrapped-demo.js', { count: 1, reason: 'the demo card model\'s own lookup key, self-consistent inside the demo module. Pre-existing, cleared Dec 24, 2026' }],
+  ['competitions/wrapped-recap.js', { count: 1, reason: 'the recap slug fold: the chain runs on into a separator collapse ([\\s_-]+ to one space), a different rule from the name fold. Cleared Dec 24, 2026' }],
+]);
+
+const NAME_FOLD_CHAIN = /\.toLowerCase\(\)(?:\s*\.replace\([^()]*\))*\s*\.trim\(\)|\.trim\(\)(?:\s*\.replace\([^()]*\))*\s*\.toLowerCase\(\)/g;
+
+function nameFoldHits(text) {
+  const hits = [];
+  const re = new RegExp(NAME_FOLD_CHAIN.source, 'g');
+  let m;
+  while ((m = re.exec(text))) {
+    hits.push({ line: text.slice(0, m.index).split('\n').length, text: m[0].replace(/\s+/g, ' ') });
+  }
+  return hits;
+}
+
+test('no src file folds an RSN name outside the rsn-links door', () => {
+  for (const file of walkJs(SRC)) {
+    const rel = path.relative(SRC, file).split(path.sep).join('/');
+    if (rel === NAME_FOLD_OWNER) continue;
+    const hits = nameFoldHits(codeOnly(fs.readFileSync(file, 'utf8')));
+    const listed = NAME_FOLD_EXCEPTIONS.get(rel);
+    if (listed) {
+      assert.strictEqual(hits.length, listed.count, `${rel} holds name fold chain(s) at line(s) ${hits.map((h) => h.line).join(', ') || 'none'}, the guard lists ${listed.count} (${listed.reason}): if a listed fold moved or a new one landed, update the list here on purpose`);
+      continue;
+    }
+    assert.ok(hits.length === 0, `${rel}:${hits.length ? hits[0].line : '?'} writes its own RSN name fold (${hits.length ? hits[0].text : ''}): match names through normRsnName in src/rsn-links.js instead, or list an exception here with its reason`);
+  }
+});
+
 console.log(`structure-guard: ${passed} passed`);
