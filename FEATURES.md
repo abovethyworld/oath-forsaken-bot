@@ -241,7 +241,13 @@ transcript finder), Owner Controls (`src/staff/owner-controls.js` +
 apply stats, set standing, bounty, quiet roster, seniority hold,
 panel text, repost panels), Staff Hub (`src/staff/staff-hub.js`: one dashboard
 card reading every queue, including the retired Needs Attention
-math in `src/staff/needs-attention.js`). Also: /note and `src/staff/notes.js`,
+math in `src/staff/needs-attention.js`). The hub re-renders on any
+write to a store it displays, through the store's change door
+(`src/store.js` addStoreChangeListener, armed by `armHubRefresh`),
+with the 30-minute job as the backstop for counts that move with
+time alone; a change-driven refresh whose counts match the last
+render makes no edit. Its Reminders and Gone Quiet counts read the
+two cards' visible view (handled names are out of both). Also: /note and `src/staff/notes.js`,
 `src/staff/member-360.js`, `src/staff/rsn-lookup.js`, `src/staff/wipe.js`, `src/staff/permissions.js` (drift),
 `src/staff/quiet-roster.js` (the Owner Controls quiet roster, shared with
 Reminders), `src/staff/role-watch.js` (watches hand role moves and lines

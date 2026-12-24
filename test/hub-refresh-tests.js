@@ -1,0 +1,181 @@
+// Tests for the Staff Hub change-driven refresh (Dec 24, 2026):
+// the store's store-change door (every atomicWrite notifies with
+// the store's name, a listener failure never reaches the writer),
+// the hub's armed refresh (a write to a feeding store re-renders
+// the hub on the debounce; a write to any other store does not),
+// the unchanged-post guard (a poke whose counts match the last
+// render makes no edit; a moved count edits; a plain refresh
+// always renders), and the hub's count basis (Reminders and Gone Quiet
+// count the cards' visible view - handled names are out).
+// Run with: node test/hub-refresh-tests.js
+// The store runs against a temp data dir (db.setDataDir); the
+// Discord side is a fake channel. No real data/ reads or writes.
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-refresh-'));
+const db = require('../src/db');
+db.setDataDir(tmp);
+const store = require('../src/store');
+const hub = require('../src/staff/staff-hub');
+const na = require('../src/staff/needs-attention');
+const config = require('../src/config');
+
+const GUILD = config.guildId;
+const NOW = Date.UTC(2026, 11, 24, 12, 0, 0);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let passed = 0;
+function ok(name) { passed += 1; console.log(`ok ${passed} - ${name}`); }
+
+function fakeHub() {
+  const homeId = config.staffControls.parentChannelId;
+  const sent = []; const edits = []; const pins = [];
+  const msgs = new Map();
+  let n = 0;
+  const makeMsg = (payload) => {
+    const id = `m${++n}`;
+    const m = { id, payload, pin: async () => { pins.push(id); }, edit: async (p) => { edits.push({ id, p }); m.payload = p; return m; } };
+    msgs.set(id, m);
+    return m;
+  };
+  const channel = {
+    id: homeId,
+    send: async (p) => { const m = makeMsg(p); sent.push(m); return m; },
+    messages: {
+      fetch: async (id) => {
+        if (msgs.has(id)) return msgs.get(id);
+        const e = new Error('Unknown Message'); e.code = 10008; throw e;
+      },
+    },
+  };
+  const guild = { id: GUILD, members: { cache: new Map(), fetch: async () => new Map() } };
+  const client = {
+    guilds: { cache: new Map([[GUILD, guild]]) },
+    users: { cache: new Map() },
+    channels: { fetch: async (id) => (id === homeId ? channel : null) },
+  };
+  return { client, sent, edits, pins };
+}
+
+function queueFiles() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-refresh-q-'));
+  const qfiles = {};
+  for (const k of Object.keys(na.FILES)) {
+    qfiles[k] = path.join(dir, `${k}.json`);
+    fs.writeFileSync(qfiles[k], JSON.stringify({ [GUILD]: {} }));
+  }
+  return qfiles;
+}
+
+async function runTests() {
+  // ---- 1. the store-change door ------------------------------------------------
+  {
+    const seen = [];
+    const listener = (name) => seen.push(name);
+    store.addStoreChangeListener(listener);
+    store.addStoreChangeListener(() => { throw new Error('listener boom'); });
+    store.atomicWrite(path.join(tmp, 'cc-checklist.json'), { entries: [] });
+    store.atomicWrite(path.join(tmp, 'job-status.json'), { jobs: {} });
+    store.atomicWrite(path.join(os.tmpdir(), 'outside-the-data-dir.json'), { x: 1 });
+    assert.deepStrictEqual(seen, ['cc-checklist', 'job-status'],
+      'every named store write notifies with its name; a file outside the data dir does not; a throwing listener neither breaks the write nor starves the others');
+    store.removeStoreChangeListener(listener);
+    store.atomicWrite(path.join(tmp, 'cc-checklist.json'), { entries: [1] });
+    assert.deepStrictEqual(seen, ['cc-checklist', 'job-status'], 'a removed listener hears nothing more');
+    fs.rmSync(path.join(os.tmpdir(), 'outside-the-data-dir.json'), { force: true });
+    ok('store-change door: atomicWrite notifies by store name, fire-and-forget, removable');
+  }
+
+  // ---- 2. the feeding set --------------------------------------------------------
+  {
+    assert.deepStrictEqual([...hub.HUB_FEED_STORES].sort(), [
+      'activity', 'application-stats', 'applications', 'cc-checklist',
+      'conversations', 'join-dates', 'membership', 'modmail',
+      'reminder-panel', 'rsn-links', 'wom-sync-alerts',
+    ]);
+    ok('feeding set: exactly the stores the hub reads, named once');
+  }
+
+  // ---- 3. the armed refresh -------------------------------------------------------
+  {
+    const { client, sent } = fakeHub();
+    hub.armHubRefresh(client);
+    store.atomicWrite(path.join(tmp, 'job-status.json'), { jobs: {} });
+    await sleep(1900);
+    assert.strictEqual(sent.length, 0, 'a write to a store the hub does not read pokes nothing');
+    store.atomicWrite(path.join(tmp, 'cc-checklist.json'), { entries: [] });
+    store.atomicWrite(path.join(tmp, 'membership.json'), {});
+    store.atomicWrite(path.join(tmp, 'rsn-links.json'), {});
+    await sleep(2200);
+    assert.strictEqual(sent.length, 1, 'a burst of feeding writes lands as one hub post');
+    ok('armed refresh: feeding writes re-render the hub on the debounce, other writes do not');
+  }
+
+  // ---- 4. the unchanged-post guard --------------------------------------------------
+  {
+    const { client, sent, edits } = fakeHub();
+    const qfiles = queueFiles();
+    let rows = {
+      notApplied: [{ userId: 'u1', name: 'Grub', since: NOW - 86400000, stage: 3 }],
+      guests: [],
+      goneQuiet: [],
+    };
+    const loadRows = async () => ({ rows });
+    const png = Buffer.from([137, 80, 78, 71]);
+    const goodCard = async () => png;
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard }), true);
+    assert.strictEqual(sent.length, 1, 'first refresh posts');
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard, guarded: true }), true);
+    assert.strictEqual(edits.length, 0, 'a change-driven refresh whose counts match the last render makes no edit');
+    rows = { notApplied: [], guests: [], goneQuiet: [] };
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard, guarded: true }), true);
+    assert.strictEqual(edits.length, 1, 'a moved count edits the post');
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard }), true);
+    assert.strictEqual(edits.length, 2, 'a plain refresh (the button, the timer) re-renders even when nothing moved');
+    fs.rmSync(path.dirname(qfiles.checklist), { recursive: true, force: true });
+    ok('unchanged-post guard: same counts, no edit; moved counts, one edit; plain refresh always renders');
+  }
+
+  // ---- 5. the count basis ------------------------------------------------------------
+  {
+    const base = {
+      applications: {}, appStats: [], membership: {},
+      checklist: { entries: [] }, wom: null, modmail: null, conversations: null,
+      reminderRows: {
+        notApplied: [{ userId: 'n1', name: 'Grub', since: NOW - 86400000, stage: 3 }],
+        guests: [{ userId: 'g1', name: 'deth', since: NOW - 7 * 86400000, stage: 7 }],
+        goneQuiet: [{ userId: 'q1', name: 'Huddy', mark: 30, days: 40, standing: 'member', spell: 's1' }],
+      },
+    };
+    const ctx = { guildId: GUILD, now: NOW, nameFor: () => null };
+    const raw = na.computeCounts({ ...base, reminderPanel: { contacted: {} } }, ctx);
+    assert.strictEqual(raw.find((r) => r.key === 'reminders').count, 2, 'no contacted records: both rows count');
+    assert.strictEqual(raw.find((r) => r.key === 'gonequiet').count, 1, 'no contacted records: the quiet row counts');
+    const handled = na.computeCounts({
+      ...base,
+      reminderPanel: { contacted: { 'guest:g1': { stage: 7 }, 'gq:q1': { stage: 30, spell: 's1' } } },
+    }, ctx);
+    assert.strictEqual(handled.find((r) => r.key === 'reminders').count, 1,
+      'a guest handled at her stage leaves the hub count, as she left the card');
+    assert.strictEqual(handled.find((r) => r.key === 'gonequiet').count, 0,
+      'a quiet name handled at his mark leaves the hub count, as he left the card');
+    const resurfaced = na.computeCounts({
+      ...base,
+      reminderPanel: { contacted: { 'guest:g1': { stage: 3 } } },
+    }, ctx);
+    assert.strictEqual(resurfaced.find((r) => r.key === 'reminders').count, 2,
+      'a guest handled at an earlier stage counts again at the next stage, as on the card');
+    ok('count basis: the hub counts the cards\' visible view, handled names out, resurfaced names back');
+  }
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log(`\nhub-refresh-tests: ${passed} groups passed`);
+}
+
+runTests().then(() => process.exit(0)).catch((err) => {
+  console.error('hub-refresh-tests FAILED:', err);
+  process.exit(1);
+});

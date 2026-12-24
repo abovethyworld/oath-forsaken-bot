@@ -511,6 +511,12 @@ client.once(Events.ClientReady, async (c) => {
   // (a standing change, a departure's 'left' mark) re-renders the
   // panel at once through the store's change listener.
   armPanelRefresh(client);
+  // Staff Hub: the change refresh is armed alongside the panel's -
+  // every write to a store the hub displays re-renders the hub at
+  // once through the store's change door (staff-hub's
+  // armHubRefresh); the 30-minute job above stays as the backstop
+  // for counts that move with time alone.
+  require('./staff/staff-hub').armHubRefresh(client);
   // A skipped sweep (panel thread unreachable, member list
   // unavailable) returns false without throwing; turn that into a
   // recorded failure so job status never claims a success that did

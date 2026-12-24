@@ -226,7 +226,30 @@ function recordedMessageId(channelId) {
   return rec && rec.channelId === channelId ? rec.messageId || null : null;
 }
 
-async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows = null, fetchCard: get = null } = {}) {
+// Change-driven refresh (Dec 24, 2026): the stores whose writes
+// can move a hub number or label. A write to any of them, through
+// the store's one write door, pokes the debounced refresh below -
+// the same pattern the Reminders panel's membership listener uses,
+// widened to every feeding store through store's store-change
+// door. Gone Quiet stages and quiet marks also move with time;
+// no write fires then, so the 30-minute job stays as the backstop,
+// the same shape as the panel's hourly sweep.
+const HUB_FEED_STORES = new Set([
+  'applications', 'application-stats', 'membership',
+  'cc-checklist', 'wom-sync-alerts', 'modmail', 'conversations',
+  'reminder-panel', 'join-dates', 'rsn-links', 'activity',
+]);
+
+// The last queue rows this process rendered. A change-driven
+// refresh (the poke below, which passes guarded) whose computed
+// rows match them makes no Discord edit: a burst of writes that
+// moves nothing (a link merge, an activity tick) never churns the
+// post. Every other refresh - the Refresh button, the 30-minute
+// job, the boot step - renders as it always did, so the card's
+// refreshed stamp keeps its cadence.
+let lastRenderedSig = null;
+
+async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows = null, fetchCard: get = null, guarded = false } = {}) {
   try {
     const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
     if (!guild) return false;
@@ -240,6 +263,8 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     const stores = na.readStores(files);
     stores.reminderRows = await na.loadReminderRows(client, loadRows);
     const queueRows = na.computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
+    const sig = JSON.stringify(queueRows);
+    if (guarded && lastRenderedSig !== null && sig === lastRenderedSig) return true;
     const model = buildModel({ queueRows, now });
 
     let payload;
@@ -252,6 +277,7 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     const before = recordedMessageId(channel.id);
     const msg = await postOrEdit(channel, PANEL_KEY, payload);
     if (!msg) return false;
+    lastRenderedSig = sig;
     if (msg.id !== before && typeof msg.pin === 'function') {
       await msg.pin().catch((err) => console.error(`${TAG} pin failed:`, err.message));
     }
@@ -267,6 +293,32 @@ function refresh(client, opts) {
   const run = chain.then(() => doRefresh(client, opts));
   chain = run.catch(() => false);
   return run.catch(() => false);
+}
+
+// The armed refresh, mirroring the Reminders panel's
+// armPanelRefresh: index.js arms it once at startup with the
+// live client; every write to a feeding store then pokes a
+// 1.5s-debounced refresh, so a burst of writes lands as one
+// re-render and a handled name leaves the hub's counts in the
+// same short order the panel proved.
+const REFRESH_DEBOUNCE_MS = 1500;
+let armedClient = null;
+let refreshTimer = null;
+function pokeHubRefresh() {
+  if (!armedClient) return;
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    refresh(armedClient, { guarded: true }).catch(() => {});
+  }, REFRESH_DEBOUNCE_MS);
+  if (typeof refreshTimer.unref === 'function') refreshTimer.unref();
+}
+function armHubRefresh(client) {
+  if (!client || armedClient === client) return;
+  armedClient = client;
+  store.addStoreChangeListener((name) => {
+    if (HUB_FEED_STORES.has(name)) pokeHubRefresh();
+  });
 }
 
 async function handleStaffHubButton(interaction) {
@@ -291,4 +343,7 @@ module.exports = {
   renderEmbed,
   refresh,
   handleStaffHubButton,
+  armHubRefresh,
+  pokeHubRefresh,
+  HUB_FEED_STORES,
 };

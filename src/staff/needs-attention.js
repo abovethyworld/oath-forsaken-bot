@@ -57,7 +57,10 @@
 //    pings, no write to the sweep's state. Both jump to the Reminders
 //    panel thread (data/reminder-panel.json threadId) - since the
 //    Dec 24, 2026 split, each to its own card's message in it
-//    (messageId for Reminders, messageIdGq for Gone Quiet).
+//    (messageId for Reminders, messageIdGq for Gone Quiet). The
+//    counts follow the cards' visible view (Dec 24, 2026): a name
+//    handled at the stage or mark it sits on is off its card and
+//    out of these counts - see visibleReminderRows below.
 const {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -392,6 +395,32 @@ function countGoneQuiet(rows, { nameFor, now }) {
   return { items };
 }
 
+// The Reminders and Gone Quiet counters read the rows the two
+// cards actually show. loadRows hands back the raw rows; the
+// cards render reminder-panel's visibleRows (a stage row is
+// hidden while a contacted record exists at or above its stage, a
+// gone-quiet row while one sits at or above its mark in the same
+// spell). The hub counts the same view, fed with the panel's own
+// contacted record from the store set - before Dec 24, 2026 the
+// hub kept counting handled names the cards had dropped, so the
+// hub disagreed with both cards on the two queues worked from it.
+// Any failure falls back to the raw rows: a count never throws.
+function visibleReminderRows(s) {
+  const rows = s && s.reminderRows;
+  if (!isObj(rows)) return rows;
+  // A row set missing one of its three lists is the counters' own
+  // "unavailable" case; visibleRows would paper over it with
+  // empty lists, so leave malformed rows exactly as they were.
+  if (!Array.isArray(rows.notApplied) || !Array.isArray(rows.guests) || !Array.isArray(rows.goneQuiet)) return rows;
+  try {
+    const { visibleRows } = require('../reminders/reminder-panel');
+    const contacted = isObj(s.reminderPanel) && isObj(s.reminderPanel.contacted) ? s.reminderPanel.contacted : {};
+    return visibleRows(rows, contacted);
+  } catch {
+    return rows;
+  }
+}
+
 // The pure counts function. `stores` holds the parsed store contents
 // (null for a store that is missing or unreadable); `opts` carries
 // the guild id, the config to link from, the clock, and a name
@@ -457,8 +486,8 @@ function computeCounts(stores = {}, opts = {}) {
     checklist: () => countChecklist(s.checklist, ctx),
     wom: () => countWom(s.wom),
     modmail: () => countModmail(s.modmail, ctx, s.conversations),
-    reminders: () => countReminders(s.reminderRows, ctx),
-    gonequiet: () => countGoneQuiet(s.reminderRows, ctx),
+    reminders: () => countReminders(visibleReminderRows(s), ctx),
+    gonequiet: () => countGoneQuiet(visibleReminderRows(s), ctx),
   };
 
   return QUEUES.map((q) => {

@@ -48,6 +48,30 @@ function noteMembershipChange(guildId, userId) {
   try { membershipChangeListener(guildId, userId); } catch { /* the writer never hears it */ }
 }
 
+// Store-change listeners (Dec 24, 2026): the general door the
+// membership listener above is the first instance of. Every write
+// that lands through atomicWrite below notifies each registered
+// listener with the written store's name (null for a file that is
+// not a named data store). Consumers register for the stores they
+// display and re-render from the live record instead of waiting
+// for a timer: the Staff Hub arms on this door so a card-side
+// write moves the hub on its own. Fire-and-forget, like the
+// membership door: a listener failure never reaches the writer,
+// and a write with no listeners costs one Set size check.
+const storeChangeListeners = new Set();
+function addStoreChangeListener(fn) {
+  if (typeof fn === 'function') storeChangeListeners.add(fn);
+}
+function removeStoreChangeListener(fn) {
+  storeChangeListeners.delete(fn);
+}
+function noteStoreChange(name) {
+  if (!name || !storeChangeListeners.size) return;
+  for (const fn of [...storeChangeListeners]) {
+    try { fn(name); } catch { /* the writer never hears it */ }
+  }
+}
+
 function flushHealthAlerts(client) {
   if (client) healthClientRef = client;
   if (!healthClientRef || !pendingHealthAlerts.length) return;
@@ -169,6 +193,7 @@ function atomicWrite(file, data) {
     db.writeStore(name, data);
     if (db.isContractStore(name)) db.publishContract(name, data);
     noteExportWrite(file, name);
+    noteStoreChange(name);
     return;
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -191,6 +216,7 @@ function atomicWrite(file, data) {
     }
   }
   noteExportWrite(file, name);
+  noteStoreChange(name);
 }
 
 // Stage 7: a write to a website contract source schedules a
@@ -305,6 +331,8 @@ module.exports = {
   quarantineCorrupt,
   setHealthClient,
   setMembershipChangeListener,
+  addStoreChangeListener,
+  removeStoreChangeListener,
   _pendingHealthAlerts: pendingHealthAlerts,
   flushHealthAlerts,
   // ---- Tickets: { guildId: { byUser: { userId: channelId }, byChannel: { channelId: userId } } } ----
