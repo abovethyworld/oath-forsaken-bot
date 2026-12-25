@@ -273,8 +273,8 @@ function buildPanelEmbed() {
 
 function panelButtons() {
   return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('apply:type:member').setLabel('Join as Member').setStyle(ButtonStyle.Danger),
-    new ButtonBuilder().setCustomId('apply:type:guest').setLabel('Join as Guest').setStyle(ButtonStyle.Danger)
+    new ButtonBuilder().setCustomId('apply:type:member').setLabel('Join as Member').setStyle(ButtonStyle.Danger).setEmoji('⚔️'),
+    new ButtonBuilder().setCustomId('apply:type:guest').setLabel('Join as Guest').setStyle(ButtonStyle.Danger).setEmoji('👋')
   );
 }
 
