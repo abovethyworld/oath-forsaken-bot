@@ -432,6 +432,24 @@ test('no src file declares its own time lengths or day formatter outside the uti
 // where the index and the code disagreed, the index was corrected
 // (Dec 24, 2026: FEATURES.md now names all 35 jobs and the
 // team-panel key in their branches).
+//
+// Own-state panels (Dec 25, 2026, fix-everything batch): five
+// panels never register with the panel store - each keeps its
+// panel message id in its own state file - so the panel-store
+// patterns above never see them. They are enumerated from their
+// own registrations instead: the STATE_FILE / DATA_FILE constant
+// in each panel's own file names its panel record, and that name
+// is checked against FEATURES.md like every other panel key. The
+// file list below names the five own-state panels by their homes;
+// the panel names themselves come from the code, never from here.
+const OWN_STATE_PANEL_FILES = [
+  'reminders/reminder-panel.js',
+  'cc-checklist.js',
+  'wom-sync/wom-sync-alerts.js',
+  'staff/staff-controls.js',
+  'staff/owner-controls.js',
+];
+
 function surfacesFromCode(srcDir) {
   const commands = new Set();
   const jobs = new Set();
@@ -445,6 +463,12 @@ function surfacesFromCode(srcDir) {
     for (const m of text.matchAll(/const PANEL_KEY = '([a-z0-9-]+)'/g)) panels.add(m[1]);
     for (const m of text.matchAll(/postOrEdit(?:Many)?\(\s*[A-Za-z$_][\w$]*\s*,\s*`([a-z0-9-]+):/g)) panels.add(m[1]);
     for (const m of text.matchAll(/seedRecord\(\s*'([a-z0-9-]+)'/g)) panels.add(m[1]);
+  }
+  for (const rel of OWN_STATE_PANEL_FILES) {
+    const file = path.join(srcDir, rel);
+    if (!fs.existsSync(file)) continue;
+    const text = codeOnly(fs.readFileSync(file, 'utf8'));
+    for (const m of text.matchAll(/const (?:STATE_FILE|DATA_FILE) = path\.join\([^;]*'([a-z0-9-]+)\.json'\)/g)) panels.add(m[1]);
   }
   const indexFile = path.join(srcDir, 'index.js');
   if (fs.existsSync(indexFile)) {
@@ -559,6 +583,19 @@ test('canary: the index guard catches planted unindexed surfaces', () => {
     for (const want of ['command /canarycmd', 'job canary-job', 'panel canary-panel']) {
       assert.ok(gaps.includes(want), `the index guard did not catch the planted ${want} (gaps: ${gaps.join(', ') || 'none'})`);
     }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('canary: the index guard catches a planted own-state panel', () => {
+  const root = canaryRoot({
+    'FEATURES.md': '# The Bot, Organized\n\nNothing named here yet.\n',
+    'src/staff/staff-controls.js': "const path = require('node:path');\nconst STATE_FILE = path.join(__dirname, '..', '..', 'data', 'canary-own-panel.json');\nmodule.exports = STATE_FILE;\n",
+  });
+  try {
+    const gaps = indexGaps(root);
+    assert.ok(gaps.includes('panel canary-own-panel'), `the index guard did not catch the planted own-state panel (gaps: ${gaps.join(', ') || 'none'})`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

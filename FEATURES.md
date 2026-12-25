@@ -317,9 +317,11 @@ pokes the same refresh, so a removal leaves the panel at once
 instead of on the next cycle.
 
 ### 11. Staff surfaces
-Panels: Staff Controls (`src/staff/staff-controls.js`: bounty reload, RSN link,
+Panels: Staff Controls (`src/staff/staff-controls.js`, panel record
+`staff-controls-panel`: bounty reload, RSN link,
 calendar sync, notes, comp roster, force unlink, Member 360,
-transcript finder), Owner Controls (`src/staff/owner-controls.js` +
+transcript finder), Owner Controls (`src/staff/owner-controls.js`, panel
+record `owner-controls-panel`, +
 `src/staff/website-controls.js`: seniority sync, bot status, permission check,
 apply stats, set standing, bounty, quiet roster, seniority hold,
 panel text, repost panels), Staff Hub (`src/staff/staff-hub.js`: one dashboard
