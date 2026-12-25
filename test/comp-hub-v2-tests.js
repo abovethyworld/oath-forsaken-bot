@@ -34,7 +34,7 @@ const buttonIds = (p) => rowsOf(p).flatMap((r) => r.components.map((b) => b.cust
 
 function assertCardShape(p) {
   assert.strictEqual(p.flags, 32768, 'Components V2 flag');
-  assert.ok(!p.embeds, 'no embeds');
+  assert.deepStrictEqual(p.embeds, [], 'no embeds (the empty field also clears old embeds on an edit)');
   assert.ok(!p.content, 'no content field beside the flag');
   const c = containerOf(p);
   assert.strictEqual(c.type, 17);

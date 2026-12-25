@@ -262,7 +262,7 @@ test('command handler: defers, then edits in the drawn card with a Refresh butto
   const payload = ix.log[1][1];
   assert.strictEqual(payload.files.length, 1);
   assert.strictEqual(payload.files[0].name, 'comp.png');
-  assert.ok(!payload.embeds, 'no embed when the card service answers');
+  assert.deepStrictEqual(payload.embeds, [], 'no embed when the card service answers');
   const btn = payload.components[0].toJSON().components.find((x) => x.type === 1).components[0];
   assert.strictEqual(btn.custom_id, 'comphub:refresh:111');
   assert.strictEqual(btn.label, 'Refresh');

@@ -123,7 +123,7 @@ test('card service down: card-style text fallback with the headline lines, Refre
   const payload = ix.log[1][1];
   assert.ok(!payload.files || !payload.files.length, 'no picture');
   assert.deepStrictEqual(payload.attachments, [], 'a stale picture is cleared');
-  assert.ok(!payload.embeds, 'no embed in the new style');
+  assert.deepStrictEqual(payload.embeds, [], 'no embed in the new style');
   assert.ok(!payload.content, 'no content field beside the flag');
   assert.strictEqual(payload.flags, 32768);
   const c = payload.components[0].toJSON();

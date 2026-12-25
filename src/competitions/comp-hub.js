@@ -290,8 +290,13 @@ function buildPayload(data, { buf = null, rows = [], footLine = null } = {}) {
     container.addSeparatorComponents(new SeparatorBuilder());
     container.addActionRowComponents(...rows);
   }
+  // embeds: [] is load-bearing on the edit path: an edit that omits
+  // the field is read as keeping the message's old embeds, and
+  // Discord rejects embeds beside the V2 flag (50035, proven live at
+  // this surface's first deploy).
   const payload = {
     flags: MessageFlags.IsComponentsV2,
+    embeds: [],
     components: [container],
     allowedMentions: NO_PINGS,
   };
@@ -377,6 +382,7 @@ async function compCardPayload(data, userId, deps = {}) {
   container.addActionRowComponents(...rows);
   return {
     flags: MessageFlags.IsComponentsV2,
+    embeds: [],
     files: [],
     attachments: [],
     components: [container],
