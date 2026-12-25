@@ -2318,7 +2318,8 @@ async function replyPayload(message, rsn, payloadPromise) {
   const names = (Array.isArray(rsn) ? rsn : [rsn]).filter(Boolean);
   const cold = names.find((n) => isCold(n));
   if (!cold) {
-    await message.reply(await payloadPromise).catch(() => {});
+    const p = await payloadPromise;
+    await message.reply(p && p.flags ? hubMsg(p) : p).catch(() => {});
     return;
   }
   const loading = await message.reply(loadingText(cold)).catch(() => null);
@@ -2327,10 +2328,10 @@ async function replyPayload(message, rsn, payloadPromise) {
     // An edit keeps the old text unless it is replaced, so a card with
     // no line of its own clears the loading line. A new-style payload
     // (Surface 15) never takes a content field beside its flag.
-    const edited = await loading.edit(payload && payload.flags ? payload : { ...payload, content: payload.content || '' }).then(() => true).catch(() => false);
+    const edited = await loading.edit(payload && payload.flags ? hubMsg(payload) : { ...payload, content: payload.content || '' }).then(() => true).catch(() => false);
     if (edited) return;
   }
-  await message.reply(payload).catch(() => {});
+  await message.reply(payload && payload.flags ? hubMsg(payload) : payload).catch(() => {});
 }
 
 // The website share cards carry the same driest-item fact; the
@@ -4197,8 +4198,11 @@ async function slashReply(interaction, payloadPromise, names = []) {
   if (!deferred) return;
   // A new-style payload (Surface 15) never takes a content field
   // beside its flag; the cold path's loading line is cleared by the
-  // container edit itself.
-  await interaction.editReply(cold && !(payload && payload.flags) ? { ...payload, content: payload.content || '' } : payload).catch((e) => {
+  // container edit itself. The /profile payloads carry a local
+  // content mirror (read by the hub shell before posting), so the
+  // mirror comes off at this door: the live API rejects the pairing.
+  const out = payload && payload.flags ? hubMsg(payload) : payload;
+  await interaction.editReply(cold && !(payload && payload.flags) ? { ...out, content: out.content || '' } : out).catch((e) => {
     console.error('[slashReply] edit failed:', e && e.message);
   });
 }
@@ -6080,6 +6084,15 @@ async function hubPayload(rsn, userId, init = {}) {
 }
 
 function hubMsg(payload) {
+  // Card style (Surface 15): a new-style payload forwards whole,
+  // minus its local content mirror (the live API rejects a content
+  // field beside the new-style flag; the mirror is read locally by
+  // the hub shell and the card probes, never posted).
+  if (payload && payload.flags) {
+    const out = { ...payload, attachments: [] };
+    delete out.content;
+    return out;
+  }
   const msg = { content: payload.content || '', components: payload.components || [] };
   if (payload.files) { msg.files = payload.files; msg.attachments = []; }
   else { msg.files = []; msg.attachments = []; }
@@ -6525,4 +6538,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, v2TextFields, v2PictureFields, profileTextPayload, CARD_DOWN_FOOTER, HOUSE_RED, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, v2TextFields, v2PictureFields, profileTextPayload, CARD_DOWN_FOOTER, HOUSE_RED, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, hubMsg, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };

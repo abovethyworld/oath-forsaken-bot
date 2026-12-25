@@ -66,6 +66,17 @@ test('siteCardPayload shape: a built payload carries the gallery and the link mi
 
 const activity = require('../src/cards/activity');
 
+test('hubMsg: the posting door strips the content mirror, keeps flag, picture and frame', () => {
+  const payload = { ...showoff.v2PictureFields({ fileName: 'profile.png', firstText: '<https://example.com/x>' }), content: '<https://example.com/x>', files: [{ name: 'profile.png' }] };
+  const posted = showoff.hubMsg(payload);
+  assert.strictEqual(posted.flags, 32768);
+  assert.ok(!('content' in posted), 'no content field beside the flag (the live API rejects the pairing)');
+  assert.deepStrictEqual(posted.files.map((f) => f.name), ['profile.png']);
+  assert.strictEqual(posted.components.length, 1);
+  const classic = showoff.hubMsg({ content: 'line', components: [] });
+  assert.strictEqual(classic.content, 'line', 'classic payloads pass through unchanged');
+});
+
 test('activity fallback: the words stand as container text with the footer at the foot', () => {
   const body = {
     view: 'mine', name: 'Casey', msgRank: '#2', voiceRank: '#3',
