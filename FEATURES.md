@@ -444,11 +444,13 @@ at `/opt/oath-forsaken-renderer/` (it needs the host's Chromium; the
 bot's Docker image has none), not managed by the bot's autodeploy.
 What it does: renders saved character looks (outfit + design + pet)
 into the portraits the website, the Discord card, and the public
-routes serve. A save (or an editor preview) enqueues the look in the
-fitness Worker's D1 queue; this service polls that queue, renders
-each pending look with the render bundle beside it, and uploads the
-PNG back through the Worker into R2. Until a look is rendered its
-portrait route 404s.
+routes serve. The website, the bot, and this renderer all work
+through the clan API at oathforsaken.cc: a save (or an editor
+preview) records the look through that API, this service polls the
+API for pending looks, renders each one with the render bundle
+beside it, and returns the PNG through the same API. The fitness
+Worker is out of this path: its bot and public routes answer 404.
+Until a look is rendered its portrait route 404s.
 
 ### 15. Standalone live features (loose in `src/`, named here)
 
