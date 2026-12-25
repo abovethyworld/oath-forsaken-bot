@@ -1317,8 +1317,8 @@ async function handleDecision(interaction) {
         // approval. A closed DM never blocks the approval: the
         // public welcome above already carries the same lines.
         const nextSteps = buildApprovalNextSteps(target.id, linkedNames, type === 'guest');
-        if (nextSteps) {
-          await target.send({ content: nextSteps, allowedMentions: { parse: [] } })
+        if (nextSteps && target.user && typeof target.user.send === 'function') {
+          await target.user.send({ content: nextSteps, allowedMentions: { parse: [] } })
             .catch((e) => console.error('[recruit.js] approval next-steps DM failed:', e.message));
         }
       }
