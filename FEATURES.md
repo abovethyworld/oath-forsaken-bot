@@ -42,6 +42,25 @@ as live must be live.
   tools (`tools/migrate-to-sqlite.js`,
   `tools/export-from-sqlite.js`) moved to the box on Dec 24, 2026;
   see The box below.
+- **Panel store** - `src/panel-store.js`: where every stored panel's
+  message lives (`data/panel-messages.json`, keyed by panel name).
+  A panel refresh edits its stored message in place instead of
+  posting a second copy; a stored message deleted by hand falls
+  back to a fresh post and the record is rewritten.
+- **Shared guild cache** - `src/guild-cache.js`: one shared fetch of
+  the guild's members and channels (5-minute TTL, one in-flight
+  fetch shared by concurrent callers) so the startup jobs and the
+  periodic syncs do not each pull the whole server again.
+- **WOM rate limiter** - `src/wom-limiter.js`: the one door every
+  live Wise Old Man API request passes through. It enforces WOM's
+  Oct 25, 2026 caps (keyless 20/min, 500/hour, 3,000/day; keyed
+  100/min, 20,000/day), picked by whether `WOM_API_KEY` is set;
+  cached reads never touch it.
+- **Shared utilities** - `src/utils.js`: the shared helpers every
+  branch reads through (the house red, the permission and staff
+  checks, the one home for the minute/hour/day/month length
+  constants since the Dec 24, 2026 fold). A new shared helper
+  belongs here, not copied into a branch.
 - **Settings and wording** - `src/config.js` + `config.json`, with
   staff wording overrides in `data/panel-text.json` (Owner Controls).
   User IDs are not settings: the six member-keyed values (reminder
@@ -242,7 +261,12 @@ transcript finder), Owner Controls (`src/staff/owner-controls.js` +
 apply stats, set standing, bounty, quiet roster, seniority hold,
 panel text, repost panels), Staff Hub (`src/staff/staff-hub.js`: one dashboard
 card reading every queue, including the retired Needs Attention
-math in `src/staff/needs-attention.js`). The hub re-renders on any
+math in `src/staff/needs-attention.js`). The hub post stands in
+Discord's new card style (Components V2): the card picture in a
+red container, the four everyday queue links out front
+(Applications, CC Checklist, Reminders, Gone Quiet), WOM Sync
+and Modmail behind a More queues button that opens the rest of
+the list to the tapper alone, and Refresh. The hub re-renders on any
 write to a store it displays, through the store's change door
 (`src/store.js` addStoreChangeListener, armed by `armHubRefresh`),
 with the 30-minute job as the backstop for counts that move with
@@ -329,6 +353,11 @@ portrait route 404s.
 - **Join dates** - `src/join-dates.js`: the first-ever join date
   store the seniority clocks seed from, so ranks survive
   leave/rejoin cycles.
+- **Command usage** - `src/command-usage.js`: a counter per slash
+  command in `data/command-usage.json` (count, since, last used),
+  recorded on every invocation. The counts surface on the Bot
+  status embed (Owner Controls) so dead commands are visible
+  before a cleanup round instead of guessed at.
 
 ## The box (inactive, detached, kept)
 
