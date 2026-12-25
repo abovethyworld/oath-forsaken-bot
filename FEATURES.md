@@ -161,7 +161,11 @@ website's character service, which holds the character records
 
 ### 3. Guide
 Command: /help. Files: `src/guide/guide.js`, `src/guide/panel-text.js`. Wording source is
-the bundled `src/guide/guide-content.json` plus panel-text overrides.
+the bundled `src/guide/guide-content.json` plus panel-text overrides. The menu answers in
+the new card style (Components V2 container, house red): the banner picture in the gallery
+slot when the card service answers, the clan logo as a Section thumbnail at the responsive
+size (Medium Responsive) beside the title and intro, the command groups as text, and the
+same buttons inside the frame. The setup card behind View Setup Guide keeps its embed shape.
 
 ### 4. Applications
 Panel: Join as Member / Join as Guest. Files: `src/applications/recruit.js`,

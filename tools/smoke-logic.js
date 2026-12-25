@@ -1684,13 +1684,27 @@ function sec(name) {
   helpIx.deleteReply = async () => {};
   await GD.commands.find((c) => c.data.name === 'help').run(helpIx);
   const menuPayload = helpIx.replied;
-  const menuEmbedData = menuPayload && menuPayload.embeds && menuPayload.embeds[0]
-    && menuPayload.embeds[0].data;
-  const menuDesc = menuEmbedData && menuEmbedData.description;
+  // Surface 9 (Dec 25, 2026): the menu stands in the new card style.
+  // The smoke reads the container's text, its section thumbnail,
+  // and its button rows out of the raw payload.
+  const menuContainer = menuPayload && menuPayload.components && menuPayload.components[0]
+    && menuPayload.components[0].toJSON();
+  const menuTexts = [];
+  let menuThumb = null;
+  for (const comp of (menuContainer && menuContainer.components) || []) {
+    if (comp.type === 10) menuTexts.push(comp.content);
+    if (comp.type === 9) {
+      for (const sub of comp.components || []) if (sub.type === 10) menuTexts.push(sub.content);
+      if (comp.accessory && comp.accessory.type === 11) menuThumb = comp.accessory;
+    }
+  }
+  const menuDesc = menuTexts.length > 1 ? menuTexts.slice(1).join('\n') : null;
   ok('help: menu is the plain index with mention pills',
     !!menuDesc && menuPayload.ephemeral === true
-      && menuEmbedData.title === 'Help Menu'
-      && menuEmbedData.thumbnail && menuEmbedData.thumbnail.url === 'https://oathforsaken.cc/assets/server-icon-helm.gif'
+      && menuPayload.flags === 32768 && !menuPayload.embeds
+      && menuTexts[0] === '## Help Menu'
+      && menuThumb && menuThumb.media.url === 'https://oathforsaken.cc/assets/server-icon-helm.gif'
+      && menuThumb.size === 2
       && menuDesc.startsWith('Guides for everything are in the [Bot Guide](https://oathforsaken.cc/guide/).')
       && menuDesc.includes('**Look up a player**') && menuDesc.includes('**Bosses and drops**') && menuDesc.includes('**The clan**')
       // (no '**Your account**' group since Dec 14, 2026: its only entry was /unlink,
@@ -1710,10 +1724,12 @@ function sec(name) {
     !!menuDesc && !menuDesc.includes('Posts the bounty board with the current contracts.')
       && !/<\/bounty:\d+>|`\/bounty`/.test(menuDesc),
     menuDesc ? menuDesc.slice(0, 120) : 'no reply');
-  const menuRows = menuPayload ? compsOf(menuPayload) : [];
+  const menuRows = menuContainer
+    ? menuContainer.components.filter((c) => c.type === 1)
+      .map((r) => (r.components || []).map((c) => ({ id: c.custom_id || '', label: c.label || '', style: c.style, url: c.url })))
+    : [];
   const menuBtns = menuRows.flat();
-  const menuLinkUrl = menuPayload && menuPayload.components && menuPayload.components[1]
-    && menuPayload.components[1].toJSON().components[0].url;
+  const menuLinkUrl = menuRows.length > 1 && menuRows[1][0] ? menuRows[1][0].url : null;
   ok('help: menu buttons are Link RSN + setup first, then the guide link row',
     menuRows.length === 2
       && menuRows[0].length === 2 && menuRows[0][0].id === 'team:rsn'

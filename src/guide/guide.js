@@ -19,9 +19,17 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ContainerBuilder,
   EmbedBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
   PermissionFlagsBits,
+  SectionBuilder,
+  SeparatorBuilder,
   SlashCommandBuilder,
+  TextDisplayBuilder,
+  ThumbnailBuilder,
 } = require('discord.js');
 const { ZAMORAK_RED } = require('../utils');
 const { scheduleEphemeralDelete } = require('../auto-delete');
@@ -156,6 +164,63 @@ function menuEmbed() {
     .setDescription(parts.join('\n'));
 }
 
+// The menu in the new card style (Dec 25, 2026, Surface 9 of the
+// card-style run): one red container holding the banner picture in
+// the gallery slot when the card service answered, a Section with
+// the title as the heading and the Bot Guide intro beside the clan
+// logo, the three command groups as text under it, a divider, then
+// the same button rows. The words come from menuEmbed, the single
+// source, read back as JSON so the two forms can never drift. The
+// reply is ephemeral, so it converts by payload: no standing post,
+// no replacement pass.
+const HOUSE_RED = 0xA31621;
+
+// Thumbnail sizes (Discord's component reference, Dec 17, 2026):
+// Large Responsive 0, Large 1, Medium Responsive 2, Medium 3,
+// Small 4. The responsive values shrink the picture on their own
+// when the message has less room, such as on a phone, so the words
+// beside the picture keep the room. The logo is a mark beside the
+// title and the intro line, not the content, so it takes Medium
+// Responsive. The installed discord.js (14.27.0) exposes no size
+// setter and no size constant on ThumbnailBuilder, so the value
+// rides the builder's data, which the builder's toJSON carries
+// into the payload unchanged (pinned in test/help-v2-tests.js).
+const THUMBNAIL_SIZE_MEDIUM_RESPONSIVE = 2;
+
+function menuPayload(withBanner) {
+  const embed = menuEmbed().toJSON();
+  const parts = String(embed.description || '').split('\n\n');
+  const intro = parts.shift() || '';
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (withBanner) {
+    container.addMediaGalleryComponents(
+      new MediaGalleryBuilder().addItems(
+        new MediaGalleryItemBuilder().setURL('attachment://help.png'),
+      ),
+    );
+  }
+  container.addSectionComponents(
+    new SectionBuilder()
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(`## ${embed.title}`),
+        new TextDisplayBuilder().setContent(intro),
+      )
+      .setThumbnailAccessory(new ThumbnailBuilder({
+        media: { url: LOGO_URL },
+        size: THUMBNAIL_SIZE_MEDIUM_RESPONSIVE,
+      })),
+  );
+  for (const part of parts) {
+    if (part) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(part));
+  }
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(...menuButtons());
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+  };
+}
+
 function menuButtons() {
   return [
     new ActionRowBuilder().addComponents(
@@ -267,8 +332,7 @@ async function helpCommand(interaction) {
   const files = await helpBannerFile();
   await interaction.reply({
     ...(files ? { files } : {}),
-    embeds: [menuEmbed()],
-    components: menuButtons(),
+    ...menuPayload(!!files),
     ephemeral: true,
   });
   scheduleEphemeralDelete(interaction);
@@ -293,4 +357,4 @@ const commands = [
   },
 ];
 
-module.exports = { commands, handleHelpButton, setCommandIds, menuEmbed, menuButtons, MEMBER_GROUPS };
+module.exports = { commands, handleHelpButton, setCommandIds, menuEmbed, menuButtons, menuPayload, THUMBNAIL_SIZE_MEDIUM_RESPONSIVE, MEMBER_GROUPS };
