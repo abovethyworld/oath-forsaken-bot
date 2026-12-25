@@ -481,13 +481,15 @@ function sec(name) {
     const formModal = R.buildFormModal('iron').toJSON();
     ok('prelink: form modal keeps rsn, nickname, heard', formModal.components.length === 3 && formModal.custom_id === 'apply:modal:iron:none', String(formModal.custom_id));
     // Nickname warning (Nov 8, 2026): the nickname box in every type's
-    // form carries the locked placeholder; the other boxes carry none.
+    // form carries the locked placeholder. The RSN box carries the
+    // ruled placeholder (Dec 25, 2026); the heard box carries none.
     const nickText = 'This becomes your server nickname: Name [RSN]. Example: Mike [Durial321]';
+    const rsnText = 'Your in-game name. More than one? List them with commas between.';
     const nickOk = ['iron', 'main', 'guest'].every((tp) => {
       const m = R.buildFormModal(tp).toJSON();
       const byId = {};
       for (const row of m.components) for (const c of row.components) byId[c.custom_id] = c;
-      return byId.nickname && byId.nickname.placeholder === nickText && !byId.rsn.placeholder && !byId.heard.placeholder;
+      return byId.nickname && byId.nickname.placeholder === nickText && byId.rsn.placeholder === rsnText && !byId.heard.placeholder;
     });
     ok('nickname warning: placeholder on the nickname box, all types', nickOk);
     ok('prelink: main records main without a pick', R.recordBadgeFor({ type: 'main', linkState: 'verified', badgePicked: false, badge: null }) === 'main');
