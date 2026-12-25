@@ -22,17 +22,21 @@ const {
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
+  ContainerBuilder,
   EmbedBuilder,
+  MessageFlags,
   ModalBuilder,
   PermissionFlagsBits,
+  SeparatorBuilder,
+  TextDisplayBuilder,
   TextInputBuilder,
   TextInputStyle,
 } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
 const events = require('../events');
-const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, DAY_MS, HOUR_MS } = require('../utils');
-const { postOrEdit } = require('../panel-store');
+const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, safeFetchResult, DAY_MS, HOUR_MS } = require('../utils');
+const { recordFor, seedRecord, setRecord } = require('../panel-store');
 const { getStats } = require('../cards/wom');
 const { isOpenApplication } = require('./application-open');
 const { addRsn, setActiveRsn, verifiedOwnerOf, otherLinkHolderOf, setStatedBadge, syncModeRoles, BADGES } = require('../teams');
@@ -246,41 +250,135 @@ function buildFormModal(type, totalBracket) {
 // (member-join application channels removed 2026-10-11;
 // users apply via the #apply-here panel — no join hook needed)
 
-// Posts the 3-button application panel to a channel.
-// Used by setupApplications and by the Owner Controls Repost panels
-// flow (repostApplicationPanel below) for the #apply-here channel.
-async function postApplicationPanel(channel) {
-  // Ruled word for word by the owner, Nov 28, 2026. The Member entry
-  // carries the Initiate emoji (the owner's pick, Nov 28, 2026); the
-  // Guest entry keeps its crown.
-  const embed = new EmbedBuilder()
-    .setTitle('⛧ Clan Application ⛧')
+// ─── The Apply-Here panel (card style, Surface 11) ──────────────────
+// The panel's words, single source: ruled word for word by the
+// owner, Nov 28, 2026. The Member entry carries the Initiate emoji
+// (the owner's pick, Nov 28, 2026); the Guest entry keeps its crown.
+// buildPanelEmbed keeps the classic shape as the words' source (and
+// for the title scan below); panelPayload reads its title and
+// description back so the two forms can never drift.
+const HOUSE_RED = 0xA31621;
+const PANEL_TITLE = '⛧ Clan Application ⛧';
+
+function buildPanelEmbed() {
+  return new EmbedBuilder()
+    .setTitle(PANEL_TITLE)
     .setDescription(
       `<:initiate:${config.recruit?.memberEmojiId}> **Member** - As a member you have access to our full Discord, WOM comps and a personalized profile on our website, and you're an official member in our CC.\n\n` +
         `<:guest:${config.recruit?.guestEmojiId}> **Guest** - As a guest you have access to our Discord, you can view our website, and you can guest in our CC.`
     )
     .setColor(ZAMORAK_RED);
+}
 
-  const row = new ActionRowBuilder().addComponents(
+function panelButtons() {
+  return new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('apply:type:member').setLabel('Join as Member').setStyle(ButtonStyle.Danger),
     new ButtonBuilder().setCustomId('apply:type:guest').setLabel('Join as Guest').setStyle(ButtonStyle.Danger)
   );
-  await postOrEdit(channel, `applications:${channel.id}`, { embeds: [embed], components: [row] }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+}
+
+function panelPayload() {
+  const json = buildPanelEmbed().toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${json.title}`));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(json.description));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(panelButtons());
+  return { flags: MessageFlags.IsComponentsV2, components: [container] };
+}
+
+function isCardStyle(message) {
+  const flags = message && message.flags;
+  if (!flags) return false;
+  if (typeof flags.has === 'function') return flags.has(MessageFlags.IsComponentsV2);
+  return (Number(flags) & MessageFlags.IsComponentsV2) !== 0;
+}
+
+// A standing panel post carries the title either as its embed title
+// (pre-style) or inside its container text (converted).
+function carriesPanelTitle(message) {
+  if ((message.embeds || []).some((e) => e.title === PANEL_TITLE)) return true;
+  try {
+    return JSON.stringify((message && message.components) || []).includes('Clan Application');
+  } catch {
+    return false;
+  }
+}
+
+// Find the standing panel post when the record cannot point at it:
+// the panel-messages record for this panel stood missing live (the
+// Dec 24, 2026 health check's one paperwork gap), so the refresh
+// resolves the post from the channel itself and seeds the record,
+// the way the Repost panels door always did. Null when unreadable.
+async function findPanelPost(channel, authorId) {
+  try {
+    const msgs = await channel.messages.fetch({ limit: 25 });
+    if (!msgs) return null;
+    for (const m of msgs.values()) {
+      if (authorId && m.author && m.author.id !== authorId) continue;
+      if (carriesPanelTitle(m)) return m;
+    }
+  } catch { /* unreadable channel: no panel found */ }
+  return null;
+}
+
+// Posts the application panel to a channel, or refreshes the
+// standing one. Used by setupApplications and by the Owner Controls
+// Repost panels flow (repostApplicationPanel below) for the
+// #apply-here channel. A converted post edits in place; a pre-style
+// post is replaced once (Discord sets the new style at creation,
+// never by edit): the new post goes up, the record repoints to it,
+// a pin carries, and only then is the old post deleted. A transient
+// fetch error on the recorded post posts nothing, so a refresh can
+// never duplicate the panel.
+async function postApplicationPanel(channel) {
+  try {
+    const key = `applications:${channel.id}`;
+    const payload = panelPayload();
+    let existing = null;
+    const rec = recordFor(key);
+    if (rec && rec.channelId === channel.id && rec.messageId) {
+      const res = await safeFetchResult(channel.messages.fetch(rec.messageId), 'recruit panel fetch');
+      if (res.error && !res.gone) return null;
+      if (res.value) existing = res.value;
+    }
+    if (!existing) {
+      const authorId = channel.client && channel.client.user ? channel.client.user.id : null;
+      existing = await findPanelPost(channel, authorId);
+      if (existing) seedRecord(key, channel.id, existing.id);
+    }
+    if (existing && isCardStyle(existing)) {
+      await existing.edit(payload);
+      return existing;
+    }
+    if (existing) {
+      const sent = await channel.send(payload).catch(() => null);
+      if (!sent) return null;
+      setRecord(key, channel.id, sent.id);
+      if (existing.pinned) await sent.pin().catch(() => {});
+      await existing.delete().catch(() => {});
+      return sent;
+    }
+    const sent = await channel.send(payload).catch(() => null);
+    if (sent) setRecord(key, channel.id, sent.id);
+    return sent;
+  } catch (e) {
+    console.error("[recruit.js] Non-fatal error:", e.message);
+    return null;
+  }
 }
 
 // Repost-panels door (Dec 14, 2026): refresh the application panel
-// in its home channel (#apply-here, config.channels.applyHere). The
-// panel-store record is seeded from the live panel message first,
-// so the refresh edits it in place instead of posting a duplicate.
+// in its home channel (#apply-here, config.channels.applyHere).
+// postApplicationPanel resolves the standing post itself now (the
+// record first, then the channel scan with the record seeded), so
+// the refresh edits it in place instead of posting a duplicate.
 async function repostApplicationPanel(guild) {
   const channelId = config.channels && config.channels.applyHere;
   if (!channelId || !guild) return false;
   const channel = guild.channels.cache.get(channelId)
     || await guild.channels.fetch(channelId).catch(() => null);
   if (!channel) return false;
-  const { seedRecord, findPanelMessage } = require('../panel-store');
-  const existing = await findPanelMessage(channel, guild.client.user.id, '⛧ Clan Application ⛧');
-  if (existing) seedRecord(`applications:${channel.id}`, channel.id, existing.id);
   await postApplicationPanel(channel);
   return true;
 }
@@ -468,9 +566,104 @@ async function handleModePick(interaction, pick) {
   await showApplicationModal(interaction, p.type, null);
 }
 
+// The review card's words, single source: buildReviewEmbed keeps
+// the classic shape (the answer lines, the User / Account age /
+// Link state fields, the house red sidebar — the orange under-30
+// flip is gone); reviewCardPayload reads its words back into the
+// card style so the two forms can never drift. The classic post's
+// embed timestamp becomes a small subtext line at the foot of the
+// frame, the Event Calendar's shape (Surface 10).
+function buildReviewEmbed({ userTag, userId, typeLabel, questions, answers, ageDays, ageOk, minAgeDays, linkState, droppedCount }) {
+  const lines = [`**Application type:** ${typeLabel}`];
+  for (const q of questions || []) {
+    // Truncate answers to prevent embed overflow (description limit 4096)
+    const answer = String((answers || {})[q.id] || '').slice(0, 500);
+    lines.push(`**${q.label}:** ${answer}`);
+  }
+  return new EmbedBuilder()
+    .setTitle(`Application - ${userTag}`)
+    .setDescription(lines.join('\n').slice(0, 4000))
+    .addFields(
+      {
+        name: 'User',
+        value: `<@${userId}> (${userTag})`,
+      },
+      {
+        name: 'Account age',
+        value: ageOk ? `✅ ${ageDays} days (meets ${minAgeDays}-day minimum)` : `⚠️ **${ageDays} days** - under the ${minAgeDays}-day minimum`,
+      },
+      {
+        name: 'Link state',
+        value: linkStateFieldText(linkState, droppedCount),
+      }
+    )
+    .setColor(ZAMORAK_RED)
+    .setTimestamp();
+}
+
+function reviewButtons(userId, type, bracket) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`apply:approve:${userId}:${type}:${bracket || 'none'}`).setLabel('Accept').setStyle(ButtonStyle.Danger).setEmoji('✅'),
+    new ButtonBuilder().setCustomId(`apply:denyreason:${userId}:${type}:${bracket || 'none'}`).setLabel('Deny with Reason').setStyle(ButtonStyle.Secondary).setEmoji('📝'),
+    new ButtonBuilder().setCustomId(`apply:deny:${userId}:${type}:${bracket || 'none'}`).setLabel('Deny').setStyle(ButtonStyle.Danger).setEmoji('✖️')
+  );
+}
+
+function reviewCardPayload(embed, userId, type, bracket) {
+  const json = embed.toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${json.title}`));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(json.description));
+  for (const f of json.fields || []) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${f.name}**\n${f.value}`));
+  }
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(reviewButtons(userId, type, bracket));
+  if (json.timestamp) {
+    const unix = Math.floor(new Date(json.timestamp).getTime() / 1000);
+    if (Number.isFinite(unix)) {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# <t:${unix}:R>`));
+    }
+  }
+  return { flags: MessageFlags.IsComponentsV2, components: [container] };
+}
+
+// The decision stamp, in whichever style the starter stands in.
+// A converted starter keeps its words as container text: the
+// verdict fields land as labelled blocks where the divider stood,
+// the decision buttons come off, and the submit-time line stays at
+// the foot. A pre-style starter (an application submitted before
+// the card-style deploy and decided after) is stamped the classic
+// way, so no standing card is stranded by the conversion.
+function stampedCardPayload(componentsJson, fields) {
+  const raw = Array.isArray(componentsJson) ? componentsJson[0] : null;
+  if (!raw || typeof raw !== 'object') return null;
+  const container = JSON.parse(JSON.stringify(raw));
+  let comps = (container.components || []).filter((c) => c && c.type !== 1);
+  const verdict = (fields || []).map((f) => ({ type: 10, content: `**${f.name}**\n${f.value}` }));
+  const sepIdx = comps.findIndex((c) => c.type === 14);
+  if (sepIdx >= 0) comps.splice(sepIdx, 0, ...verdict);
+  else comps.push(...verdict);
+  while (comps.length && comps[comps.length - 1].type === 14) comps.pop();
+  container.components = comps;
+  return { flags: MessageFlags.IsComponentsV2, components: [container] };
+}
+
+async function stampStarterCard(starter, fields) {
+  if (!starter) return;
+  if (starter.embeds && starter.embeds.length > 0) {
+    const updated = EmbedBuilder.from(starter.embeds[0]);
+    for (const f of fields || []) updated.addFields(f);
+    await starter.edit({ embeds: [updated], components: [] });
+    return;
+  }
+  const json = typeof starter.toJSON === 'function' ? (starter.toJSON() || {}).components : starter.components;
+  const payload = stampedCardPayload(json, fields);
+  if (payload) await starter.edit(payload);
+}
+
 // Final step of the flow: the forum thread staff review, carrying the
-// same card as before plus the Link state field. The sidebar is house
-// red on every card now (the orange under-30 flip is gone).
+// same card as before plus the Link state field.
 async function finalizeApplication(interaction, p) {
   const t = appTypes()[p.type] || {};
   const guild = interaction.guild;
@@ -483,44 +676,26 @@ async function finalizeApplication(interaction, p) {
 
   const ageDays = accountAgeDays(interaction.user);
   const ageOk = ageDays >= (rc.minAccountAgeDays || 30);
-  const lines = [`**Application type:** ${t.label}`];
-  for (const q of t.questions || []) {
-    // Truncate answers to prevent embed overflow (description limit 4096)
-    const answer = String(p.answers[q.id] || '').slice(0, 500);
-    lines.push(`**${q.label}:** ${answer}`);
-  }
-  const embed = new EmbedBuilder()
-    .setTitle(`Application - ${interaction.user.tag}`)
-    .setDescription(lines.join('\n').slice(0, 4000))
-    .addFields(
-      {
-        name: 'User',
-        value: `<@${interaction.user.id}> (${interaction.user.tag})`,
-      },
-      {
-        name: 'Account age',
-        value: ageOk ? `✅ ${ageDays} days (meets ${rc.minAccountAgeDays}-day minimum)` : `⚠️ **${ageDays} days** - under the ${rc.minAccountAgeDays}-day minimum`,
-      },
-      {
-        name: 'Link state',
-        value: linkStateFieldText(p.linkState, p.dropped.length),
-      }
-    )
-    .setColor(ZAMORAK_RED)
-    .setTimestamp();
-
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`apply:approve:${interaction.user.id}:${p.type}:${p.bracket || 'none'}`).setLabel('Accept').setStyle(ButtonStyle.Danger).setEmoji('✅'),
-    new ButtonBuilder().setCustomId(`apply:denyreason:${interaction.user.id}:${p.type}:${p.bracket || 'none'}`).setLabel('Deny with Reason').setStyle(ButtonStyle.Secondary).setEmoji('📝'),
-    new ButtonBuilder().setCustomId(`apply:deny:${interaction.user.id}:${p.type}:${p.bracket || 'none'}`).setLabel('Deny').setStyle(ButtonStyle.Danger).setEmoji('✖️')
-  );
+  const embed = buildReviewEmbed({
+    userTag: interaction.user.tag,
+    userId: interaction.user.id,
+    typeLabel: t.label,
+    questions: t.questions || [],
+    answers: p.answers,
+    ageDays,
+    ageOk,
+    minAgeDays: rc.minAccountAgeDays,
+    linkState: p.linkState,
+    droppedCount: p.dropped.length,
+  });
+  const payload = reviewCardPayload(embed, interaction.user.id, p.type, p.bracket);
 
   // Anti-spoof: user ID is unspoofable, username alone can impersonate staff
   const threadName = `${t.label} App from ${interaction.user.username} [${interaction.user.id}]`;
   const thread = await forum.threads
     .create({
       name: threadName.slice(0, 100),
-      message: { embeds: [embed], components: [row] },
+      message: payload,
       reason: `Application from ${interaction.user.tag}`,
     })
     .catch(() => null);
@@ -849,13 +1024,11 @@ async function handleDenyReasonSubmit(interaction) {
     await thread.setName(`${base} - Denied`.slice(0, 100)).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
     try {
       const starter = await thread.fetchStarterMessage().catch(() => null);
-      if (starter && starter.embeds.length > 0) {
-        const orig = starter.embeds[0];
-        const updated = EmbedBuilder.from(orig).addFields(
+      if (starter) {
+        await stampStarterCard(starter, [
           { name: 'Denied', value: `by ${interaction.user.tag}` },
-          { name: 'Reason', value: reason }
-        );
-        await starter.edit({ embeds: [updated], components: [] }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+          { name: 'Reason', value: reason },
+        ]).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
       }
     } catch {}
     await thread.setLocked(true).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
@@ -1148,17 +1321,15 @@ async function handleDecision(interaction) {
     const verdict = decision === 'approve' ? 'Approved' : 'Denied';
     await thread.setName(`${base} - ${verdict}`.slice(0, 100)).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
 
-    // Edit the starter message to show who decided.
+    // Edit the starter message to show who decided, and remove the
+    // approve/deny buttons so it can't be decided twice.
     try {
       const starter = await thread.fetchStarterMessage().catch(() => null);
-      if (starter && starter.embeds.length > 0) {
-        const orig = starter.embeds[0];
-        const updated = EmbedBuilder.from(orig).addFields({
+      if (starter) {
+        await stampStarterCard(starter, [{
           name: verdict,
           value: `by ${interaction.user.tag}`,
-        });
-        // Remove the approve/deny buttons so it can't be decided twice.
-        await starter.edit({ embeds: [updated], components: [] }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+        }]).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
       }
     } catch {}
 
@@ -1337,6 +1508,13 @@ module.exports = {
   handleModalSubmit,
   commands,
   setupApplications,
+  postApplicationPanel,
+  buildPanelEmbed,
+  panelPayload,
+  buildReviewEmbed,
+  reviewCardPayload,
+  stampedCardPayload,
+  stampStarterCard,
   repostApplicationPanel,
   buildApplyStatsEmbed,
   handleApplicantLeave,

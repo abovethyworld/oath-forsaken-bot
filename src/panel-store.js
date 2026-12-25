@@ -107,6 +107,20 @@ function seedRecord(key, channelId, messageId) {
   return true;
 }
 
+// Record a panel message by overwriting any existing record: the
+// conversion door. A pre-style post is replaced once (Discord sets
+// the new style at creation, never by edit), and the record must
+// move to the replacement even when it already pointed at the old
+// post — seedRecord above only fills a gap, so a conversion that
+// relied on it would strand the record on the deleted post.
+function setRecord(key, channelId, messageId) {
+  if (!key || !channelId || !messageId) return false;
+  const all = loadAll();
+  all[key] = { channelId, messageId };
+  saveAll(all);
+  return true;
+}
+
 // Find a bot-posted panel message in a channel by its embed title,
 // scanning the most recent messages. Returns the message or null.
 async function findPanelMessage(channel, authorId, title) {
@@ -120,4 +134,4 @@ async function findPanelMessage(channel, authorId, title) {
   return null;
 }
 
-module.exports = { postOrEdit, postOrEditMany, seedRecord, findPanelMessage, recordFor };
+module.exports = { postOrEdit, postOrEditMany, seedRecord, setRecord, findPanelMessage, recordFor };

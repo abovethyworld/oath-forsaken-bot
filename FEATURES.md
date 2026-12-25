@@ -173,7 +173,13 @@ Panel: Join as Member / Join as Guest. Files: `src/applications/recruit.js`,
 (the one rule for "still waiting" - the Staff Hub, the leave handler,
 and WOM Sync all read it). Writes the membership record and pre-links
 RSNs on approval. Data: `applications.json`, `application-stats.json`,
-`badges.json`.
+`badges.json`. Card style (Surface 11): the Apply-Here panel post and
+the forum review card stand as Components V2 containers in the house
+red, the panel's words read back from buildPanelEmbed and the card's
+from buildReviewEmbed so the forms cannot drift, and the decision
+stamp lands in whichever style the starter stands in. The pick
+screens keep their content-plus-buttons shape (shared with the
+Become a Member door, which rewrites their button ids).
 
 ### 5. Tenure and seniority (ranks)
 Files: `src/ranks/tenure.js`, `src/ranks/seniority.js`, `src/ranks/role-sync-panel.js`. The clock

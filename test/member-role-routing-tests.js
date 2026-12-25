@@ -90,14 +90,23 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
       deferReply: async () => {}, editReply: async () => {}, channel,
     });
     assert.strictEqual(sent.length, 1);
-    const embed = sent[0].embeds[0].toJSON();
-    assert.strictEqual(embed.title, '⛧ Clan Application ⛧');
+    // Card style (Surface 11): the panel stands as a Components V2
+    // container; the words ride as text displays read back from
+    // buildPanelEmbed, and the buttons sit inside the frame.
+    const { MessageFlags } = require('discord.js');
+    assert.strictEqual(sent[0].flags, MessageFlags.IsComponentsV2);
+    assert.ok(!sent[0].embeds, 'no embed on the converted panel');
+    const container = sent[0].components[0].toJSON();
+    assert.strictEqual(container.accent_color, 0xA31621);
+    const texts = container.components.filter((c) => c.type === 10).map((c) => c.content);
+    assert.strictEqual(texts[0], '## ⛧ Clan Application ⛧');
     assert.strictEqual(
-      embed.description,
+      texts[1],
       `<:initiate:1558454896095797259> **Member** - As a member you have access to our full Discord, WOM comps and a personalized profile on our website, and you're an official member in our CC.\n\n` +
       `<:guest:${config.recruit.guestEmojiId}> **Guest** - As a guest you have access to our Discord, you can view our website, and you can guest in our CC.`
     );
-    const btns = sent[0].components[0].components.map((b) => b.toJSON());
+    const row = container.components.find((c) => c.type === 1);
+    const btns = row.components;
     assert.deepStrictEqual(btns.map((b) => [b.custom_id, b.label, b.style, b.emoji]), [
       ['apply:type:member', 'Join as Member', 4, undefined],
       ['apply:type:guest', 'Join as Guest', 4, undefined],
