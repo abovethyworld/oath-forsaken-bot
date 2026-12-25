@@ -88,7 +88,7 @@ test('FEATURES.md exists and names every branch folder', () => {
 // embed's freshness line; it never reads the record.
 const MEMBERSHIP_DOOR_FILES = new Set(['store.js', 'membership.js']);
 const MEMBERSHIP_NAME_EXCEPTIONS = new Map([
-  ['commands.js', { reason: 'owner status embed stats the file by name for a freshness line; never reads the record', expires: '2027-01-23' }],
+  ['commands.js', { reason: 'owner status embed stats the file by name for a freshness line; never reads the record', expires: '2027-02-22' }],
 ]);
 
 function walkJs(dir) {
@@ -230,15 +230,15 @@ test('friends.json is named in code only by its owner or a named direct reader',
 // listed file, editing one of its listed lines, or writing a fold
 // anywhere else fails here until the list is updated on purpose.
 const NAME_FOLD_EXCEPTIONS = new Map([
-  ['cards/wom.js', { count: 8, reason: 'WOM response cache keys (memberRsnKeys, the cache reads and player stores): written and read only inside this module with the same fold, so a key cannot drift against another lane. Pre-existing, cleared by the Dec 24, 2026 modular grade', expires: '2027-01-23' }],
-  ['cards/runeprofile.js', { count: 8, reason: 'RuneProfile cache keys: written and read only inside this module with the same fold. Pre-existing, cleared Dec 24, 2026', expires: '2027-01-23' }],
-  ['cards/showoff.js', { count: 3, reason: 'the rankedNames and isCold dedupe/seed keys inside this module\'s own derivations, plus the playerNameChoices autocomplete query: self-consistent keys and a substring query, never matched against another lane\'s fold. Cleared Dec 24, 2026', expires: '2027-01-23' }],
-  ['refresh.js', { count: 2, reason: 'refresh lock and in-flight keys (peekRefresh, runRefresh): written and read only inside this module. Pre-existing, cleared Dec 24, 2026', expires: '2027-01-23' }],
-  ['teams.js', { count: 1, reason: 'parseSizeInput folds a team-size input (mass or digits), not a name. Cleared Dec 24, 2026', expires: '2027-01-23' }],
-  ['community/bounty.js', { count: 1, reason: 'the bounty target search query: a substring query over this module\'s own list, not identity matching. Cleared Dec 24, 2026', expires: '2027-01-23' }],
-  ['community/bounty-verify.js', { count: 4, reason: 'item-name search and feed-text substring folds (itemIdsForName, findFeedHit, clogHasInPages): they search inside text and item lists and never key a store another lane reads. Cleared Dec 24, 2026', expires: '2027-01-23' }],
-  ['competitions/wrapped-demo.js', { count: 1, reason: 'the demo card model\'s own lookup key, self-consistent inside the demo module. Pre-existing, cleared Dec 24, 2026', expires: '2027-01-23' }],
-  ['competitions/wrapped-recap.js', { count: 1, reason: 'the recap slug fold: the chain runs on into a separator collapse ([\\s_-]+ to one space), a different rule from the name fold. Cleared Dec 24, 2026', expires: '2027-01-23' }],
+  ['cards/wom.js', { count: 8, reason: 'WOM response cache keys (memberRsnKeys, the cache reads and player stores): written and read only inside this module with the same fold, so a key cannot drift against another lane. Pre-existing, cleared by the Dec 24, 2026 modular grade', expires: '2027-02-22' }],
+  ['cards/runeprofile.js', { count: 8, reason: 'RuneProfile cache keys: written and read only inside this module with the same fold. Pre-existing, cleared Dec 24, 2026', expires: '2027-02-22' }],
+  ['cards/showoff.js', { count: 3, reason: 'the rankedNames and isCold dedupe/seed keys inside this module\'s own derivations, plus the playerNameChoices autocomplete query: self-consistent keys and a substring query, never matched against another lane\'s fold. Cleared Dec 24, 2026', expires: '2027-02-22' }],
+  ['refresh.js', { count: 2, reason: 'refresh lock and in-flight keys (peekRefresh, runRefresh): written and read only inside this module. Pre-existing, cleared Dec 24, 2026', expires: '2027-02-22' }],
+  ['teams.js', { count: 1, reason: 'parseSizeInput folds a team-size input (mass or digits), not a name. Cleared Dec 24, 2026', expires: '2027-02-22' }],
+  ['community/bounty.js', { count: 1, reason: 'the bounty target search query: a substring query over this module\'s own list, not identity matching. Cleared Dec 24, 2026', expires: '2027-02-22' }],
+  ['community/bounty-verify.js', { count: 4, reason: 'item-name search and feed-text substring folds (itemIdsForName, findFeedHit, clogHasInPages): they search inside text and item lists and never key a store another lane reads. Cleared Dec 24, 2026', expires: '2027-02-22' }],
+  ['competitions/wrapped-demo.js', { count: 1, reason: 'the demo card model\'s own lookup key, self-consistent inside the demo module. Pre-existing, cleared Dec 24, 2026', expires: '2027-02-22' }],
+  ['competitions/wrapped-recap.js', { count: 1, reason: 'the recap slug fold: the chain runs on into a separator collapse ([\\s_-]+ to one space), a different rule from the name fold. Cleared Dec 24, 2026', expires: '2027-02-22' }],
 ]);
 
 const NAME_FOLD_CHAIN = /\.toLowerCase\(\)(?:\s*\.replace\([^()]*\))*\s*\.trim\(\)|\.trim\(\)(?:\s*\.replace\([^()]*\))*\s*\.toLowerCase\(\)/g;
@@ -310,7 +310,7 @@ function timeHits(text) {
 }
 
 const TIME_EXCEPTIONS = new Map([
-  ['cards/activity.js', { count: 1, reason: 'activity fmtDate renders a Date object (not a day string) with the same long-month UTC options and a "-" fallback: a different input contract from fmtDayLong, one copy on its own surface. The constants in this file read through utils since the Dec 24, 2026 fold; only the formatter shape stands here', expires: '2027-01-23' }],
+  ['cards/activity.js', { count: 1, reason: 'activity fmtDate renders a Date object (not a day string) with the same long-month UTC options and a "-" fallback: a different input contract from fmtDayLong, one copy on its own surface. The constants in this file read through utils since the Dec 24, 2026 fold; only the formatter shape stands here', expires: '2027-02-22' }],
 ]);
 
 function shapeHits(shape) {
@@ -475,6 +475,10 @@ test('every command, job, and panel surface in the code is named in FEATURES.md'
 // expired exception fails the build until it is renewed (a new
 // date, on purpose) or removed (the exception folded away). The
 // check is a pure function so the canary below can prove it fires.
+// Renewal (Dec 25, 2026): all 11 standing exceptions were re-read
+// against the code after that day's drift fixes; every shape still
+// stands at its listed count and every reason still names live
+// code, so all 11 were renewed to 2027-02-22 and none removed.
 function expiredExceptions(lists, today) {
   const out = [];
   for (const [listName, map] of lists) {
