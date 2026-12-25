@@ -1,6 +1,14 @@
 // Pure-core and handler-guard tests for src/staff/rsn-lookup.js.
 // Run with: node test/rsn-lookup-tests.js
 const assert = require('node:assert');
+// Surface 8 (new card style): a reply payload carries one container;
+// its type-10 parts are the texts, its type-1 parts the rows.
+function contJson(p) { return p.components[0].toJSON(); }
+function contTexts(p) { return contJson(p).components.filter((c) => c.type === 10).map((c) => c.content); }
+function contText(p) { return contTexts(p).join('\n'); }
+function contRows(p) { return contJson(p).components.filter((c) => c.type === 1); }
+function contMenu(p) { return contRows(p)[0].components[0]; }
+
 
 const LINKS = {
   '1': { rsns: ['Iron Hollow', 'Side_Alt'], active: 'Iron Hollow' },
@@ -99,7 +107,8 @@ test('handler answers in the lookup thread with no mentions allowed', async () =
   assert.strictEqual(sent.length, 1);
   assert.deepStrictEqual(sent[0].allowedMentions, { parse: [] });
   assert.strictEqual(sent[0].content, undefined);
-  assert.ok(!sent[0].embeds[0].data.description.includes('<@'));
+  assert.strictEqual(sent[0].flags, 32768);
+  assert.ok(!contText(sent[0]).includes('<@'));
 });
 test('handler ignores bot author', async () => {
   const { msg, sent } = fake({ author: { bot: true } });
@@ -117,7 +126,7 @@ test('handler ignores 1-char query', async () => {
 // --- one-message search box ---
 const mkChannel = (over = {}) => {
   const log = { sent: [], edits: [], deletes: 0, archived: [], pins: 0 };
-  const standing = { id: 'S1', edit: async (p) => { log.edits.push(p); } };
+  const standing = { id: 'S1', pinned: true, flags: { has: (f) => f === 32768 }, delete: async () => { log.deletes++; }, edit: async (p) => { log.edits.push(p); } };
   const channel = {
     id: 'T1',
     send: async (p) => { log.sent.push(p); return { id: 'NEW1', pin: async () => { log.pins++; } }; },
@@ -142,7 +151,8 @@ test('standing message missing: exactly one heal-send, id saved into state', asy
   const { msg, log } = mkChannel();
   await handleLookupMessage(msg);
   assert.strictEqual(log.sent.length, 1);
-  assert.ok(log.sent[0].embeds && log.sent[0].embeds.length === 1);
+  assert.strictEqual(log.sent[0].flags, 32768);
+  assert.ok(log.sent[0].components && log.sent[0].components.length === 1);
   assert.strictEqual(log.edits.length, 0);
   assert.strictEqual(log.pins, 1);
   assert.strictEqual(STATE.messageId, 'NEW1');

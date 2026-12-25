@@ -328,7 +328,16 @@ two cards' visible view (handled names are out of both). Also: /note and `src/st
 Reminders), `src/staff/role-watch.js` (watches hand role moves and lines
 the membership record up behind them), `src/staff/staff-card.js` (shared
 card shaping for the staff thread panels), and `src/staff/staff-link.js`
-(the staff RSN link flow on the Staff Controls panel).
+(the staff RSN link flow on the Staff Controls panel). The staff reply
+surfaces stand in the new card style (Dec 25, 2026, Surface 8 of the
+card-style run): the Member 360 card and its picker, the RSN Lookup
+standing post (resting and result forms, converted once from the old
+style), the notes list on every door that answers with it, the note's
+Mod-And-Notes post, and the notes flow's step replies (pickers, action
+step, remove picker and outcome) all carry Components V2 containers in
+the house red frame with their words, buttons, and gates unchanged; the
+Member 360 card no longer prints the raw Discord ID as text beside the
+mention.
 
 ### 12. Community extras
 Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,

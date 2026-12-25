@@ -6,6 +6,14 @@
 // Stubs only: in-memory JSON store in place of the data files, fake
 // guild/interactions. No Discord, no real data/ writes.
 const assert = require('node:assert');
+// Surface 8 (new card style): a reply payload carries one container;
+// its type-10 parts are the texts, its type-1 parts the rows.
+function contJson(p) { return p.components[0].toJSON(); }
+function contTexts(p) { return contJson(p).components.filter((c) => c.type === 10).map((c) => c.content); }
+function contText(p) { return contTexts(p).join('\n'); }
+function contRows(p) { return contJson(p).components.filter((c) => c.type === 1); }
+function contMenu(p) { return contRows(p)[0].components[0]; }
+
 
 const files = new Map();
 const storePath = require.resolve('../src/store');
@@ -244,7 +252,7 @@ async function runHandlers() {
     await m360.handleMember360Button(i);
     const p = i.replies[0];
     assert.strictEqual(p.ephemeral, true);
-    const menu = p.components[0].components[0].toJSON();
+    const menu = contMenu(p);
     assert.strictEqual(menu.custom_id, 'm360:pick');
     assert.strictEqual(menu.type, 5, 'a native User Select');
     assert.strictEqual(menu.max_values, 1);
@@ -256,15 +264,15 @@ async function runHandlers() {
     const i = ix({ user: STAFF, staff: true, customId: 'm360:pick', values: [TARGET.id] });
     await m360.handleMember360Select(i);
     assert.strictEqual(i.updates.length, 1);
-    const embed = i.updates[0].embeds[0].toJSON();
-    assert.strictEqual(embed.title, `Member 360: ${TARGET.tag}`);
-    assert.deepStrictEqual(embed.fields.map((f) => f.name),
-      ['Standing', 'RSNs', 'Rank and time in clan', 'Notes', 'Past modmails', 'Status', 'Activity']);
-    const byName = Object.fromEntries(embed.fields.map((f) => [f.name, f.value]));
+    const texts = contTexts(i.updates[0]);
+    assert.strictEqual(texts[0], `## Member 360: ${TARGET.tag}\n<@${TARGET.id}>`);
+    assert.deepStrictEqual(texts.slice(1).map((t) => t.split('\n')[0]),
+      ['**Standing**', '**RSNs**', '**Rank and time in clan**', '**Notes**', '**Past modmails**', '**Status**', '**Activity**']);
+    const byName = Object.fromEntries(texts.slice(1).map((t) => [t.split('\n')[0].replace(/\*\*/g, ''), t.split('\n').slice(1).join('\n')]));
     assert.strictEqual(byName.Status, 'In the server (joined May 30, 2026)');
     assert.strictEqual(byName.Notes, 'No notes');
     assert.deepStrictEqual(i.updates[0].allowedMentions, { parse: [] });
-    const ids = i.updates[0].components[0].components.map((c) => c.toJSON().custom_id);
+    const ids = contRows(i.updates[0])[0].components.map((c) => c.custom_id);
     assert.deepStrictEqual(ids, [`m360:notes:${TARGET.id}`, `m360:mm:${TARGET.id}`]);
     // A bad pick value does nothing.
     const bad = ix({ user: STAFF, staff: true, customId: 'm360:pick', values: ['nope'] });
@@ -283,9 +291,9 @@ async function runHandlers() {
     notes.handleNoteButton = real;
     assert.strictEqual(seen, `note:act:view:${TARGET.id}`);
     assert.strictEqual(i.replies[0].ephemeral, true);
-    const embed = i.replies[0].embeds[0].toJSON();
-    assert.strictEqual(embed.title, `Notes for ${TARGET.tag} (1)`);
-    assert.match(embed.description, /Kept the peace/);
+    const notesText = contText(i.replies[0]);
+    assert.ok(notesText.startsWith(`## Notes for ${TARGET.tag} (1)`));
+    assert.match(notesText, /Kept the peace/);
     ok('View notes routes to the notes view with the picked ID (note:act:view:<id>)');
   }
   {
@@ -386,7 +394,7 @@ async function runHandlers() {
     const { routeButton } = require('../src/buttons');
     const i = ix({ user: STAFF, staff: true, customId: 'm360:open' });
     await routeButton(i);
-    assert.strictEqual(i.replies[0].components[0].components[0].toJSON().custom_id, 'm360:pick');
+    assert.strictEqual(contMenu(i.replies[0]).custom_id, 'm360:pick');
     const sc = require('../src/staff/staff-controls');
     const ids = sc.buildButtons().flatMap((r) => r.components.map((c) => c.toJSON()));
     const btn = ids.find((c) => c.custom_id === 'm360:open');

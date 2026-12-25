@@ -11,6 +11,14 @@
 // Stubs only: in-memory JSON store in place of the data files, fake
 // guild/channel/interactions. No Discord, no real data/ writes.
 const assert = require('node:assert');
+// Surface 8 (new card style): a reply payload carries one container;
+// its type-10 parts are the texts, its type-1 parts the rows.
+function contJson(p) { return p.components[0].toJSON(); }
+function contTexts(p) { return contJson(p).components.filter((c) => c.type === 10).map((c) => c.content); }
+function contText(p) { return contTexts(p).join('\n'); }
+function contRows(p) { return contJson(p).components.filter((c) => c.type === 1); }
+function contMenu(p) { return contRows(p)[0].components[0]; }
+
 const path = require('node:path');
 
 // In-memory files in place of the real store's disk reads/writes.
@@ -165,7 +173,7 @@ function storedNotes(userId) {
 
 function buttonIds(payload) {
   if (!payload || !payload.components) return [];
-  return payload.components.flatMap((row) => row.toJSON().components.map((c) => c.custom_id));
+  return payload.components.flatMap((c) => c.toJSON().components.filter((p) => p.type === 1).flatMap((r) => r.components.map((b) => b.custom_id)));
 }
 
 async function runTests() {
@@ -207,7 +215,7 @@ async function runTests() {
     assert.strictEqual(ix.modal, null, 'no modal opens — nothing to type');
     assert.strictEqual(ix.replies.length, 1);
     assert.strictEqual(ix.replies[0].ephemeral, true, 'the picker is private');
-    const menu = ix.replies[0].components[0].components[0].toJSON();
+    const menu = contMenu(ix.replies[0]);
     assert.strictEqual(menu.custom_id, 'note:pickmember');
     assert.strictEqual(menu.type, 5, 'a native User select (person picker)');
     ok('panel tap: staff get the person picker, no typing step');
@@ -234,7 +242,7 @@ async function runTests() {
     ix.guild = guild;
     await notes.handleNoteMemberSelect(ix);
     assert.strictEqual(ix.updates.length, 1, 'the picker message becomes the action step');
-    assert.match(ix.updates[0].content, /memberone#0003/);
+    assert.match(contText(ix.updates[0]), /memberone#0003/);
     assert.deepStrictEqual(buttonIds(ix.updates[0]), [
       `note:act:add:${MEMBER_USER.id}`,
       `note:act:view:${MEMBER_USER.id}`,
@@ -272,9 +280,9 @@ async function runTests() {
     await notes.handleNoteButton(viewBtn);
     assert.strictEqual(viewBtn.replies.length, 1);
     assert.strictEqual(viewBtn.replies[0].ephemeral, true);
-    const embedJson = viewBtn.replies[0].embeds[0].toJSON();
-    assert.match(embedJson.title, /Notes for memberone#0003 \(1\)/);
-    assert.match(embedJson.description, /Button-flow note\./);
+    const viewText = contText(viewBtn.replies[0]);
+    assert.match(viewText, /Notes for memberone#0003 \(1\)/);
+    assert.match(viewText, /Button-flow note\./);
 
     const emptyBtn = actButton({ user: AUTHOR, staff: true }, 'view', NONSTAFF.id);
     emptyBtn.guild = guild;
@@ -306,14 +314,14 @@ async function runTests() {
     rmBtn.guild = guild;
     await notes.handleNoteButton(rmBtn);
     assert.strictEqual(rmBtn.modal, null, 'Remove no longer opens a typing modal');
-    const menu = rmBtn.replies[0].components[0].components[0].toJSON();
+    const menu = contMenu(rmBtn.replies[0]);
     assert.strictEqual(menu.custom_id, `note:rm:${MEMBER_USER.id}`, 'the SAME remove menu /note remove shows');
     assert.strictEqual(menu.options[0].value, '1');
 
     const pick = removePick({ user: AUTHOR, staff: true }, MEMBER_USER.id, 1);
     pick.guild = guild;
     await notes.handleNoteRemoveSelect(pick);
-    assert.match(pick.updates[0].content, /Removed note #1 for memberone#0003\./);
+    assert.match(contText(pick.updates[0]), /Removed note #1 for memberone#0003\./);
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
     assert.deepStrictEqual(modLogDeletes, ['post1'], 'the channel post came down with the note');
     const audit = modLogPosts[modLogPosts.length - 1];

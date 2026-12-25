@@ -13,6 +13,14 @@
 // a stubbed global fetch for the attachment download. No Discord, no
 // real data/ writes.
 const assert = require('node:assert');
+// Surface 8 (new card style): a reply payload carries one container;
+// its type-10 parts are the texts, its type-1 parts the rows.
+function contJson(p) { return p.components[0].toJSON(); }
+function contTexts(p) { return contJson(p).components.filter((c) => c.type === 10).map((c) => c.content); }
+function contText(p) { return contTexts(p).join('\n'); }
+function contRows(p) { return contJson(p).components.filter((c) => c.type === 1); }
+function contMenu(p) { return contRows(p)[0].components[0]; }
+
 const path = require('node:path');
 
 // In-memory files in place of the real store's disk reads/writes.
@@ -262,8 +270,8 @@ async function runTests() {
     assert.ok(Array.isArray(post.files) && post.files.length === 1, 'the file was re-uploaded onto the note post');
     assert.strictEqual(post.files[0].name, 'evidence.png');
     assert.deepStrictEqual(post.allowedMentions, { parse: [] }, 'the post still pings nobody');
-    const embedJson = post.embeds[0].toJSON();
-    assert.strictEqual(embedJson.image.url, 'attachment://evidence.png', 'the embed renders the re-uploaded file');
+    const gallery = contJson(post).components.find((c) => c.type === 12);
+    assert.strictEqual(gallery.items[0].media.url, 'attachment://evidence.png', 'the post renders the re-uploaded file');
 
     const stored = storedNotes(MEMBER_USER.id);
     assert.strictEqual(stored.length, 1);
@@ -289,9 +297,9 @@ async function runTests() {
       client: fakeClient,
     };
     await notes.noteCommand(view);
-    const embedJson = view.replies[0].embeds[0].toJSON();
-    assert.match(embedJson.description, /Photo attached: evidence\.png/, 'view says a photo is attached and names it');
-    assert.match(embedJson.description, /Mod-And-Notes/, 'view points at the post');
+    const viewText = contText(view.replies[0]);
+    assert.match(viewText, /Photo attached: evidence\.png/, 'view says a photo is attached and names it');
+    assert.match(viewText, /Mod-And-Notes/, 'view points at the post');
 
     // Remove (Dec 19, 2026 shape): the command answers with the
     // picker; the pick itself runs the removal.
@@ -309,7 +317,7 @@ async function runTests() {
       client: fakeClient,
     };
     await notes.noteCommand(rm);
-    const menu = rm.replies[0].components[0].components[0].toJSON();
+    const menu = contMenu(rm.replies[0]);
     assert.strictEqual(menu.custom_id, `note:rm:${MEMBER_USER.id}`);
     assert.strictEqual(menu.options[0].value, '1');
     const pick = {
@@ -325,7 +333,7 @@ async function runTests() {
       client: fakeClient,
     };
     await notes.handleNoteRemoveSelect(pick);
-    assert.match(pick.updates[0].content, /Removed note #1/);
+    assert.match(contText(pick.updates[0]), /Removed note #1/);
     assert.deepStrictEqual(modLogDeletes, ['post1'], 'removing the note deletes the post — the photo dies with it');
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
     ok('view + remove: the photo is named in view and dies with the post');
@@ -417,7 +425,7 @@ async function runTests() {
     assert.strictEqual(modLogEdits.length, 1, 'the note post was edited to carry the photo');
     assert.strictEqual(modLogEdits[0].id, 'post1');
     assert.strictEqual(modLogEdits[0].payload.files[0].name, 'shot.jpg');
-    assert.strictEqual(modLogEdits[0].payload.embeds[0].toJSON().image.url, 'attachment://shot.jpg');
+    assert.strictEqual(modLogEdits[0].payload.components[0].toJSON().components.find((c) => c.type === 12).items[0].media.url, 'attachment://shot.jpg');
     assert.strictEqual(storedNotes(MEMBER_USER.id)[0].attachmentName, 'shot.jpg', 'the record names the photo');
     assert.strictEqual(submit.followUps.length, 1);
     assert.match(submit.followUps[0].content, /Photo attached to note #1/);

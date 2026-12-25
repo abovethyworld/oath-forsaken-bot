@@ -8,6 +8,14 @@
 // staff-notes-button-tests.js.
 // Run with: node test/note-command-tests.js
 const assert = require('node:assert');
+// Surface 8 (new card style): a reply payload carries one container;
+// its type-10 parts are the texts, its type-1 parts the rows.
+function contJson(p) { return p.components[0].toJSON(); }
+function contTexts(p) { return contJson(p).components.filter((c) => c.type === 10).map((c) => c.content); }
+function contText(p) { return contTexts(p).join('\n'); }
+function contRows(p) { return contJson(p).components.filter((c) => c.type === 1); }
+function contMenu(p) { return contRows(p)[0].components[0]; }
+
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -161,7 +169,7 @@ test('remove menu: newest first, preview and date on each option, capped at 25',
   const ix = removeInteraction(AUTHOR, true);
   await notes.noteCommand(ix);
   assert.strictEqual(ix.replies[0].ephemeral, true, 'the picker is private');
-  const menu = ix.replies[0].components[0].components[0].toJSON();
+  const menu = contMenu(ix.replies[0]);
   assert.strictEqual(menu.custom_id, `note:rm:${MEMBER_USER.id}`);
   assert.strictEqual(menu.options.length, 25, 'one menu holds at most 25');
   assert.strictEqual(menu.options[0].value, '30', 'newest note first');
@@ -200,7 +208,7 @@ test('the select refuses non-staff and answers a stale pick without acting', asy
     client: fakeClient,
   };
   assert.strictEqual(await notes.handleNoteRemoveSelect(stalePick), true);
-  assert.match(stalePick.updates[0].content, /already gone/);
+  assert.match(contText(stalePick.updates[0]), /already gone/);
 });
 
 test('the router sends note:rm: selects to the notes handler', () => {

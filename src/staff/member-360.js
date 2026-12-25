@@ -25,7 +25,11 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ContainerBuilder,
   EmbedBuilder,
+  MessageFlags,
+  SeparatorBuilder,
+  TextDisplayBuilder,
   UserSelectMenuBuilder,
 } = require('discord.js');
 const config = require('../config');
@@ -350,6 +354,58 @@ function cardButtons(userId) {
   );
 }
 
+// The card in the new card style (Dec 25, 2026, Surface 8 of the
+// card-style run): one red container holding the card's words as
+// text — the name as the heading, the mention under it, then every
+// field with its label — a divider, then the two buttons. The
+// words come from cardEmbed, the single source, read back as JSON
+// so the two forms can never drift. One change from the embed's
+// words, named in the surface contract: the raw Discord ID number
+// no longer stands as text beside the mention (the staff card rule
+// is no raw IDs as text; the mention names the person, and the ID
+// still rides in both buttons' ids where the handlers read it).
+const HOUSE_RED = 0xA31621;
+
+function cardPayload(data, name) {
+  const embed = cardEmbed(data, name).toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(`## ${embed.title}\n<@${data.userId}>`),
+  );
+  for (const f of embed.fields || []) {
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`**${f.name}**\n${f.value}`),
+    );
+  }
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(cardButtons(data.userId));
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
+// The picker in the same style, so the pick's update can land the
+// card in place: Discord sets the new style when a message is
+// created, and an update can only carry it onto a post that
+// already stands in the style.
+function pickerPayload() {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(TEXT.pickPrompt));
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(
+    new UserSelectMenuBuilder()
+      .setCustomId('m360:pick')
+      .setPlaceholder(TEXT.pickPlaceholder)
+      .setMaxValues(1),
+  ));
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    ephemeral: true,
+  };
+}
+
 // ─── Interactions ───────────────────────────────────────────────────
 function staffOk(interaction) {
   try { return isStaff(interaction); } catch { return false; }
@@ -362,13 +418,7 @@ async function refuse(interaction) {
 // The picker: the notes flow's shape (openNotesPicker), own prefix.
 async function openMember360Picker(interaction) {
   if (!staffOk(interaction)) return refuse(interaction);
-  const row = new ActionRowBuilder().addComponents(
-    new UserSelectMenuBuilder()
-      .setCustomId('m360:pick')
-      .setPlaceholder(TEXT.pickPlaceholder)
-      .setMaxValues(1),
-  );
-  await interaction.reply({ content: TEXT.pickPrompt, components: [row], ephemeral: true });
+  await interaction.reply(pickerPayload());
 }
 
 // The pick: the card replaces the picker in place (still ephemeral),
@@ -392,12 +442,7 @@ async function handleMember360Select(interaction) {
   for (const f of Object.values(data.fields)) {
     if (!f.ok) console.error(`[member-360] field "${f.label}" unavailable for ${userId}: ${f.error}`);
   }
-  await interaction.update({
-    content: '',
-    embeds: [cardEmbed(data, name || userId)],
-    components: [cardButtons(userId)],
-    allowedMentions: { parse: [] },
-  });
+  await interaction.update(cardPayload(data, name || userId));
 }
 
 // The same interaction, seen by another module's handler with the
@@ -433,6 +478,8 @@ module.exports = {
   liveReaders,
   cardEmbed,
   cardButtons,
+  cardPayload,
+  pickerPayload,
   openMember360Picker,
   handleMember360Select,
   handleMember360Button,

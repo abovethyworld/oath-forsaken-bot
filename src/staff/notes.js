@@ -43,10 +43,16 @@ const {
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ContainerBuilder,
   EmbedBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
   ModalBuilder,
+  SeparatorBuilder,
   SlashCommandBuilder,
   StringSelectMenuBuilder,
+  TextDisplayBuilder,
   TextInputBuilder,
   TextInputStyle,
   ActionRowBuilder,
@@ -252,6 +258,61 @@ function notePostEmbed(targetTag, userId, note) {
   return embed;
 }
 
+// ─── The new card style (Dec 25, 2026, Surface 8 of the
+// card-style run) ────────────────────────────────────────────────
+// Every embed this module answers with stands as container text
+// in the house red frame: the notes list (notesPayload, from
+// notesEmbed) and the note's Mod-And-Notes post (notePostPayload,
+// from notePostEmbed). The embed builders stay as the words'
+// single sources and the payloads read them back as JSON, so the
+// two forms can never drift. The flow's step replies that a later
+// step updates in place (the pickers, the action step, the remove
+// picker and its outcome) stand in the same style through
+// stepPayload, because an update can only carry the new style
+// onto a post that already stands in it.
+const HOUSE_RED = 0xA31621;
+
+function notesPayload(targetTag, notes) {
+  const j = notesEmbed(targetTag, notes).toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(`## ${j.title}\n\n${j.description}`),
+  );
+  return { flags: MessageFlags.IsComponentsV2, components: [container] };
+}
+
+function notePostPayload(targetTag, userId, note) {
+  const j = notePostEmbed(targetTag, userId, note).toJSON();
+  const lines = [`## ${j.title}`, j.description];
+  const about = (j.fields || []).find((f) => f.name === 'About');
+  const by = (j.fields || []).find((f) => f.name === 'By');
+  const bits = [];
+  if (about) bits.push(`About ${about.value}`);
+  if (by) bits.push(`By ${by.value}`);
+  if (bits.length) lines.push(bits.join(' · '));
+  if (j.timestamp) lines.push(`<t:${Math.floor(new Date(j.timestamp).getTime() / 1000)}:F>`);
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(lines.join('\n\n')));
+  if (note.attachmentName) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL(`attachment://${note.attachmentName}`),
+    ));
+  }
+  return { flags: MessageFlags.IsComponentsV2, components: [container] };
+}
+
+// A step reply: the words as container text, a divider, then the
+// step's rows (picker, menu, or buttons) where it carries them.
+function stepPayload(text, rows) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
+  if (rows && rows.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...rows);
+  }
+  return { flags: MessageFlags.IsComponentsV2, components: [container] };
+}
+
 async function targetTag(interaction, userId) {
   const member = interaction.guild && interaction.guild.members
     ? interaction.guild.members.cache.get(userId)
@@ -376,7 +437,7 @@ async function attachPhotoToNote(interaction, userId, noteId, photo) {
   if (!msg || typeof msg.edit !== 'function') return false;
   const tag = await targetTag(interaction, userId);
   const edited = await msg.edit({
-    embeds: [notePostEmbed(tag, userId, { ...note, attachmentName: photo.name })],
+    ...notePostPayload(tag, userId, { ...note, attachmentName: photo.name }),
     files: [new AttachmentBuilder(photo.buffer, { name: photo.name })],
   }).catch(() => null);
   if (!edited) return false;
@@ -545,7 +606,7 @@ async function noteCommand(interaction) {
       await interaction.reply({ content: `${tag} has no notes.`, ephemeral: true });
       return;
     }
-    await interaction.reply({ embeds: [notesEmbed(tag, notes)], ephemeral: true });
+    await interaction.reply({ ...notesPayload(tag, notes), ephemeral: true });
     return;
   }
 
@@ -556,8 +617,7 @@ async function noteCommand(interaction) {
       return;
     }
     await interaction.reply({
-      content: `Pick the note to remove for **${tag}**:`,
-      components: [buildRemoveMenuRow(userId, notes)],
+      ...stepPayload(`Pick the note to remove for **${tag}**:`, [buildRemoveMenuRow(userId, notes)]),
       ephemeral: true,
     });
     return;
@@ -612,11 +672,11 @@ async function handleNoteRemoveSelect(interaction) {
   if (!Number.isInteger(noteId) || noteId < 1) return true;
   const removed = await removeNoteEverywhere(interaction, userId, noteId);
   if (!removed) {
-    await interaction.update({ content: 'That note is already gone.', components: [] }).catch(() => {});
+    await interaction.update(stepPayload('That note is already gone.')).catch(() => {});
     return true;
   }
   const tag = await targetTag(interaction, userId);
-  await interaction.update({ content: `Removed note #${removed.id} for ${tag}.`, components: [] }).catch(() => {});
+  await interaction.update(stepPayload(`Removed note #${removed.id} for ${tag}.`)).catch(() => {});
   return true;
 }
 
@@ -683,7 +743,7 @@ async function saveNoteNow(interaction, userId, text, opts = {}) {
     attachmentName: photoFile ? photoFile.name : null,
   });
   saveNotes(data);
-  const payload = { embeds: [notePostEmbed(tag, userId, note)] };
+  const payload = { ...notePostPayload(tag, userId, note) };
   if (photoFile) payload.files = [new AttachmentBuilder(photoFile.buffer, { name: photoFile.name })];
   let posted = await postToModLog(interaction, payload);
   if (!posted && photoFile) {
@@ -692,7 +752,7 @@ async function saveNoteNow(interaction, userId, text, opts = {}) {
     photoFile = null;
     photoProblem = ' The photo was not attached: Discord refused the upload.';
     posted = await postToModLog(interaction, {
-      embeds: [notePostEmbed(tag, userId, { ...note, attachmentName: null })],
+      ...notePostPayload(tag, userId, { ...note, attachmentName: null }),
     });
   }
   {
@@ -767,8 +827,7 @@ async function openNotesPicker(interaction) {
     new ButtonBuilder().setCustomId('note:banned').setLabel('Banned users').setStyle(ButtonStyle.Secondary),
   );
   await interaction.reply({
-    content: 'Staff notes — pick the person:',
-    components: [row, banRow],
+    ...stepPayload('Staff notes — pick the person:', [row, banRow]),
     ephemeral: true,
   });
 }
@@ -786,10 +845,9 @@ function buildActionRow(userId) {
 
 async function showActionStep(interaction, userId) {
   const tag = await targetTag(interaction, userId);
-  await interaction.update({
-    content: `Notes for **${tag}** — pick an action.`,
-    components: [buildActionRow(userId)],
-  }).catch(() => {});
+  await interaction.update(
+    stepPayload(`Notes for **${tag}** — pick an action.`, [buildActionRow(userId)]),
+  ).catch(() => {});
   return true;
 }
 
@@ -855,8 +913,7 @@ async function sendBanPicker(interaction) {
   );
   const extra = bans.length > 25 ? ` Showing the first 25 of ${bans.length}.` : '';
   await interaction.reply({
-    content: `Banned users — pick the person:${extra}`,
-    components: [row],
+    ...stepPayload(`Banned users — pick the person:${extra}`, [row]),
     ephemeral: true,
   });
 }
@@ -894,7 +951,7 @@ async function handleNoteButton(interaction) {
       await interaction.reply({ content: `${tag} has no notes.`, ephemeral: true });
       return true;
     }
-    await interaction.reply({ embeds: [notesEmbed(tag, notes)], ephemeral: true });
+    await interaction.reply({ ...notesPayload(tag, notes), ephemeral: true });
     return true;
   }
   if (action === 'add') {
@@ -922,8 +979,7 @@ async function handleNoteButton(interaction) {
       return true;
     }
     await interaction.reply({
-      content: `Pick the note to remove for **${tag}**:`,
-      components: [buildRemoveMenuRow(userId, notes)],
+      ...stepPayload(`Pick the note to remove for **${tag}**:`, [buildRemoveMenuRow(userId, notes)]),
       ephemeral: true,
     });
     return true;
@@ -985,6 +1041,9 @@ module.exports = {
   resolveMemberQuery,
   notesEmbed,
   notePostEmbed,
+  notesPayload,
+  notePostPayload,
+  stepPayload,
   noteCommand,
   MAX_PHOTO_BYTES,
   PENDING_ADD_TTL_MS,

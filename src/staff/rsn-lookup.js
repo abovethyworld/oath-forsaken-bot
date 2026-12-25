@@ -2,7 +2,7 @@
 // name or an RSN and the bot answers whose it is. The thread is a one-message
 // search box: the user's message is deleted and the answer is written into the
 // one standing embed (state.messageId). Never a reply, never a member mention.
-const { EmbedBuilder, ChannelType } = require('discord.js');
+const { ContainerBuilder, EmbedBuilder, ChannelType, MessageFlags, TextDisplayBuilder } = require('discord.js');
 const path = require('node:path');
 const config = require('../config');
 const { ZAMORAK_RED, deleteThreadNotification, safeFetchResult } = require('../utils');
@@ -144,8 +144,52 @@ function buildResultEmbed(query, matches) {
     .setDescription(`${text}\n\nType another name to search again.`);
 }
 
+// The standing post in the new card style (Dec 25, 2026, Surface
+// 8 of the card-style run): one red container holding the panel's
+// words as text, the title as the heading. The words come from
+// buildPanelEmbed / buildResultEmbed, the single sources, read
+// back as JSON so the two forms can never drift. This surface IS
+// a standing post (one recorded, pinned message), so it converts
+// the standing-post way: a pre-style post is deleted once and the
+// new post takes its place and its pin; a converted post edits in
+// place.
+const HOUSE_RED = 0xA31621;
+
+function payloadFromEmbed(embed) {
+  const j = embed.toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(`## ${j.title}\n\n${j.description}`),
+  );
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
+function buildPanelPayload() { return payloadFromEmbed(buildPanelEmbed()); }
+function buildResultPayload(query, matches) { return payloadFromEmbed(buildResultEmbed(query, matches)); }
+
+function isV2Message(msg) {
+  return !!(msg && msg.flags && typeof msg.flags.has === 'function'
+    && msg.flags.has(MessageFlags.IsComponentsV2));
+}
+
+// Send the new-style post, pin it, and point the record at it.
+// Used for a fresh post, a proven-gone heal, and the one-time
+// conversion of a pre-style post (whose pin carries by re-pinning
+// the replacement when the old post was pinned).
+async function sendStanding(thread, state, payload, wasPinned) {
+  const sent = await thread.send(payload);
+  if (wasPinned) { try { await sent.pin(); } catch { /* best effort */ } }
+  state.messageId = sent.id;
+  saveState(state);
+  return sent;
+}
+
 async function refreshPanel(thread, state) {
-  const embed = buildPanelEmbed();
+  const payload = buildPanelPayload();
   let msg = null;
   if (state.messageId) {
     const res = await safeFetchResult(thread.messages.fetch(state.messageId), 'rsn-lookup panel');
@@ -159,14 +203,18 @@ async function refreshPanel(thread, state) {
     }
     msg = res.value;
   }
-  if (msg) {
-    await msg.edit({ embeds: [embed] });
+  if (msg && isV2Message(msg)) {
+    await msg.edit(payload);
     return;
   }
-  const sent = await thread.send({ embeds: [embed] });
-  try { await sent.pin(); } catch { /* best effort */ }
-  state.messageId = sent.id;
-  saveState(state);
+  if (msg) {
+    // One-time conversion: a pre-style post cannot take the new
+    // style by edit, so it is deleted once and replaced.
+    await msg.delete().catch(() => {});
+    await sendStanding(thread, state, payload, true);
+    return;
+  }
+  await sendStanding(thread, state, payload, true);
 }
 
 async function ensureLookupThread(client) {
@@ -242,7 +290,7 @@ async function handleLookupMessage(message) {
       }
     }
     // Compute first: a failure here must not cost staff their typed message.
-    const embed = buildResultEmbed(query, findMatches(query, links, byId));
+    const payload = buildResultPayload(query, findMatches(query, links, byId));
     // Best effort: a missing Manage Messages permission must not stop the lookup.
     try { await message.delete(); } catch (err) { console.error('[rsn-lookup] could not delete the lookup message:', err.message); }
     // Second layer behind handleThreadUpdate: using the thread keeps it in the sidebar.
@@ -261,12 +309,24 @@ async function handleLookupMessage(message) {
       }
       standing = res.value;
     }
+    if (standing && isV2Message(standing)) {
+      await standing.edit(payload);
+      return;
+    }
     if (standing) {
-      await standing.edit({ embeds: [embed] });
+      // One-time conversion, the same branch refreshPanel takes:
+      // delete the pre-style post once and the new post takes its
+      // place and its pin.
+      await standing.delete().catch(() => {});
+      const sent = await message.channel.send(payload);
+      try { await sent.pin(); } catch { /* best effort */ }
+      const fresh = loadState();
+      fresh.messageId = sent.id;
+      saveState(fresh);
       return;
     }
     // Heal: the standing message is proven gone (10008). This is the only send the handler ever does.
-    const sent = await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+    const sent = await message.channel.send(payload);
     try { await sent.pin(); } catch { /* best effort */ }
     // Reload before saving, same pattern as refreshPanel's state handling.
     const fresh = loadState();
@@ -291,4 +351,4 @@ async function handleThreadUpdate(oldThread, newThread) {
   }
 }
 
-module.exports = { ensureLookupThread, handleLookupMessage, handleThreadUpdate, findMatches, replyFor, buildPanelEmbed, buildResultEmbed, refreshPanel };
+module.exports = { ensureLookupThread, handleLookupMessage, handleThreadUpdate, findMatches, replyFor, buildPanelEmbed, buildResultEmbed, buildPanelPayload, buildResultPayload, refreshPanel };

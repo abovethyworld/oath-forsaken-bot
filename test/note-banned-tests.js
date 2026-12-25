@@ -7,6 +7,14 @@
 // banned user's ID.
 // Run with: node test/note-banned-tests.js
 const assert = require('node:assert');
+// Surface 8 (new card style): a reply payload carries one container;
+// its type-10 parts are the texts, its type-1 parts the rows.
+function contJson(p) { return p.components[0].toJSON(); }
+function contTexts(p) { return contJson(p).components.filter((c) => c.type === 10).map((c) => c.content); }
+function contText(p) { return contTexts(p).join('\n'); }
+function contRows(p) { return contJson(p).components.filter((c) => c.type === 1); }
+function contMenu(p) { return contRows(p)[0].components[0]; }
+
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -131,7 +139,7 @@ test('/note banned shows the ban list with reasons, privately', async () => {
   ix.options = { getSubcommand: () => 'banned', getUser: () => null, getAttachment: () => null };
   await notes.noteCommand(ix);
   assert.strictEqual(ix.replies[0].ephemeral, true);
-  const menu = ix.replies[0].components[0].components[0].toJSON();
+  const menu = contMenu(ix.replies[0]);
   assert.strictEqual(menu.custom_id, 'note:bansel');
   assert.strictEqual(menu.options.length, 2);
   const withReason = menu.options.find((o) => o.value === BANNED.id);
@@ -164,8 +172,8 @@ test('a banned pick lands on the action step, and add/view/remove run on the ban
   pick.values = [BANNED.id];
   await notes.handleBanSelect(pick);
   assert.strictEqual(pick.updates.length, 1);
-  assert.match(pick.updates[0].content, /badactor#0005/);
-  const ids = pick.updates[0].components[0].components.map((b) => b.data.custom_id);
+  assert.match(contText(pick.updates[0]), /badactor#0005/);
+  const ids = contRows(pick.updates[0])[0].components.map((b) => b.custom_id);
   assert.deepStrictEqual(ids, [`note:act:add:${BANNED.id}`, `note:act:view:${BANNED.id}`, `note:act:remove:${BANNED.id}`]);
 
   const addBtn = baseIx(AUTHOR, true);
@@ -184,18 +192,18 @@ test('a banned pick lands on the action step, and add/view/remove run on the ban
   const viewBtn = baseIx(AUTHOR, true);
   viewBtn.customId = `note:act:view:${BANNED.id}`;
   await notes.handleNoteButton(viewBtn);
-  assert.match(viewBtn.replies[0].embeds[0].toJSON().description, /Never unban/);
+  assert.match(contText(viewBtn.replies[0]), /Never unban/);
 
   const rmBtn = baseIx(AUTHOR, true);
   rmBtn.customId = `note:act:remove:${BANNED.id}`;
   await notes.handleNoteButton(rmBtn);
-  const menu = rmBtn.replies[0].components[0].components[0].toJSON();
+  const menu = contMenu(rmBtn.replies[0]);
   assert.strictEqual(menu.custom_id, `note:rm:${BANNED.id}`);
   const rmPick = baseIx(AUTHOR, true);
   rmPick.customId = `note:rm:${BANNED.id}`;
   rmPick.values = ['1'];
   await notes.handleNoteRemoveSelect(rmPick);
-  assert.match(rmPick.updates[0].content, /Removed note #1/);
+  assert.match(contText(rmPick.updates[0]), /Removed note #1/);
   assert.strictEqual(storedNotes(BANNED.id).length, 0);
   assert.deepStrictEqual(modLogDeletes, ['post1'], 'the note post came down too');
 });
@@ -204,14 +212,14 @@ test('button door: the picker carries a Banned users button that opens the same 
   resetWorld([{ user: BANNED, reason: 'Scam links' }]);
   const tap = baseIx(AUTHOR, true);
   await notes.openNotesPicker(tap);
-  assert.strictEqual(tap.replies[0].components.length, 2, 'person picker row + banned row');
-  const btn = tap.replies[0].components[1].components[0].toJSON();
+  assert.strictEqual(contRows(tap.replies[0]).length, 2, 'person picker row + banned row');
+  const btn = contRows(tap.replies[0])[1].components[0];
   assert.strictEqual(btn.custom_id, 'note:banned');
 
   const click = baseIx(AUTHOR, true);
   click.customId = 'note:banned';
   await notes.handleNoteButton(click);
-  const menu = click.replies[0].components[0].components[0].toJSON();
+  const menu = contMenu(click.replies[0]);
   assert.strictEqual(menu.custom_id, 'note:bansel');
   assert.strictEqual(menu.options[0].value, BANNED.id);
 

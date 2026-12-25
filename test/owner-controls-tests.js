@@ -4,6 +4,12 @@
 // Stubs only: no Discord, no WOM, no writes to data/ beyond a backed-up,
 // restored role-watch.json fixture.
 const assert = require('node:assert');
+// Surface 8 (new card style): a reply payload carries one container;
+// its type-10 parts are the texts, its type-1 parts the rows.
+function contJson(p) { return p.components[0].toJSON(); }
+function contText(p) { return contJson(p).components.filter((c) => c.type === 10).map((c) => c.content).join('\n'); }
+function contMenu(p) { return contJson(p).components.filter((c) => c.type === 1)[0].components[0]; }
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { Collection } = require('discord.js');
@@ -299,7 +305,7 @@ test('staff tap on Notes opens the notes person picker (Dec 19, 2026: no typing 
   await routeButton(ix);
   assert.strictEqual(ix.log.modals.length, 0);
   assert.strictEqual(ix.log.replies.length, 1);
-  const menu = ix.log.replies[0].components[0].components[0].toJSON();
+  const menu = contMenu(ix.log.replies[0]);
   assert.strictEqual(menu.custom_id, 'note:pickmember');
 });
 test('a non-staff tap on Notes is refused and no modal opens', async () => {

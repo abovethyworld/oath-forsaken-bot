@@ -1076,7 +1076,7 @@ async function showNotes(interaction, threadId) {
   const list = notes.getNotes(notes.validNotes(data) ? data : notes.emptyNotes(), rec.userId);
   let tag = rec.userId;
   try { tag = (await interaction.client.users.fetch(rec.userId)).username; } catch { /* keep the id */ }
-  await interaction.reply({ embeds: [notes.notesEmbed(tag, list)], ephemeral: true, allowedMentions: { parse: [] } });
+  await interaction.reply({ ...notes.notesPayload(tag, list), ephemeral: true, allowedMentions: { parse: [] } });
 }
 
 async function handleConversationButton(interaction) {

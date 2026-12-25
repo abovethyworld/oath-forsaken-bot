@@ -15,6 +15,12 @@
 // names only.
 'use strict';
 const assert = require('node:assert');
+// Surface 8 (new card style): a reply payload carries one container;
+// its type-10 parts are the texts, its type-1 parts the rows.
+function contJson(p) { return p.components[0].toJSON(); }
+function contText(p) { return contJson(p).components.filter((c) => c.type === 10).map((c) => c.content).join('\n'); }
+function contMenu(p) { return contJson(p).components.filter((c) => c.type === 1)[0].components[0]; }
+
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -695,12 +701,12 @@ test('notes: staff see the member\'s notes ephemerally from the one notes store;
   let i = buttonTap(w, `conv:notes:${t.id}`, t);
   await conversations.handleConversationButton(i);
   assert.strictEqual(i.calls.reply[0].ephemeral, true);
-  assert.strictEqual(i.calls.reply[0].embeds[0].toJSON().description, 'No notes.');
+  assert.ok(contText(i.calls.reply[0]).endsWith('No notes.'));
   mem.set('staff-notes.json', { nextId: 2, byUser: { [m.id]: [{ id: 1, authorId: STAFFER.id, authorTag: 'staffer-fake', text: 'SECRET-NOTE-TEXT warned for spam', at: Date.now(), postId: null, attachmentName: null }] } });
   i = buttonTap(w, `conv:notes:${t.id}`, t);
   await conversations.handleConversationButton(i);
   assert.strictEqual(i.calls.reply[0].ephemeral, true);
-  assert.match(i.calls.reply[0].embeds[0].toJSON().description, /SECRET-NOTE-TEXT/);
+  assert.match(contText(i.calls.reply[0]), /SECRET-NOTE-TEXT/);
   const memberSees = JSON.stringify(m.sent) + JSON.stringify(t.sent);
   assert.ok(!memberSees.includes('SECRET-NOTE-TEXT'), 'notes never in a DM or a thread post');
   assert.deepStrictEqual(mem.get('staff-notes.json').byUser[m.id].length, 1, 'read-only');

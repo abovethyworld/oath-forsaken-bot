@@ -10,6 +10,14 @@
 // Stubs only: in-memory JSON store in place of the data files, fake
 // guild/channel/interactions. No Discord, no real data/ writes.
 const assert = require('node:assert');
+// Surface 8 (new card style): a reply payload carries one container;
+// its type-10 parts are the texts, its type-1 parts the rows.
+function contJson(p) { return p.components[0].toJSON(); }
+function contTexts(p) { return contJson(p).components.filter((c) => c.type === 10).map((c) => c.content); }
+function contText(p) { return contTexts(p).join('\n'); }
+function contRows(p) { return contJson(p).components.filter((c) => c.type === 1); }
+function contMenu(p) { return contRows(p)[0].components[0]; }
+
 const path = require('node:path');
 
 // In-memory files in place of the real store's disk reads/writes.
@@ -246,9 +254,9 @@ async function runTests() {
     assert.strictEqual(modLogPosts.length, 1, 'the note was posted to Mod-And-Notes');
     const post = modLogPosts[0];
     assert.deepStrictEqual(post.allowedMentions, { parse: [] }, 'the channel post pings nobody');
-    const embedJson = post.embeds[0].toJSON();
-    assert.match(embedJson.title, /Note #1: memberone#0003/);
-    assert.match(embedJson.description, /scam warning/);
+    const postText = contText(post);
+    assert.match(postText, /## Note #1: memberone#0003/);
+    assert.match(postText, /scam warning/);
 
     const stored = storedNotes(MEMBER_USER.id);
     assert.strictEqual(stored.length, 1);
@@ -266,11 +274,11 @@ async function runTests() {
     await notes.noteCommand(ix);
     assert.strictEqual(ix.replies.length, 1);
     assert.strictEqual(ix.replies[0].ephemeral, true, 'view answers privately');
-    const embedJson = ix.replies[0].embeds[0].toJSON();
-    assert.match(embedJson.title, /Notes for memberone#0003 \(1\)/);
-    assert.match(embedJson.description, /#1/);
-    assert.match(embedJson.description, /staffer#0001/, 'the author shows on the note');
-    assert.match(embedJson.description, /scam warning/);
+    const viewText = contText(ix.replies[0]);
+    assert.match(viewText, /Notes for memberone#0003 \(1\)/);
+    assert.match(viewText, /#1/);
+    assert.match(viewText, /staffer#0001/, 'the author shows on the note');
+    assert.match(viewText, /scam warning/);
     ok('view: staff see the note history, answered ephemerally');
   }
 
@@ -280,12 +288,12 @@ async function runTests() {
     const ix = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id });
     ix.guild = guild;
     await notes.noteCommand(ix);
-    const menu = ix.replies[0].components[0].components[0].toJSON();
+    const menu = contMenu(ix.replies[0]);
     assert.strictEqual(menu.custom_id, `note:rm:${MEMBER_USER.id}`, 'remove answers with the note picker');
     const pick = makeRemovePick({ user: AUTHOR, staff: true, targetId: MEMBER_USER.id, noteId: 1 });
     pick.guild = guild;
     await notes.handleNoteRemoveSelect(pick);
-    assert.match(pick.updates[0].content, /Removed note #1/);
+    assert.match(contText(pick.updates[0]), /Removed note #1/);
     assert.deepStrictEqual(modLogDeletes, ['post1'], 'removing the note deletes its channel post');
     const audit = modLogPosts[modLogPosts.length - 1];
     assert.match(audit.content, /Note #1 for memberone#0003 removed by staffer#0001/);
@@ -313,8 +321,7 @@ async function runTests() {
     const ix = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'view', memberQuery: MEMBER_USER.id });
     ix.guild = guild;
     await notes.noteCommand(ix);
-    const embedJson = ix.replies[0].embeds[0].toJSON();
-    assert.match(embedJson.description, /channel copy lost/, 'view answers from the data file even with the post gone');
+    assert.match(contText(ix.replies[0]), /channel copy lost/, 'view answers from the data file even with the post gone');
     // And removing it still works with no post to delete.
     const rm = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id });
     rm.guild = guild;
@@ -322,7 +329,7 @@ async function runTests() {
     const pick = makeRemovePick({ user: AUTHOR, staff: true, targetId: MEMBER_USER.id, noteId: 2 });
     pick.guild = guild;
     await notes.handleNoteRemoveSelect(pick);
-    assert.match(pick.updates[0].content, /Removed note #2/);
+    assert.match(contText(pick.updates[0]), /Removed note #2/);
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
     ok('storage wins: a deleted channel post never loses the note');
   }
