@@ -156,6 +156,10 @@ function fakeMember(id, roleIds) {
 }
 
 const reset = () => {
+  // Each test builds a fresh fake guild under the same id, so the
+  // shared member cache (the engine's fallback reads through it
+  // since Dec 25, 2026) starts empty too.
+  require('../src/guild-cache').invalidateCache();
   events = []; sentPayloads = []; replies = [];
   threadMemberIds = new Set();
   addFailsFor = new Set();

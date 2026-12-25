@@ -499,15 +499,17 @@ async function ensureCcUpdatersInThread(guild, thread) {
       || typeof thread.members.add !== 'function'
       || typeof thread.members.fetch !== 'function') return;
     // Current holders of the CC Updater role: the role's member cache
-    // first, a full member fetch filtered by role as the fallback.
+    // first, the shared member cache filtered by role as the fallback
+    // (Dec 25, 2026: a direct guild.members.fetch() here bypassed the
+    // shared cache and its fetch-everyone rate guard).
     let holderIds = null;
     const role = guild.roles && guild.roles.cache && typeof guild.roles.cache.get === 'function'
       ? guild.roles.cache.get(CC_UPDATER_ROLE_ID)
       : null;
     if (role && role.members && typeof role.members.keys === 'function') {
       holderIds = [...role.members.keys()];
-    } else if (guild.members && typeof guild.members.fetch === 'function') {
-      const all = await guild.members.fetch().catch(() => null);
+    } else {
+      const all = await require('./guild-cache').getMembers(guild).catch(() => null);
       if (all && typeof all.forEach === 'function') {
         holderIds = [];
         all.forEach((m, key) => {

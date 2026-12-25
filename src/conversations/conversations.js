@@ -202,8 +202,11 @@ async function ensureStaffInThread(guild, thread, creatorId) {
         cacheComplete = false;
       }
     }
-    if (!cacheComplete && guild.members && typeof guild.members.fetch === 'function') {
-      const all = await guild.members.fetch().catch(() => null);
+    if (!cacheComplete) {
+      // The shared member cache, never a direct fetch-everyone: the
+      // cache's door carries the rate guard Discord puts on fetching
+      // every member (Dec 25, 2026).
+      const all = await require('../guild-cache').getMembers(guild).catch(() => null);
       if (all && typeof all.forEach === 'function') {
         all.forEach((m, key) => {
           if (m && m.roles && m.roles.cache && typeof m.roles.cache.has === 'function'

@@ -73,7 +73,9 @@ async function backfill(guild, preFetchedMembers = null) {
   }
   let added = 0;
   try {
-    const members = preFetchedMembers || await guild.members.fetch().catch(() => null);
+    // No pre-fetched list: the shared member cache carries the
+    // fetch, never a direct fetch-everyone here (Dec 25, 2026).
+    const members = preFetchedMembers || await require('./guild-cache').getMembers(guild).catch(() => null);
     if (!members) return added;
     for (const m of members.values()) {
       if (m.user.bot || !m.joinedAt) continue;
