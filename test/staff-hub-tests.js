@@ -2,10 +2,12 @@
 // summary-only shape Dec 20, 2026): the pure model over fixture
 // queue rows (verdict math, START HERE pick across the six queues,
 // urgency tones, calm lines for empty queues, one summary section
-// and no detail sections), the button set (jump links and Refresh
-// only), the staff gate on Refresh, and the post / pin-once /
-// edit-in-place refresh against a fake channel, card first with an
-// embed fallback.
+// and no detail sections), the button set in the new card style
+// (Dec 24, 2026: four jump links out front, WOM Sync and Modmail
+// behind the More queues button, Refresh beside it), the staff
+// gate on both buttons, and the post / pin-once / edit-in-place
+// refresh against a fake channel, card first with a text fallback,
+// including the one-time conversion of a pre-style post.
 // Run with: node test/staff-hub-tests.js
 // Stubs only: the panel record lives in memory, queue fixtures in a
 // temp dir. No Discord, no real data/ reads or writes.
@@ -119,27 +121,36 @@ async function runTests() {
     ok('failures: an uncountable queue reads plainly and stays out of the verdict');
   }
 
-  // ---- 6. dashboard only: jump links + Refresh, no controls --------------------
+  // ---- 6. dashboard only: front links, the menu, Refresh --------------------
   {
     const model = hub.buildModel({ queueRows: queueRows(), now: NOW });
-    const rows = hub.componentsFor(model, GUILD).map((r) => r.toJSON());
-    assert.ok(rows.length <= 2, `links + Refresh only (${rows.length} rows)`);
-    const flat = rows.flatMap((r) => r.components);
-    const links = flat.filter((c) => c.type === 2 && c.style === 5);
-    assert.strictEqual(links.length, 6, 'one jump link per queue');
-    assert.deepStrictEqual(links.map((l) => l.label),
-      ['Applications', 'CC Checklist', 'WOM Sync', 'Modmail', 'Reminders', 'Gone Quiet']);
-    const buttons = flat.filter((c) => c.type === 2 && c.style !== 5);
-    assert.strictEqual(buttons.length, 1, 'Refresh is the only working button');
-    assert.strictEqual(buttons[0].custom_id, 'hub:refresh');
+    const rows = hub.buttonRowsFor(model, GUILD).map((r) => r.toJSON());
+    assert.strictEqual(rows.length, 2, 'one row of front links, one row of controls');
+    const frontLinks = rows[0].components.filter((c) => c.type === 2 && c.style === 5);
+    assert.deepStrictEqual(frontLinks.map((l) => l.label),
+      ['Applications', 'CC Checklist', 'Reminders', 'Gone Quiet'], 'the everyday queues stay out front');
+    assert.deepStrictEqual(frontLinks.map((l) => l.url),
+      ['https://x/1', 'https://x/2', 'https://x/5', 'https://x/6'], 'front links land where they land today');
+    const controls = rows[1].components.filter((c) => c.type === 2 && c.style !== 5);
+    assert.deepStrictEqual(controls.map((c) => c.custom_id), ['hub:more', 'hub:refresh'],
+      'the menu button beside Refresh, nothing else working on the post');
+    assert.strictEqual(controls[0].label, 'More queues');
+    const menu = hub.menuComponentsFor(model, GUILD).map((r) => r.toJSON());
+    const menuLinks = menu.flatMap((r) => r.components).filter((c) => c.type === 2 && c.style === 5);
+    assert.deepStrictEqual(menuLinks.map((l) => l.label), ['WOM Sync', 'Modmail'], 'the less-used queues sit in the menu');
+    assert.deepStrictEqual(menuLinks.map((l) => l.url), ['https://x/3', 'https://x/4'], 'menu links keep their destinations');
+    const everyLink = [...frontLinks, ...menuLinks];
+    assert.strictEqual(everyLink.length, 6, 'all six queues still land from the hub');
+    const flat = [...rows, ...menu].flatMap((r) => r.components);
     assert.strictEqual(flat.filter((c) => c.type === 3).length, 0, 'no pickers on the dashboard');
     assert.ok(!flat.some((c) => String(c.custom_id || '').startsWith('remind:')), 'no Mark contacted on the hub');
     assert.ok(!flat.some((c) => String(c.custom_id || '').startsWith('womsync:')), 'no WOM actions on the hub');
-    ok('dashboard: six jump links and Refresh, nothing else under the card');
+    ok('dashboard: four links out front, two behind More queues, Refresh beside it, no controls');
   }
 
-  // ---- 7. card payload + embed fallback -------------------------------------------
+  // ---- 7. card payload + text fallback, both in the new style -------------------
   {
+    const { MessageFlags } = require('discord.js');
     const model = hub.buildModel({ queueRows: queueRows(), now: NOW });
     const payload = hub.cardPayload(model, NOW);
     assert.strictEqual(payload.title, 'Staff Hub');
@@ -147,18 +158,28 @@ async function runTests() {
     const png = Buffer.from([137, 80, 78, 71]);
     const card = await hub.renderCard(model, { now: NOW, guildId: GUILD, fetchCard: async () => png });
     assert.strictEqual(card.files[0].attachment, png);
-    assert.deepStrictEqual(card.embeds, []);
+    assert.strictEqual(card.flags, MessageFlags.IsComponentsV2, 'the card posts in the new style');
+    assert.ok(!('embeds' in card), 'no embeds on a new-style post');
+    const container = card.components[0].toJSON();
+    assert.strictEqual(container.type, 17, 'one container carries the post');
+    assert.strictEqual(container.accent_color, 0xA31621, 'the house red frames it');
+    const gallery = container.components.find((c) => c.type === 12);
+    assert.ok(gallery && gallery.items[0].media.url === 'attachment://staff-hub.png', 'the card picture sits in the container');
+    assert.strictEqual(container.components.filter((c) => c.type === 1).length, 2, 'the two button rows ride inside');
     assert.deepStrictEqual(card.allowedMentions, { parse: [] });
-    const embed = hub.renderEmbed(model, { now: NOW, guildId: GUILD });
-    assert.strictEqual(embed.embeds.length, 1);
-    assert.deepStrictEqual(embed.attachments, [], 'the fallback clears any old picture');
-    assert.match(embed.embeds[0].data.description, /13 things need a person today\./);
+    const fallback = hub.renderFallback(model, { now: NOW, guildId: GUILD });
+    assert.strictEqual(fallback.flags, MessageFlags.IsComponentsV2, 'the fallback stays in the new style');
+    assert.deepStrictEqual(fallback.files, [], 'the fallback carries no picture');
+    const fbContainer = fallback.components[0].toJSON();
+    const text = fbContainer.components.find((c) => c.type === 10);
+    assert.ok(text, 'the fallback words stand as container text');
+    assert.match(text.content, /13 things need a person today\./);
     // Bug pass, Dec 21, 2026: the queue lines read "[object Object]".
-    assert.ok(!embed.embeds[0].data.description.includes('[object'), embed.embeds[0].data.description);
-    assert.match(embed.embeds[0].data.description, /^\*\*Applications:\*\* .+$/m);
+    assert.ok(!text.content.includes('[object'), text.content);
+    assert.match(text.content, /^\*\*Applications:\*\* .+$/m);
     const down = queueRows().map((r) => ({ ...r, available: false, count: null, oldestAt: null, waited: null }));
     assert.strictEqual(hub.buildModel({ queueRows: down, now: NOW }).verdict, hub.TEXT.countsMissing, 'unread queues are never "all clear"');
-    ok('payloads: the card carries the model; the fallback embed carries the verdict and clears the picture');
+    ok('payloads: the card and the fallback both stand in the new style, the model unchanged');
   }
 
   // ---- 8. refresh button gate -------------------------------------------------------
@@ -187,6 +208,57 @@ async function runTests() {
     assert.deepStrictEqual(staffer.deferred, [{ ephemeral: true }]);
     assert.deepStrictEqual(staffer.edits, [hub.TEXT.refreshFailed], 'no guild: told plainly, privately');
     ok('refresh button: non-staff refused ephemerally; staff get a private plain-words answer');
+  }
+
+  // ---- 8b. the More queues button ------------------------------------------------
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-menu-test-'));
+    const qfiles = {};
+    for (const k of Object.keys(na.FILES)) {
+      qfiles[k] = path.join(dir, `${k}.json`);
+      fs.writeFileSync(qfiles[k], JSON.stringify({ [GUILD]: {} }));
+    }
+    const guild = { id: GUILD, members: { cache: new Map() } };
+    const client = {
+      guilds: { cache: new Map([[GUILD, guild]]) },
+      users: { cache: new Map() },
+      channels: { fetch: async () => null },
+    };
+    const loadRows = async () => ({ guild, members: new Map(), rows: reminderRows() });
+    const STAFF_ROLE = config.roles.staff[0];
+    const it = {
+      customId: 'hub:more',
+      member: {
+        roles: { cache: new Collection([[STAFF_ROLE, { id: STAFF_ROLE }]]) },
+        permissions: { has: () => false },
+      },
+      client,
+      replies: [],
+      reply: async (p) => { it.replies.push(p); },
+    };
+    await hub.handleStaffHubOverflow(it, { files: qfiles, loadRows });
+    assert.strictEqual(it.replies.length, 1, 'one private answer');
+    const answer = it.replies[0];
+    assert.strictEqual(answer.ephemeral, true, 'the list is for the tapper alone');
+    assert.match(answer.content, /^The rest of the queues\./);
+    assert.match(answer.content, /\*\*WOM Sync:\*\*/);
+    assert.match(answer.content, /\*\*Modmail:\*\*/);
+    const menuLinks = answer.components.map((r) => r.toJSON()).flatMap((r) => r.components);
+    assert.deepStrictEqual(menuLinks.map((l) => l.label), ['WOM Sync', 'Modmail']);
+    assert.ok(menuLinks.every((l) => l.style === 5 && /^https:\/\/discord\.com\/channels\//.test(l.url)),
+      'menu links land in the guild');
+    const outsider = {
+      customId: 'hub:more',
+      member: { roles: { cache: new Collection() }, permissions: { has: () => false } },
+      client,
+      replies: [],
+      reply: async (p) => { outsider.replies.push(p); },
+    };
+    await hub.handleStaffHubButton(outsider);
+    assert.deepStrictEqual(outsider.replies, [{ content: hub.TEXT.staffOnly, ephemeral: true }],
+      'the menu button carries the same staff gate');
+    fs.rmSync(dir, { recursive: true, force: true });
+    ok('more queues: staff get the rest of the list privately, with its waiting lines; non-staff refused');
   }
 
   // ---- 9. refresh: post + pin once, edit in place, card then fallback ----------------
@@ -240,24 +312,86 @@ async function runTests() {
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows, fetchCard: deadCard }), true);
     assert.strictEqual(sent.length, 1, 'second run posts nothing new');
     assert.strictEqual(edits.length, 1, 'it edits in place');
-    assert.strictEqual(edits[0].p.embeds.length, 1, 'a dead card service falls back to the embed');
-    assert.deepStrictEqual(edits[0].p.attachments, []);
+    const { MessageFlags } = require('discord.js');
+    assert.strictEqual(edits[0].p.flags, MessageFlags.IsComponentsV2, 'a dead card service falls back inside the new style');
+    assert.strictEqual(edits[0].p.components.length, 1, 'the fallback is one container of words');
+    assert.deepStrictEqual(edits[0].p.files, [], 'the fallback drops the picture');
     assert.deepStrictEqual(pins, ['m1'], 'an edit does not re-pin');
     fs.rmSync(dir, { recursive: true, force: true });
-    ok('refresh: posts and pins once, edits in place after, card first with an embed fallback');
+    ok('refresh: posts and pins once, edits in place after, card first with a text fallback');
+  }
+
+  // ---- 9b. conversion: a pre-style post is replaced once -------------------------
+  {
+    const { MessageFlags } = require('discord.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-convert-test-'));
+    const qfiles = {};
+    for (const k of Object.keys(na.FILES)) {
+      qfiles[k] = path.join(dir, `${k}.json`);
+      fs.writeFileSync(qfiles[k], JSON.stringify({ [GUILD]: {} }));
+    }
+    const homeId = config.staffControls.parentChannelId;
+    const deleted = []; const pins = []; const sent = [];
+    const msgs = new Map();
+    const classic = {
+      id: 'old1',
+      flags: { has: () => false },
+      pin: async () => {},
+      edit: async () => { throw new Error('a pre-style post cannot take the style by edit'); },
+      delete: async () => { deleted.push('old1'); msgs.delete('old1'); },
+    };
+    msgs.set('old1', classic);
+    const panelFile = path.join(__dirname, '..', 'data', 'panel-messages.json');
+    files.set(panelFile, { 'staff-hub': { channelId: homeId, messageId: 'old1' } });
+    let n = 100;
+    const channel = {
+      id: homeId,
+      send: async (p) => {
+        const id = `m${++n}`;
+        const m = { id, payload: p, flags: { has: (f) => f === MessageFlags.IsComponentsV2 }, pin: async () => { pins.push(id); }, edit: async (p2) => { m.payload = p2; return m; } };
+        msgs.set(id, m); sent.push(m);
+        return m;
+      },
+      messages: {
+        fetch: async (id) => {
+          if (msgs.has(id)) return msgs.get(id);
+          const e = new Error('Unknown Message'); e.code = 10008; throw e;
+        },
+      },
+    };
+    const guild = { id: GUILD, members: { cache: new Map() } };
+    const client = {
+      guilds: { cache: new Map([[GUILD, guild]]) },
+      users: { cache: new Map() },
+      channels: { fetch: async (id) => (id === homeId ? channel : null) },
+    };
+    const loadRows = async () => ({ guild, members: new Map(), rows: reminderRows() });
+    const png = Buffer.from([137, 80, 78, 71]);
+    const goodCard = async () => png;
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard }), true);
+    assert.deepStrictEqual(deleted, ['old1'], 'the pre-style post is deleted');
+    assert.strictEqual(sent.length, 1, 'one new post lands');
+    assert.strictEqual(sent[0].payload.flags, MessageFlags.IsComponentsV2, 'the new post stands in the new style');
+    assert.deepStrictEqual(pins, [sent[0].id], 'the new post is pinned');
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows, fetchCard: goodCard }), true);
+    assert.strictEqual(sent.length, 1, 'the converted post edits in place after');
+    assert.deepStrictEqual(deleted, ['old1'], 'nothing else is ever deleted');
+    fs.rmSync(dir, { recursive: true, force: true });
+    ok('conversion: the first refresh replaces a pre-style post once, then edits in place');
   }
 
   // ---- 10. registrations --------------------------------------------------------------
   {
     const btnSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'buttons.js'), 'utf8');
     assert.ok(btnSrc.includes("kind === 'hub'"), 'buttons route the hub kind');
-    // Only hub:refresh is the Staff Hub's. Every other hub:* button is a
-    // /profile card button: the staff route must be limited to refresh
-    // and must come before the profile route, or members pressing
-    // profile tabs get "That button is for staff only." (Dec 21, 2026).
-    const staffRoute = btnSrc.indexOf("kind === 'hub' && roleId === 'refresh'");
+    // Only hub:refresh and hub:more are the Staff Hub's. Every other
+    // hub:* button is a /profile card button: the staff route must be
+    // limited to those two and must come before the profile route, or
+    // members pressing profile tabs get "That button is for staff
+    // only." (Dec 21, 2026).
+    const staffRoute = btnSrc.indexOf("kind === 'hub' && (roleId === 'refresh' || roleId === 'more')");
     const profileRoute = btnSrc.indexOf("kind === 'hub') return handleHubButton");
-    assert.ok(staffRoute !== -1, 'the staff hub route is limited to hub:refresh');
+    assert.ok(staffRoute !== -1, 'the staff hub route is limited to hub:refresh and hub:more');
     assert.ok(profileRoute !== -1, 'the profile hub route is present');
     assert.ok(staffRoute < profileRoute, 'the refresh route is checked before the profile route');
     const idx = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');

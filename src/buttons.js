@@ -71,11 +71,12 @@ async function routeButton(interaction) {
   if (kind === 'quiet') return handleQuietRosterButton(interaction);
   if (kind === 'char') return handleCharacterButton(interaction);
   if (kind === 'needs') return handleNeedsAttentionButton(interaction);
-  // Only hub:refresh belongs to the Staff Hub. Every other hub:* button
-  // is a /profile card button and falls through to handleHubButton
-  // below; claiming the whole kind here broke the profile card's
-  // buttons for members (Dec 21, 2026 inventory, item 1).
-  if (kind === 'hub' && roleId === 'refresh') return handleStaffHubButton(interaction);
+  // Only hub:refresh and hub:more belong to the Staff Hub. Every
+  // other hub:* button is a /profile card button and falls through
+  // to handleHubButton below; claiming the whole kind here broke
+  // the profile card's buttons for members (Dec 21, 2026
+  // inventory, item 1).
+  if (kind === 'hub' && (roleId === 'refresh' || roleId === 'more')) return handleStaffHubButton(interaction);
   if (kind === 'wrapped') return handleWrappedButton(interaction);
   // Comp recap deck (recap:prev|next|mine|guess|receipts|winnercard).
   if (kind === 'recap') return handleRecapButton(interaction);

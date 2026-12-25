@@ -24,12 +24,32 @@
 // queue threads, where the working controls already live, plus
 // Refresh. Marking, clearing and closing happen inside the
 // Reminders and WOM Sync threads, as they did before the hub.
+//
+// The new card style (Dec 24, 2026: "Try the menu on the hub
+// first", then "Don't hold me back, we should be improving"): the
+// post stands as a Components V2 message. The same card picture
+// sits in a red container; under it, the four everyday queue links
+// (Applications, CC Checklist, Reminders, Gone Quiet) stay out
+// front and the two less-used ones (WOM Sync, Modmail) sit behind
+// one More queues button that opens the rest of the list to the
+// tapper alone. Refresh is unchanged. A pre-style post cannot take
+// the new style by edit (Discord sets the style at creation), so
+// the first refresh after the conversion deletes the old post and
+// the panel record lands on the new one, pinned as before. When
+// the card service is down, the fallback is the same words as
+// container text, never an old-style embed: a styled post cannot
+// be edited back to an embed either.
 const {
   ActionRowBuilder,
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
-  EmbedBuilder,
+  ContainerBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
+  SeparatorBuilder,
+  TextDisplayBuilder,
 } = require('discord.js');
 const path = require('path');
 const config = require('../config');
@@ -49,6 +69,9 @@ const TEXT = {
   title: 'Staff Hub',
   footer: 'Refreshes every 30 minutes, or tap Refresh.',
   refresh: 'Refresh',
+  more: 'More queues',
+  moreIntro: 'The rest of the queues.',
+  moreFailed: 'Could not open the list right now. Try again in a bit.',
   staffOnly: 'That button is for staff only.',
   refreshed: 'Staff Hub is up to date.',
   refreshFailed: 'Could not refresh the card right now. Try again in a bit.',
@@ -132,28 +155,56 @@ function buildModel({ queueRows, now }) {
 }
 
 // ---- Buttons ---------------------------------------------------------------
-// Under the card: the six jump links into the queue threads and
-// Refresh. Nothing else (dashboard only, see the header).
-function componentsFor(model, guildId) {
-  // Dashboard only: the six jump links and Refresh. No controls.
-  const rows = model.queueRows || [];
-  const fallback = `https://discord.com/channels/${guildId}`;
-  const linkButtons = rows.map((row) => new ButtonBuilder()
+// Under the card: the queue jump links and Refresh, split by the
+// overflow menu (Dec 24, 2026). The everyday queues stay out
+// front; the less-used ones sit behind the More queues button,
+// which opens the rest of the list to the tapper alone. Every
+// link lands where its button lands today. Nothing else
+// (dashboard only, see the header).
+const FRONT_KEYS = ['applications', 'checklist', 'reminders', 'gonequiet'];
+const MENU_KEYS = ['wom', 'modmail'];
+
+function linkButtonFor(row, guildId) {
+  return new ButtonBuilder()
     .setStyle(ButtonStyle.Link)
     .setLabel(row.button)
-    .setURL(row.url || fallback));
-  const components = [];
-  for (let i = 0; i < linkButtons.length; i += 5) {
-    components.push(new ActionRowBuilder().addComponents(...linkButtons.slice(i, i + 5)));
-  }
+    .setURL(row.url || `https://discord.com/channels/${guildId}`);
+}
+
+// The two rows that stand on the post: the front links, then the
+// menu button beside Refresh.
+function buttonRowsFor(model, guildId) {
+  const rows = model.queueRows || [];
+  const front = rows.filter((row) => FRONT_KEYS.includes(row.key));
+  const frontRow = new ActionRowBuilder()
+    .addComponents(...front.map((row) => linkButtonFor(row, guildId)));
+  const moreBtn = new ButtonBuilder()
+    .setCustomId('hub:more').setLabel(TEXT.more).setStyle(ButtonStyle.Secondary);
   const refreshBtn = new ButtonBuilder()
     .setCustomId('hub:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Primary);
-  if (components.length && components[components.length - 1].components.length < 5) {
-    components[components.length - 1].addComponents(refreshBtn);
-  } else {
-    components.push(new ActionRowBuilder().addComponents(refreshBtn));
+  const controlRow = new ActionRowBuilder().addComponents(moreBtn, refreshBtn);
+  return [frontRow, controlRow];
+}
+
+// The list the More queues button opens: the remaining queue
+// links, one row, same destinations.
+function menuComponentsFor(model, guildId) {
+  const rows = (model.queueRows || []).filter((row) => MENU_KEYS.includes(row.key));
+  return [new ActionRowBuilder().addComponents(...rows.map((row) => linkButtonFor(row, guildId)))];
+}
+
+// The container both payloads share: the red frame, the lead
+// parts (the card picture, or the fallback words), a rule, then
+// the button rows.
+function containerFor(model, guildId, lead) {
+  const container = new ContainerBuilder().setAccentColor(ZAMORAK_RED);
+  for (const part of lead) {
+    if (part instanceof MediaGalleryBuilder) container.addMediaGalleryComponents(part);
+    else if (part instanceof TextDisplayBuilder) container.addTextDisplayComponents(part);
   }
-  return components;
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(...buttonRowsFor(model, guildId));
+  return container;
 }
 
 // ---- Payloads --------------------------------------------------------------
@@ -176,35 +227,34 @@ async function renderCard(model, { now, guildId, fetchCard: get }) {
   const fn = typeof get === 'function' ? get : fetchCard;
   const png = await fn('/staff-hub', cardPayload(model, now));
   if (!png || !png.length) throw new Error('card service returned no image');
+  const gallery = new MediaGalleryBuilder().addItems(
+    new MediaGalleryItemBuilder().setURL('attachment://staff-hub.png').setDescription(TEXT.title),
+  );
   return {
-    embeds: [],
+    flags: MessageFlags.IsComponentsV2,
     files: [new AttachmentBuilder(png, { name: 'staff-hub.png' })],
-    components: componentsFor(model, guildId),
+    components: [containerFor(model, guildId, [gallery])],
     allowedMentions: { parse: [] },
   };
 }
 
-// Fallback when the card service is down: a plain embed carrying the
-// verdict, the banner and the queue lines, so the surface never
-// breaks.
-function renderEmbed(model, { now, guildId }) {
-  const lines = [model.verdict];
-  if (model.startHere) lines.push('', `**Start here:** ${model.startHere.text} (${model.startHere.chip})`);
-  lines.push('');
+// Fallback when the card service is down: the same words as
+// container text (the verdict, the banner and the queue lines), so
+// the surface never breaks and never leaves the new style.
+function renderFallback(model, { now, guildId }) {
+  const head = [`## ${TEXT.title}`, model.verdict];
+  if (model.startHere) head.push(`**Start here:** ${model.startHere.text} (${model.startHere.chip})`);
+  const lines = [...head, ''];
   for (const row of model.queueRows || []) {
     const { name, status } = na.plainLineFor(row);
     lines.push(`**${name}:** ${status}`);
   }
-  lines.push('', `Last refreshed <t:${Math.floor(now / 1000)}:R>`);
-  const embed = new EmbedBuilder()
-    .setTitle(TEXT.title)
-    .setColor(ZAMORAK_RED)
-    .setDescription(lines.join('\n'))
-    .setFooter({ text: TEXT.footer });
+  lines.push('', `Last refreshed <t:${Math.floor(now / 1000)}:R>`, TEXT.footer);
+  const text = new TextDisplayBuilder().setContent(lines.join('\n'));
   return {
-    embeds: [embed],
-    attachments: [],
-    components: componentsFor(model, guildId),
+    flags: MessageFlags.IsComponentsV2,
+    files: [],
+    components: [containerFor(model, guildId, [text])],
     allowedMentions: { parse: [] },
   };
 }
@@ -249,6 +299,17 @@ const HUB_FEED_STORES = new Set([
 // refreshed stamp keeps its cadence.
 let lastRenderedSig = null;
 
+// The one read behind both the post and the More queues list:
+// every queue's count, oldest wait and jump link, computed the
+// Needs Attention way from the live stores.
+async function computeQueueRows(client, { files = na.FILES, now = Date.now(), loadRows = null } = {}) {
+  const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
+  if (!guild) return null;
+  const stores = na.readStores(files);
+  stores.reminderRows = await na.loadReminderRows(client, loadRows);
+  return na.computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
+}
+
 async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows = null, fetchCard: get = null, guarded = false } = {}) {
   try {
     const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
@@ -260,9 +321,8 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     }
     const channel = await client.channels.fetch(channelId).catch(() => null);
     if (!channel || typeof channel.send !== 'function' || channel.id !== channelId) return false;
-    const stores = na.readStores(files);
-    stores.reminderRows = await na.loadReminderRows(client, loadRows);
-    const queueRows = na.computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
+    const queueRows = await computeQueueRows(client, { files, now, loadRows });
+    if (!queueRows) return false;
     const sig = JSON.stringify(queueRows);
     if (guarded && lastRenderedSig !== null && sig === lastRenderedSig) return true;
     const model = buildModel({ queueRows, now });
@@ -271,10 +331,23 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     try {
       payload = await renderCard(model, { now, guildId: guild.id, fetchCard: get });
     } catch (err) {
-      console.error(`${TAG} card render failed, embed shown instead:`, err.message);
-      payload = renderEmbed(model, { now, guildId: guild.id });
+      console.error(`${TAG} card render failed, text shown instead:`, err.message);
+      payload = renderFallback(model, { now, guildId: guild.id });
     }
     const before = recordedMessageId(channel.id);
+    // Conversion (Dec 24, 2026): a post from before the new card
+    // style cannot take the style by edit, so the first refresh
+    // that finds one deletes it and postOrEdit lands the record on
+    // the new post below (pinned by the step after, as any new
+    // post is). A message whose flags cannot be read is left to
+    // the plain edit path.
+    if (before) {
+      const existing = await channel.messages.fetch(before).catch(() => null);
+      if (existing && existing.flags && typeof existing.flags.has === 'function'
+        && !existing.flags.has(MessageFlags.IsComponentsV2)) {
+        await existing.delete().catch((err) => console.error(`${TAG} old post delete failed:`, err.message));
+      }
+    }
     const msg = await postOrEdit(channel, PANEL_KEY, payload);
     if (!msg) return false;
     lastRenderedSig = sig;
@@ -321,11 +394,38 @@ function armHubRefresh(client) {
   });
 }
 
+// The More queues button: the rest of the list, shown to the
+// tapper alone, each queue with its waiting line beside its jump
+// link so a staffer can see whether the jump is worth it before
+// tapping through.
+async function handleStaffHubOverflow(interaction, deps = {}) {
+  const guild = interaction.client && interaction.client.guilds
+    && interaction.client.guilds.cache.get(config.guildId);
+  const queueRows = guild ? await computeQueueRows(interaction.client, deps).catch(() => null) : null;
+  if (!queueRows) {
+    await interaction.reply({ content: TEXT.moreFailed, ephemeral: true });
+    return;
+  }
+  const model = buildModel({ queueRows, now: Date.now() });
+  const lines = [TEXT.moreIntro, ''];
+  for (const row of queueRows.filter((r) => MENU_KEYS.includes(r.key))) {
+    const { name, status } = na.plainLineFor(row);
+    lines.push(`**${name}:** ${status}`);
+  }
+  await interaction.reply({
+    content: lines.join('\n'),
+    components: menuComponentsFor(model, guild.id),
+    ephemeral: true,
+    allowedMentions: { parse: [] },
+  });
+}
+
 async function handleStaffHubButton(interaction) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
     return;
   }
+  if (interaction.customId === 'hub:more') return handleStaffHubOverflow(interaction);
   await interaction.deferReply({ ephemeral: true });
   const ok = await refresh(interaction.client);
   await interaction.editReply(ok ? TEXT.refreshed : TEXT.refreshFailed);
@@ -335,14 +435,19 @@ module.exports = {
   PANEL_KEY,
   REFRESH_MS,
   TEXT,
+  FRONT_KEYS,
+  MENU_KEYS,
   toneForAge,
   buildModel,
-  componentsFor,
+  buttonRowsFor,
+  menuComponentsFor,
+  containerFor,
   cardPayload,
   renderCard,
-  renderEmbed,
+  renderFallback,
   refresh,
   handleStaffHubButton,
+  handleStaffHubOverflow,
   armHubRefresh,
   pokeHubRefresh,
   HUB_FEED_STORES,
