@@ -158,6 +158,23 @@ function buildGuestWelcome(userId, linkedNames) {
     `• Like what you see? To become an official member, hit Become a Member in <#${contactId}>`
   );
 }
+// The approval "what happens next" message (Dec 25, 2026,
+// fix-everything batch): one message to the new member at approval
+// carrying only the welcome post's own step lines, so a new member
+// holds the first steps in one place instead of reading them out
+// of the public welcome. Built FROM the welcome builders, line by
+// line: every line here is a line the welcome already posts, word
+// for word, and no wording exists here that the welcome does not
+// carry. The member welcome gives the intro ask, the Roles pick,
+// the Link RSN line (or the already-linked line), and the Doorman
+// clan chat invite line; the guest welcome gives its own steps.
+function buildApprovalNextSteps(userId, linkedNames, isGuest) {
+  const welcome = isGuest
+    ? buildGuestWelcome(userId, linkedNames)
+    : buildInitiateWelcome(userId, linkedNames);
+  return welcome.split('\n').filter((l) => l.startsWith('• ')).join('\n');
+}
+
 // Wraps role changes with hierarchy check and error logging.
 // Returns true on success, false on failure.
 async function safeRoleAdd(member, roleId, reason) {
@@ -443,6 +460,7 @@ module.exports = {
   buildInitiateWelcome,
   buildPromotionWelcome,
   buildGuestWelcome,
+  buildApprovalNextSteps,
   safeRoleAdd,
   safeRoleRemove,
   safeFetch,

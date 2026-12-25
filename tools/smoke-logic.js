@@ -517,6 +517,27 @@ function sec(name) {
     ok('prelink: guest welcome only adds the line when linked', U.buildGuestWelcome('111', ['Found Name']).includes('**Your RSN is already linked:** **Found Name**')
       && !U.buildGuestWelcome('111').includes('already linked'));
 
+    // Approval next-steps message: only the welcome's own step
+    // lines, in the welcome's order, nothing else.
+    const nsMember = U.buildApprovalNextSteps('111');
+    const nsMemberLines = nsMember.split('\n');
+    ok('next-steps: member message is exactly the initiate welcome step lines',
+      nsMemberLines.length === 4
+      && nsMemberLines.every((l) => U.buildInitiateWelcome('111').split('\n').includes(l))
+      && nsMember.includes('**Drop an intro**')
+      && nsMember.includes('**Pick what you would like to be pinged for**')
+      && nsMember.includes('Run /profile and hit **Link RSN**')
+      && nsMember.includes('when you\'re ready for a clan chat invite')
+      && !nsMember.includes('has joined Oath Forsaken'));
+    ok('next-steps: linked member swaps in the already-linked line',
+      U.buildApprovalNextSteps('111', ['Found Name']).includes('**Your RSN is already linked:** **Found Name**')
+      && !U.buildApprovalNextSteps('111', ['Found Name']).includes('Run /profile'));
+    const nsGuest = U.buildApprovalNextSteps('111', null, true);
+    ok('next-steps: guest message is exactly the guest welcome step lines',
+      nsGuest.split('\n').every((l) => U.buildGuestWelcome('111').split('\n').includes(l))
+      && nsGuest.includes('Join the clan chat as a guest any time')
+      && !nsGuest.includes('clan chat invite'));
+
     // Join flag age math: 29 days flags, 30 does not.
     const nowMs = Date.UTC(2026, 10, 5);
     const mkUser = (days) => ({ id: '42', tag: 'newbie', createdAt: new Date(nowMs - days * 86400000) });

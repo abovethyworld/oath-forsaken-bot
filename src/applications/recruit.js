@@ -35,7 +35,7 @@ const {
 const config = require('../config');
 const store = require('../store');
 const events = require('../events');
-const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, safeFetchResult, DAY_MS, HOUR_MS } = require('../utils');
+const { buildInitiateWelcome, buildGuestWelcome, buildApprovalNextSteps, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, safeFetchResult, DAY_MS, HOUR_MS } = require('../utils');
 const { recordFor, seedRecord, setRecord } = require('../panel-store');
 const { getStats } = require('../cards/wom');
 const { isOpenApplication } = require('./application-open');
@@ -1284,7 +1284,11 @@ async function handleDecision(interaction) {
     // Skills card: posted in the thread at submit time, not here
     // (Nov 28, 2026 - staff see it while they decide).
 
-    // No approval DM: the #general welcome below is the only greeting on approval.
+    // The #general welcome below is the greeting on approval. One
+    // approval DM rides with it (Dec 25, 2026, fix-everything
+    // batch): the "what happens next" message, built only from the
+    // welcome's own step lines (utils.buildApprovalNextSteps),
+    // sent once, below, through the same guard as the welcome.
 
     // Public welcome in #general - plain text (finalized 2026-10-13)
     // Guest gets the guest welcome; iron/main get the Initiate announcement.
@@ -1309,6 +1313,14 @@ async function handleDecision(interaction) {
           welcomeMsg = buildInitiateWelcome(target.id, linkedNames);
         }
         await generalChan.send({ content: welcomeMsg, allowedMentions: { parse: ['users'] } }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+        // The new member's own copy of the first steps, once, at
+        // approval. A closed DM never blocks the approval: the
+        // public welcome above already carries the same lines.
+        const nextSteps = buildApprovalNextSteps(target.id, linkedNames, type === 'guest');
+        if (nextSteps) {
+          await target.send({ content: nextSteps, allowedMentions: { parse: [] } })
+            .catch((e) => console.error('[recruit.js] approval next-steps DM failed:', e.message));
+        }
       }
     }
   } else if (target) {
