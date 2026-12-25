@@ -71,7 +71,7 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
   await t('config carries the Member role id', () => {
     assert.strictEqual(R.member, '1576431386410221789');
   });
-  await t('panel: two red buttons, exact labels, the ruled button emojis; exact embed body', async () => {
+  await t('panel: two red buttons, exact labels, no emoji; exact embed body', async () => {
     const sent = [];
     const channel = {
       // Unique channel id per run (Dec 16, 2026): panel-store keys its
@@ -108,8 +108,8 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     const row = container.components.find((c) => c.type === 1);
     const btns = row.components;
     assert.deepStrictEqual(btns.map((b) => [b.custom_id, b.label, b.style, b.emoji]), [
-      ['apply:type:member', 'Join as Member', 4, { name: '⚔️', animated: false, id: undefined }],
-      ['apply:type:guest', 'Join as Guest', 4, { name: '👋', animated: false, id: undefined }],
+      ['apply:type:member', 'Join as Member', 4, undefined],
+      ['apply:type:guest', 'Join as Guest', 4, undefined],
     ]);
   });
 
