@@ -102,7 +102,10 @@ function buildInitiateWelcome(userId, linkedNames) {
     ? `https://discord.com/channels/${config.guildId}/${introduceId}/${introGuideId}`
     : null;
   const rolesId = config.channels?.roles;
-  const staffId = config.roles?.staff?.[0];
+  // The clan chat invite ping goes to Doorman, the door-duty role
+  // (its config home is the application flow's ping role), not to
+  // Lord of Chaos (owner's word, Dec 25, 2026).
+  const doormanId = config.tickets?.applyPingRoleId;
   const initiateId = config.seniorityRanks?.find((r) => r.minMonths === 0)?.roleId;
   // Pre-linked applicants (application flow, Nov 5, 2026) already have
   // their names on file: telling them to hit Link RSN would be wrong.
@@ -120,7 +123,7 @@ function buildInitiateWelcome(userId, linkedNames) {
       : `• **Drop an intro** in <#${introduceId}> so we can get to meet you\n`) +
     `• **Pick what you would like to be pinged for** in <#${rolesId}>\n` +
     `${linkBullet}\n` +
-    `• **Ping <@&${staffId}>** when you're ready for a clan chat invite`
+    `• **Ping <@&${doormanId}>** when you're ready for a clan chat invite`
   );
 }
 

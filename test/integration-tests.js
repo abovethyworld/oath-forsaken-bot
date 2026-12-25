@@ -231,6 +231,17 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     assert.ok(msg.includes('clan chat invite'), 'should have CC invite action');
   });
 
+  await atest('buildInitiateWelcome: the clan chat invite ping goes to Doorman', async () => {
+    const utils = require('../src/utils');
+    const msg = utils.buildInitiateWelcome('999');
+    const doormanId = config.tickets?.applyPingRoleId;
+    assert.ok(doormanId, 'Doorman ping role configured');
+    assert.ok(msg.includes(`**Ping <@&${doormanId}>**`), 'invite line pings Doorman');
+    const lordOfChaosId = config.roles?.staff?.[0];
+    assert.ok(lordOfChaosId && lordOfChaosId !== doormanId, 'Lord of Chaos is a different role');
+    assert.ok(!msg.includes(`<@&${lordOfChaosId}>`), 'welcome never pings Lord of Chaos');
+  });
+
   await atest('getPingRole: used by recruit and index (no name lookup)', async () => {
     const utils = require('../src/utils');
     const roleId = config.roles?.oathForsakersId;
