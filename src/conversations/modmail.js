@@ -102,11 +102,19 @@ const {
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
+  ContainerBuilder,
   EmbedBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
   ModalBuilder,
+  SectionBuilder,
+  SeparatorBuilder,
   SlashCommandBuilder,
+  TextDisplayBuilder,
   TextInputBuilder,
   TextInputStyle,
+  ThumbnailBuilder,
   UserSelectMenuBuilder,
 } = require('discord.js');
 const fs = require('node:fs');
@@ -497,6 +505,141 @@ function buildCloseEmbed(name) {
     .setTimestamp(new Date());
 }
 
+// ---- Card style (Components V2, Surface 12, Dec 25, 2026) ----------------
+// Every embed builder above stays the single source of its words.
+// embedToCardPayload turns a builder's JSON into the new-style
+// payload: one house-red container, the title (or the author name)
+// as the heading, the description as text, the fields as labelled
+// lines, a first image in the gallery slot, the footer and the
+// timestamp as a small line at the foot, and any rows the caller
+// hands over inside the frame under a divider. Where the embed
+// carries a picture beside its words (the author's icon, or the
+// thumbnail), the picture stands as the Section thumbnail at
+// Medium Responsive (2 in Discord's size table: Large Responsive
+// 0, Large 1, Medium Responsive 2, Medium 3, Small 4): at medium
+// it reads clearly beside the words on a wide screen, and the
+// responsive value shrinks it on its own when the message has
+// less room, such as on a phone, so the words keep the room. The
+// installed discord.js (14.27.0) exposes no size setter on
+// ThumbnailBuilder, so the value rides the builder's data, the
+// pass-through surfaces 9 and 10 proved by Discord's read-back.
+const HOUSE_RED = STAFF_COLOR;
+const THUMBNAIL_SIZE_MEDIUM_RESPONSIVE = 2;
+
+// One text block holds at most 4,000 characters in the new style;
+// a relay body clamped to the old embed limit can run past it, so
+// a long part stands as consecutive blocks of at most 4,000.
+function textBlocks(text) {
+  const s = String(text);
+  const out = [];
+  for (let i = 0; i < s.length; i += 4000) out.push(s.slice(i, i + 4000));
+  return out.length ? out : [''];
+}
+
+function embedToCardPayload(embedOrJson, { rows = [], authorWithTitle = false } = {}) {
+  const json = embedOrJson && typeof embedOrJson.toJSON === 'function'
+    ? embedOrJson.toJSON()
+    : (embedOrJson || {});
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  const headTexts = [];
+  if (json.title) headTexts.push(`## ${json.title}`);
+  if (json.author && json.author.name && (!json.title || authorWithTitle)) {
+    headTexts.push(`**${json.author.name}**`);
+  }
+  if (json.description) {
+    // The new style caps a whole message at 4,000 text characters:
+    // a body clamped to the old embed limit (4,096) is cut to fit
+    // the frame, heading, fields, and foot included, and marked
+    // with the same ellipsis the embed clamp used.
+    let desc = String(json.description);
+    let fixedLen = headTexts.join('').length + 16;
+    for (const f of json.fields || []) fixedLen += String((f && f.name) || '').length + String((f && f.value) || '').length + 5;
+    if (json.footer && json.footer.text) fixedLen += String(json.footer.text).length + 24;
+    const room = 4000 - fixedLen;
+    if (desc.length > room) desc = room > 1 ? `${desc.slice(0, room - 1)}…` : '';
+    if (desc) headTexts.push(desc);
+  }
+  const thumbUrl = (json.thumbnail && json.thumbnail.url)
+    || (json.author && json.author.icon_url) || null;
+  if (thumbUrl && headTexts.length) {
+    container.addSectionComponents(
+      new SectionBuilder()
+        .addTextDisplayComponents(...headTexts.flatMap((t) => textBlocks(t).map((b) => new TextDisplayBuilder().setContent(b))))
+        .setThumbnailAccessory(new ThumbnailBuilder({
+          media: { url: thumbUrl },
+          size: THUMBNAIL_SIZE_MEDIUM_RESPONSIVE,
+        })),
+    );
+  } else {
+    for (const t of headTexts) {
+      for (const b of textBlocks(t)) {
+        container.addTextDisplayComponents(new TextDisplayBuilder().setContent(b));
+      }
+    }
+  }
+  if (json.image && json.image.url) {
+    container.addMediaGalleryComponents(
+      new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(json.image.url)),
+    );
+  }
+  for (const field of json.fields || []) {
+    const name = String((field && field.name) || '').replace(/\u200b/g, '').trim();
+    const value = String((field && field.value) || '').replace(/\u200b/g, '').trim();
+    if (!name && !value) continue; // the classic blank spacer field
+    for (const b of textBlocks(`**${field.name}**\n${field.value}`)) {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(b));
+    }
+  }
+  if (rows.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...rows);
+  }
+  const foot = [];
+  if (json.footer && json.footer.text) foot.push(String(json.footer.text));
+  if (json.timestamp) {
+    const ms = Date.parse(json.timestamp);
+    if (Number.isFinite(ms)) foot.push(`<t:${Math.floor(ms / 1000)}:R>`);
+  }
+  if (foot.length) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${foot.join(' • ')}`));
+  }
+  return { flags: MessageFlags.IsComponentsV2, components: [container] };
+}
+
+// The mirrors and the lane's other posts, in the new style. Each
+// reads its words back from the embed builder of the same name.
+function buildUserRelayPayload(args = {}) {
+  return embedToCardPayload(buildUserRelayEmbed(args));
+}
+function buildStaffThreadPayload(args = {}) {
+  return embedToCardPayload(buildStaffThreadEmbed(args));
+}
+function buildStaffDmPayload(args = {}) {
+  return embedToCardPayload(buildStaffDmEmbed(args));
+}
+function buildHeaderPayload(args = {}, rows = []) {
+  return embedToCardPayload(buildHeaderEmbed(args), { rows, authorWithTitle: true });
+}
+function buildClosePayload(name) {
+  return embedToCardPayload(buildCloseEmbed(name));
+}
+function buildClosingLogPayload(args = {}) {
+  return embedToCardPayload(buildClosingLogEmbed(args));
+}
+function buildOpenedDmPayload(args = {}) {
+  return embedToCardPayload(buildOpenedDmEmbed(args));
+}
+function buildStartedCardPayload(args = {}) {
+  return embedToCardPayload(buildStartedCard(args));
+}
+
+function isCardStyle(message) {
+  const flags = message && message.flags;
+  if (!flags) return false;
+  if (typeof flags.has === 'function') return flags.has(MessageFlags.IsComponentsV2);
+  return (Number(flags) & MessageFlags.IsComponentsV2) !== 0;
+}
+
 // ---- State --------------------------------------------------------------
 function loadState() {
   // B20 policy (Dec 16, 2026, security hunt B-6): a corrupt state
@@ -772,7 +915,10 @@ async function openConversationInner(client, user, openedBy, opts = {}) {
       }
     }
   } catch { /* header posts without the extras */ }
-  const headerEmbed = buildHeaderEmbed({
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`modmail:close:${user.id}`).setLabel(TEXT.closeButton).setStyle(ButtonStyle.Danger),
+  );
+  const headerPayload = buildHeaderPayload({
     user: {
       id: user.id,
       username: user.username,
@@ -781,12 +927,9 @@ async function openConversationInner(client, user, openedBy, opts = {}) {
     standing,
     standingFailed,
     history: logAvailable() ? modmailHistory(loadLog(), user.id) : null,
-  });
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`modmail:close:${user.id}`).setLabel(TEXT.closeButton).setStyle(ButtonStyle.Danger),
-  );
+  }, [row]);
   try {
-    await thread.send({ embeds: [headerEmbed], components: [row], allowedMentions: { parse: [] } });
+    await thread.send({ ...headerPayload, allowedMentions: { parse: [] } });
   } catch (err) {
     // A failed header must not kill the open (class 4): the
     // conversation is recorded, and the ping + opening DM below
@@ -823,10 +966,10 @@ async function openConversationInner(client, user, openedBy, opts = {}) {
     try {
       const guild = client.guilds.cache.get(config.guildId);
       await user.send({
-        embeds: [buildOpenedDmEmbed({
+        ...buildOpenedDmPayload({
           guildName: guild ? guild.name : undefined,
           guildIcon: guild && typeof guild.iconURL === 'function' ? guild.iconURL() : undefined,
-        })],
+        }),
         allowedMentions: { parse: [] },
       });
     } catch (err) {
@@ -842,23 +985,23 @@ async function openConversationInner(client, user, openedBy, opts = {}) {
 // as well as in the embed, like a normal DM.
 async function relayToUser(client, userId, text, { guild, attachments } = {}) {
   const user = await client.users.fetch(userId);
-  const embed = buildStaffDmEmbed({
+  const payload = buildStaffDmPayload({
     guildName: guild ? guild.name : undefined,
     guildIcon: guild && typeof guild.iconURL === 'function' ? guild.iconURL() : undefined,
     text,
     attachments,
   });
   const files = (attachments || []).map((a) => a && a.url).filter(Boolean);
-  await user.send({ embeds: [embed], files, allowedMentions: { parse: [] } });
+  await user.send({ ...payload, files, allowedMentions: { parse: [] } });
 }
 
 // The one Mod-Log transcript send, shared with the conversation
 // engine. A failed first send is tried once more with a plain line in
 // place of the embed, so a problem with the embed can never cost the
 // transcript (Dec 21, 2026). Throws when both sends fail.
-async function sendTranscript(channel, { buildEmbed, buildFile, username, userId }) {
+async function sendTranscript(channel, { buildPayload, buildFile, username, userId }) {
   try {
-    await channel.send({ embeds: [buildEmbed()], files: [buildFile()], allowedMentions: { parse: [] } });
+    await channel.send({ ...buildPayload(), files: [buildFile()], allowedMentions: { parse: [] } });
   } catch (err) {
     console.error(`${TAG} transcript post failed for ${userId}, trying once more without the embed:`, err.message);
     await channel.send({
@@ -888,7 +1031,7 @@ async function postCloseToModLog(client, { userId, username, openedAt, closedAt,
     await sendTranscript(channel, {
       username,
       userId,
-      buildEmbed: () => buildClosingLogEmbed({ username, userId, openedAt, closedAt, closedBy }),
+      buildPayload: () => buildClosingLogPayload({ username, userId, openedAt, closedAt, closedBy }),
       buildFile: () => new AttachmentBuilder(Buffer.from(transcript, 'utf8'), {
         name: `modmail-${safeName}-${new Date(closedAt).toISOString().slice(0, 10)}.md`,
       }),
@@ -1004,7 +1147,7 @@ async function replaceWithStaffEmbed(message) {
       text: message.content,
       attachments: mirrored,
     });
-    // The re-uploaded files ride under the embed; their
+    // The re-uploaded files ride under the card; their
     // attachment:// links do not belong in the words.
     const data = embed.toJSON();
     if (data.description) {
@@ -1013,7 +1156,7 @@ async function replaceWithStaffEmbed(message) {
       else embed.setDescription(undefined);
     }
     await message.channel.send({
-      embeds: [embed],
+      ...embedToCardPayload(embed),
       ...(files.length ? { files } : {}),
       allowedMentions: { parse: [] },
     });
@@ -1042,15 +1185,16 @@ async function replaceWithStaffEmbed(message) {
 // blood red: it is the modmail identity colour and matches the
 // member-side DM embeds.
 function panelPayload() {
-  const embed = new EmbedBuilder()
-    .setColor(STAFF_COLOR)
-    .setTitle(TEXT.panelTitle)
-    .setDescription(`${TEXT.panelBody}\n\n**${TEXT.panelHowTitle}**\n${TEXT.panelHow}`)
-    .setFooter({ text: TEXT.panelFooter });
-  const row = new ActionRowBuilder().addComponents(
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${TEXT.panelTitle}`));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(TEXT.panelBody));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${TEXT.panelHowTitle}**\n${TEXT.panelHow}`));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('modmail:start').setLabel(TEXT.startButton).setStyle(ButtonStyle.Primary),
-  );
-  return { embeds: [embed], components: [row], allowedMentions: { parse: [] } };
+  ));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${TEXT.panelFooter}`));
+  return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
 }
 
 // Boot entry: post the start panel in the Modmail channel; when it already
@@ -1072,7 +1216,21 @@ async function ensureModmailPanel(client) {
   if (state.panelMessageId) {
     try {
       const existing = await parent.messages.fetch(state.panelMessageId);
-      await existing.edit(panelPayload());
+      if (isCardStyle(existing)) {
+        await existing.edit(panelPayload());
+        return true;
+      }
+      // A pre-style panel cannot take the new style by edit (Surface
+      // 12): the new post goes up, the record repoints, a pin
+      // carries, and only then is the old post deleted.
+      const sent = await parent.send(panelPayload());
+      await mutateModmail(async () => {
+        const fresh = loadState();
+        fresh.panelMessageId = sent.id;
+        saveState(fresh);
+      });
+      if (existing.pinned) await sent.pin().catch(() => {});
+      await existing.delete().catch(() => {});
       return true;
     } catch (err) {
       // Only a 10008 (Unknown Message) proves the panel is gone. A
@@ -1104,19 +1262,19 @@ async function ensureModmailPanel(client) {
 // card style (the lookup/profile card shape) with Discord's own
 // member picker attached. Pure payload builder: tests drive it.
 function pickerPayload() {
-  const embed = new EmbedBuilder()
-    .setColor(STAFF_COLOR)
-    .setTitle(TEXT.panelTitle)
-    .setDescription(TEXT.pickBody)
-    .setFooter({ text: TEXT.panelFooter });
-  const row = new ActionRowBuilder().addComponents(
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${TEXT.panelTitle}`));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(TEXT.pickBody));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(
     new UserSelectMenuBuilder()
       .setCustomId('modmail:pick')
       .setPlaceholder(TEXT.pickPlaceholder)
       .setMinValues(1)
       .setMaxValues(1),
-  );
-  return { embeds: [embed], components: [row], ephemeral: true, allowedMentions: { parse: [] } };
+  ));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${TEXT.panelFooter}`));
+  return { flags: MessageFlags.IsComponentsV2, components: [container], ephemeral: true, allowedMentions: { parse: [] } };
 }
 
 // The start confirmation card: who the modmail is with and where
@@ -1201,7 +1359,7 @@ async function handleModmailButton(interaction) {
     let closeEmbedFailed = false;
     const thread = interaction.channel;
     if (thread && thread.isThread()) {
-      await thread.send({ embeds: [buildCloseEmbed(name)], allowedMentions: { parse: [] } }).catch((err) => {
+      await thread.send({ ...buildClosePayload(name), allowedMentions: { parse: [] } }).catch((err) => {
         closeEmbedFailed = true;
         console.error(`${TAG} close embed post failed for ${userId}:`, err.message);
       });
@@ -1288,11 +1446,11 @@ async function handleModmailModal(interaction) {
     logLine(userId, 'staff', firstMessage);
     if (thread) {
       await thread.send({
-        embeds: [buildStaffThreadEmbed({
+        ...buildStaffThreadPayload({
           staffName: interaction.user.username,
           staffAvatar: interaction.user.displayAvatarURL(),
           text: firstMessage,
-        })],
+        }),
         allowedMentions: { parse: [] },
       }).catch(async (err) => {
         // The mirror of the first message failed silently before
@@ -1313,13 +1471,13 @@ async function handleModmailModal(interaction) {
     }
   }
   await interaction.editReply({
-    embeds: [buildStartedCard({
+    ...buildStartedCardPayload({
       username: member.user.username,
       threadId: thread ? thread.id : null,
       failed: !thread,
       sentFirst: hasFirstMessage,
       mirror,
-    })],
+    }),
   });
 }
 
@@ -1402,7 +1560,7 @@ async function handleModmailMessage(message, opts = {}) {
         }
         return;
       }
-      const embed = buildUserRelayEmbed({
+      const payload = buildUserRelayPayload({
         user: {
           id: message.author.id,
           username: message.author.username,
@@ -1413,7 +1571,7 @@ async function handleModmailMessage(message, opts = {}) {
       });
       const files = embedAttachments.map((a) => a.url).filter(Boolean);
       try {
-        await thread.send({ embeds: [embed], files, allowedMentions: { parse: [] } });
+        await thread.send({ ...payload, files, allowedMentions: { parse: [] } });
       } catch (err) {
         // The open succeeded but the post into the thread failed
         // (oversize file, over-long embed, a locked thread, a
@@ -1530,6 +1688,16 @@ module.exports = {
   buildUserRelayEmbed,
   buildHeaderEmbed,
   buildCloseEmbed,
+  embedToCardPayload,
+  buildStaffDmPayload,
+  buildStaffThreadPayload,
+  buildUserRelayPayload,
+  buildHeaderPayload,
+  buildClosePayload,
+  buildClosingLogPayload,
+  buildOpenedDmPayload,
+  buildStartedCardPayload,
+  isCardStyle,
   replaceWithStaffEmbed,
   closeConversation,
   openRecordFor,

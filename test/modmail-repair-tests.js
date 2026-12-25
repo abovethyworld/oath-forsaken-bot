@@ -226,10 +226,24 @@ function startModal(world, userId, firstMessage) {
   };
 }
 
-const embedsIn = (sent) => sent.filter((p) => p.embeds && p.embeds[0]);
-const isHeader = (p) => !!(p.embeds && p.embeds[0] && p.embeds[0].data.title === TEXT.headerTitle);
+// Surface 12: payloads are Components V2 containers; partsOf lists
+// every text part in order (a relay's parts are [author, body, foot]).
+function partsOf(p) {
+  if (!p || !p.components) return [];
+  const out = [];
+  const walk = (c) => {
+    const j = c && typeof c.toJSON === 'function' ? c.toJSON() : c;
+    if (!j) return;
+    if (j.type === 10) out.push(j.content);
+    for (const k of j.components || []) walk(k);
+  };
+  p.components.forEach(walk);
+  return out;
+}
+const embedsIn = (sent) => sent.filter((p) => p.components);
+const isHeader = (p) => partsOf(p).includes(`## ${TEXT.headerTitle}`);
 const isPing = (p) => typeof p.content === 'string' && p.content.includes('New modmail from');
-const relayDescs = (thread) => embedsIn(thread.sent).filter((p) => !isHeader(p)).map((p) => p.embeds[0].data.description);
+const relayDescs = (thread) => embedsIn(thread.sent).filter((p) => !isHeader(p) && partsOf(p).length > 1 && partsOf(p)[0].startsWith('**')).map((p) => partsOf(p)[1]);
 const alertKeys = () => alerts.map((a) => a.key);
 // Merge session 2 (Dec 20, 2026): alert keys carry the member id
 // (<kind>:<userId>), so a second member's failure inside the hour
@@ -325,7 +339,7 @@ test('(d1) a member message that cannot be posted into the open thread alerts Bo
   const member = makeUser('300000000000000204', 'repair-d1');
   await withFile(STATE_FILE, freshState(), async () => {
     await withFile(LOG_FILE, {}, async () => {
-      const world = makeWorld({ targets: [member], threadKnobs: { sendThrows: (p) => !!p.embeds && !isHeader(p) } });
+      const world = makeWorld({ targets: [member], threadKnobs: { sendThrows: (p) => !!p.components && !isHeader(p) } });
       await modmail.handleModmailMessage(dmMessage(member, world.client, { content: 'will not post' }));
       assert.ok(world.threads.get('thread1'), 'the open itself succeeded');
       const a = alerts.find((x) => keyIs(x, 'modmail-relay-failed'));
@@ -398,7 +412,7 @@ test('(e) a staff retry after a failed first open makes one conversation and nev
       const first = startModal(world, target.id, 'the one message');
       await modmail.handleModmailModal(first);
       assert.strictEqual(target.sent.length, 1, 'the first message reached the member once');
-      assert.ok(first.calls.editReply[0].embeds[0].data.description.includes('Your message was sent'), 'the card says it was sent');
+      assert.ok(partsOf(first.calls.editReply[0]).join('\n').includes('Your message was sent'), 'the card says it was sent');
       // The staffer picks them again (the card's instruction), with no
       // first message this time; the thread now opens.
       world.knobs.createThrows = false;
@@ -412,7 +426,7 @@ test('(e) a staff retry after a failed first open makes one conversation and nev
       const convs = Object.entries(readState().conversations).filter(([id]) => id === target.id);
       assert.strictEqual(convs.length, 1, 'one conversation record');
       assert.strictEqual(convs[0][1].threadId, 'thread1', 'the record points at the one thread');
-      assert.ok(retry.calls.editReply[0].embeds[0].data.description.includes('Modmail started'), 'the retry card confirms the start');
+      assert.ok(partsOf(retry.calls.editReply[0]).join('\n').includes('Modmail started'), 'the retry card confirms the start');
       assert.strictEqual(logLinesFor(target.id).filter((l) => l.from === 'staff').length, 1, 'the transcript holds the message once');
     });
   });
@@ -453,7 +467,7 @@ test('(header) after a log quarantine, the second and later headers still say Lo
     await withFile(STATE_FILE, freshState(), async () => {
       await withFile(LOG_FILE, '{corrupt json', async () => {
         const world = makeWorld({ targets: [a, b, c] });
-        const pastFor = (threadId) => world.threads.get(threadId).sent.find(isHeader).embeds[0].data.fields.find((f) => f.name === 'Past modmails').value;
+        const pastFor = (threadId) => partsOf(world.threads.get(threadId).sent.find(isHeader)).find((x) => x.startsWith('**Past modmails**')).split('\n')[1];
         await modmail.handleModmailMessage(dmMessage(a, world.client, { content: 'one' }));
         assert.ok(fs.readdirSync(DATA).some((f) => f.startsWith('modmail-log.json.corrupt-')), 'the corrupt log was quarantined (renamed aside)');
         assert.ok(fs.existsSync(LOG_FILE), 'a fresh log exists after the quarantine');
@@ -487,14 +501,14 @@ test('(header) a healthy log shows history normally, and no log at all reads Non
       const world = makeWorld({ targets: [m] });
       await modmail.handleModmailMessage(dmMessage(m, world.client, { content: 'healthy' }));
       const header = world.threads.get('thread1').sent.find(isHeader);
-      assert.strictEqual(header.embeds[0].data.fields.find((f) => f.name === 'Past modmails').value, '2');
+      assert.strictEqual(partsOf(header).find((x) => x.startsWith('**Past modmails**')).split('\n')[1], '2');
       assert.strictEqual(modmail.logAvailable(), true, 'still available after a normal write');
     });
     await withFile(LOG_FILE, null, async () => {
       const world = makeWorld({ targets: [n] });
       await modmail.handleModmailMessage(dmMessage(n, world.client, { content: 'no log yet' }));
       const header = world.threads.get('thread1').sent.find(isHeader);
-      assert.strictEqual(header.embeds[0].data.fields.find((f) => f.name === 'Past modmails').value, 'None');
+      assert.strictEqual(partsOf(header).find((x) => x.startsWith('**Past modmails**')).split('\n')[1], 'None');
     });
   });
 });
@@ -511,21 +525,21 @@ async function startWith(threadKnobs, firstMessage, username) {
       world = makeWorld({ targets: [target], threadKnobs });
       const modal = startModal(world, target.id, firstMessage);
       await modmail.handleModmailModal(modal);
-      card = modal.calls.editReply[0].embeds[0].data.description;
+      card = partsOf(modal.calls.editReply[0])[1];
     });
   });
   return { card, world, target };
 }
 
 test('(card) mirror fails, plain line posts: the card says the message is there as a plain line', async () => {
-  const { card, world } = await startWith({ sendThrows: (p) => !!p.embeds && !isHeader(p) }, 'opening words', 'repair-c1');
+  const { card, world } = await startWith({ sendThrows: (p) => !!p.components && !isHeader(p) }, 'opening words', 'repair-c1');
   assert.ok(card.startsWith('Modmail started with **repair-c1**: <#thread1>'), 'the start line is unchanged');
   assert.ok(card.includes('its card could not be posted in the thread. It is there as a plain line instead.'), 'the mirror-failed note is on the card');
   assert.ok(world.threads.get('thread1').sent.some((p) => typeof p.content === 'string' && p.content.includes('opening words')), 'the plain line is in the thread');
 });
 
 test('(card) mirror and plain line both fail: the card says it is not in the thread', async () => {
-  const { card } = await startWith({ sendThrows: (p) => !isHeader(p) && (!!p.embeds || String(p.content || '').includes('opening words')) }, 'opening words', 'repair-c2');
+  const { card } = await startWith({ sendThrows: (p) => !isHeader(p) && (!!p.components || String(p.content || '').includes('opening words')) }, 'opening words', 'repair-c2');
   assert.ok(card.includes('it could not be posted in the thread. It is not in the thread.'), 'the missing note is on the card');
 });
 

@@ -54,8 +54,12 @@ const {
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
+  ContainerBuilder,
   EmbedBuilder,
+  MessageFlags,
   ModalBuilder,
+  SeparatorBuilder,
+  TextDisplayBuilder,
   TextInputBuilder,
   TextInputStyle,
 } = require('discord.js');
@@ -397,18 +401,25 @@ function threadNameFor(username, userId, kind) {
   return `${label} - ${safe}-${String(userId || '').slice(-4)}`.slice(0, 100);
 }
 
+// The panel in the new card style (Surface 12, Dec 25, 2026): the
+// signed title as the heading, the signed body as text, a divider,
+// then the four buttons inside the house-red frame, on the same
+// ids, labels, styles, and emoji as the classic panel. The signed
+// words above stay the single source.
+const HOUSE_RED = 0xA31621;
+
 function panelPayload() {
-  const embed = new EmbedBuilder()
-    .setTitle(SIGNED.panelTitle)
-    .setDescription(SIGNED.panelBody)
-    .setColor(ZAMORAK_RED);
-  const row = new ActionRowBuilder().addComponents(
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${SIGNED.panelTitle}`));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(SIGNED.panelBody));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('ticket:create:report').setLabel(SIGNED.buttons.report).setStyle(ButtonStyle.Danger).setEmoji('⚠️'),
     new ButtonBuilder().setCustomId('ticket:create:inquiry').setLabel(SIGNED.buttons.inquiry).setStyle(ButtonStyle.Danger).setEmoji('💬'),
     new ButtonBuilder().setCustomId('ticket:create:claim').setLabel(SIGNED.buttons.claim).setStyle(ButtonStyle.Danger).setEmoji('🏆'),
     new ButtonBuilder().setCustomId('ticket:create:member').setLabel(SIGNED.buttons.member).setStyle(ButtonStyle.Danger).setEmoji('⬆️'),
-  );
-  return { embeds: [embed], components: [row] };
+  ));
+  return { flags: MessageFlags.IsComponentsV2, components: [container] };
 }
 
 function buildKindCard(kind) {
@@ -427,11 +438,14 @@ function buildOpeningPing({ kind } = {}) {
   const roles = staffRoleIds();
   const content = roles.map((r) => `<@&${r}>`).join(' ');
   const card = buildKindCard(kind);
-  return {
+  const payload = {
     content,
-    embeds: card ? [card] : [],
     allowedMentions: { users: [], roles },
   };
+  // The kind card rides in the new style; its words still come from
+  // buildKindCard through the one converter in modmail.js.
+  if (card) Object.assign(payload, mm().embedToCardPayload(card));
+  return payload;
 }
 
 function headerRow(threadId) {
@@ -448,6 +462,10 @@ function buildOpenedDm(guild) {
     .setDescription(SIGNED.openedDm)
     .setFooter({ text: (guild && guild.name) || 'Oath Forsaken' })
     .setTimestamp(new Date());
+}
+
+function buildOpenedDmPayload(guild) {
+  return mm().embedToCardPayload(buildOpenedDm(guild));
 }
 
 function guildOf(client) {
@@ -582,7 +600,7 @@ async function openInner(client, user, { door, kind, openedBy, guild }) {
   const ping = buildOpeningPing({ kind: rec.kind });
   // Nothing to post (no staff roles and no card, a DM or staff door):
   // the config-missing alert above already says so.
-  if (ping.content || ping.embeds.length) {
+  if (ping.content || ping.components) {
     await thread.send(ping).catch(async (err) => {
       console.error(`${TAG} opening ping failed for ${user.id}:`, err.message);
       await alertHealth(client, `conversations-ping-failed:${user.id}`, `Conversations: the opening ping for <@${user.id}> (user ${user.id}) failed to post (${err.message}). The thread is open but staff may not have been notified.`).catch(() => {});
@@ -604,15 +622,15 @@ async function openInner(client, user, { door, kind, openedBy, guild }) {
   }
   let history = null;
   try { history = historyFor(user.id); } catch { history = null; }
-  const header = mm().buildHeaderEmbed({
+  const header = mm().buildHeaderPayload({
     user: { id: user.id, username: user.username, avatarUrl: avatarOf(user) },
     standing,
     standingFailed,
     history,
     showLastClose: true,
-  });
+  }, [headerRow(rec.threadId)]);
   try {
-    await thread.send({ embeds: [header], components: [headerRow(rec.threadId)], allowedMentions: { parse: [] } });
+    await thread.send({ ...header, allowedMentions: { parse: [] } });
   } catch (err) {
     console.error(`${TAG} header post failed for ${user.id}:`, err.message);
     await alertHealth(client, `conversations-header-failed:${user.id}`, `Conversations: the header did not post in the thread for <@${user.id}> (user ${user.id}) (${err.message}). The header carries the only Close button, so this conversation CANNOT be closed from the thread until a header is posted or the thread is archived by hand.`).catch(() => {});
@@ -626,7 +644,7 @@ async function openInner(client, user, { door, kind, openedBy, guild }) {
   // not-delivered notice.
   if (door === 'dm' || door === 'panel') {
     try {
-      await user.send({ embeds: [buildOpenedDm(guild)], allowedMentions: { parse: [] } });
+      await user.send({ ...buildOpenedDmPayload(guild), allowedMentions: { parse: [] } });
     } catch (err) {
       console.error(`${TAG} opening DM failed for ${user.id}:`, err.message);
       logLine(user.id, rec.threadId, 'system', 'The opening DM was not delivered to the member (the DM send failed).');
@@ -750,14 +768,14 @@ async function handleDm(message, opts = {}) {
       });
       return;
     }
-    const embed = m.buildUserRelayEmbed({
+    const payload = m.buildUserRelayPayload({
       user: { id: uid, username: message.author.username, avatarUrl: avatarOf(message.author) },
       text: embedText,
       attachments: embedAttachments,
     });
     const files = embedAttachments.map((a) => a && a.url).filter(Boolean);
     try {
-      await thread.send({ embeds: [embed], files, allowedMentions: { parse: [] } });
+      await thread.send({ ...payload, files, allowedMentions: { parse: [] } });
     } catch (err) {
       console.error(`${TAG} thread relay post failed for ${uid}:`, err.message);
       await notDelivered(message, thread.id, {
@@ -802,14 +820,14 @@ function splitStaffOnlyLines(content) {
 async function relayToMember(client, rec, text, { guild, attachments } = {}) {
   const m = mm();
   const user = await client.users.fetch(rec.userId);
-  const embed = m.buildStaffDmEmbed({
+  const card = m.buildStaffDmPayload({
     guildName: guild ? guild.name : undefined,
     guildIcon: guild && typeof guild.iconURL === 'function' ? guild.iconURL() : undefined,
     text,
     attachments,
   });
   const files = (attachments || []).map((a) => a && a.url).filter(Boolean);
-  const payload = { embeds: [embed], files, allowedMentions: { parse: [] } };
+  const payload = { ...card, files, allowedMentions: { parse: [] } };
   // A staff-opened conversation's first staff message carries the
   // signed staff-opened line.
   if (rec.staffLinePending) payload.content = SIGNED.staffOpened;
@@ -964,7 +982,7 @@ async function postTranscript(client, rec, { username, closedAt, closedBy }) {
     await mm().sendTranscript(channel, {
       username,
       userId: rec.userId,
-      buildEmbed: () => mm().buildClosingLogEmbed({ username, userId: rec.userId, openedAt: rec.openedAt, closedAt, closedBy }),
+      buildPayload: () => mm().buildClosingLogPayload({ username, userId: rec.userId, openedAt: rec.openedAt, closedAt, closedBy }),
       buildFile: () => buildTranscriptFile(rec, username, closedAt, closedBy),
     });
     return true;
@@ -1020,7 +1038,7 @@ async function closeInner(interaction, client, threadId) {
   // Public: the closing embed in the thread, as the followUp.
   let marker = null;
   try {
-    marker = await interaction.followUp({ embeds: [mm().buildCloseEmbed(name)], allowedMentions: { parse: [] } });
+    marker = await interaction.followUp({ ...mm().buildClosePayload(name), allowedMentions: { parse: [] } });
   } catch (err) {
     console.error(`${TAG} closing embed failed for ${rec.userId}:`, err.message);
   }
@@ -1144,7 +1162,7 @@ async function handleStartModal(interaction) {
   }
   if (!res.thread) {
     await alertHealth(interaction.client, `conversations-open-failed:${userId}`, `Conversations: a staff-started conversation could not be opened for <@${userId}> (user ${userId}). Nothing was sent to the member.`).catch(() => {});
-    await interaction.editReply({ embeds: [m.buildStartedCard({ username: member.user.username, failed: true, sentFirst: false })] });
+    await interaction.editReply({ ...m.buildStartedCardPayload({ username: member.user.username, failed: true, sentFirst: false }) });
     return;
   }
   if (!res.fresh) {
@@ -1160,7 +1178,7 @@ async function handleStartModal(interaction) {
   let mirror = null;
   if (typed && !hasFirst) {
     await res.thread.send({
-      embeds: [m.buildStaffThreadEmbed({ staffName: interaction.user.username, staffAvatar: avatarOf(interaction.user), text: firstMessage })],
+      ...m.buildStaffThreadPayload({ staffName: interaction.user.username, staffAvatar: avatarOf(interaction.user), text: firstMessage }),
       allowedMentions: { parse: [] },
     }).catch(async () => {
       mirror = 'fallback';
@@ -1174,12 +1192,12 @@ async function handleStartModal(interaction) {
     } catch {
       logLine(userId, res.rec.threadId, 'system', 'A staff message was not delivered to the member (the DM send failed).');
       await res.thread.send({ content: m.TEXT.dmNotDelivered, allowedMentions: { parse: [] } }).catch(() => {});
-      await interaction.editReply({ content: m.TEXT.dmFailed, embeds: [m.buildStartedCard({ username: member.user.username, threadId: res.thread.id })] });
+      await interaction.editReply({ content: m.TEXT.dmFailed, ...m.buildStartedCardPayload({ username: member.user.username, threadId: res.thread.id }) });
       return;
     }
     logLine(userId, res.rec.threadId, 'staff', firstVisible);
     await res.thread.send({
-      embeds: [m.buildStaffThreadEmbed({ staffName: interaction.user.username, staffAvatar: avatarOf(interaction.user), text: firstMessage })],
+      ...m.buildStaffThreadPayload({ staffName: interaction.user.username, staffAvatar: avatarOf(interaction.user), text: firstMessage }),
       allowedMentions: { parse: [] },
     }).catch(async () => {
       mirror = 'fallback';
@@ -1188,7 +1206,7 @@ async function handleStartModal(interaction) {
     });
   }
   await interaction.editReply({
-    embeds: [m.buildStartedCard({ username: member.user.username, threadId: res.thread.id, sentFirst: hasFirst, mirror })],
+    ...m.buildStartedCardPayload({ username: member.user.username, threadId: res.thread.id, sentFirst: hasFirst, mirror }),
   });
 }
 
@@ -1211,6 +1229,7 @@ module.exports = {
   buildKindCard,
   buildOpeningPing,
   buildOpenedDm,
+  buildOpenedDmPayload,
   openConversation,
   openFromPanel,
   handleMessage,

@@ -20,6 +20,22 @@ const assert = require('node:assert');
 function contJson(p) { return p.components[0].toJSON(); }
 function contText(p) { return contJson(p).components.filter((c) => c.type === 10).map((c) => c.content).join('\n'); }
 function contMenu(p) { return contJson(p).components.filter((c) => c.type === 1)[0].components[0]; }
+// Surface 12: the lane's payloads are Components V2 containers.
+// partsOf returns every text part in order (section texts included,
+// in place); a relay's parts are [author heading, body, foot line].
+function partsOf(p) {
+  if (!p || !p.components) return [];
+  const out = [];
+  const walk = (c) => {
+    const j = c && typeof c.toJSON === 'function' ? c.toJSON() : c;
+    if (!j) return;
+    if (j.type === 10) out.push(j.content);
+    for (const k of j.components || []) walk(k);
+  };
+  p.components.forEach(walk);
+  return out;
+}
+function rowsOf(p) { return contJson(p).components.filter((c) => c.type === 1); }
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -154,7 +170,7 @@ function makeWorld({ users = [] } = {}) {
       isThread: () => true,
       toString: () => `<#${id}>`,
       send: async (p) => {
-        if (knobs.headerThrows && p.components && p.embeds && p.embeds[0] && p.embeds[0].data.title === modmail.TEXT.headerTitle) {
+        if (knobs.headerThrows && p.components && JSON.stringify(p.components.map((c) => c.toJSON())).includes(modmail.TEXT.headerTitle)) {
           throw new Error('Missing Permissions (injected)');
         }
         if (knobs.pingThrows && p.allowedMentions && Array.isArray(p.allowedMentions.roles)) throw new Error('Missing Permissions (injected)');
@@ -282,8 +298,8 @@ const keyIs = (k) => alerts.find((a) => a.key === k);
 // The opening ping is the one post whose allowedMentions lists roles
 // (Dec 20, 2026 ruling: staff roles only, never the member).
 const isPing = (p) => !!(p && p.allowedMentions && Array.isArray(p.allowedMentions.roles));
-const isHeader = (p) => !!(p.embeds && p.embeds[0] && p.embeds[0].data.title === modmail.TEXT.headerTitle);
-const relayDescs = (t) => t.sent.filter((p) => p.embeds && p.embeds[0] && !isHeader(p) && !isPing(p)).map((p) => p.embeds[0].data.description);
+const isHeader = (p) => partsOf(p).includes(`## ${modmail.TEXT.headerTitle}`);
+const relayDescs = (t) => t.sent.filter((p) => p.components && !isHeader(p) && !isPing(p) && partsOf(p).length > 1 && partsOf(p)[0].startsWith('**')).map((p) => partsOf(p)[1]);
 const flush = () => new Promise((r) => setImmediate(r));
 
 let passed = 0; let failed = 0; const queue = [];
@@ -360,11 +376,11 @@ test('signed wording: every string in the engine matches the signed file byte fo
 
 test('signed wording: the built payloads carry the signed strings (panel, cards, opening DM, failure notice, staff-opened line)', async () => {
   const p = conversations.panelPayload();
-  const e = p.embeds[0].toJSON();
-  assert.strictEqual(e.title, SIGNED_LITERAL.panelTitle);
-  assert.strictEqual(e.description, SIGNED_LITERAL.panelBody);
-  assert.deepStrictEqual(p.components[0].components.map((b) => b.toJSON().label), SIGNED_LITERAL.buttons);
-  assert.deepStrictEqual(p.components[0].components.map((b) => b.toJSON().custom_id),
+  const parts = partsOf(p);
+  assert.strictEqual(parts[0], `## ${SIGNED_LITERAL.panelTitle}`);
+  assert.strictEqual(parts[1], SIGNED_LITERAL.panelBody);
+  assert.deepStrictEqual(rowsOf(p)[0].components.map((b) => b.label), SIGNED_LITERAL.buttons);
+  assert.deepStrictEqual(rowsOf(p)[0].components.map((b) => b.custom_id),
     ['ticket:create:report', 'ticket:create:inquiry', 'ticket:create:claim', 'ticket:create:member'], 'live button ids unchanged');
   for (const k of ['report', 'inquiry', 'claim']) {
     const c = conversations.buildKindCard(k).toJSON();
@@ -406,12 +422,12 @@ test('panel door: private staff-only thread under Contact Staff, staff roles onl
   assert.ok(!ping.content.includes(m.id), 'the member is never named in the ping');
   assert.deepStrictEqual(ping.allowedMentions, { users: [], roles: STAFF_ROLES }, 'exactly the staff roles');
   assert.ok(!ping.content.includes(DOORMAN) || STAFF_ROLES.includes(DOORMAN), 'Doorman is never pinged');
-  assert.strictEqual(ping.embeds[0].toJSON().title, '⚠️ Report');
+  assert.strictEqual(partsOf(ping)[0], '## ⚠️ Report');
   assert.ok(isHeader(t.sent[1]), 'then the header');
-  const ids = t.sent[1].components[0].components.map((b) => b.toJSON().custom_id);
+  const ids = rowsOf(t.sent[1])[0].components.map((b) => b.custom_id);
   assert.deepStrictEqual(ids, [`conv:close:${t.id}`, `conv:notes:${t.id}`], 'Close and Notes, keyed to the thread');
   assert.strictEqual(m.sent.length, 1, 'the panel door sends the member one DM');
-  assert.strictEqual(m.sent[0].embeds[0].toJSON().description, SIGNED_LITERAL.openedDm, 'the signed opening DM, word for word');
+  assert.ok(partsOf(m.sent[0]).includes(SIGNED_LITERAL.openedDm), 'the signed opening DM, word for word');
   assert.deepStrictEqual(m.sent[0].allowedMentions, { parse: [] });
   assert.deepStrictEqual(i.calls.editReply, [CREATED]);
   const rec = convStore()[t.id];
@@ -432,7 +448,7 @@ test('cross-door: panel then DM -> ONE conversation, the DM relays into the pane
   await conversations.handleMessage(dm(w, b, 'hello staff'));
   assert.strictEqual(w.parentCreated.length, 2);
   const tb = w.threads.get('thread2');
-  assert.strictEqual(b.sent[0].embeds[0].toJSON().description, SIGNED_LITERAL.openedDm, 'the DM door gets the one opening DM');
+  assert.ok(partsOf(b.sent[0]).includes(SIGNED_LITERAL.openedDm), 'the DM door gets the one opening DM');
   const i = panelTap(w, b, 'claim');
   await tickets.handleTicketButton(i);
   assert.strictEqual(w.parentCreated.length, 2, 'the panel opened nothing new');
@@ -476,7 +492,7 @@ test('opening ping with no staff roles configured: still opens, pings nobody (ne
   const t = w.threads.get('thread1');
   assert.ok(t, 'the conversation opened');
   assert.strictEqual(t.sent[0].content, '', 'no role to name, and the member is never named');
-  assert.strictEqual(t.sent[0].embeds[0].toJSON().title, '💬 Inquiry', 'the card still posts');
+  assert.strictEqual(partsOf(t.sent[0])[0], '## 💬 Inquiry', 'the card still posts');
   assert.deepStrictEqual(t.sent[0].allowedMentions, { users: [], roles: [] });
   assert.ok(!t.memberSet.has(m.id), 'the member is not added');
   assert.ok(keyIs('conversations-ping-config-missing'), 'Bot Health alerted');
@@ -494,11 +510,11 @@ test('staff reply: delete-and-repost as the staff embed (real name in the thread
   const msg = threadMsg(w, t, STAFFER, staffMember(), 'we can help');
   await conversations.handleMessage(msg);
   assert.ok(msg.deleted, 'the typed line was deleted');
-  const mirror = t.sent[t.sent.length - 1].embeds[0].toJSON();
-  assert.strictEqual(mirror.author.name, 'staffer-fake', 'real name in the thread');
-  assert.strictEqual(mirror.description, 'we can help');
-  const out = m.sent[m.sent.length - 1].embeds[0].toJSON();
-  assert.strictEqual(out.author.name, 'Oath Forsaken Staff', 'anonymous in the DM');
+  const mirror = partsOf(t.sent[t.sent.length - 1]);
+  assert.strictEqual(mirror[0], '**staffer-fake**', 'real name in the thread');
+  assert.strictEqual(mirror[1], 'we can help');
+  const out = partsOf(m.sent[m.sent.length - 1]);
+  assert.strictEqual(out[0], '**Oath Forsaken Staff**', 'anonymous in the DM');
   assert.ok(!JSON.stringify(m.sent[m.sent.length - 1]).includes('staffer-fake'));
   assert.strictEqual(m.sent.length, before + 1);
   const note = threadMsg(w, t, STAFFER, staffMember(), '// internal: check alts');
@@ -565,16 +581,16 @@ test('modmail property, every door: the member is never added, never pinged; the
     assert.ok(!blob.includes('staffer-fake'), `${u.username}: no staff real name reaches the member`);
     const replies = u.sent.filter((p) => JSON.stringify(p).includes('an answer for you'));
     assert.strictEqual(replies.length, 1, `${u.username}: the staff reply arrives once`);
-    assert.strictEqual(replies[0].embeds[0].toJSON().author.name, 'Oath Forsaken Staff', 'only as the anonymous staff embed');
+    assert.strictEqual(partsOf(replies[0])[0], '**Oath Forsaken Staff**', 'only as the anonymous staff card');
     for (const p of u.sent) {
-      const e = p.embeds && p.embeds[0] && p.embeds[0].toJSON();
-      assert.ok(e, 'everything the member gets is an embed');
-      assert.ok(e.description === SIGNED_LITERAL.openedDm || e.author.name === 'Oath Forsaken Staff',
-        'the member only ever gets the signed opening DM or the anonymous staff embed');
+      const parts = partsOf(p);
+      assert.ok(parts.length > 1, 'everything the member gets is a card');
+      assert.ok(parts.includes(SIGNED_LITERAL.openedDm) || parts[0] === '**Oath Forsaken Staff**',
+        'the member only ever gets the signed opening DM or the anonymous staff card');
     }
   }
-  assert.strictEqual(pm.sent[0].embeds[0].toJSON().description, SIGNED_LITERAL.openedDm, 'panel door: signed opening DM first');
-  assert.strictEqual(dmu.sent[0].embeds[0].toJSON().description, SIGNED_LITERAL.openedDm, 'DM door: signed opening DM first');
+  assert.ok(partsOf(pm.sent[0]).includes(SIGNED_LITERAL.openedDm), 'panel door: signed opening DM first');
+  assert.ok(partsOf(dmu.sent[0]).includes(SIGNED_LITERAL.openedDm), 'DM door: signed opening DM first');
   assert.strictEqual(st.sent[0].content, SIGNED.staffOpened, 'staff door: nothing until the first staff message, which carries the signed line');
 });
 
@@ -614,7 +630,7 @@ test('close: deferUpdate + public closing embed; locked and archived BEFORE the 
   assert.strictEqual(i.calls.deferUpdate, 1);
   assert.strictEqual(i.calls.followUp.length, 1);
   assert.ok(!i.calls.followUp[0].ephemeral, 'the close confirmation is public');
-  assert.strictEqual(i.calls.followUp[0].embeds[0].toJSON().description, 'Closed the modmail with fake-ivy.');
+  assert.ok(partsOf(i.calls.followUp[0]).includes('Closed the modmail with fake-ivy.'));
   assert.ok(t.locked && t.archived);
   assert.deepStrictEqual(events.slice(0, 4), ['deferUpdate', 'followUp:public', `lock:${t.id}:true`, `archive:${t.id}:true`]);
   assert.strictEqual(convStore()[t.id], undefined, 'record removed after the archive');
@@ -817,7 +833,7 @@ test('cutover: an old-store modmail conversation still relays both ways and clos
   const before = m.sent.length;
   await conversations.handleMessage(threadMsg(w, old, STAFFER, staffMember(), 'old path reply'));
   assert.strictEqual(m.sent.length, before + 1);
-  assert.strictEqual(m.sent[m.sent.length - 1].embeds[0].toJSON().description, 'old path reply');
+  assert.strictEqual(partsOf(m.sent[m.sent.length - 1])[1], 'old path reply');
   // Close on the old button.
   const replies = [];
   await modmail.handleModmailButton({
@@ -909,7 +925,7 @@ test('long messages relay: a 5,000-character DM is clamped to the embed limit an
   assert.ok(!m.sent.some((p) => p.content === SIGNED.failureNotice), 'no failure notice');
   // Staff side, same clamp.
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'z'.repeat(4000) + '\n' + 'w'.repeat(500)));
-  const out = m.sent[m.sent.length - 1].embeds[0].toJSON().description;
+  const out = partsOf(m.sent[m.sent.length - 1])[1];
   assert.ok(out.length <= 4096);
 });
 
@@ -917,7 +933,7 @@ test('ordering: two quick DMs land in the thread in the order sent, even when th
   const m = makeUser('300000000000000022', 'fake-val');
   const w = makeWorld({ users: [m] });
   await conversations.handleMessage(dm(w, m, 'opener'));
-  w.knobs.slowFirstSend = (p) => p.embeds && p.embeds[0] && p.embeds[0].data.description === 'one';
+  w.knobs.slowFirstSend = (p) => partsOf(p).includes('one');
   await Promise.all([
     conversations.handleMessage(dm(w, m, 'one')),
     conversations.handleMessage(dm(w, m, 'two')),
@@ -928,13 +944,13 @@ test('ordering: two quick DMs land in the thread in the order sent, even when th
   const t = w.threads.get('thread1');
   const slowUser = w.directory.get(m.id);
   const realSend = slowUser.send;
-  slowUser.send = async (p) => { if (p.embeds[0].toJSON().description === 'A') await new Promise((r) => setTimeout(r, 40)); return realSend(p); };
+  slowUser.send = async (p) => { if (partsOf(p).includes('A')) await new Promise((r) => setTimeout(r, 40)); return realSend(p); };
   await Promise.all([
     conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'A')),
     conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'B')),
   ]);
   slowUser.send = realSend;
-  const last2 = m.sent.slice(-2).map((p) => p.embeds[0].toJSON().description);
+  const last2 = m.sent.slice(-2).map((p) => partsOf(p)[1]);
   assert.deepStrictEqual(last2, ['A', 'B']);
 });
 
@@ -1009,8 +1025,8 @@ test('standing lookup failure: header says "Lookup failed" and Bot Health is tol
   membershipThrows = true;
   await conversations.handleMessage(dm(w, m, 'hi'));
   const t = w.threads.get('thread1');
-  const header = t.sent.find(isHeader).embeds[0].toJSON();
-  assert.strictEqual(header.fields.find((f) => f.name === 'Standing').value, 'Lookup failed');
+  const header = partsOf(t.sent.find(isHeader));
+  assert.strictEqual(header.find((x) => x.startsWith('**Standing**')).split('\n')[1], 'Lookup failed');
   const a = keyIs(`conversations-standing-failed:${m.id}`);
   assert.ok(a && a.text.includes(`<@${m.id}>`));
 });
@@ -1036,9 +1052,9 @@ test('header shape: standing, past count across both logs with the most recent c
   mem.set('modmail-log.json', { [m.id]: [{ at: closedAt - 1000, from: 'system', text: 'Conversation opened (by user).' }, { at: closedAt, from: 'system', text: 'Conversation closed by staff.' }] });
   membership.set(`${GUILD_ID}:${m.id}`, { standing: 'member', at: Date.UTC(2025, 0, 1), via: 'approval' });
   await conversations.handleMessage(dm(w, m, 'back again'));
-  const header = w.threads.get('thread1').sent.find(isHeader).embeds[0].toJSON();
-  assert.match(header.fields.find((f) => f.name === 'Standing').value, /^member since/);
-  assert.strictEqual(header.fields.find((f) => f.name === 'Past modmails').value, `1, last closed <t:${Math.floor(closedAt / 1000)}:D>`);
+  const header = partsOf(w.threads.get('thread1').sent.find(isHeader));
+  assert.match(header.find((x) => x.startsWith('**Standing**')).split('\n')[1], /^member since/);
+  assert.strictEqual(header.find((x) => x.startsWith('**Past modmails**')).split('\n')[1], `1, last closed <t:${Math.floor(closedAt / 1000)}:D>`);
   const h = conversations.historyFor(m.id);
   assert.deepStrictEqual(h, { count: 1, lastClosedAt: closedAt });
 });
@@ -1078,7 +1094,7 @@ test('staff-opened: the member gets nothing until the first staff message, which
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'hello from staff'));
   assert.strictEqual(m.sent.length, 1);
   assert.strictEqual(m.sent[0].content, SIGNED.staffOpened, 'the signed line rides with the first staff message');
-  assert.strictEqual(m.sent[0].embeds[0].toJSON().description, 'hello from staff');
+  assert.strictEqual(partsOf(m.sent[0])[1], 'hello from staff');
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'second'));
   assert.strictEqual(m.sent[1].content, undefined, 'once only');
   assert.strictEqual(convStore()[t.id].staffLinePending, false);
@@ -1095,7 +1111,7 @@ test('staff-opened with a first message: the line rides with it; a second start 
   });
   await conversations.handleStartModal(modal('we need to talk'));
   assert.strictEqual(m.sent[0].content, SIGNED.staffOpened);
-  assert.strictEqual(m.sent[0].embeds[0].toJSON().description, 'we need to talk');
+  assert.strictEqual(partsOf(m.sent[0])[1], 'we need to talk');
   const t = w.threads.get('thread1');
   assert.strictEqual(relayDescs(t)[0], 'we need to talk', 'mirrored in the thread');
   await conversations.handleStartModal(modal('again'));
@@ -1230,15 +1246,15 @@ test('per-line // (ruling 9): a mixed staff message relays every line but the //
   const msg = threadMsg(w, t, STAFFER, staffMember(), 'Thanks for waiting.\n// secret: check their alts first\nWe will sort it today.');
   await conversations.handleMessage(msg);
   const out = m.sent[m.sent.length - 1];
-  assert.strictEqual(out.embeds[0].toJSON().description, 'Thanks for waiting.\nWe will sort it today.', 'only the visible lines reach the member');
+  assert.strictEqual(partsOf(out)[1], 'Thanks for waiting.\nWe will sort it today.', 'only the visible lines reach the member');
   assert.ok(!JSON.stringify(m.sent).includes('secret') && !JSON.stringify(m.sent).includes('//'), 'the held line never reaches the member');
   assert.deepStrictEqual(convLog(m.id).filter((e) => e.from === 'staff').map((e) => e.text), ['Thanks for waiting.\nWe will sort it today.'], 'the transcript logs what was sent');
   assert.ok(msg.deleted, 'mirrored as the staff embed');
-  assert.match(t.sent[t.sent.length - 1].embeds[0].toJSON().description, /secret: check their alts first/, 'staff still see the whole message in the thread');
+  assert.match(partsOf(t.sent[t.sent.length - 1]).join('\n'), /secret: check their alts first/, 'staff still see the whole message in the thread');
   // A held line first, an indented held line, and only held lines.
   const before = m.sent.length;
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), '// note up top\nVisible answer'));
-  assert.strictEqual(m.sent[m.sent.length - 1].embeds[0].toJSON().description, 'Visible answer');
+  assert.strictEqual(partsOf(m.sent[m.sent.length - 1])[1], 'Visible answer');
   const only = threadMsg(w, t, STAFFER, staffMember(), '// one\n   // two');
   await conversations.handleMessage(only);
   assert.strictEqual(m.sent.length, before + 1, 'a message of only // lines relays nothing');
@@ -1253,7 +1269,7 @@ test('per-line // (ruling 9): the staff Start modal first message holds back its
   await conversations.handleStartModal(startModal(w, m, '// internal: check their alts first\nHi, staff here. Got a minute?', edits));
   assert.strictEqual(m.sent.length, 1);
   assert.strictEqual(m.sent[0].content, SIGNED.staffOpened);
-  assert.strictEqual(m.sent[0].embeds[0].toJSON().description, 'Hi, staff here. Got a minute?');
+  assert.strictEqual(partsOf(m.sent[0])[1], 'Hi, staff here. Got a minute?');
   assert.ok(!JSON.stringify(m.sent).includes('internal') && !JSON.stringify(m.sent).includes('//'), 'the // line never reaches the member');
   const t1 = w.threads.get('thread1');
   assert.match(relayDescs(t1)[0], /internal: check their alts first/, 'the thread mirror keeps the whole message');
@@ -1266,7 +1282,7 @@ test('per-line // (ruling 9): the staff Start modal first message holds back its
   assert.strictEqual(convStore()[t2.id].staffLinePending, true, 'the staff-opened line still waits');
   await conversations.handleMessage(threadMsg(w, t2, STAFFER, staffMember(), 'Hello'));
   assert.strictEqual(n.sent[0].content, SIGNED.staffOpened);
-  assert.strictEqual(n.sent[0].embeds[0].toJSON().description, 'Hello');
+  assert.strictEqual(partsOf(n.sent[0])[1], 'Hello');
 });
 
 test('R1e: a staff start for a member with an OLD modmail conversation points at it and opens nothing', async () => {
@@ -1315,7 +1331,7 @@ test('R1f: a panel tap, two DMs and a staff start for one member at the same mom
   assert.strictEqual(Object.keys(convStore()).length, 1, 'one record');
   const t = w.threads.get('thread1');
   assert.deepStrictEqual(relayDescs(t).filter((d) => /dm$/.test(d)), ['first dm', 'second dm'], 'both DMs in the one thread, in order');
-  assert.strictEqual(m.sent.filter((p) => p.embeds && p.embeds[0].toJSON().description === SIGNED_LITERAL.openedDm).length, 1, 'one opening DM');
+  assert.strictEqual(m.sent.filter((p) => partsOf(p).includes(SIGNED_LITERAL.openedDm)).length, 1, 'one opening DM');
 });
 
 test('S6: a corrupt conversation store is quarantined and Bot Health is told (behaviour, real files in a scratch copy)', async () => {
@@ -1391,7 +1407,7 @@ test('bug pass: closing with a user object as the closer still posts the transcr
   const r = await modmail.closeConversation(w.client, m.id, { id: STAFFER.id, username: STAFFER.username });
   assert.strictEqual(r.logPosted, true);
   assert.strictEqual(w.logSends.length, 1);
-  assert.strictEqual(w.logSends[0].embeds[0].toJSON().fields.find((f) => f.name === 'Closed by').value, STAFFER.username);
+  assert.strictEqual(partsOf(w.logSends[0]).find((x) => x.startsWith('**Closed by**')).split('\n')[1], STAFFER.username);
   assert.match(w.logSends[0].files[0].attachment.toString('utf8'), /Closed by: staffer-fake/);
 });
 
@@ -1401,7 +1417,7 @@ test('bug pass: a refused Mod-Log post is tried once more without the embed, on 
     const w = makeWorld({ users: [m] });
     const log = await w.client.channels.fetch(LOG_ID);
     const send = log.send;
-    log.send = async (p) => { if (p.embeds) throw new Error('Received one or more errors'); return send(p); };
+    log.send = async (p) => { if (p.components) throw new Error('Received one or more errors'); return send(p); };
     if (engine) {
       await conversations.handleMessage(dm(w, m, 'my words'));
       const t = w.threads.get('thread1');
@@ -1553,7 +1569,7 @@ test('bug pass: an old ticket whose thread will not archive keeps its record, so
 
 test('bug pass: the plain-line copy of a very long staff message fits Discord', async () => {
   const sent = [];
-  const channel = { send: async (p) => { if (p.embeds) throw new Error('injected'); sent.push(p); } };
+  const channel = { send: async (p) => { if (p.components) throw new Error('injected'); sent.push(p); } };
   await modmail.replaceWithStaffEmbed({ author: STAFFER, content: 'x'.repeat(3500), attachments: new Map(), channel, delete: async () => {} });
   assert.strictEqual(sent.length, 1);
   assert.ok(sent[0].content.length <= 2000);

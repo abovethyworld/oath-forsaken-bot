@@ -148,8 +148,22 @@ function threadMessage(thread, client, guild, extra = {}) {
   };
 }
 
-const isHeaderPayload = (p) => !!(p.embeds && p.embeds[0] && p.embeds[0].data && p.embeds[0].data.title === TEXT.headerTitle);
+const isHeaderPayload = (p) => partsOf(p).includes(`## ${TEXT.headerTitle}`);
 const isPingPayload = (p) => typeof p.content === 'string' && p.content.includes('New modmail from');
+// Surface 12: payloads are Components V2 containers; partsOf lists
+// every text part in order.
+function partsOf(p) {
+  if (!p || !p.components) return [];
+  const out = [];
+  const walk = (c) => {
+    const j = c && typeof c.toJSON === 'function' ? c.toJSON() : c;
+    if (!j) return;
+    if (j.type === 10) out.push(j.content);
+    for (const k of j.components || []) walk(k);
+  };
+  p.components.forEach(walk);
+  return out;
+}
 
 // ─── Class 1: staff -> DM relay failure surfaces in the thread ───
 test('class 1: a failed DM relay posts the not-delivered notice in the thread and logs it', async () => {
@@ -175,7 +189,7 @@ test('class 2: open succeeds but the relay post fails - member gets the failure 
   await withFile(STATE_FILE, { panelMessageId: null, conversations: {} }, async () => {
     await withFile(LOG_FILE, {}, async () => {
       // Header posts fine; the relay embed post throws.
-      const { client } = makeWorld({ targets: [member], threadKnobs: { sendThrows: (p) => !isHeaderPayload(p) && !isPingPayload(p) && !!p.embeds } });
+      const { client } = makeWorld({ targets: [member], threadKnobs: { sendThrows: (p) => !isHeaderPayload(p) && !isPingPayload(p) && !!p.components } });
       await modmail.handleModmailMessage(dmMessage(member, client, { content: 'help me please' }));
       assert.ok(member.sent.some((p) => p.content === TEXT.openFailedDmBody), 'the member got the failure notice');
       assert.ok(logLinesFor(member.id).some((l) => l.from === 'system' && l.text.includes('could not be posted into it')), 'the transcript notes the failed post');
@@ -217,7 +231,7 @@ test('class 3b: a 50001 fetch error drops the dead record and opens a fresh thre
       assert.strictEqual(parent.created.length, 1, 'a fresh thread was created');
       const after = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
       assert.strictEqual(after.conversations[member.id].threadId, 'thread1', 'the record points at the fresh thread');
-      assert.ok(thread.sent.some((p) => p.embeds && String(p.embeds[0].data.description || '').includes('hello again')), 'the message relayed into the fresh thread');
+      assert.ok(thread.sent.some((p) => partsOf(p).includes('hello again')), 'the message relayed into the fresh thread');
     })();
   })();
 });
@@ -230,8 +244,8 @@ test('class 4: a failed header post still opens, pings, and relays', async () =>
       const { client, thread } = makeWorld({ targets: [member], threadKnobs: { sendThrows: isHeaderPayload } });
       await modmail.handleModmailMessage(dmMessage(member, client, { content: 'first words' }));
       assert.ok(thread.sent.some(isPingPayload), 'the opening ping still posted');
-      assert.ok(member.sent.some((p) => p.embeds), 'the opening DM still went to the member');
-      assert.ok(thread.sent.some((p) => p.embeds && String(p.embeds[0].data.description || '').includes('first words')), 'the member message still relayed');
+      assert.ok(member.sent.some((p) => p.components), 'the opening DM still went to the member');
+      assert.ok(thread.sent.some((p) => partsOf(p).includes('first words')), 'the member message still relayed');
     })();
   })();
 });
@@ -244,7 +258,7 @@ test('class 5a: a sticker-only DM relays as a sticker line', async () => {
       const { client, thread } = makeWorld({ targets: [member] });
       const stickers = new Collection([['s1', { id: 's1', name: 'wave' }]]);
       await modmail.handleModmailMessage(dmMessage(member, client, { stickers }));
-      assert.ok(thread.sent.some((p) => p.embeds && p.embeds[0].data.description === '[Sticker: wave]'), 'the sticker reached the thread as a line');
+      assert.ok(thread.sent.some((p) => partsOf(p).includes('[Sticker: wave]')), 'the sticker reached the thread as a line');
     })();
   })();
 });
@@ -256,7 +270,7 @@ test('class 5b: a forwarded DM relays the snapshot words', async () => {
       const { client, thread } = makeWorld({ targets: [member] });
       const snaps = new Collection([['snap1', { content: 'look at this drop', attachments: [] }]]);
       await modmail.handleModmailMessage(dmMessage(member, client, { messageSnapshots: snaps }));
-      assert.ok(thread.sent.some((p) => p.embeds && p.embeds[0].data.description === 'look at this drop'), 'the forwarded words reached the thread');
+      assert.ok(thread.sent.some((p) => partsOf(p).includes('look at this drop')), 'the forwarded words reached the thread');
     })();
   })();
 });
@@ -299,7 +313,7 @@ test('class 7: when the mirror embed fails after the delete, the words survive a
     delete: async () => {},
     channel: {
       send: async (p) => {
-        if (p.embeds) throw new Error('embed post failed (injected)');
+        if (p.components) throw new Error('embed post failed (injected)');
         sent.push(p); return { id: 'fb1' };
       },
     },
@@ -319,7 +333,7 @@ test('class 8: a failed opening ping still opens and relays', async () => {
       await modmail.handleModmailMessage(dmMessage(member, client, { content: 'ping test' }));
       const after = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
       assert.ok(after.conversations[member.id], 'the conversation is recorded');
-      assert.ok(thread.sent.some((p) => p.embeds && String(p.embeds[0].data.description || '').includes('ping test')), 'the message relayed');
+      assert.ok(thread.sent.some((p) => partsOf(p).includes('ping test')), 'the message relayed');
     })();
   })();
 });
@@ -355,9 +369,9 @@ test('class 10: staff start with a delivered first message and a failed open - t
       const rec = recorder();
       await modmail.handleModmailModal(modalInteraction(world, rec, target.id, 'first words for you'));
       assert.strictEqual(target.sent.length, 1, 'the first message reached the member');
-      const card = rec.calls.editReply[0].embeds[0];
-      assert.ok(card.data.description.includes('Your message was sent'), 'the card says the message was sent');
-      assert.ok(card.data.description.includes('could not be opened'), 'the card says the thread failed');
+      const card = partsOf(rec.calls.editReply[0]).join('\n');
+      assert.ok(card.includes('Your message was sent'), 'the card says the message was sent');
+      assert.ok(card.includes('could not be opened'), 'the card says the thread failed');
     })();
   })();
 });
@@ -369,9 +383,9 @@ test('class 10b: staff start with no first message and a failed open - the plain
       const world = makeWorld({ targets: [target], createThrows: true });
       const rec = recorder();
       await modmail.handleModmailModal(modalInteraction(world, rec, target.id, ''));
-      const card = rec.calls.editReply[0].embeds[0];
-      assert.ok(card.data.description.includes('Could not open the modmail thread'), 'the plain failed text');
-      assert.ok(!card.data.description.includes('Your message was sent'), 'nothing claims a send that never happened');
+      const card = partsOf(rec.calls.editReply[0]).join('\n');
+      assert.ok(card.includes('Could not open the modmail thread'), 'the plain failed text');
+      assert.ok(!card.includes('Your message was sent'), 'nothing claims a send that never happened');
     })();
   })();
 });
@@ -382,12 +396,12 @@ test('class 9: staff start mirror failure posts the first message as a plain lin
     await withFile(LOG_FILE, {}, async () => {
       // Embed posts into the thread fail (header included); plain
       // content posts succeed.
-      const world = makeWorld({ targets: [target], threadKnobs: { sendThrows: (p) => !!p.embeds } });
+      const world = makeWorld({ targets: [target], threadKnobs: { sendThrows: (p) => !!p.components } });
       const rec = recorder();
       await modmail.handleModmailModal(modalInteraction(world, rec, target.id, 'opening words here'));
       assert.ok(world.thread.sent.some((p) => typeof p.content === 'string' && p.content.includes('opening words here')), 'the first message is in the thread as a plain line');
-      const card = rec.calls.editReply[0].embeds[0];
-      assert.ok(card.data.description.includes('Modmail started'), 'the card still confirms the start');
+      const card = partsOf(rec.calls.editReply[0]).join('\n');
+      assert.ok(card.includes('Modmail started'), 'the card still confirms the start');
     })();
   })();
 });
@@ -490,7 +504,7 @@ test('class 13b: a corrupt membership file produces the Lookup failed header on 
         await modmail.handleModmailMessage(dmMessage(member, client, { content: 'standing check' }));
         const header = thread.sent.find(isHeaderPayload);
         assert.ok(header, 'the header posted');
-        assert.strictEqual(header.embeds[0].data.fields.find((f) => f.name === 'Standing').value, 'Lookup failed');
+        assert.strictEqual(partsOf(header).find((x) => x.startsWith('**Standing**')).split('\n')[1], 'Lookup failed');
       })();
     })();
   })();
@@ -506,7 +520,7 @@ test('class 14: the header says Log unavailable when the transcript log is corru
       await modmail.handleModmailMessage(dmMessage(member, client, { content: 'history check' }));
       const header = thread.sent.find(isHeaderPayload);
       assert.ok(header, 'the header posted');
-      assert.strictEqual(header.embeds[0].data.fields.find((f) => f.name === 'Past modmails').value, 'Log unavailable');
+      assert.strictEqual(partsOf(header).find((x) => x.startsWith('**Past modmails**')).split('\n')[1], 'Log unavailable');
     })();
     assert.strictEqual(modmail.logAvailable(), true, 'a healthy log reads as available');
   })();
@@ -541,8 +555,8 @@ test('class 15: a close with no openedAt derives it from the log and scopes the 
       const fileText = logSends[0].files[0].attachment.toString('utf8');
       assert.ok(fileText.includes('NEW conversation words'), 'the transcript holds the current conversation');
       assert.ok(!fileText.includes('OLD conversation words'), 'the transcript does NOT sweep in the older conversation');
-      const openedField = logSends[0].embeds[0].data.fields.find((f) => f.name === 'Opened');
-      assert.notStrictEqual(openedField.value, 'Unknown', 'the close record names the open time');
+      const openedValue = partsOf(logSends[0]).find((x) => x.startsWith('**Opened**')).split('\n')[1];
+      assert.notStrictEqual(openedValue, 'Unknown', 'the close record names the open time');
     })();
   })();
 });

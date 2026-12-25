@@ -29,7 +29,7 @@ const store = require('../store');
 const { isStaff, buildPromotionWelcome, bottomRankEntry, rankShortName, heldRankShortOf } = require('../utils');
 const { alertHealth } = require('../bot-health');
 const conversations = require('./conversations');
-const { postOrEdit } = require('../panel-store');
+
 const { addEntry: addCcEntry } = require('../cc-checklist');
 
 async function setupTickets(interaction) {
@@ -51,11 +51,69 @@ async function setupTickets(interaction) {
 // The Contact Staff panel payload + post, split out of setupTickets
 // so the Owner Controls Repost panels flow posts the identical
 // panel without an interaction.
+function isCardStyle(message) {
+  const flags = message && message.flags;
+  if (!flags) return false;
+  if (typeof flags.has === 'function') return flags.has(32768);
+  return (Number(flags) & 32768) !== 0;
+}
+
+// A standing panel post carries the title either as its embed title
+// (pre-style) or inside its container text (converted).
+async function findStandingPanel(channel) {
+  try {
+    const msgs = await channel.messages.fetch({ limit: 25 });
+    if (!msgs) return null;
+    const authorId = channel.client && channel.client.user ? channel.client.user.id : null;
+    for (const m of msgs.values()) {
+      if (authorId && m.author && m.author.id !== authorId) continue;
+      if ((m.embeds || []).some((e) => e.title === '⛧ Contact Staff ⛧')) return m;
+      try {
+        if (JSON.stringify(m.components || []).includes('Contact Staff')) return m;
+      } catch { /* unserialisable components: not the panel */ }
+    }
+  } catch { /* unreadable channel: no panel found */ }
+  return null;
+}
+
 async function postTicketPanel(channel) {
   // The owner's signed panel wording (Dec 19, 2026), held once in the
   // conversation engine; the button ids are unchanged so the live
-  // panel keeps routing.
-  await postOrEdit(channel, 'tickets', conversations.panelPayload());
+  // panel keeps routing. Card style (Surface 12, Dec 25, 2026): a
+  // converted post edits in place; a pre-style post is replaced once
+  // (Discord sets the new style at creation, never by edit) - the
+  // new post goes up, the panel record repoints to it, a pin
+  // carries, and only then is the old post deleted. A transient
+  // fetch error on the recorded post posts nothing, so a refresh
+  // can never duplicate the panel. The record stood missing live
+  // before this surface, so the standing post is also resolved from
+  // the channel itself by its title.
+  const { recordFor, setRecord } = require('../panel-store');
+  const payload = conversations.panelPayload();
+  let existing = null;
+  const rec = recordFor('tickets');
+  if (rec && rec.channelId === channel.id && rec.messageId) {
+    try {
+      existing = await channel.messages.fetch(rec.messageId);
+    } catch (err) {
+      if (!err || err.code !== 10008) return null;
+    }
+  }
+  if (!existing) existing = await findStandingPanel(channel);
+  if (existing && isCardStyle(existing)) {
+    await existing.edit(payload);
+    return existing;
+  }
+  if (existing) {
+    const sent = await channel.send(payload);
+    setRecord('tickets', channel.id, sent.id);
+    if (existing.pinned) await sent.pin().catch(() => {});
+    await existing.delete().catch(() => {});
+    return sent;
+  }
+  const sent = await channel.send(payload);
+  setRecord('tickets', channel.id, sent.id);
+  return sent;
 }
 
 // Repost-panels door (Dec 14, 2026): refresh the Contact Staff panel

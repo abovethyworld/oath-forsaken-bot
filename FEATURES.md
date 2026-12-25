@@ -216,7 +216,18 @@ Staff panel door), `src/conversations/modmail.js` (panel door + the legacy lane)
 `src/conversations/transcript-finder.js` (searches both transcript logs). One open
 conversation per person; the member talks in DMs, staff in a private
 thread. Conversations opened before the Dec 20, 2026 merge finish on
-the old modules - a draining lane, not a second system.
+the old modules - a draining lane, not a second system. Every post in
+the lane stands in Discord's new card style (Components V2, Dec 25,
+2026): the Contact Staff and Modmail panels, the mirrors in both
+directions, the thread header, the kind card, the opening DMs, the
+close and Mod-Log posts, and the start flow's picker and started
+cards are house-red containers carrying their words as text, each
+embed builder staying the single source of its words through the one
+converter in modmail.js; a picture beside a mirror's words (the
+member's avatar, the staff member's avatar, the server icon) stands
+as the Section thumbnail at Medium Responsive (size 2), and the two
+standing panels convert a pre-style post once (replaced, record
+repointed, pin carried) and edit in place after.
 
 ### 8. Leavers and restores
 Files: `src/leavers/leaver-cleanup.js`, `src/leavers/departed.js`, `src/leavers/standing-reconcile.js`,

@@ -468,13 +468,15 @@ check('reminder panel embed: no rows at all, the one-line all-clear', () => {
 });
 
 // ---- panel restyle (Dec 11, 2026) -------------------------------------------
-check('modmail panel: CC Updater shape - blood red kept, one description, no fields, Start button intact', () => {
+check('modmail panel: card style - blood red frame, the words as text, Start button intact', () => {
   const p = panelPayload();
-  const e = p.embeds[0].toJSON();
-  assert.strictEqual(e.color, 0xA31621); // house blood red, the modmail identity colour - NOT Zamorak red
-  assert.strictEqual(e.color, STAFF_COLOR);
-  assert.strictEqual(e.title, '⛧ Modmail ⛧');
-  assert.ok(!e.fields || !e.fields.length, 'panel must carry no embed fields');
+  assert.strictEqual(p.flags, 32768, 'the new-style flag');
+  assert.strictEqual(p.embeds, undefined, 'no embeds');
+  const c = p.components[0].toJSON();
+  assert.strictEqual(c.accent_color, 0xA31621); // house blood red, the modmail identity colour - NOT Zamorak red
+  assert.strictEqual(c.accent_color, STAFF_COLOR);
+  const texts = c.components.filter((x) => x.type === 10).map((x) => x.content);
+  assert.strictEqual(texts[0], '## ⛧ Modmail ⛧');
   const expected = [
     TEXT.panelBody,
     '',
@@ -485,10 +487,9 @@ check('modmail panel: CC Updater shape - blood red kept, one description, no fie
     '',
     '⛧ Lines starting with // stay in the thread.',
   ].join('\n');
-  assert.strictEqual(e.description, expected);
-  assert.strictEqual(e.footer.text, 'Messages are anonymous to the member.');
-  assert.ok(!e.timestamp, 'panel carries no timestamp, like the family panels');
-  const btn = p.components[0].components[0].toJSON();
+  assert.strictEqual(`${texts[1]}\n\n${texts[2]}`, expected);
+  assert.strictEqual(texts[texts.length - 1], '-# Messages are anonymous to the member.');
+  const btn = c.components.filter((x) => x.type === 1)[0].components[0];
   assert.strictEqual(btn.custom_id, 'modmail:start');
   assert.strictEqual(btn.label, 'Start modmail');
 });
@@ -1053,11 +1054,15 @@ check('buildEmbed pages: the second page of a long list shows its entries with t
   };
   assert.strictEqual(await replaceWithStaffEmbed(okMsg), 'replaced');
   assert.ok(okMsg.deleted);
-  const embed = sent.embeds[0].toJSON();
-  assert.strictEqual(embed.color, STAFF_COLOR);
-  assert.strictEqual(embed.author.name, 'Louie');
-  assert.strictEqual(embed.description, 'typed words');
-  assert.strictEqual(embed.footer.text, 'Staff');
+  assert.strictEqual(sent.flags, 32768, 'the mirror carries the new-style flag');
+  const mc = sent.components[0].toJSON();
+  assert.strictEqual(mc.accent_color, STAFF_COLOR);
+  const mtexts = [];
+  const mwalk = (x) => { if (x.type === 10) mtexts.push(x.content); (x.components || []).forEach(mwalk); };
+  mc.components.forEach(mwalk);
+  assert.strictEqual(mtexts[0], '**Louie**');
+  assert.strictEqual(mtexts[1], 'typed words');
+  assert.ok(mtexts[mtexts.length - 1].startsWith('-# Staff'), 'the Staff foot line rides at the foot');
 
   let sentOnFailure = null;
   const failMsg = {

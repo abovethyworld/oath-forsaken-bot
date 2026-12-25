@@ -154,21 +154,38 @@ function recorder() {
   };
 }
 
+// Surface 12: payloads are Components V2 containers; partsOf lists
+// every text part in order, rowsOf the action rows inside the frame.
+function partsOf(p) {
+  if (!p || !p.components) return [];
+  const out = [];
+  const walk = (c) => {
+    const j = c && typeof c.toJSON === 'function' ? c.toJSON() : c;
+    if (!j) return;
+    if (j.type === 10) out.push(j.content);
+    for (const k of j.components || []) walk(k);
+  };
+  p.components.forEach(walk);
+  return out;
+}
+function rowsOf(p) { return p.components[0].toJSON().components.filter((c) => c.type === 1); }
+
 // ─── Pure payloads ──────────────────────────────────────────────────
 async function main() {
   await check('pickerPayload is an ephemeral card with the user select attached', () => {
     const p = pickerPayload();
     assert.strictEqual(p.ephemeral, true);
-    assert.strictEqual(p.embeds.length, 1);
-    assert.strictEqual(p.embeds[0].data.title, TEXT.panelTitle);
-    assert.strictEqual(p.embeds[0].data.color, modmail.STAFF_COLOR);
-    assert.ok(p.embeds[0].data.description.includes('Pick a member'));
+    assert.strictEqual(p.flags, 32768, 'the new-style flag');
+    assert.strictEqual(p.embeds, undefined, 'no embeds');
+    assert.strictEqual(p.components[0].toJSON().accent_color, modmail.STAFF_COLOR);
+    assert.strictEqual(partsOf(p)[0], `## ${TEXT.panelTitle}`);
+    assert.ok(partsOf(p)[1].includes('Pick a member'));
     assert.strictEqual(p.components.length, 1);
-    const menu = p.components[0].components[0];
-    assert.strictEqual(menu.data.custom_id, 'modmail:pick');
-    assert.strictEqual(menu.data.type, 5); // ComponentType.UserSelect
-    assert.strictEqual(menu.data.min_values, 1);
-    assert.strictEqual(menu.data.max_values, 1);
+    const menu = rowsOf(p)[0].components[0];
+    assert.strictEqual(menu.custom_id, 'modmail:pick');
+    assert.strictEqual(menu.type, 5); // ComponentType.UserSelect
+    assert.strictEqual(menu.min_values, 1);
+    assert.strictEqual(menu.max_values, 1);
     assert.deepStrictEqual(p.allowedMentions, { parse: [] });
   });
 
@@ -201,7 +218,7 @@ async function main() {
     assert.strictEqual(rec.calls.showModal.length, 0);
     const payload = rec.calls.reply[0];
     assert.strictEqual(payload.ephemeral, true);
-    assert.strictEqual(payload.components[0].components[0].data.custom_id, 'modmail:pick');
+    assert.strictEqual(rowsOf(payload)[0].components[0].custom_id, 'modmail:pick');
   });
 
   await check('Start button (non-staff): staff-only pop-up, no picker', async () => {
@@ -282,18 +299,18 @@ async function main() {
     // The user got exactly one DM, the anonymous staff embed
     // carrying the typed words.
     assert.strictEqual(target.sent.length, 1);
-    assert.strictEqual(target.sent[0].embeds[0].data.description, 'Hello from staff');
-    assert.strictEqual(target.sent[0].embeds[0].data.author.name, TEXT.dmAuthor);
+    assert.strictEqual(partsOf(target.sent[0])[1], 'Hello from staff');
+    assert.strictEqual(partsOf(target.sent[0])[0], `**${TEXT.dmAuthor}**`);
     // The thread opened: header first, then the staff mirror.
     assert.strictEqual(world.parent.created.length, 1);
     assert.strictEqual(world.thread.sent.length, 2);
-    assert.strictEqual(world.thread.sent[1].embeds[0].data.author.name, 'staffer');
+    assert.strictEqual(partsOf(world.thread.sent[1])[0], '**staffer**');
     // Confirmation is an ephemeral card naming the thread.
     assert.strictEqual(rec.calls.deferReply[0].ephemeral, true);
     assert.strictEqual(rec.calls.editReply.length, 1);
-    const card = rec.calls.editReply[0].embeds[0];
-    assert.ok(card.data.description.includes('**pickedperson**'));
-    assert.ok(card.data.description.includes('<#thread1>'));
+    const card = partsOf(rec.calls.editReply[0]).join('\n');
+    assert.ok(card.includes('**pickedperson**'));
+    assert.ok(card.includes('<#thread1>'));
   });
 
   await check('Modal submit with no first message: thread opens, nothing sent to the user', async () => {
