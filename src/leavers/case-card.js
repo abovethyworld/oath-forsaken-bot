@@ -31,6 +31,19 @@
 // Proven, with its first proof and time. The card store
 // (data/case-cards.json) is the record; the Discord message is a
 // render of it, edited in place when the render changes.
+//
+// The thread post is a working surface, not the record (Dec 25,
+// 2026 fix, the owner's order after the Surface 7 conversion reposted
+// seven settled cards into the thread): a card stands in the
+// thread only while the case has work left on it. A settled card
+// (every leaving leg Proven, or the case already closed, with no
+// unproven return leg) has its post taken down at the next card
+// pass and is never posted again by any path - refresh,
+// restore-on-missing, conversion, boot reconcile, walker. The
+// record stays in the store and the case still archives to its
+// tombstone on the day-7 sweep, which reads the record, not the
+// post. A return reopens the card: the Returned section's open
+// legs make the card stand again until they prove.
 const fs = require('fs');
 const path = require('path');
 const {
@@ -127,6 +140,16 @@ function isStuck(key, leg, now) {
 }
 function allProven(legs) {
   return Object.values(legs || {}).every((l) => l && l.state === 'Proven');
+}
+// Settled: the case has no work left on it, so its card is
+// record, not a working post. Every leaving leg Proven settles a
+// card, and so does the close stamp; an unproven return leg
+// unsettles it (the return is live work on the same card).
+function isSettledCard(card) {
+  if (!card) return false;
+  if (card.returned && !allProven(card.returned.legs)) return false;
+  if (card.closedAt) return true;
+  return allProven(card.legs);
 }
 function unprovenKeys(legs, now) {
   return Object.entries(legs || {}).filter(([, l]) => !l || l.state !== 'Proven').map(([k]) => k);
@@ -833,17 +856,44 @@ async function syncCardMessage(client, cards, userId, deps = {}) {
     if (!card) return;
     const thread = await ensureThread(client, cards);
     if (!thread) return;
+    if (isSettledCard(card)) {
+      // Settled cards never stand in the working thread (Dec 25,
+      // 2026 fix): a standing post comes down here, the record's
+      // pointer clears, and no path through this door posts the
+      // card again - not the refresh, not the restore-on-missing
+      // repost below, not the conversion. The record itself is
+      // untouched: the store keeps the legs and proofs, and the
+      // day-7 archive still writes the tombstone from it. A
+      // transient fetch error keeps the pointer and retries on
+      // the next pass; a proven-gone post just clears it.
+      if (!card.messageId) return;
+      if (!thread.messages || typeof thread.messages.fetch !== 'function') return;
+      const res = await safeFetchResult(thread.messages.fetch(card.messageId), 'case-card settled message');
+      if (res.error && !res.gone) return;
+      if (res.value) {
+        try {
+          await res.value.delete();
+        } catch (e) {
+          console.error(`${TAG} settled card take-down failed for ${userId}:`, e.message);
+          return;
+        }
+      }
+      card.messageId = null;
+      saveCards(cards);
+      return;
+    }
     const text = staffCardText(card);
     const payload = buildStaffPayload(card);
     if (card.messageId) {
-      // The card already has a message. A transient fetch error
-      // still skips the pass and posts nothing - a duplicate card
-      // in the thread is worse than a render that waits for the
-      // next refresh, and the store stays the record. A post that
-      // reads gone (10008) is reposted once below and the record
-      // repointed: a card whose post is gone is a card staff
-      // cannot see, and one repost per proven-gone read never
-      // stacks a duplicate.
+      // The card already has a message (and is not settled: the
+      // settled branch above has already taken those down). A
+      // transient fetch error still skips the pass and posts
+      // nothing - a duplicate card in the thread is worse than a
+      // render that waits for the next refresh, and the store
+      // stays the record. A post that reads gone (10008) is
+      // reposted once below and the record repointed: a card
+      // whose post is gone is a card staff cannot see, and one
+      // repost per proven-gone read never stacks a duplicate.
       if (!thread.messages || typeof thread.messages.fetch !== 'function') return;
       const res = await safeFetchResult(thread.messages.fetch(card.messageId), 'case-card message');
       if (res.error && !res.gone) return;
@@ -886,7 +936,7 @@ async function syncCardMessage(client, cards, userId, deps = {}) {
 module.exports = {
   CARDS_FILE, LEG_LABELS, RETURN_LEG_LABELS, LEG_AGE_MS,
   loadCards, saveCards, getCard,
-  proven, waiting, keepLeg, isStuck, allProven, unprovenKeys,
+  proven, waiting, keepLeg, isStuck, allProven, isSettledCard, unprovenKeys,
   gatherFacts, deriveLegs, deriveReturnLegs,
   openCard, refreshCase, refreshAllCards, ensureCardsForOpenCases,
   markReturned, markClosed, legGate, cardLegProofs,

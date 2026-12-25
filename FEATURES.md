@@ -226,8 +226,13 @@ Watch entries and case cards post in Discord's new card style
 carrying its words as text (the Standing Watch title and the case
 card's name line as the heading), the Standing Watch Record and
 Dismiss buttons inside the frame; a pre-style post is replaced once
-at its next refresh, and a case card whose post reads gone is
-reposted once and repointed.
+at its next refresh, and an open case card whose post reads gone is
+reposted once and repointed. A settled case card (every leg proven,
+or the case closed, with no unproven return leg) never stands in
+the thread: its post comes down at the next card pass and no path
+reposts it - the record stays in the card store and the tombstone,
+and a return reopens the card while its return legs are unproven
+(Dec 25, 2026 fix).
 
 ### 9. WOM Sync (drift watch)
 Files: `src/wom-sync/wom-sync-alerts.js`, `src/wom-sync/rename-watch.js`

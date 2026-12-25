@@ -7,6 +7,11 @@
 // posts nothing. The Record and Dismiss buttons are payload-pinned
 // only: a tap on a real entry writes a person's standing record,
 // so no live tap is ever made on one.
+//
+// The Dec 25, 2026 fix pins live here too: a settled case card
+// (every leg proven, or the case closed) never stands in the
+// working thread - its post comes down, no path reposts it, and
+// a return with an unproven return leg stands it again.
 // Run with: node test/leavers-v2-tests.js
 // Stubs only: in-memory store, fake channels and messages, no
 // Discord, no writes to the real data/.
@@ -263,7 +268,10 @@ test('syncCardMessage: a converted card edits in place only when the words chang
   await cc.syncCardMessage(ccClient, cardsFixture, 'u1');
   assert.strictEqual(standing.edits.length, 0, 'unchanged words: no edit');
   assert.strictEqual(thread.sent.length, 1, 'no second post');
-  cardsFixture.u1.legs.group = cc.proven(Date.now(), 'Live group read: Case Main not in the group');
+  // Change the words without settling the card: the open leg's
+  // note moves (proving the last leg would settle the card and
+  // take the post down instead - that path has its own pins).
+  cardsFixture.u1.legs.group = cc.waiting('the owner', Date.now(), 'Case Main and Case Alt still in the group');
   await cc.syncCardMessage(ccClient, cardsFixture, 'u1');
   assert.strictEqual(standing.edits.length, 1, 'changed words: one edit on the same post');
   containerOf(standing.edits[0]);
@@ -271,6 +279,9 @@ test('syncCardMessage: a converted card edits in place only when the words chang
 });
 
 test('syncCardMessage: a pre-style card is deleted once, replaced, repointed, and its pin carries', async () => {
+  // The edits test proved the last open leg, settling the card;
+  // the conversion path is an open-card path, so reopen the leg.
+  cardsFixture.u1.legs.group = cc.waiting('the owner', Date.now(), 'Case Main still in the group');
   const old = fakeMessage({ id: 'cc-old', v2: false, pinned: true, content: cc.renderStaffCard(cardsFixture.u1) });
   thread.byId.set('cc-old', old);
   cardsFixture.u1.messageId = 'cc-old';
@@ -294,6 +305,7 @@ test('syncCardMessage: a gone card is reposted once and repointed', async () => 
 });
 
 test('syncCardMessage: a transient fetch error posts nothing and keeps the record', async () => {
+  cardsFixture.u1.legs.group = cc.waiting('the owner', Date.now(), 'Case Main still in the group');
   cardsFixture.u1.messageId = 'cc-flaky';
   thread.byId.set('cc-flaky', fakeMessage({ id: 'cc-flaky', v2: true }));
   const realFetch = thread.messages.fetch;
@@ -303,6 +315,93 @@ test('syncCardMessage: a transient fetch error posts nothing and keeps the recor
   thread.messages.fetch = realFetch;
   assert.strictEqual(thread.sent.length, sentBefore, 'no post on a transient error');
   assert.strictEqual(cardsFixture.u1.messageId, 'cc-flaky', 'the record is untouched');
+});
+
+test('settled rule: isSettledCard reads the legs, the close stamp, and the return legs', () => {
+  const card = sampleCard();
+  assert.strictEqual(cc.isSettledCard(card), false, 'an open leg keeps the card working');
+  card.legs.group = cc.proven(Date.now(), 'Live group read: Case Main not in the group');
+  assert.strictEqual(cc.isSettledCard(card), true, 'every leg proven settles the card');
+  card.returned = { at: Date.now(), legs: { linkState: cc.waiting('the member', Date.now(), 'No live link yet') } };
+  assert.strictEqual(cc.isSettledCard(card), false, 'an unproven return leg unsettles the card');
+  card.returned.legs.linkState = cc.proven(Date.now(), 'Live link holds Case Main');
+  assert.strictEqual(cc.isSettledCard(card), true, 'proven return legs settle it again');
+  const closed = sampleCard();
+  closed.closedAt = Date.now(); closed.closeKind = 'proven';
+  assert.strictEqual(cc.isSettledCard(closed), true, 'the close stamp settles even with a leg re-read open');
+});
+
+test('syncCardMessage: a settled card with a standing post is taken down and never reposted', async () => {
+  thread = fakeThread();
+  const card = sampleCard();
+  card.legs.group = cc.proven(Date.now(), 'Live group read: Case Main not in the group');
+  cardsFixture = { u2: card, _thread: { threadId: 'thread-1' } };
+  const standing = fakeMessage({ id: 'cc-settled', v2: true });
+  thread.byId.set('cc-settled', standing);
+  cardsFixture.u2.messageId = 'cc-settled';
+  await cc.syncCardMessage(ccClient, cardsFixture, 'u2');
+  assert.strictEqual(standing.deleted, true, 'the standing post is deleted');
+  assert.strictEqual(thread.sent.length, 0, 'nothing is posted in its place');
+  assert.strictEqual(cardsFixture.u2.messageId, null, 'the record pointer clears');
+  assert.ok(cardsFixture.u2.legs.group.state === 'Proven', 'the record itself is untouched');
+  await cc.syncCardMessage(ccClient, cardsFixture, 'u2');
+  assert.strictEqual(thread.sent.length, 0, 'a second pass posts nothing either');
+});
+
+test('syncCardMessage: a settled card whose post reads gone is never restored', async () => {
+  cardsFixture.u2.messageId = 'cc-settled-gone';
+  await cc.syncCardMessage(ccClient, cardsFixture, 'u2');
+  assert.strictEqual(thread.sent.length, 0, 'the restore-on-missing path posts nothing for a settled card');
+  assert.strictEqual(cardsFixture.u2.messageId, null, 'the pointer clears on the proven-gone read');
+});
+
+test('syncCardMessage: a settled card with no post posts nothing', async () => {
+  cardsFixture.u2.messageId = null;
+  await cc.syncCardMessage(ccClient, cardsFixture, 'u2');
+  assert.strictEqual(thread.sent.length, 0, 'no fresh post for a settled card');
+});
+
+test('syncCardMessage: a closed case card comes down the same way', async () => {
+  const card = sampleCard();
+  card.closedAt = Date.now(); card.closeKind = 'hard-archive'; card.unprovenLegs = ['group'];
+  cardsFixture = { u3: card, _thread: { threadId: 'thread-1' } };
+  const standing = fakeMessage({ id: 'cc-closed', v2: true });
+  thread.byId.set('cc-closed', standing);
+  cardsFixture.u3.messageId = 'cc-closed';
+  const sentBefore = thread.sent.length;
+  await cc.syncCardMessage(ccClient, cardsFixture, 'u3');
+  assert.strictEqual(standing.deleted, true, 'the closed card post is deleted');
+  assert.strictEqual(thread.sent.length, sentBefore, 'nothing replaces it');
+  assert.strictEqual(cardsFixture.u3.messageId, null, 'the pointer clears');
+});
+
+test('syncCardMessage: a settled card on a transient fetch error keeps its pointer for the next pass', async () => {
+  cardsFixture.u3.messageId = 'cc-closed-flaky';
+  thread.byId.set('cc-closed-flaky', fakeMessage({ id: 'cc-closed-flaky', v2: true }));
+  const realFetch = thread.messages.fetch;
+  thread.messages.fetch = async () => { const e = new Error('Service Unavailable'); e.code = 503; throw e; };
+  const sentBefore = thread.sent.length;
+  await cc.syncCardMessage(ccClient, cardsFixture, 'u3');
+  thread.messages.fetch = realFetch;
+  assert.strictEqual(thread.sent.length, sentBefore, 'no post on a transient error');
+  assert.strictEqual(cardsFixture.u3.messageId, 'cc-closed-flaky', 'the pointer stays so the take-down retries');
+});
+
+test('syncCardMessage: a return with an open leg stands the settled card again, and it comes down when the return proves', async () => {
+  const card = sampleCard();
+  card.legs.group = cc.proven(Date.now(), 'Live group read: Case Main not in the group');
+  card.closedAt = Date.now(); card.closeKind = 'proven';
+  card.returned = { at: Date.now(), legs: { linkState: cc.waiting('the member', Date.now(), 'No live link yet') } };
+  cardsFixture = { u4: card, _thread: { threadId: 'thread-1' } };
+  const sentBefore = thread.sent.length;
+  await cc.syncCardMessage(ccClient, cardsFixture, 'u4');
+  assert.strictEqual(thread.sent.length, sentBefore + 1, 'the card stands again while return work is open');
+  assert.strictEqual(cardsFixture.u4.messageId, thread.sent[thread.sent.length - 1].id, 'the record points at the standing card');
+  const standing = thread.sent[thread.sent.length - 1];
+  cardsFixture.u4.returned.legs.linkState = cc.proven(Date.now(), 'Live link holds Case Main');
+  await cc.syncCardMessage(ccClient, cardsFixture, 'u4');
+  assert.strictEqual(standing.deleted, true, 'the card comes down once every return leg proves');
+  assert.strictEqual(cardsFixture.u4.messageId, null, 'the pointer clears again');
 });
 
 test('the full render stays a record render: renderCard is unchanged and posts nowhere', () => {
