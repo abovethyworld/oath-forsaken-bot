@@ -488,7 +488,7 @@ function sec(name) {
     const nickOk = ['iron', 'main', 'guest'].every((tp) => {
       const m = R.buildFormModal(tp).toJSON();
       const byId = {};
-      for (const row of m.components) for (const c of row.components) byId[c.custom_id] = c;
+      for (const row of m.components) for (const c of (row.type === 18 ? [row.component] : row.components)) byId[c.custom_id] = c;
       return byId.nickname && byId.nickname.placeholder === nickText && byId.rsn.placeholder === rsnText && !byId.heard.placeholder;
     });
     ok('nickname warning: placeholder on the nickname box, all types', nickOk);

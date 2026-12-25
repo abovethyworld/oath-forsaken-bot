@@ -249,10 +249,10 @@ async function main() {
     const modal = rec.calls.showModal[0];
     assert.strictEqual(modal.data.custom_id, 'modmail:start:200000000000000001');
     assert.strictEqual(modal.data.title, TEXT.modalTitle);
-    const inputs = modal.components.flatMap((row) => row.components);
+    const inputs = modal.components.map((row) => row.data.component);
     assert.strictEqual(inputs.length, 1);
-    assert.strictEqual(inputs[0].data.custom_id, 'message');
-    assert.strictEqual(inputs[0].data.required, false);
+    assert.strictEqual(inputs[0].custom_id, 'message');
+    assert.strictEqual(inputs[0].required, false);
     assert.strictEqual(rec.calls.reply.length, 0);
   });
 
