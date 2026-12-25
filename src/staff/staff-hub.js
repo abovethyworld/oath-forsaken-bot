@@ -28,11 +28,14 @@
 // The new card style (Dec 24, 2026: "Try the menu on the hub
 // first", then "Don't hold me back, we should be improving"): the
 // post stands as a Components V2 message. The same card picture
-// sits in a red container; under it, the four everyday queue links
-// (Applications, CC Checklist, Reminders, Gone Quiet) stay out
-// front and the two less-used ones (WOM Sync, Modmail) sit behind
-// one More queues button that opens the rest of the list to the
-// tapper alone. Refresh is unchanged. A pre-style post cannot take
+// sits in a red container; under it, all six queue links stand out
+// front. The More queues menu the first conversion tried was
+// removed the same day at the owner's ruling ("Can you just show
+// more?"): the four everyday queues (Applications, CC Checklist,
+// Reminders, Gone Quiet) take the first row in the order staff
+// already know, and the two less-used queues (WOM Sync, Modmail)
+// sit together on the second row with Refresh beside them, so
+// Refresh needs no row of its own. Refresh is unchanged. A pre-style post cannot take
 // the new style by edit (Discord sets the style at creation), so
 // the first refresh after the conversion deletes the old post and
 // the panel record lands on the new one, pinned as before. When
@@ -69,9 +72,6 @@ const TEXT = {
   title: 'Staff Hub',
   footer: 'Refreshes every 30 minutes, or tap Refresh.',
   refresh: 'Refresh',
-  more: 'More queues',
-  moreIntro: 'The rest of the queues.',
-  moreFailed: 'Could not open the list right now. Try again in a bit.',
   staffOnly: 'That button is for staff only.',
   refreshed: 'Staff Hub is up to date.',
   refreshFailed: 'Could not refresh the card right now. Try again in a bit.',
@@ -155,14 +155,17 @@ function buildModel({ queueRows, now }) {
 }
 
 // ---- Buttons ---------------------------------------------------------------
-// Under the card: the queue jump links and Refresh, split by the
-// overflow menu (Dec 24, 2026). The everyday queues stay out
-// front; the less-used ones sit behind the More queues button,
-// which opens the rest of the list to the tapper alone. Every
-// link lands where its button lands today. Nothing else
-// (dashboard only, see the header).
-const FRONT_KEYS = ['applications', 'checklist', 'reminders', 'gonequiet'];
-const MENU_KEYS = ['wom', 'modmail'];
+// Under the card: all six queue jump links out front, plus
+// Refresh (Dec 24, 2026 ruling: the More queues menu goes away,
+// "Can you just show more?"). The layout, most-reached first:
+// the four everyday queues take the first row in the order the
+// front row already carried, and the two less-used queues sit
+// together on the second row, where the menu pair already sat
+// together, with Refresh at the end of that row as the one
+// control. Every link lands where its button lands today.
+// Nothing else (dashboard only, see the header).
+const QUEUE_ORDER = ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail'];
+const FRONT_ROW_COUNT = 4;
 
 function linkButtonFor(row, guildId) {
   return new ButtonBuilder()
@@ -171,26 +174,20 @@ function linkButtonFor(row, guildId) {
     .setURL(row.url || `https://discord.com/channels/${guildId}`);
 }
 
-// The two rows that stand on the post: the front links, then the
-// menu button beside Refresh.
+// The two rows that stand on the post: the everyday queue links,
+// then the remaining queue links beside Refresh.
 function buttonRowsFor(model, guildId) {
   const rows = model.queueRows || [];
-  const front = rows.filter((row) => FRONT_KEYS.includes(row.key));
+  const ordered = QUEUE_ORDER
+    .map((key) => rows.find((row) => row.key === key))
+    .filter(Boolean);
   const frontRow = new ActionRowBuilder()
-    .addComponents(...front.map((row) => linkButtonFor(row, guildId)));
-  const moreBtn = new ButtonBuilder()
-    .setCustomId('hub:more').setLabel(TEXT.more).setStyle(ButtonStyle.Secondary);
+    .addComponents(...ordered.slice(0, FRONT_ROW_COUNT).map((row) => linkButtonFor(row, guildId)));
   const refreshBtn = new ButtonBuilder()
     .setCustomId('hub:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Primary);
-  const controlRow = new ActionRowBuilder().addComponents(moreBtn, refreshBtn);
-  return [frontRow, controlRow];
-}
-
-// The list the More queues button opens: the remaining queue
-// links, one row, same destinations.
-function menuComponentsFor(model, guildId) {
-  const rows = (model.queueRows || []).filter((row) => MENU_KEYS.includes(row.key));
-  return [new ActionRowBuilder().addComponents(...rows.map((row) => linkButtonFor(row, guildId)))];
+  const secondRow = new ActionRowBuilder()
+    .addComponents(...ordered.slice(FRONT_ROW_COUNT).map((row) => linkButtonFor(row, guildId)), refreshBtn);
+  return [frontRow, secondRow];
 }
 
 // The container both payloads share: the red frame, the lead
@@ -299,7 +296,7 @@ const HUB_FEED_STORES = new Set([
 // refreshed stamp keeps its cadence.
 let lastRenderedSig = null;
 
-// The one read behind both the post and the More queues list:
+// The one read behind the post:
 // every queue's count, oldest wait and jump link, computed the
 // Needs Attention way from the live stores.
 async function computeQueueRows(client, { files = na.FILES, now = Date.now(), loadRows = null } = {}) {
@@ -394,38 +391,11 @@ function armHubRefresh(client) {
   });
 }
 
-// The More queues button: the rest of the list, shown to the
-// tapper alone, each queue with its waiting line beside its jump
-// link so a staffer can see whether the jump is worth it before
-// tapping through.
-async function handleStaffHubOverflow(interaction, deps = {}) {
-  const guild = interaction.client && interaction.client.guilds
-    && interaction.client.guilds.cache.get(config.guildId);
-  const queueRows = guild ? await computeQueueRows(interaction.client, deps).catch(() => null) : null;
-  if (!queueRows) {
-    await interaction.reply({ content: TEXT.moreFailed, ephemeral: true });
-    return;
-  }
-  const model = buildModel({ queueRows, now: Date.now() });
-  const lines = [TEXT.moreIntro, ''];
-  for (const row of queueRows.filter((r) => MENU_KEYS.includes(r.key))) {
-    const { name, status } = na.plainLineFor(row);
-    lines.push(`**${name}:** ${status}`);
-  }
-  await interaction.reply({
-    content: lines.join('\n'),
-    components: menuComponentsFor(model, guild.id),
-    ephemeral: true,
-    allowedMentions: { parse: [] },
-  });
-}
-
 async function handleStaffHubButton(interaction) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
     return;
   }
-  if (interaction.customId === 'hub:more') return handleStaffHubOverflow(interaction);
   await interaction.deferReply({ ephemeral: true });
   const ok = await refresh(interaction.client);
   await interaction.editReply(ok ? TEXT.refreshed : TEXT.refreshFailed);
@@ -435,19 +405,16 @@ module.exports = {
   PANEL_KEY,
   REFRESH_MS,
   TEXT,
-  FRONT_KEYS,
-  MENU_KEYS,
+  QUEUE_ORDER,
   toneForAge,
   buildModel,
   buttonRowsFor,
-  menuComponentsFor,
   containerFor,
   cardPayload,
   renderCard,
   renderFallback,
   refresh,
   handleStaffHubButton,
-  handleStaffHubOverflow,
   armHubRefresh,
   pokeHubRefresh,
   HUB_FEED_STORES,

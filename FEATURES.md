@@ -269,10 +269,9 @@ panel text, repost panels), Staff Hub (`src/staff/staff-hub.js`: one dashboard
 card reading every queue, including the retired Needs Attention
 math in `src/staff/needs-attention.js`). The hub post stands in
 Discord's new card style (Components V2): the card picture in a
-red container, the four everyday queue links out front
-(Applications, CC Checklist, Reminders, Gone Quiet), WOM Sync
-and Modmail behind a More queues button that opens the rest of
-the list to the tapper alone, and Refresh. The Staff Controls and
+red container, all six queue links out front (Applications, CC
+Checklist, Reminders, Gone Quiet on the first row; WOM Sync and
+Modmail on the second row beside Refresh). The Staff Controls and
 Owner Controls panel posts stand in the new card style too: the
 same card picture in a red container, the same words as container
 text when the card service is down, and the same buttons under a
