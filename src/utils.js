@@ -1,7 +1,23 @@
 // Shared utilities — consolidates duplicated helpers from across the codebase.
 // Use these instead of copy-pasting. If you need a new shared helper, put it here.
-const { PermissionFlagsBits, MessageType } = require('discord.js');
+const { PermissionFlagsBits, MessageType, LabelBuilder } = require('discord.js');
 const config = require('./config');
+
+// ─── Modal labels ─────────────────────────────────────────────────
+// The current modal pattern (Dec 25, 2026, fix-everything batch):
+// a text input rides inside a Label component that carries its
+// label; the old ActionRow-wrapped input, whose label sat on the
+// input itself, is the deprecated pattern. labelForTextInput wraps
+// one built TextInputBuilder in its Label, moving the input's own
+// label onto the Label and clearing it from the input, so every
+// form keeps the exact label it had. Modals then take the wrapped
+// inputs through addLabelComponents.
+function labelForTextInput(input) {
+  const data = input && typeof input.toJSON === 'function' ? input.toJSON() : {};
+  const label = typeof data.label === 'string' ? data.label : '';
+  if (input && input.data) input.data.label = undefined;
+  return new LabelBuilder().setLabel(label).setTextInputComponent(input);
+}
 
 // ─── Theme ──────────────────────────────────────────────────────────
 const ZAMORAK_RED = 0x6b0e0e;
@@ -457,6 +473,7 @@ module.exports = {
   isOwner,
   getRoleById,
   getPingRole,
+  labelForTextInput,
   buildInitiateWelcome,
   buildPromotionWelcome,
   buildGuestWelcome,

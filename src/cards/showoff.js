@@ -4983,14 +4983,14 @@ async function handleCompareSwapButton(interaction) {
     return;
   }
   if (!await compareOwnerGate(interaction, pair, { view, bossKey, enc })) return;
-  const input = (id, label, value) => new ActionRowBuilder().addComponents(
+  const input = (id, label, value) => labelForTextInput(
     new TextInputBuilder().setCustomId(id).setLabel(label)
       .setStyle(TextInputStyle.Short).setRequired(true)
       .setMaxLength(12).setValue(value));
   const modal = new ModalBuilder()
     .setCustomId(`cmpmodal:${view}:${bossKey}:${enc}`)
     .setTitle('Change players')
-    .addComponents(
+    .addLabelComponents(
       input('player_a', 'First player', pair.a),
       input('player_b', 'Second player', pair.b));
   await interaction.showModal(modal).catch(() => {});
@@ -5937,7 +5937,7 @@ function hubComparePickerRows(st, userId) {
 // freeze-resume keeps the date honest. A member with no tenure
 // record gets no line at all. The bar uses one fill glyph only
 // (the settled one-fill-colour rule); empty blocks are plain.
-const { DAY_MS, MONTH_MS, rankShortName } = require('../utils');
+const { DAY_MS, MONTH_MS, rankShortName, labelForTextInput } = require('../utils');
 const RANK_BAR_BLOCKS = 10;
 const RANK_BAR_FILL = '█';
 const RANK_BAR_EMPTY = '░';
@@ -6217,7 +6217,7 @@ async function handleHubButton(interaction) {
       const modal = new ModalBuilder()
         .setCustomId(`hubmodal:sw:${hubEncode({ ...st, mode: '' })}`)
         .setTitle('Type a name')
-        .addComponents(new ActionRowBuilder().addComponents(
+        .addLabelComponents(labelForTextInput(
           new TextInputBuilder().setCustomId('name').setLabel('RuneScape name')
             .setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(12)));
       await interaction.showModal(modal).catch(() => {});
@@ -6227,7 +6227,7 @@ async function handleHubButton(interaction) {
       const modal = new ModalBuilder()
         .setCustomId(`hubmodal:cmp:${hubEncode({ ...st, mode: '' })}`)
         .setTitle('Type a name')
-        .addComponents(new ActionRowBuilder().addComponents(
+        .addLabelComponents(labelForTextInput(
           new TextInputBuilder().setCustomId('name').setLabel('RuneScape name')
             .setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(12)));
       await interaction.showModal(modal).catch(() => {});

@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./config');
 const { atomicWrite } = require('./store');
-const { isStaff, ZAMORAK_RED, DAY_MS, clampDesc } = require('./utils');
+const { isStaff, ZAMORAK_RED, DAY_MS, clampDesc, labelForTextInput } = require('./utils');
 const { postOrEdit } = require('./panel-store');
 const { getStats, getCachedStats } = require('./cards/wom');
 const { getClogPage, getCachedClogPage } = require('./cards/runeprofile');
@@ -1356,8 +1356,8 @@ async function handleRsnAddButton(interaction) {
   const modal = new ModalBuilder()
     .setCustomId('team:rsnaddmodal')
     .setTitle('Link another RuneScape name')
-    .addComponents(
-      new ActionRowBuilder().addComponents(
+    .addLabelComponents(
+      labelForTextInput(
         new TextInputBuilder()
           .setCustomId('team:rsnvalue')
           .setLabel('RuneScape name')
@@ -1505,8 +1505,8 @@ async function handleDefWorldButton(interaction) {
   const modal = new ModalBuilder()
     .setCustomId('team:defworldmodal')
     .setTitle('Default world')
-    .addComponents(
-      new ActionRowBuilder().addComponents(
+    .addLabelComponents(
+      labelForTextInput(
         new TextInputBuilder()
           .setCustomId('team:defworldvalue')
           .setLabel('World number')
@@ -2156,8 +2156,8 @@ async function handleStepTypeOpen(interaction, stepId) {
   const modal = new ModalBuilder()
     .setCustomId(`team:mkmodal:${stepId}`)
     .setTitle((step.modalTitle || 'Note').slice(0, 45))
-    .addComponents(
-      new ActionRowBuilder().addComponents(
+    .addLabelComponents(
+      labelForTextInput(
         new TextInputBuilder()
           .setCustomId('team:mkvalue')
           .setLabel((step.modalLabel || 'Note').slice(0, 45))
@@ -2230,8 +2230,8 @@ async function handleRsnButton(interaction) {
   const modal = new ModalBuilder()
     .setCustomId('team:rsnmodal')
     .setTitle('Link your RuneScape name')
-    .addComponents(
-      new ActionRowBuilder().addComponents(
+    .addLabelComponents(
+      labelForTextInput(
         new TextInputBuilder()
           .setCustomId('team:rsnvalue')
           .setLabel('RuneScape name')
@@ -2723,8 +2723,8 @@ async function handleDefHubButton(interaction) {
   const modal = new ModalBuilder()
     .setCustomId('team:defhubmodal')
     .setTitle('Party hub')
-    .addComponents(
-      new ActionRowBuilder().addComponents(
+    .addLabelComponents(
+      labelForTextInput(
         new TextInputBuilder()
           .setCustomId('team:defhubvalue')
           .setLabel('Party hub name (RuneLite Party plugin)')
@@ -2759,8 +2759,8 @@ async function handleDeffcButton(interaction) {
   const modal = new ModalBuilder()
     .setCustomId('team:deffcmodal')
     .setTitle('Friends chat')
-    .addComponents(
-      new ActionRowBuilder().addComponents(
+    .addLabelComponents(
+      labelForTextInput(
         new TextInputBuilder()
           .setCustomId('team:deffcvalue')
           .setLabel('Friends chat name')
@@ -2898,8 +2898,8 @@ async function handleCoxRaidersCustomButton(interaction, messageId) {
   const modal = new ModalBuilder()
     .setCustomId(`team:coxraiderscustommodal:${messageId}`)
     .setTitle('Raiders')
-    .addComponents(
-      new ActionRowBuilder().addComponents(
+    .addLabelComponents(
+      labelForTextInput(
         new TextInputBuilder()
           .setCustomId('team:raidersvalue')
           .setLabel('Number of raiders (1-100)')
@@ -2983,8 +2983,8 @@ async function handleCoxScalersCustomButton(interaction, messageId) {
   const modal = new ModalBuilder()
     .setCustomId(`team:coxscalerscustommodal:${messageId}`)
     .setTitle('Scaler alts')
-    .addComponents(
-      new ActionRowBuilder().addComponents(
+    .addLabelComponents(
+      labelForTextInput(
         new TextInputBuilder()
           .setCustomId('team:scalersvalue')
           .setLabel('Number of scaler alts (0-99)')
@@ -3137,8 +3137,8 @@ async function handleTeamWorldButton(interaction, messageId) {
   const modal = new ModalBuilder()
     .setCustomId(`team:teamworldmodal:${messageId}`)
     .setTitle('Team world')
-    .addComponents(
-      new ActionRowBuilder().addComponents(
+    .addLabelComponents(
+      labelForTextInput(
         new TextInputBuilder()
           .setCustomId('team:worldvalue')
           .setLabel('World number (blank to clear)')
@@ -3269,8 +3269,8 @@ async function handleTeamHubButton(interaction, messageId) {
   const modal = new ModalBuilder()
     .setCustomId(`team:teamhubmodal:${messageId}`)
     .setTitle('Party hub')
-    .addComponents(
-      new ActionRowBuilder().addComponents(
+    .addLabelComponents(
+      labelForTextInput(
         new TextInputBuilder()
           .setCustomId('team:hubvalue')
           .setLabel('Hub name (RuneLite Party plugin)')
@@ -3377,8 +3377,8 @@ async function handleTeamFcButton(interaction, messageId) {
   const modal = new ModalBuilder()
     .setCustomId(`team:teamfcmodal:${messageId}`)
     .setTitle('Friends chat')
-    .addComponents(
-      new ActionRowBuilder().addComponents(
+    .addLabelComponents(
+      labelForTextInput(
         new TextInputBuilder()
           .setCustomId('team:fcvalue')
           .setLabel('Friends chat name')

@@ -5,10 +5,7 @@ const {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
-  ModalBuilder,
   PermissionFlagsBits,
-  TextInputBuilder,
-  TextInputStyle,
   SlashCommandBuilder,
 } = require('discord.js');
 const config = require('./config');

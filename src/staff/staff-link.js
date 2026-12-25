@@ -25,7 +25,7 @@ const {
   UserSelectMenuBuilder,
 } = require('discord.js');
 const config = require('../config');
-const { isStaff } = require('../utils');
+const { isStaff, labelForTextInput } = require('../utils');
 const { linkRsnQuiet, verifiedOwnerOf } = require('../rsn-links');
 const { computeOwnerMap, entryRsns, loadLinks, normName, RSN_SHAPE } = require('../membership');
 const { getStats } = require('../cards/wom');
@@ -101,7 +101,7 @@ async function handleStaffLinkSelect(interaction) {
   const modal = new ModalBuilder()
     .setCustomId(`stafflink:rsn:${targetId}`)
     .setTitle('Link an RSN')
-    .addComponents(new ActionRowBuilder().addComponents(input));
+    .addLabelComponents(labelForTextInput(input));
   await interaction.showModal(modal);
 }
 

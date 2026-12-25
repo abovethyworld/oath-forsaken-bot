@@ -68,7 +68,7 @@ const path = require('node:path');
 const config = require('../config');
 const { atomicWrite, loadJsonSafe, loadJsonPlain, storeExists } = require('../store');
 const { alertHealth } = require('../bot-health');
-const { isStaff, deleteThreadNotification, ZAMORAK_RED } = require('../utils');
+const { isStaff, deleteThreadNotification, ZAMORAK_RED, labelForTextInput } = require('../utils');
 
 const TAG = '[conversations]';
 const STORE_FILE = path.join(__dirname, '..', '..', 'data', 'conversations.json');
@@ -1199,7 +1199,7 @@ async function handleStartSelect(interaction) {
   const modal = new ModalBuilder()
     .setCustomId(`modmail:start:${targetId}`)
     .setTitle(m.TEXT.modalTitle)
-    .addComponents(new ActionRowBuilder().addComponents(msgInput));
+    .addLabelComponents(labelForTextInput(msgInput));
   await interaction.showModal(modal);
 }
 

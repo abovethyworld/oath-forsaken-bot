@@ -69,7 +69,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config');
 const { atomicWrite } = require('../store');
-const { ZAMORAK_RED, fetchChannelById, isOwner, safeFetch, safeFetchResult, deleteThreadNotification } = require('../utils');
+const { ZAMORAK_RED, fetchChannelById, isOwner, safeFetch, safeFetchResult, deleteThreadNotification, labelForTextInput } = require('../utils');
 const staffCard = require('./staff-card');
 
 const TAG = '[owner-controls]';
@@ -382,12 +382,12 @@ function buildBountyModal() {
       .setRequired(required)
       .setMaxLength(maxLength);
     if (placeholder) b.setPlaceholder(placeholder);
-    return new ActionRowBuilder().addComponents(b);
+    return labelForTextInput(b);
   };
   return new ModalBuilder()
     .setCustomId('octl:bounty')
     .setTitle('Post bounty contract')
-    .addComponents(
+    .addLabelComponents(
       input('contract', 'Contract', true, 100, 'Pool contract name, or next:PvM / next:Skilling'),
       input('days', 'Days override (optional)', false, 3),
       input('proof_type', 'Proof type (optional): drop, kc, xp, clog', false, 10),
@@ -552,7 +552,7 @@ async function handleOwnerControlsButton(interaction) {
       const modal = new ModalBuilder()
         .setCustomId(`paneltext:set:${key}`)
         .setTitle('Change text')
-        .addComponents(new ActionRowBuilder().addComponents(input));
+        .addLabelComponents(labelForTextInput(input));
       await interaction.showModal(modal);
       return;
     }

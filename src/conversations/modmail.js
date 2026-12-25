@@ -123,7 +123,7 @@ const path = require('node:path');
 const config = require('../config');
 const { atomicWrite, loadJsonSafe, loadJsonPlain, storeExists } = require('../store');
 const { alertHealth } = require('../bot-health');
-const { isStaff, deleteThreadNotification, clampDesc } = require('../utils');
+const { isStaff, deleteThreadNotification, clampDesc, labelForTextInput } = require('../utils');
 // The one thread-add copy and the signed member-facing wording live
 // in the conversation engine (merge session 2, Dec 20, 2026).
 const conversations = require('./conversations');
@@ -1442,7 +1442,7 @@ async function handleModmailSelect(interaction) {
   const modal = new ModalBuilder()
     .setCustomId(`modmail:start:${targetId}`)
     .setTitle(TEXT.modalTitle)
-    .addComponents(new ActionRowBuilder().addComponents(msgInput));
+    .addLabelComponents(labelForTextInput(msgInput));
   await interaction.showModal(modal);
 }
 

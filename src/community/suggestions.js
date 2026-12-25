@@ -17,7 +17,7 @@ const {
   escapeMarkdown,
 } = require('discord.js');
 const config = require('../config');
-const { ZAMORAK_RED, isStaff, deleteThreadNotification } = require('../utils');
+const { ZAMORAK_RED, isStaff, deleteThreadNotification, labelForTextInput } = require('../utils');
 const COOLDOWN_MS = 5 * 60 * 1000;
 const cooldowns = new Map();
 
@@ -96,9 +96,9 @@ async function handleSuggestButton(interaction) {
     titleInput.setPlaceholder('e.g. Wintertodt mass');
     detailsInput.setPlaceholder('What is it, when should we run it, anything else?');
   }
-  modal.addComponents(
-    new ActionRowBuilder().addComponents(titleInput),
-    new ActionRowBuilder().addComponents(detailsInput)
+  modal.addLabelComponents(
+    labelForTextInput(titleInput),
+    labelForTextInput(detailsInput)
   );
   await interaction.showModal(modal);
 }

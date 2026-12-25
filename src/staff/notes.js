@@ -60,7 +60,7 @@ const {
 } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
-const { ZAMORAK_RED, isStaff } = require('../utils');
+const { ZAMORAK_RED, isStaff, labelForTextInput } = require('../utils');
 const { findMatches } = require('./rsn-lookup');
 
 const NOTES_FILE = path.join(__dirname, '..', '..', 'data', 'staff-notes.json');
@@ -534,7 +534,7 @@ function buildNoteModal(userId, tag) {
   return new ModalBuilder()
     .setCustomId(`note:add:${userId}`)
     .setTitle(`Note about ${tag}`.slice(0, 45))
-    .addComponents(new ActionRowBuilder().addComponents(
+    .addLabelComponents(labelForTextInput(
       new TextInputBuilder()
         .setCustomId('text')
         .setLabel('Note (never sent to them)')

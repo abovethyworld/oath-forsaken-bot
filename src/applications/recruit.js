@@ -35,7 +35,7 @@ const {
 const config = require('../config');
 const store = require('../store');
 const events = require('../events');
-const { buildInitiateWelcome, buildGuestWelcome, buildApprovalNextSteps, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, safeFetchResult, DAY_MS, HOUR_MS } = require('../utils');
+const { buildInitiateWelcome, buildGuestWelcome, buildApprovalNextSteps, labelForTextInput, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, safeFetchResult, DAY_MS, HOUR_MS } = require('../utils');
 const { recordFor, seedRecord, setRecord } = require('../panel-store');
 const { getStats } = require('../cards/wom');
 const { isOpenApplication } = require('./application-open');
@@ -243,7 +243,7 @@ function buildFormModal(type, totalBracket) {
       .setRequired(!!q.required)
       .setMaxLength(q.style === 'paragraph' ? 500 : 100);
     if (q.placeholder) input.setPlaceholder(q.placeholder);
-    modal.addComponents(new ActionRowBuilder().addComponents(input));
+    modal.addLabelComponents(labelForTextInput(input));
   }
   return modal;
 }
@@ -974,8 +974,8 @@ async function handleDenyReasonPrompt(interaction) {
   const modal = new ModalBuilder()
     .setCustomId(`apply:denyreasonmodal:${userId}:${type}:${bracket || 'none'}`)
     .setTitle('Deny with Reason');
-  modal.addComponents(
-    new ActionRowBuilder().addComponents(
+  modal.addLabelComponents(
+    labelForTextInput(
       new TextInputBuilder()
         .setCustomId('reason')
         .setLabel('Reason for denial')
