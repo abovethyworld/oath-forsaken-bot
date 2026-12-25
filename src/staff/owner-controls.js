@@ -417,13 +417,16 @@ async function handleOwnerControlsButton(interaction) {
     await syncSeniority(interaction.client, {});
     // THE FOLD: the answer carries the Role Sync status, rendered by
     // role-sync-panel's own code against current state (page 0).
+    // Card style (Surface 14): the answer stands in the new style —
+    // the sync line rides as the frame's first text (a content field
+    // cannot stand beside the V2 flag), the Role Sync words and its
+    // Fix buttons inside the frame. When the role-sync read fails,
+    // the answer stays the plain sync line, as before.
     const roleSync = require('../ranks/role-sync-panel');
-    const payload = { content: TEXT.seniorityDone };
+    let payload = { content: TEXT.seniorityDone };
     try {
       const state = await roleSync.currentState(guild);
-      payload.embeds = [roleSync.buildEmbed(state)];
-      const rows = roleSync.buildButtons(state);
-      if (rows.length) payload.components = rows;
+      payload = roleSync.buildPayload(state, undefined, TEXT.seniorityDone);
     } catch (err) {
       console.error(`${TAG} role sync status failed:`, err.message);
     }

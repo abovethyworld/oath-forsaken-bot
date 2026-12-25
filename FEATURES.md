@@ -182,7 +182,10 @@ screens keep their content-plus-buttons shape (shared with the
 Become a Member door, which rewrites their button ids).
 
 ### 5. Tenure and seniority (ranks)
-Files: `src/ranks/tenure.js`, `src/ranks/seniority.js`, `src/ranks/role-sync-panel.js`. The clock
+Files: `src/ranks/tenure.js`, `src/ranks/seniority.js`, `src/ranks/role-sync-panel.js` (its render
+rides the Owner Controls Sync seniority answer in the new card style: buildEmbed's words as
+container text in a house-red frame, the sync line as the frame's first text, the Fix buttons
+inside the frame). The clock
 (branch root: tenure.json) runs while a linked name is on the WOM
 group list, seeded from the recorded membership date. The daily sync
 advances Discord rank roles, publishes `seniority.json` (the site and
@@ -363,8 +366,17 @@ mention.
 ### 12. Community extras
 Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,
 `src/community/bounty-verify.js` - proof checks; expired ones are
-swept by the `bounties-sweep` job), suggestions (`src/community/suggestions.js`),
-bump tool (`src/community/bump-tool.js`), event rosters (`src/community/roster.js`), self-serve
+swept by the `bounties-sweep` job; the board post and the proof thread's first post stand in
+the new card style: a Components V2 container in house red, the notify ping line as the
+frame's first text, the post's words as text, the drawn poster in the gallery or the words
+as text when the card service is down, and the buttons inside the frame), suggestions
+(`src/community/suggestions.js`: the panels and each suggestion post stand in the new card
+style the same way, the title as the heading, the words as container text, the submit
+buttons inside the frame, the ✅/❌ reaction votes unchanged),
+bump tool (`src/community/bump-tool.js`: the pinned panel and the reminder stand in the new
+card style, the panel's words as container text, the I bumped button inside the frame),
+event rosters (`src/community/roster.js`: the roster post stands in the new card style, the
+role lines as container text, the Join, role, and Leave buttons inside the frame), self-serve
 role panels (config-driven), boost thanks (`src/community/boost-thanks.js`), the
 event calendar (`src/community/event-calendar.js`, Google Calendar; the standing post stands in
 the new card style: a Components V2 container in house red carrying buildEmbed's words as

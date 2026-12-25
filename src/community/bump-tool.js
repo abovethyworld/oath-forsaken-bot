@@ -23,7 +23,10 @@
 // the next slot's window. State lives in data/bump-tool.json.
 const fs = require('node:fs');
 const path = require('node:path');
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
+const {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder,
+  ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, MessageFlags,
+} = require('discord.js');
 const { DateTime } = require('luxon');
 const config = require('../config');
 const { atomicWrite } = require('../store');
@@ -136,6 +139,37 @@ function publicPanelEmbed(state) {
     .setDescription(lines.join('\n'));
 }
 
+const HOUSE_RED = 0xA31621; // the card-style frame red (Surface 1)
+
+// The panel in Discord's new card style (Surface 14): one house-red
+// container carrying the Components V2 flag, no embeds, and never a
+// content field beside the flag (Discord rejects that pairing live).
+// publicPanelEmbed stays the words' single source; its title stands
+// as the heading and its description as the text under it, word for
+// word. The I bumped button stands inside the frame under a divider.
+function publicPanelPayload(state) {
+  const embed = publicPanelEmbed(state).toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder()
+    .setContent([`## ${embed.title}`, embed.description].join('\n\n')));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(bumpButton());
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
+// The render stamp keys on the new payload's shape (the embed JSON
+// plus a style version), so the first refresh after the card-style
+// deploy sees a changed stamp and runs the conversion below even
+// when the panel's words have not moved.
+function panelRenderStamp(state) {
+  return `v2:${JSON.stringify(publicPanelEmbed(state).toJSON())}`;
+}
+
 async function fetchPublicChannel(client) {
   const s = settings();
   if (!s.publicChannelId) return null;
@@ -151,8 +185,7 @@ async function refreshPublicPanel(client, state, mayRecreate = true) {
   if (!state.publicPanelMessageId) return;
   const channel = await fetchPublicChannel(client);
   if (!channel) return;
-  const embed = publicPanelEmbed(state);
-  const render = JSON.stringify(embed.toJSON());
+  const render = panelRenderStamp(state);
   if (state.lastPublicRender === render) return;
   let fetchErr = null;
   const msg = await channel.messages.fetch(state.publicPanelMessageId).catch((e) => { fetchErr = e; return null; });
@@ -169,7 +202,29 @@ async function refreshPublicPanel(client, state, mayRecreate = true) {
     }
     return;
   }
-  const edited = await msg.edit({ content: '', embeds: [embed], components: [bumpButton()] })
+  // Conversion (Surface 14): a pre-style panel post is replaced once,
+  // never edited into the style: the converted post goes up, takes
+  // the pin, the record points at it, and only then is the old post
+  // deleted. A converted post edits in place as before.
+  const isV2 = Boolean(msg.flags && typeof msg.flags.has === 'function'
+    ? msg.flags.has(MessageFlags.IsComponentsV2)
+    : (msg.flags && msg.flags.bitfield & MessageFlags.IsComponentsV2));
+  if (!isV2) {
+    const fresh = loadState();
+    const panel = await channel.send(publicPanelPayload(fresh)).catch((e) => {
+      console.error('[bump-tool] Panel conversion post failed:', e.message);
+      return null;
+    });
+    if (!panel) return;
+    if (msg.pinned) await panel.pin().catch(() => {});
+    const after = loadState();
+    after.publicPanelMessageId = panel.id;
+    after.lastPublicRender = panelRenderStamp(after);
+    saveState(after);
+    await msg.delete().catch(() => {});
+    return;
+  }
+  const edited = await msg.edit(publicPanelPayload(state))
     .catch((e) => { console.error('[bump-tool] Panel edit failed:', e.message); return null; });
   // Only a confirmed edit earns the rendered stamp: a swallowed
   // edit failure used to be recorded as rendered, so the panel
@@ -192,7 +247,9 @@ async function ensurePublicPanel(client, state) {
       let adoptedId = null;
       for (const msg of recent.values()) {
         if (!msg.author.bot) continue;
-        if (!adoptedId && (msg.content.startsWith('**Bump**') || msg.embeds.some((e) => e.title === 'Bump'))) {
+        const inComponents = Array.isArray(msg.components)
+          && JSON.stringify(msg.components).includes('How bumping works');
+        if (!adoptedId && (msg.content.startsWith('**Bump**') || msg.embeds.some((e) => e.title === 'Bump') || inComponents)) {
           adoptedId = msg.id;
         }
       }
@@ -207,11 +264,11 @@ async function ensurePublicPanel(client, state) {
   }
   let posted = false;
   if (!current.publicPanelMessageId) {
-    const panel = await channel.send({ embeds: [publicPanelEmbed(current)], components: [bumpButton()] });
+    const panel = await channel.send(publicPanelPayload(current));
     await panel.pin().catch(() => {});
     current = loadState();
     current.publicPanelMessageId = panel.id;
-    current.lastPublicRender = JSON.stringify(publicPanelEmbed(current).toJSON());
+    current.lastPublicRender = panelRenderStamp(current);
     saveState(current);
     posted = true;
     console.log('Bump tool: public panel posted and pinned.');
@@ -227,16 +284,30 @@ async function ensurePublicPanel(client, state) {
 
 // B7: the client default only resolves user mentions, so the reminder
 // must name the role (or the fallback user) in its own allowedMentions.
+// Card style (Surface 14): the reminder stands in the new style too.
+// The ping line rides as the frame's first text (the Surface 12
+// shape: a content field cannot stand beside the V2 flag), the bump
+// words under it, a divider, then the I bumped button inside the
+// frame. The words and the mentions are exactly as before.
 function reminderPayload(pingRoleId, pingId) {
-  const ping = pingRoleId ? `<@&${pingRoleId}> ` : pingId ? `<@${pingId}> ` : '';
+  const ping = pingRoleId ? `<@&${pingRoleId}>` : pingId ? `<@${pingId}>` : '';
   const allowedMentions = pingRoleId
     ? { roles: [pingRoleId] }
     : pingId ? { users: [pingId] } : { parse: [] };
   const s = settings();
   const invite = s.inviteUrl || 'https://discord.gg/5mJmWEw2zJ';
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (ping) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(ping));
+  }
+  container.addTextDisplayComponents(new TextDisplayBuilder()
+    .setContent(`\u{1F4E3} **Bump time.** Open the clan thread and check the last post is at least 2 hours old. Then post our invite link or a gif or emoji, and press **I bumped** here.\nThread: ${s.forumThreadUrl}\nInvite link: ${invite}`));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(bumpButton());
   return {
-    content: `${ping}\u{1F4E3} **Bump time.** Open the clan thread and check the last post is at least 2 hours old. Then post our invite link or a gif or emoji, and press **I bumped** here.\nThread: ${s.forumThreadUrl}\nInvite link: ${invite}`,
-    components: [bumpButton()],
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
     allowedMentions,
   };
 }
@@ -402,4 +473,4 @@ async function handleBumpButton(interaction) {
   await interaction.reply({ content: `Logged. Next bump ready <t:${due}:R>.`, ephemeral: true });
 }
 
-module.exports = { reminderPayload, ensureBumpTool, checkBumpTool, handleBumpButton, publicPanelEmbed, topBumpers };
+module.exports = { reminderPayload, ensureBumpTool, checkBumpTool, handleBumpButton, publicPanelEmbed, publicPanelPayload, topBumpers };

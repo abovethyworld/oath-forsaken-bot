@@ -7,6 +7,10 @@ const {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  ContainerBuilder,
+  TextDisplayBuilder,
+  SeparatorBuilder,
+  MessageFlags,
   PermissionFlagsBits,
   SlashCommandBuilder,
 } = require('discord.js');
@@ -64,14 +68,38 @@ function rosterButtons(rosterId) {
   return [row];
 }
 
+const HOUSE_RED = 0xA31621; // the card-style frame red (Surface 1)
+
+// The roster post in Discord's new card style (Surface 14): one
+// house-red container carrying the Components V2 flag, no embeds,
+// and never a content field beside the flag. rosterEmbed stays the
+// words' single source; the payload carries its title as the
+// heading and its description as the text under it, word for word,
+// then a divider, then the buttons inside the frame. embeds: [] is
+// load-bearing on the tap update: an edit that omits it keeps the
+// message's old embeds, and Discord rejects embeds beside the V2
+// flag — so a classic roster post takes the new style on its first
+// tap after this deploy, edited in place.
+function rosterPayload(eventName, roster, rosterId) {
+  const j = rosterEmbed(eventName, roster).toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder()
+    .setContent([`## ${j.title}`, j.description].join('\n\n')));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(...rosterButtons(rosterId));
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
 async function postRoster(channel, eventName, eventId) {
   const rosterId = eventId || crypto.randomBytes(8).toString('hex');
   const roster = {};
   store.saveRoster(rosterId, { eventName, roster, channelId: channel.id, messageId: null, createdAt: Date.now() });
-  const msg = await channel.send({
-    embeds: [rosterEmbed(eventName, roster)],
-    components: rosterButtons(rosterId),
-  });
+  const msg = await channel.send(rosterPayload(eventName, roster, rosterId));
   const data = store.getRoster(rosterId);
   data.messageId = msg.id;
   store.saveRoster(rosterId, data);
@@ -114,10 +142,7 @@ async function handleRosterButton(interaction) {
     store.saveRoster(rosterId, data);
   }
 
-  await interaction.update({
-    embeds: [rosterEmbed(data.eventName, data.roster)],
-    components: rosterButtons(rosterId),
-  });
+  await interaction.update(rosterPayload(data.eventName, data.roster, rosterId));
 }
 
 async function rosterCommand(interaction) {
@@ -143,4 +168,4 @@ async function rosterCommand(interaction) {
 // and the Join/Leave buttons stay for rosters already posted.
 const commands = [];
 
-module.exports = { commands, handleRosterButton, postRoster };
+module.exports = { commands, handleRosterButton, postRoster, rosterPayload, rosterEmbed, rosterButtons };

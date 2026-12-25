@@ -590,10 +590,17 @@ test('Sync seniority answer: an open flag shows its line and a working rsync:fix
     assert.strictEqual(calls.seniority, 1);
     assert.strictEqual(ix.log.defers, 1);
     const ans = ix.log.edits[0];
-    assert.strictEqual(ans.content, 'Seniority ranks synced.');
-    const desc = ans.embeds[0].toJSON().description;
+    // Surface 14: the answer stands in the new card style — the sync
+    // line is the frame's first text, no content field beside the flag.
+    assert.strictEqual(ans.flags, 32768);
+    assert.deepStrictEqual(ans.embeds, []);
+    assert.ok(!ans.content, 'no content field beside the flag');
+    const container = ans.components[0].toJSON();
+    const texts = container.components.filter((x) => x.type === 10).map((x) => x.content);
+    assert.strictEqual(texts[0], 'Seniority ranks synced.');
+    const desc = texts.join('\n');
     assert.ok(desc.includes(roleSync.TEXT.flag.demotion(1, U, since)), desc);
-    const btn = ans.components[0].toJSON().components[0];
+    const btn = container.components.find((x) => x.type === 1).components[0];
     assert.strictEqual(btn.custom_id, `rsync:fix:${U}`);
     // the Fix button routes through buttons.js to the unchanged handler: standing payload, private
     const fix = ixOf(btn.custom_id, [OWNER]);
@@ -611,8 +618,12 @@ test('Sync seniority answer: with no flags the all-clear status line appears', a
     const ix = owner('octl:seniority', { guild });
     await routeButton(ix);
     const ans = ix.log.edits[0];
-    assert.strictEqual(ans.embeds[0].toJSON().description, 'All caught up. Roles and records match.');
-    assert.ok(!ans.components || ans.components.length === 0);
+    assert.strictEqual(ans.flags, 32768);
+    assert.deepStrictEqual(ans.embeds, []);
+    const container = ans.components[0].toJSON();
+    const texts = container.components.filter((x) => x.type === 10).map((x) => x.content);
+    assert.ok(texts.join('\n').includes('All caught up. Roles and records match.'));
+    assert.ok(!container.components.some((x) => x.type === 1), 'no Fix buttons when nothing is flagged');
   });
 });
 

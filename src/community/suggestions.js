@@ -10,6 +10,10 @@ const {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  ContainerBuilder,
+  TextDisplayBuilder,
+  SeparatorBuilder,
+  MessageFlags,
   escapeMarkdown,
 } = require('discord.js');
 const config = require('../config');
@@ -151,18 +155,11 @@ async function handleSuggestModal(interaction) {
     return;
   }
 
-  const embed = new EmbedBuilder()
-    .setColor(ZAMORAK_RED)
-    .setTitle(escapeMarkdown(title))
-    .setDescription(escapeMarkdown(details))
-    .setFooter({
-      text: anon ? 'Submitted anonymously' : `Suggested by ${interaction.user.displayName}`,
-    })
-    .setTimestamp();
-
   let msg;
   try {
-    msg = await channel.send({ embeds: [embed] });
+    msg = await channel.send(suggestionPayload({
+      title, details, anon, displayName: interaction.user.displayName, at: Date.now(),
+    }));
   } catch (err) {
     console.error('Suggest post failed:', err.message);
     await interaction
@@ -217,59 +214,110 @@ async function handleSuggestModal(interaction) {
     .catch(() => {});
 }
 
-function suggestPanelPayload() {
+const HOUSE_RED = 0xA31621; // the card-style frame red (Surface 1)
+
+// The panels and the suggestion post in Discord's new card style
+// (Surface 14): one house-red container carrying the Components V2
+// flag, no embeds, and never a content field beside the flag. The
+// embed builders below stay the words' single source; each payload
+// carries the embed's title as the heading and its description as
+// the text under it, word for word, then a divider, then the
+// buttons inside the frame.
+function panelPayload(embed, buttonsRow) {
+  const j = embed.toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder()
+    .setContent([`## ${j.title}`, j.description].join('\n\n')));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(buttonsRow);
   return {
-    embeds: [
-      new EmbedBuilder()
-        .setColor(ZAMORAK_RED)
-        .setTitle('⛧ Suggestions ⛧')
-        .setDescription(
-          'Got an idea for the clan? Events, channels, bots, anything.\n\nThe clan votes on it.'
-        ),
-    ],
-    components: [
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId('suggest:open')
-          .setLabel('Submit Suggestion')
-          .setStyle(ButtonStyle.Danger)
-          .setEmoji('💡'),
-        new ButtonBuilder()
-          .setCustomId('suggest:open:anon')
-          .setLabel('Submit Anonymously')
-          .setStyle(ButtonStyle.Secondary)
-          .setEmoji('🕵️')
-      ),
-    ],
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+    allowedMentions: { parse: [] },
   };
+}
+
+function suggestPanelEmbed() {
+  return new EmbedBuilder()
+    .setColor(ZAMORAK_RED)
+    .setTitle('⛧ Suggestions ⛧')
+    .setDescription(
+      'Got an idea for the clan? Events, channels, bots, anything.\n\nThe clan votes on it.'
+    );
+}
+
+function suggestPanelPayload() {
+  return panelPayload(suggestPanelEmbed(), new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('suggest:open')
+      .setLabel('Submit Suggestion')
+      .setStyle(ButtonStyle.Danger)
+      .setEmoji('💡'),
+    new ButtonBuilder()
+      .setCustomId('suggest:open:anon')
+      .setLabel('Submit Anonymously')
+      .setStyle(ButtonStyle.Secondary)
+      .setEmoji('🕵️')
+  ));
+}
+
+function eventSuggestPanelEmbed() {
+  const E = (config.suggestions && config.suggestions.emojiIds) || {};
+  return new EmbedBuilder()
+    .setColor(ZAMORAK_RED)
+    .setTitle('⛧ Event Suggestions ⛧')
+    .setDescription(
+      `<:bluepartyhat:${E.bluepartyhat}> What events do you want to see us run?\n\n<:fishing:${E.fishing}> Skilling or <:tokjad:${E.tokjad}> PvM. If you'd show up to it, we want it in here.\n\nHit the button, put your idea up, and vote ✅ or ❌ on the ones you'd come to.`
+    );
 }
 
 function eventSuggestPanelPayload() {
-  const E = (config.suggestions && config.suggestions.emojiIds) || {};
+  return panelPayload(eventSuggestPanelEmbed(), new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('suggest:open:events')
+      .setLabel('Suggest an Event')
+      .setStyle(ButtonStyle.Danger)
+      .setEmoji('🎉'),
+    new ButtonBuilder()
+      .setCustomId('suggest:open:events:anon')
+      .setLabel('Suggest an Event Anonymously')
+      .setStyle(ButtonStyle.Secondary)
+      .setEmoji('🕵️')
+  ));
+}
+
+// One suggestion post: the title as the heading, the details as the
+// text under it, and the footer line (the author's name, or the
+// anonymous line) as a small line at the foot with the post time
+// beside it as a Discord timestamp, where the classic embed's
+// footer and timestamp stood.
+function suggestionEmbed({ title, details, anon, displayName, at }) {
+  return new EmbedBuilder()
+    .setColor(ZAMORAK_RED)
+    .setTitle(escapeMarkdown(title))
+    .setDescription(escapeMarkdown(details))
+    .setFooter({
+      text: anon ? 'Submitted anonymously' : `Suggested by ${displayName}`,
+    })
+    .setTimestamp(at);
+}
+
+function suggestionPayload(opts) {
+  const j = suggestionEmbed(opts).toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder()
+    .setContent([`## ${j.title}`, j.description].join('\n\n')));
+  const foot = j.footer && j.footer.text ? j.footer.text : '';
+  const atSec = Math.floor(new Date(j.timestamp).getTime() / 1000);
+  container.addTextDisplayComponents(new TextDisplayBuilder()
+    .setContent(`-# ${foot}${Number.isFinite(atSec) ? ` · <t:${atSec}:f>` : ''}`));
   return {
-    embeds: [
-      new EmbedBuilder()
-        .setColor(ZAMORAK_RED)
-        .setTitle('⛧ Event Suggestions ⛧')
-        .setDescription(
-          `<:bluepartyhat:${E.bluepartyhat}> What events do you want to see us run?\n\n<:fishing:${E.fishing}> Skilling or <:tokjad:${E.tokjad}> PvM. If you'd show up to it, we want it in here.\n\nHit the button, put your idea up, and vote ✅ or ❌ on the ones you'd come to.`
-        ),
-    ],
-    components: [
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId('suggest:open:events')
-          .setLabel('Suggest an Event')
-          .setStyle(ButtonStyle.Danger)
-          .setEmoji('🎉'),
-        new ButtonBuilder()
-          .setCustomId('suggest:open:events:anon')
-          .setLabel('Suggest an Event Anonymously')
-          .setStyle(ButtonStyle.Secondary)
-          .setEmoji('🕵️')
-      ),
-    ],
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+    allowedMentions: { parse: [] },
   };
 }
 
-module.exports = { handleSuggestButton, handleSuggestModal, suggestPanelPayload, eventSuggestPanelPayload, anonLogChannelId };
+module.exports = { handleSuggestButton, handleSuggestModal, suggestPanelPayload, eventSuggestPanelPayload, suggestionPayload, suggestionEmbed, suggestPanelEmbed, eventSuggestPanelEmbed, anonLogChannelId };

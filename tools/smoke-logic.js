@@ -3575,7 +3575,7 @@ function sec(name) {
     const clanPanel = btCfg.rolePanels.find((p) => p.title.includes('Clan Roles'));
     ok('bump ping: clan roles panel carries the bumper button and line', Boolean(clanPanel) && clanPanel.buttons.some((b) => b.roleId === '1575970815638241321') && clanPanel.description.includes('recruitment thread needs a bump'));
     const btSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'bump-tool.js'), 'utf8');
-    ok('bump ping: reminder prefers the role ping', btSrc2.includes('pingRoleId ? `<@&${pingRoleId}> `'));
+    ok('bump ping: reminder prefers the role ping', btSrc2.includes('pingRoleId ? `<@&${pingRoleId}>`'));
     ok('bump ping: reminder posts in the public channel, no staff thread left', !btSrc2.includes('fetchThread') && btSrc2.includes('const channel = await fetchPublicChannel(client);'));
   }
 
@@ -3621,11 +3621,16 @@ function sec(name) {
   {
     const SG = require(path.join(__dirname, '..', 'src', 'community', 'suggestions.js'));
     const p = SG.eventSuggestPanelPayload();
-    const emb = p.embeds[0].toJSON();
+    const emb = SG.eventSuggestPanelEmbed().toJSON();
     ok('event suggest: panel carries the question', emb.color === 0x6b0e0e && emb.title === '⛧ Event Suggestions ⛧' && emb.description.includes('What events do you want to see us run?') && emb.description.includes('Skilling or') && emb.description.includes('PvM.') && emb.description.includes('<:bluepartyhat:1559102058555113583>') && emb.description.includes('\n\n'));
-    const btn = p.components[0].components[0].toJSON();
+    // Surface 14: the payload stands in the new card style; the words
+    // ride as container text and the buttons inside the frame.
+    const cont = p.components[0].toJSON();
+    const ptexts = cont.components.filter((x) => x.type === 10).map((x) => x.content).join('\n');
+    ok('event suggest: payload is the new card style carrying the words', p.flags === 32768 && p.embeds.length === 0 && !p.content && cont.accent_color === 0xA31621 && ptexts.includes('⛧ Event Suggestions ⛧') && ptexts.includes('What events do you want to see us run?'));
+    const btn = cont.components.find((x) => x.type === 1).components[0];
     ok('event suggest: one button opens the events modal', btn.custom_id === 'suggest:open:events' && btn.label === 'Suggest an Event');
-    const anonBtn = p.components[0].components[1].toJSON();
+    const anonBtn = cont.components.find((x) => x.type === 1).components[1];
     ok('event suggest: second button opens the anonymous events modal', anonBtn.custom_id === 'suggest:open:events:anon' && anonBtn.label === 'Suggest an Event Anonymously');
     const sgSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'suggestions.js'), 'utf8');
     ok('event suggest: modal carries the placeholder hints', sgSrc.includes("setPlaceholder('e.g. Wintertodt mass')") && sgSrc.includes("setPlaceholder('What is it, when should we run it, anything else?')"));
@@ -3639,11 +3644,14 @@ function sec(name) {
     const J = require(path.join(__dirname, '..', 'src', 'jobs.js'));
     const BT2 = require(path.join(__dirname, '..', 'src', 'community', 'bump-tool.js'));
     const U = require(path.join(__dirname, '..', 'src', 'utils.js'));
-    // B7: effective mentions
+    // B7: effective mentions. Surface 14: the reminder stands in the
+    // new card style — the ping line is the frame's first text (a
+    // content field cannot stand beside the V2 flag).
+    const firstText = (p) => p.components[0].toJSON().components.find((x) => x.type === 10).content;
     const withRole = BT2.reminderPayload('123456789012345678', 'u9');
-    ok('B7: reminder with a role carries allowedMentions roles', withRole.content.startsWith('<@&123456789012345678> ') && JSON.stringify(withRole.allowedMentions) === JSON.stringify({ roles: ['123456789012345678'] }));
+    ok('B7: reminder with a role carries allowedMentions roles', firstText(withRole) === '<@&123456789012345678>' && !withRole.content && withRole.flags === 32768 && JSON.stringify(withRole.allowedMentions) === JSON.stringify({ roles: ['123456789012345678'] }));
     const withUser = BT2.reminderPayload(undefined, '555');
-    ok('B7: user fallback carries allowedMentions users', JSON.stringify(withUser.allowedMentions) === JSON.stringify({ users: ['555'] }) && withUser.content.startsWith('<@555> '));
+    ok('B7: user fallback carries allowedMentions users', JSON.stringify(withUser.allowedMentions) === JSON.stringify({ users: ['555'] }) && firstText(withUser) === '<@555>');
     ok('B7: no ping configured pings no one', JSON.stringify(BT2.reminderPayload(undefined, undefined).allowedMentions) === JSON.stringify({ parse: [] }));
     // B9
     const btS = src('community/bump-tool.js');

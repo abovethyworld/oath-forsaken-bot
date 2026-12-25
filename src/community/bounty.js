@@ -8,12 +8,17 @@
 // title, and a contract can allow several winners (the sheet's Winners
 // column) before it closes.
 const {
-  EmbedBuilder,
   AttachmentBuilder,
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
+  ContainerBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
+  SeparatorBuilder,
+  TextDisplayBuilder,
 } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
@@ -218,7 +223,8 @@ try {
 const _cardDispatcher = _cardAgent ? { dispatcher: _cardAgent } : {};
 
 // Wanted-poster render from the card service. Null on any failure;
-// callers fall back to the text embed so posting never breaks.
+// callers fall back to the board post's words as container text so
+// posting never breaks.
 async function fetchPoster(bounty, hunters, statusText) {
   try {
     const lane = bountyLane(bounty);
@@ -258,20 +264,104 @@ async function fetchPoster(bounty, hunters, statusText) {
   }
 }
 
-// Re-render a board post as a poster. Returns false when the render
-// failed and the caller should use the legacy embed edit instead.
-async function boardPosterEdit(msg, bounty, state, { statusText = null, close = false } = {}) {
+const HOUSE_RED = 0xA31621; // the card-style frame red (Surface 1)
+
+// The board post's words, one source for the post and every
+// re-render: the rule line, the contract line, the blurb, the
+// Reward line, and the Closes line, exactly as the post has always
+// carried them. The notify-role ping line rides apart (below).
+function boardLines(bounty, rewardRoleId) {
+  const lane = bountyLane(bounty);
+  return [
+    '━━━━━━ ⛧ ━━━━━━',
+    `⛧ **A new contract: ${bounty.target}** ⛧`,
+    bounty.blurb ||
+      `The drop has to be earned after the contract posts. First ${bounty.pet ? 'pet hunter' : lane === 'Skilling' ? 'skiller' : 'hunter'} back with the drop takes the title.`,
+    rewardRoleId ? `Reward: <@&${rewardRoleId}>` : `Reward: ${LANE_TITLES[lane]}`,
+    `⏳ Closes <t:${Math.floor(bountyExpiresAt(bounty) / 1000)}:R>`,
+  ].join('\n');
+}
+
+function boardButtons(bountyId, wikiUrl) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`bounty:claim:${bountyId}`)
+      .setLabel('Submit Proof')
+      .setStyle(ButtonStyle.Danger)
+      .setEmoji({ id: config.bounty?.claimEmojiId, name: 'zamoraksymbol' }),
+    new ButtonBuilder().setLabel('Wiki Link').setStyle(ButtonStyle.Link).setURL(wikiUrl).setEmoji('📖')
+  );
+}
+
+// The board post in Discord's new card style (Surface 14): one
+// house-red container carrying the Components V2 flag, no embeds,
+// and never a content field beside the flag. The notify-role ping
+// line stands as the frame's first text with its mention carried by
+// allowedMentions (the Surface 12 shape). Under it stand the post's
+// words, then the drawn poster in the gallery slot when the card
+// service answers; when it does not, the same words stand as text
+// and the status line (retire, last call, close, expiry) stands as
+// a small line at the foot, where the legacy embed's footer carried
+// it. The buttons stand inside the frame under a divider; a close
+// carries no buttons. embeds: [] rides on every payload so an edit
+// clears a classic post's standing embeds (Discord rejects the flag
+// beside them, 50035, proven live at Surface 13).
+function boardPayload(bounty, { bountyId, png = null, statusText = null, close = false, rewardRoleId = null, suppressPing = false } = {}) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  const notifyRoleId = bountyConfig().notifyRoleId;
+  if (notifyRoleId) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`<@&${notifyRoleId}>`));
+  }
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(boardLines(bounty, rewardRoleId)));
+  if (png) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL('attachment://bounty-poster.png').setDescription(`Bounty: ${bounty.target}`)
+    ));
+  } else if (statusText) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${statusText}`));
+  }
+  if (!close) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(boardButtons(bountyId, bounty.wiki));
+  }
+  const payload = {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+    // suppressPing keeps the ping line's words but sends no ping:
+    // the one-time conversion repost uses it, because the contract's
+    // ping already fired when the post first went up.
+    allowedMentions: notifyRoleId && !suppressPing ? { roles: [notifyRoleId] } : { parse: [] },
+  };
+  if (png) {
+    payload.files = [new AttachmentBuilder(png, { name: 'bounty-poster.png' })];
+  } else {
+    payload.files = [];
+    payload.attachments = [];
+  }
+  return payload;
+}
+
+// Re-render a board post in the new style. The poster carries the
+// status line drawn when the card service answers. When it does
+// not: a plain refresh leaves the standing post alone (returns
+// false, the poster stays), while a status change (a stamp or a
+// close) still lands as the text form, so no board post is ever
+// stamped through a legacy embed again.
+async function boardPosterEdit(msg, bounty, state, { statusText = null, textStatus = null, close = false } = {}) {
   const hunters = Object.values(state.claims || {}).filter(
     (c) => c.bountyId === msg.id && c.status === 'pending'
   ).length;
   const png = await fetchPoster(bounty, hunters, statusText);
-  if (!png) return false;
-  const edit = { embeds: [], files: [new AttachmentBuilder(png, { name: 'bounty-poster.png' })] };
-  if (close) {
-    edit.components = [];
-    edit.content = '';
-  }
-  await msg.edit(edit);
+  if (!png && !statusText && !close) return false;
+  const role = msg.guild ? laneRole(msg.guild, bountyLane(bounty)) : null;
+  await msg.edit(boardPayload(bounty, {
+    bountyId: msg.id,
+    png,
+    statusText: textStatus || statusText,
+    close,
+    rewardRoleId: role ? role.id : null,
+  }));
   return true;
 }
 
@@ -311,6 +401,42 @@ function reviewButtons(threadId) {
         .setStyle(ButtonStyle.Secondary)
     ),
   ];
+}
+
+// The proof thread's first post in the new card style (Surface
+// 14): the ping line stands as the frame's first text (the Surface
+// 12 shape — the owner's "New bounty claim." line and the
+// Inquisitor role, config.bounty.claimPingRoleId, exactly the pings
+// the plain post carried, moved to the front of the frame), the
+// claim words under it word for word, a divider, then the four
+// review buttons inside the frame. Mentions ride through
+// allowedMentions, never a content field beside the flag.
+function claimThreadPayload({ bounty, claimerId, pingUserId, pingRoleId, threadId }) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  const pings = [];
+  if (pingUserId) pings.push(`<@${pingUserId}> New bounty claim.`);
+  if (pingRoleId) pings.push(`<@&${pingRoleId}>`);
+  if (pings.length) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(pings.join(' ')));
+  }
+  const pl = proofLine(bounty.proof);
+  const body =
+    `<@${claimerId}> is submitting proof for **${bounty.target}**.\n` +
+    `Post your screenshot here. The drop has to be from after the contract was posted.` +
+    (pl ? `\n${pl.replace(/\*\*/g, '')}` : '') +
+    `\nPress Done - Check My Proof and the bot checks the clan feeds for the drop. Staff cross-check and make the final call.`;
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(body));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(...reviewButtons(threadId));
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+    allowedMentions: {
+      users: pingUserId ? [claimerId, pingUserId] : [claimerId],
+      roles: pingRoleId ? [pingRoleId] : [],
+    },
+  };
 }
 
 function findContract(query) {
@@ -417,14 +543,11 @@ async function postBountyContract(interaction, { query, daysOverride = null, pro
         b.active = false;
         try {
           const oldMsg = await channel.messages.fetch(id);
-          const applied = await boardPosterEdit(oldMsg, b, state, {
+          await boardPosterEdit(oldMsg, b, state, {
             statusText: 'Contract closed',
+            textStatus: 'Contract closed.',
             close: true,
           }).catch(() => false);
-          if (!applied && oldMsg.embeds[0]) {
-            const oldEmbed = EmbedBuilder.from(oldMsg.embeds[0]).setFooter({ text: 'Contract closed.' });
-            await oldMsg.edit({ embeds: [oldEmbed], components: [] });
-          }
         } catch (err) {
           console.warn('Bounty retire edit failed:', err.message);
         }
@@ -456,38 +579,13 @@ async function postBountyContract(interaction, { query, daysOverride = null, pro
       createdBy: interaction.user.id,
     };
     const poster = await fetchPoster(record, 0, null);
-    const postContent = [
-      '━━━━━━ ⛧ ━━━━━━',
-      bountyConfig().notifyRoleId ? `<@&${bountyConfig().notifyRoleId}>` : null,
-      `⛧ **A new contract: ${contract.name}** ⛧`,
-      record.blurb ||
-        `The drop has to be earned after the contract posts. First ${contract.pet ? 'pet hunter' : lane === 'Skilling' ? 'skiller' : 'hunter'} back with the drop takes the title.`,
-      `Reward: <@&${role.id}>`,
-      `⏳ Closes <t:${Math.floor(record.expiresAt / 1000)}:R>`,
-    ]
-      .filter(Boolean)
-      .join('\n');
     let msg;
     try {
-      msg = await channel.send({
-        content: postContent,
-        ...(bountyConfig().notifyRoleId
-          ? { allowedMentions: { roles: [bountyConfig().notifyRoleId] } }
-          : {}),
-        ...(poster
-          ? { files: [new AttachmentBuilder(poster, { name: 'bounty-poster.png' })] }
-          : {}),
-        components: [
-          new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId('bounty:claim:pending')
-              .setLabel('Submit Proof')
-              .setStyle(ButtonStyle.Danger)
-              .setEmoji({ id: config.bounty?.claimEmojiId, name: 'zamoraksymbol' }),
-            new ButtonBuilder().setLabel('Wiki Link').setStyle(ButtonStyle.Link).setURL(wikiUrl).setEmoji('📖')
-          ),
-        ],
-      });
+      msg = await channel.send(boardPayload(record, {
+        bountyId: 'pending',
+        png: poster,
+        rewardRoleId: role.id,
+      }));
     } catch (err) {
       console.error('Bounty post failed:', err.message);
       await interaction.editReply({ content: 'Could not post the bounty.' }).catch(() => {});
@@ -495,18 +593,11 @@ async function postBountyContract(interaction, { query, daysOverride = null, pro
     }
     // Patch the claim button with the real bounty id now that we have it.
     await msg
-      .edit({
-        components: [
-          new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId(`bounty:claim:${msg.id}`)
-              .setLabel('Submit Proof')
-              .setStyle(ButtonStyle.Danger)
-              .setEmoji({ id: config.bounty?.claimEmojiId, name: 'zamoraksymbol' }),
-            new ButtonBuilder().setLabel('Wiki Link').setStyle(ButtonStyle.Link).setURL(wikiUrl).setEmoji('📖')
-          ),
-        ],
-      })
+      .edit(boardPayload(record, {
+        bountyId: msg.id,
+        png: poster,
+        rewardRoleId: role.id,
+      }))
       .catch((err) => console.warn('Bounty button patch failed:', err.message));
 
     state.bounties[msg.id] = record;
@@ -631,22 +722,14 @@ async function handleClaim(interaction, bountyId) {
     state.claims[thread.id] = claim;
     saveState(state);
     try {
-      const pl = proofLine(bounty.proof);
       const pingRoleId = claimPingRoleId();
-      await thread.send({
-        content:
-          `<@${interaction.user.id}> is submitting proof for **${bounty.target}**.\n` +
-          `Post your screenshot here. The drop has to be from after the contract was posted.` +
-          (pl ? `\n${pl.replace(/\*\*/g, '')}` : '') +
-          `\nPress Done - Check My Proof and the bot checks the clan feeds for the drop. Staff cross-check and make the final call.` +
-          (pingUserId ? `\n<@${pingUserId}> New bounty claim.` : '') +
-          (pingRoleId ? ` <@&${pingRoleId}>` : ''),
-        allowedMentions: {
-          users: pingUserId ? [interaction.user.id, pingUserId] : [interaction.user.id],
-          roles: pingRoleId ? [pingRoleId] : [],
-        },
-        components: reviewButtons(thread.id),
-      });
+      await thread.send(claimThreadPayload({
+        bounty,
+        claimerId: interaction.user.id,
+        pingUserId,
+        pingRoleId,
+        threadId: thread.id,
+      }));
     } catch {
       delete state.claims[thread.id];
       saveState(state);
@@ -825,14 +908,10 @@ async function handleGrant(interaction, threadId) {
         if (msg) {
           const names = bounty.winnerIds.map((id) => `<@${id}>`).join(', ');
           const stamp = `Claimed by ${winner.displayName}${winnersNow > 1 ? ` and ${winnersNow - 1} more` : ''}`;
-          const applied = await boardPosterEdit(msg, bounty, state, {
+          await boardPosterEdit(msg, bounty, state, {
             statusText: stamp,
             close: true,
           }).catch(() => false);
-          if (!applied && msg.embeds[0]) {
-            const done = EmbedBuilder.from(msg.embeds[0]).setFooter({ text: stamp });
-            await msg.edit({ embeds: [done], components: [] });
-          }
           if (chan && chan.isTextBased()) {
             await chan
               .send(
@@ -1035,11 +1114,10 @@ async function sweepExpiredBounties(client) {
         const chan = await client.channels.fetch(b.channelId).catch(() => null);
         if (chan && chan.isTextBased()) {
           const msg = await chan.messages.fetch(id).catch(() => null);
-          const firstBtn = msg?.components?.[0]?.components?.[0];
-          if (msg && firstBtn && firstBtn.customId === 'bounty:claim:pending') {
-            const row = ActionRowBuilder.from(msg.components[0]);
-            row.components[0] = ButtonBuilder.from(firstBtn).setCustomId(`bounty:claim:${id}`);
-            await msg.edit({ components: [row, ...msg.components.slice(1)] }).catch(() => {});
+          // The claim button rides inside the card frame now; the
+          // placeholder id shows anywhere in the component tree.
+          if (msg && JSON.stringify(msg.components || []).includes('bounty:claim:pending')) {
+            await boardPosterEdit(msg, b, state, {}).catch(() => false);
             console.log(`Bounty button repaired for ${id}.`);
           }
         }
@@ -1062,15 +1140,10 @@ async function sweepExpiredBounties(client) {
             if (chan && chan.isTextBased()) {
               const msg = await chan.messages.fetch(id).catch(() => null);
               if (msg) {
-                const applied = await boardPosterEdit(msg, b, state, {
+                await boardPosterEdit(msg, b, state, {
                   statusText: 'Last call',
+                  textStatus: 'Last call: this contract closes in under 48 hours.',
                 }).catch(() => false);
-                if (!applied && msg.embeds[0]) {
-                  const marked = EmbedBuilder.from(msg.embeds[0]).setFooter({
-                    text: 'Last call: this contract closes in under 48 hours.',
-                  });
-                  await msg.edit({ embeds: [marked] }).catch(() => {});
-                }
               }
               confirmed = await chan
                 .send(`⏳ Last call on **${b.target}** (${bountyLane(b)} lane): the contract closes in under 48 hours.`)
@@ -1121,14 +1194,11 @@ async function sweepExpiredBounties(client) {
         if (!chan || !chan.isTextBased()) continue;
         const msg = await chan.messages.fetch(id).catch(() => null);
         if (msg) {
-          const applied = await boardPosterEdit(msg, b, state, {
+          await boardPosterEdit(msg, b, state, {
             statusText: 'Contract expired',
+            textStatus: 'Contract expired.',
             close: true,
           }).catch(() => false);
-          if (!applied && msg.embeds[0]) {
-            const expired = EmbedBuilder.from(msg.embeds[0]).setFooter({ text: 'Contract expired.' });
-            await msg.edit({ embeds: [expired], components: [] });
-          }
         }
         await chan.send(`${outcome} A new contract will be nailed to the board soon.`).catch(() => {});
       } catch (err) {
@@ -1136,6 +1206,54 @@ async function sweepExpiredBounties(client) {
       }
     }
     if (changed) saveState(state);
+  });
+}
+
+// One-time conversion of the standing board posts (Surface 14):
+// every active contract's classic post is replaced once — the new
+// card-style post goes up, the bounty record repoints to it (the
+// record's key is the post id, and any claim's bounty link
+// follows), and only then is the old post deleted. Closed
+// contracts' posts stand as history and do not convert. A post
+// already in the new style is left alone, so the pass is safe to
+// run again. Returns a map of old post id to outcome.
+async function convertActiveBoardPosts(client) {
+  return mutateBounty(async () => {
+    const state = loadState();
+    const results = {};
+    for (const [id, b] of Object.entries(state.bounties)) {
+      if (!b.active) continue;
+      try {
+        const chan = await client.channels.fetch(b.channelId).catch(() => null);
+        if (!chan || !chan.isTextBased()) { results[id] = 'no channel'; continue; }
+        const oldMsg = await chan.messages.fetch(id).catch(() => null);
+        if (!oldMsg) { results[id] = 'old post gone'; continue; }
+        if (oldMsg.flags && typeof oldMsg.flags.has === 'function'
+          && oldMsg.flags.has(MessageFlags.IsComponentsV2)) {
+          results[id] = 'already converted';
+          continue;
+        }
+        const role = chan.guild ? laneRole(chan.guild, bountyLane(b)) : null;
+        const hunters = Object.values(state.claims || {}).filter(
+          (c) => c.bountyId === id && c.status === 'pending'
+        ).length;
+        const png = await fetchPoster(b, hunters, null);
+        const rewardRoleId = role ? role.id : null;
+        const msg = await chan.send(boardPayload(b, { bountyId: 'pending', png, rewardRoleId, suppressPing: true }));
+        await msg.edit(boardPayload(b, { bountyId: msg.id, png, rewardRoleId, suppressPing: true })).catch(() => {});
+        state.bounties[msg.id] = b;
+        delete state.bounties[id];
+        for (const c of Object.values(state.claims || {})) {
+          if (c.bountyId === id) c.bountyId = msg.id;
+        }
+        results[id] = msg.id;
+        await oldMsg.delete().catch(() => {});
+      } catch (err) {
+        results[id] = `failed: ${err.message}`;
+      }
+    }
+    saveState(state);
+    return results;
   });
 }
 
@@ -1151,4 +1269,4 @@ async function handleBountyButton(interaction) {
   if (action === 'lock') return handleLock(interaction, id);
 }
 
-module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract, _internals: { fetchFeedLines, claimPingRoleId, claimPingUserId, bountyExpiresAt, bountyExpired } };
+module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract, boardPayload, claimThreadPayload, convertActiveBoardPosts, _internals: { fetchFeedLines, claimPingRoleId, claimPingUserId, bountyExpiresAt, bountyExpired, boardLines, boardPosterEdit } };

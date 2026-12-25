@@ -28,6 +28,10 @@ const {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  ContainerBuilder,
+  TextDisplayBuilder,
+  SeparatorBuilder,
+  MessageFlags,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -235,6 +239,43 @@ function buildEmbed(state, now = nowS()) {
   return embed;
 }
 
+const HOUSE_RED = 0xA31621; // the card-style frame red (Surface 1)
+
+// The Role Sync render in Discord's new card style (Surface 14):
+// one house-red container carrying the Components V2 flag, no
+// embeds, and never a content field beside the flag. buildEmbed
+// stays the words' single source; the payload carries its title as
+// the heading and its description as the text under it, word for
+// word, its footer as a small line at the foot, a divider, then the
+// Fix buttons inside the frame. leadLine, when given, stands as the
+// frame's first text (the Owner Controls answer's sync line rides
+// there, since a content field cannot stand beside the flag).
+// Mentions render inside the text and never ping (parse: []), as
+// the panel's own rule has always stated.
+function buildPayload(state, now = nowS(), leadLine = null) {
+  const j = buildEmbed(state, now).toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (leadLine) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(leadLine));
+  }
+  container.addTextDisplayComponents(new TextDisplayBuilder()
+    .setContent([`## ${j.title}`, j.description].join('\n\n')));
+  if (j.footer && j.footer.text) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${j.footer.text}`));
+  }
+  const rows = buildButtons(state);
+  if (rows.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...rows);
+  }
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
 function buildButtons(state) {
   const flags = sortedFlags(state);
   if (!flags.length) return [];
@@ -342,6 +383,7 @@ module.exports = {
   clearFlagsFor,
   pruneOpen,
   buildEmbed,
+  buildPayload,
   buildButtons,
   currentState,
   handleRoleSyncButton,
