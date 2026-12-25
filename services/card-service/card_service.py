@@ -5541,7 +5541,7 @@ def _poster_field(height, top, bot):
     return img
 
 
-def _poster_art(im, target_h, bot_rgb):
+def _poster_slide_art(im, target_h, bot_rgb):
     """Treat the boss art into the slide: scaled large, darkened a
     touch, graded toward the field colour, and faded on its left
     and bottom edges so it melts into the field instead of sitting
@@ -5621,7 +5621,7 @@ def render_recap_poster(data):
     if kind == "cover":
         height = 1240
         img = _poster_field(height, top, bot)
-        art = _poster_art(art_src, 920, bot)
+        art = _poster_slide_art(art_src, 920, bot)
         if art is not None:
             img.paste(art, (W - int(art.width * 0.94), -70), art)
         draw = ImageDraw.Draw(img)
@@ -5692,7 +5692,7 @@ def render_recap_poster(data):
         img = Image.alpha_composite(img.convert("RGBA"),
                                       glow.filter(ImageFilter.GaussianBlur(120))).convert("RGB")
     draw = ImageDraw.Draw(img)
-    art = _poster_art(art_src, 640, bot) if art_zone else None
+    art = _poster_slide_art(art_src, 640, bot) if art_zone else None
     if art is not None:
         img.paste(art, (W - int(art.width * 0.86), hero_top - 10), art)
         draw = ImageDraw.Draw(img)
