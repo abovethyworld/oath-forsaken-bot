@@ -41,12 +41,27 @@
 // State lives in data/staff-controls-panel.json: the thread id, the
 // panel message id and channel id (mirroring the thread id), like
 // the other standing panels.
+//
+// The new card style (Dec 24, 2026, Surface 2 of the card-style
+// run): the post stands as a Components V2 message. The same card
+// picture sits in a red container; under a divider, the same eight
+// buttons. When the card service is down, the fallback is the same
+// words as container text, never an old-style embed. A pre-style
+// post cannot take the new style by edit (Discord sets the style
+// at creation), so the first refresh after the conversion deletes
+// the old post and the new post takes its place and its pin.
 const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
+  ContainerBuilder,
   EmbedBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
+  SeparatorBuilder,
+  TextDisplayBuilder,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -57,6 +72,7 @@ const staffCard = require('./staff-card');
 
 const TAG = '[staff-controls]';
 const THREAD_NAME = 'Staff Controls';
+const HOUSE_RED = 0xA31621; // the hub's frame red (Surface 1)
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'staff-controls-panel.json');
 
 // =====================================================================
@@ -203,18 +219,61 @@ async function resolveThread(guild, state, cfg = config) {
   return found;
 }
 
+// The panel post in the new card style: one red container holding
+// the card picture (or, when the card service is down, the panel's
+// words as text), a divider, then the button rows. buildEmbed stays
+// the words' single source; the fallback text is its title and
+// description, word for word.
+function buildPayload(files, rows) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (files) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL('attachment://staff-controls.png').setDescription('Staff Controls'),
+    ));
+  } else {
+    const embed = buildEmbed().toJSON();
+    container.addTextDisplayComponents(new TextDisplayBuilder()
+      .setContent([`## ${embed.title}`, embed.description].join('\n\n')));
+  }
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(...rows);
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    files: files || [],
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
 // ---- Refresh ----------------------------------------------------------------
 async function editOrPost(thread, state, payload) {
+  let pinNew = false;
   if (state.messageId) {
     // Only a proven-gone message (10008) earns a fresh post
     // (Dec 9, 2026): a transient fetch error used to read as
     // "gone" and duplicate the panel into the thread.
     const { value: msg, gone } = await safeFetchResult(thread.messages.fetch(state.messageId), 'staff-controls refresh');
     if (msg) {
-      await msg.edit(payload);
-      return;
-    }
-    if (!gone) return; // transient: keep the recorded panel, post nothing
+      // Conversion (Dec 24, 2026): a pre-style post cannot take the
+      // new card style by edit, so the first refresh that finds one
+      // deletes it and the fresh post below takes its place and its
+      // pin. A message whose flags cannot be read is left to the
+      // plain edit path. A failed delete posts nothing: the next
+      // refresh retries rather than duplicating the panel.
+      if (msg.flags && typeof msg.flags.has === 'function'
+        && !msg.flags.has(MessageFlags.IsComponentsV2)) {
+        pinNew = !!msg.pinned;
+        try {
+          await msg.delete();
+        } catch (err) {
+          console.error(`${TAG} old post delete failed:`, err.message);
+          return;
+        }
+      } else {
+        await msg.edit(payload);
+        return;
+      }
+    } else if (!gone) return; // transient: keep the recorded panel, post nothing
   }
   const msg = await thread.send(payload);
   const fresh = loadState();
@@ -222,6 +281,9 @@ async function editOrPost(thread, state, payload) {
   fresh.messageId = msg.id;
   fresh.channelId = thread.id;
   saveState(fresh);
+  if (pinNew && typeof msg.pin === 'function') {
+    await msg.pin().catch((err) => console.error(`${TAG} pin failed:`, err.message));
+  }
 }
 
 async function doRefresh(guild) {
@@ -242,11 +304,7 @@ async function doRefresh(guild) {
       sectionTitle: 'Staff Controls',
       lines: TEXT.lines,
     }));
-    const payload = staffCard.panelMessage(files, components, {
-      embeds: [buildEmbed()],
-      components,
-      allowedMentions: { parse: [] },
-    });
+    const payload = buildPayload(files, components);
     if (thread.isThread && thread.isThread() && thread.archived) {
       await thread.setArchived(false);
     }
@@ -331,6 +389,7 @@ module.exports = {
   saveState,
   buildEmbed,
   buildButtons,
+  buildPayload,
   resolveThread,
   refresh,
   handleStaffControlsButton,

@@ -1,0 +1,239 @@
+// Tests for the Staff Controls / Owner Controls new card style
+// (Dec 24, 2026, Surface 2 of the card-style run): both panel posts
+// stand as Components V2 containers, and a pre-style post is
+// replaced once at the first refresh, never edited into the style.
+// Run with: node test/controls-panels-v2-tests.js
+// Stubs only: no Discord, no card service, no writes to data/ (the
+// store's write door and snapshot read are replaced in the cache
+// before the panels load, the owner-controls-tests pattern).
+const assert = require('node:assert');
+const path = require('node:path');
+const { MessageFlags } = require('discord.js');
+const config = require('../src/config');
+
+// ---- Store stubs, in place before the panels load ------------------
+const writes = [];
+const stateFixtures = {}; // basename -> object loadState should read
+const storePath = require.resolve('../src/store');
+const realStore = require('../src/store');
+require.cache[storePath].exports = {
+  ...realStore,
+  atomicWrite: (f, data) => { writes.push([f, JSON.parse(JSON.stringify(data))]); },
+  loadJsonPlain: (f, fallback) => {
+    const base = path.basename(f);
+    return Object.prototype.hasOwnProperty.call(stateFixtures, base)
+      ? JSON.parse(JSON.stringify(stateFixtures[base]))
+      : fallback();
+  },
+};
+
+// The card fetch is a switch: a PNG when "the service answers",
+// null when it is down (the panels then carry their words as text).
+let cardUp = true;
+require('../src/cards/showoff').fetchCard = async () => (cardUp ? Buffer.from([137, 80, 78, 71]) : null);
+
+const staffControls = require('../src/staff/staff-controls');
+const ownerControls = require('../src/staff/owner-controls');
+
+let passed = 0; let failed = 0; const queue = [];
+const test = (n, f) => queue.push(async () => {
+  try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.stack || e.message}`); }
+});
+
+// ---- Payload shape ---------------------------------------------------
+
+function containerOf(payload) {
+  assert.strictEqual(payload.flags, MessageFlags.IsComponentsV2, 'the post carries the new-style flag');
+  assert.strictEqual(payload.embeds, undefined, 'no embeds ride on a new-style post');
+  assert.strictEqual(payload.components.length, 1, 'one container');
+  const c = payload.components[0].toJSON();
+  assert.strictEqual(c.accent_color, 0xA31621, 'the frame is house red');
+  return c;
+}
+
+function rowIds(containerJson) {
+  return containerJson.components
+    .filter((part) => part.type === 1)
+    .flatMap((row) => row.components.map((b) => [b.custom_id, b.label]));
+}
+
+test('Staff Controls card payload: picture in the gallery slot, divider, the eight buttons in order', () => {
+  const files = [{ name: 'staff-controls.png' }];
+  const payload = staffControls.buildPayload(files, staffControls.buildButtons());
+  assert.strictEqual(payload.files, files, 'the card picture rides as the file');
+  const c = containerOf(payload);
+  const gallery = c.components[0];
+  assert.strictEqual(gallery.type, 12, 'first part is the media gallery');
+  assert.strictEqual(gallery.items[0].media.url, 'attachment://staff-controls.png');
+  assert.strictEqual(c.components[1].type, 14, 'a divider under the picture');
+  assert.deepStrictEqual(rowIds(c), [
+    ['sctl:pool', 'Reload bounties'], ['stafflink:open', 'Link an RSN'],
+    ['sctl:calendar', 'Calendar sync'], ['sctl:notes', 'Notes'],
+    ['sctl:comproster', 'Comp roster'], ['sctl:forceunlink', 'Force unlink'],
+    ['m360:open', 'Member 360'], ['sctl:transcripts', 'Find a transcript'],
+  ]);
+});
+
+test('Staff Controls text fallback: every word of the embed stands as container text', () => {
+  const payload = staffControls.buildPayload(null, staffControls.buildButtons());
+  assert.deepStrictEqual(payload.files, [], 'the fallback drops the picture');
+  const c = containerOf(payload);
+  const text = c.components[0];
+  assert.strictEqual(text.type, 10, 'first part is a text display');
+  const embed = staffControls.buildEmbed().toJSON();
+  assert.strictEqual(text.content, `## ${embed.title}\n\n${embed.description}`, 'the words are the embed words, unchanged');
+  assert.strictEqual(c.components[1].type, 14, 'a divider under the words');
+  assert.strictEqual(rowIds(c).length, 8, 'the eight buttons still stand');
+});
+
+test('Owner Controls card payload: picture in the gallery slot, divider, the ten buttons in order', () => {
+  const files = [{ name: 'owner-controls.png' }];
+  const payload = ownerControls.buildPayload(files, ownerControls.buildButtons());
+  assert.strictEqual(payload.files, files, 'the card picture rides as the file');
+  const c = containerOf(payload);
+  const gallery = c.components[0];
+  assert.strictEqual(gallery.type, 12, 'first part is the media gallery');
+  assert.strictEqual(gallery.items[0].media.url, 'attachment://owner-controls.png');
+  assert.strictEqual(c.components[1].type, 14, 'a divider under the picture');
+  assert.deepStrictEqual(rowIds(c), [
+    ['octl:seniority', 'Sync seniority'], ['octl:status', 'Bot status'], ['octl:perms', 'Check permissions'],
+    ['octl:applystats', 'Apply stats'], ['webctl:open', 'Set standing'], ['octl:bounty', 'Bounty'],
+    ['octl:quiet', 'Quiet roster'], ['octl:panels', 'Repost panels'],
+    ['octl:hold', 'Seniority hold'], ['octl:paneltext', 'Panel text'],
+  ]);
+});
+
+test('Owner Controls text fallback: the intro and every job line stand as container text', () => {
+  const payload = ownerControls.buildPayload(null, ownerControls.buildButtons());
+  assert.deepStrictEqual(payload.files, [], 'the fallback drops the picture');
+  const c = containerOf(payload);
+  const text = c.components[0];
+  assert.strictEqual(text.type, 10, 'first part is a text display');
+  const embed = ownerControls.buildEmbed().toJSON();
+  assert.strictEqual(text.content, `## ${embed.title}\n\n${embed.description}`, 'the words are the embed words, unchanged');
+  assert.strictEqual(rowIds(c).length, 10, 'the ten buttons still stand');
+});
+
+// ---- One-time conversion ----------------------------------------------
+
+// A fake panel thread holding the given messages. send() lands a
+// new-style message and records it; the classic fake throws on edit,
+// the way Discord refuses a style change by edit.
+function fakeThread(id, msgs, log) {
+  return {
+    id,
+    name: 'Panel',
+    archived: false,
+    isThread: () => true,
+    setArchived: async () => {},
+    messages: {
+      fetch: async (mid) => {
+        if (msgs.has(mid)) return msgs.get(mid);
+        throw Object.assign(new Error('Unknown Message'), { code: 10008 });
+      },
+    },
+    send: async (payload) => {
+      const mid = `NEW-${msgs.size + 1}`;
+      const m = {
+        id: mid,
+        pinned: false,
+        flags: { has: (f) => f === MessageFlags.IsComponentsV2 },
+        pin: async () => { log.pins.push(mid); m.pinned = true; },
+        edit: async (p) => { log.edits.push([mid, p]); return m; },
+        delete: async () => { log.deleted.push(mid); msgs.delete(mid); },
+      };
+      msgs.set(mid, m);
+      log.sent.push([mid, payload]);
+      return m;
+    },
+  };
+}
+
+function classicMessage(id, log, pinned) {
+  return {
+    id,
+    pinned,
+    flags: { has: () => false },
+    pin: async () => {},
+    edit: async () => { throw new Error('a pre-style post cannot take the style by edit'); },
+    delete: async () => { log.deleted.push(id); },
+  };
+}
+
+function fakeGuild(thread) {
+  return {
+    id: 'G1',
+    channels: {
+      cache: { get: (id) => (id === thread.id ? thread : undefined) },
+      fetch: async () => null,
+    },
+  };
+}
+
+test('Staff Controls conversion: a pinned pre-style post is deleted once, replaced, re-pinned, then edited in place', async () => {
+  const log = { sent: [], edits: [], deleted: [], pins: [] };
+  const msgs = new Map();
+  const thread = fakeThread('SCT1', msgs, log);
+  const classic = classicMessage('OLD-S', log, true);
+  classic.delete = async () => { log.deleted.push('OLD-S'); msgs.delete('OLD-S'); };
+  msgs.set('OLD-S', classic);
+  stateFixtures['staff-controls-panel.json'] = { threadId: 'SCT1', messageId: 'OLD-S', channelId: 'SCT1' };
+  cardUp = true;
+  try {
+    assert.strictEqual(await staffControls.refresh(fakeGuild(thread)), true);
+    assert.deepStrictEqual(log.deleted, ['OLD-S'], 'the pre-style post is deleted');
+    assert.strictEqual(log.sent.length, 1, 'one new post lands');
+    assert.strictEqual(log.sent[0][1].flags, MessageFlags.IsComponentsV2, 'the new post stands in the new style');
+    assert.deepStrictEqual(log.pins, [log.sent[0][0]], 'the pin carries to the new post');
+    const saved = writes.filter(([f]) => f.endsWith('staff-controls-panel.json')).pop();
+    assert.strictEqual(saved[1].messageId, log.sent[0][0], 'the panel record points at the new post');
+    stateFixtures['staff-controls-panel.json'] = { threadId: 'SCT1', messageId: log.sent[0][0], channelId: 'SCT1' };
+
+    assert.strictEqual(await staffControls.refresh(fakeGuild(thread)), true);
+    assert.strictEqual(log.sent.length, 1, 'the converted post is not replaced again');
+    assert.deepStrictEqual(log.deleted, ['OLD-S'], 'nothing else is ever deleted');
+    assert.strictEqual(log.edits.length, 1, 'the second refresh edits in place');
+    assert.strictEqual(log.edits[0][1].flags, MessageFlags.IsComponentsV2, 'the edit stays in the new style');
+  } finally {
+    delete stateFixtures['staff-controls-panel.json'];
+  }
+});
+
+test('Owner Controls conversion: an unpinned pre-style post is deleted once and replaced, then edited in place', async () => {
+  const log = { sent: [], edits: [], deleted: [], pins: [] };
+  const msgs = new Map();
+  const thread = fakeThread('OCT1', msgs, log);
+  const classic = classicMessage('OLD-O', log, false);
+  classic.delete = async () => { log.deleted.push('OLD-O'); msgs.delete('OLD-O'); };
+  msgs.set('OLD-O', classic);
+  stateFixtures['owner-controls-panel.json'] = { threadId: 'OCT1', messageId: 'OLD-O', channelId: 'OCT1' };
+  cardUp = false; // the card service is down: the replacement still stands in the new style, as text
+  try {
+    const res = await ownerControls.refreshDetailed(fakeGuild(thread));
+    assert.strictEqual(res.ok, true);
+    assert.strictEqual(res.created, true, 'a replacement post counts as posted');
+    assert.deepStrictEqual(log.deleted, ['OLD-O'], 'the pre-style post is deleted');
+    assert.strictEqual(log.sent.length, 1, 'one new post lands');
+    assert.strictEqual(log.sent[0][1].flags, MessageFlags.IsComponentsV2, 'the fallback replacement is new-style too');
+    assert.deepStrictEqual(log.sent[0][1].files, [], 'the fallback carries no picture');
+    assert.deepStrictEqual(log.pins, [], 'an unpinned post gains no pin');
+    const saved = writes.filter(([f]) => f.endsWith('owner-controls-panel.json')).pop();
+    assert.strictEqual(saved[1].messageId, log.sent[0][0], 'the panel record points at the new post');
+    stateFixtures['owner-controls-panel.json'] = { threadId: 'OCT1', messageId: log.sent[0][0], channelId: 'OCT1' };
+
+    const res2 = await ownerControls.refreshDetailed(fakeGuild(thread));
+    assert.strictEqual(res2.ok, true);
+    assert.strictEqual(res2.created, false, 'an edit is not a new post');
+    assert.strictEqual(log.sent.length, 1, 'the converted post is not replaced again');
+    assert.strictEqual(log.edits.length, 1, 'the second refresh edits in place');
+  } finally {
+    delete stateFixtures['owner-controls-panel.json'];
+    cardUp = true;
+  }
+});
+
+(async () => {
+  for (const fn of queue) await fn();
+  console.log(`\ncontrols-panels-v2: ${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})();

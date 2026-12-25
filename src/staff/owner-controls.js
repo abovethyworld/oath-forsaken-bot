@@ -38,14 +38,29 @@
 //
 // State lives in data/owner-controls-panel.json:
 // { threadId, messageId, channelId } (channelId mirrors the thread id).
+//
+// The new card style (Dec 24, 2026, Surface 2 of the card-style
+// run): the post stands as a Components V2 message. The same card
+// picture sits in a red container; under a divider, the same ten
+// buttons. When the card service is down, the fallback is the same
+// words as container text, never an old-style embed. A pre-style
+// post cannot take the new style by edit (Discord sets the style
+// at creation), so the first refresh after the conversion deletes
+// the old post and the new post takes its place and its pin.
 const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
+  ContainerBuilder,
   EmbedBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
   ModalBuilder,
+  SeparatorBuilder,
   StringSelectMenuBuilder,
+  TextDisplayBuilder,
   TextInputBuilder,
   TextInputStyle,
   UserSelectMenuBuilder,
@@ -59,6 +74,7 @@ const staffCard = require('./staff-card');
 
 const TAG = '[owner-controls]';
 const THREAD_NAME = 'Owner Controls';
+const HOUSE_RED = 0xA31621; // the hub's frame red (Surface 1)
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'owner-controls-panel.json');
 
 // =====================================================================
@@ -240,21 +256,64 @@ async function resolveThread(guild, state, cfg = config) {
   return { thread: found, created };
 }
 
+// The panel post in the new card style: one red container holding
+// the card picture (or, when the card service is down, the panel's
+// words as text), a divider, then the button rows. buildEmbed stays
+// the words' single source; the fallback text is its title and
+// description, word for word.
+function buildPayload(files, rows) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (files) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL('attachment://owner-controls.png').setDescription('Owner Controls'),
+    ));
+  } else {
+    const embed = buildEmbed().toJSON();
+    container.addTextDisplayComponents(new TextDisplayBuilder()
+      .setContent([`## ${embed.title}`, embed.description].join('\n\n')));
+  }
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(...rows);
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    files: files || [],
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
 // ---- Refresh ----------------------------------------------------------------
 // Edits the standing message in the thread in place; if it is gone,
 // posts a fresh one there and stores its id. Returns true when a new
 // message was posted.
 async function editOrPost(thread, state, payload) {
+  let pinNew = false;
   if (state.messageId) {
     // Only a proven-gone message (10008) earns a fresh post
     // (Dec 9, 2026): a transient fetch error used to read as
     // "gone" and duplicate the panel into the thread.
     const { value: msg, gone } = await safeFetchResult(thread.messages.fetch(state.messageId), 'owner-controls refresh');
     if (msg) {
-      await msg.edit(payload);
-      return false;
-    }
-    if (!gone) return false; // transient: keep the recorded panel, post nothing
+      // Conversion (Dec 24, 2026): a pre-style post cannot take the
+      // new card style by edit, so the first refresh that finds one
+      // deletes it and the fresh post below takes its place and its
+      // pin. A message whose flags cannot be read is left to the
+      // plain edit path. A failed delete posts nothing: the next
+      // refresh retries rather than duplicating the panel.
+      if (msg.flags && typeof msg.flags.has === 'function'
+        && !msg.flags.has(MessageFlags.IsComponentsV2)) {
+        pinNew = !!msg.pinned;
+        try {
+          await msg.delete();
+        } catch (err) {
+          console.error(`${TAG} old post delete failed:`, err.message);
+          return false;
+        }
+      } else {
+        await msg.edit(payload);
+        return false;
+      }
+    } else if (!gone) return false; // transient: keep the recorded panel, post nothing
   }
   const msg = await thread.send(payload);
   const fresh = loadState();
@@ -262,6 +321,9 @@ async function editOrPost(thread, state, payload) {
   fresh.messageId = msg.id;
   fresh.channelId = thread.id;
   saveState(fresh);
+  if (pinNew && typeof msg.pin === 'function') {
+    await msg.pin().catch((err) => console.error(`${TAG} pin failed:`, err.message));
+  }
   return true;
 }
 
@@ -287,11 +349,7 @@ async function doRefresh(guild) {
       sectionTitle: 'Owner Controls',
       lines: TEXT.lines,
     }));
-    const posted = await editOrPost(thread, state, staffCard.panelMessage(files, components, {
-      embeds: [buildEmbed()],
-      components,
-      allowedMentions: { parse: [] },
-    }));
+    const posted = await editOrPost(thread, state, buildPayload(files, components));
     return { ok: true, created: threadCreated || posted };
   } catch (err) {
     console.error(`${TAG} refresh failed:`, err.message);
@@ -680,6 +738,7 @@ module.exports = {
   saveState,
   buildEmbed,
   buildButtons,
+  buildPayload,
   buildBountyModal,
   resolveThread,
   refresh,

@@ -504,7 +504,13 @@ test('Owner Controls refresh creates its thread under Owner-Notes and posts ther
   assert.strictEqual(res.ok, true);
   assert.strictEqual(res.created, true);
   assert.strictEqual(made.length, 1);
-  assert.strictEqual(made[0].embeds[0].toJSON().title, '⛧ Owner Controls ⛧');
+  // The new card style (Dec 24, 2026): no embeds; one container
+  // carrying the panel's words as text (the card fetch is stubbed
+  // off in this file) over the button rows.
+  assert.strictEqual(made[0].embeds, undefined);
+  assert.strictEqual(made[0].flags, require('discord.js').MessageFlags.IsComponentsV2);
+  const ocContainer = made[0].components[0].toJSON();
+  assert.ok(ocContainer.components[0].content.includes('⛧ Owner Controls ⛧'));
   const last = writes.filter(([f]) => f.endsWith('owner-controls-panel.json')).pop();
   assert.deepStrictEqual(last[1], { threadId: 'T1', messageId: 'MSG1', channelId: 'T1' });
 });
@@ -537,7 +543,10 @@ test('Staff Controls refresh creates its thread under Bot-Commands-Staff and pos
   const ok = await realStaffRefresh(guild);
   assert.strictEqual(ok, true);
   assert.strictEqual(made.length, 1);
-  assert.strictEqual(made[0].embeds[0].toJSON().title, '⛧ Staff Controls ⛧');
+  assert.strictEqual(made[0].embeds, undefined);
+  assert.strictEqual(made[0].flags, require('discord.js').MessageFlags.IsComponentsV2);
+  const scContainer = made[0].components[0].toJSON();
+  assert.ok(scContainer.components[0].content.includes('⛧ Staff Controls ⛧'));
   const last = writes.filter(([f]) => f.endsWith('staff-controls-panel.json')).pop();
   assert.deepStrictEqual(last[1], { threadId: 'ST1', messageId: 'SMSG1', channelId: 'ST1' });
 });

@@ -266,7 +266,12 @@ Discord's new card style (Components V2): the card picture in a
 red container, the four everyday queue links out front
 (Applications, CC Checklist, Reminders, Gone Quiet), WOM Sync
 and Modmail behind a More queues button that opens the rest of
-the list to the tapper alone, and Refresh. The hub re-renders on any
+the list to the tapper alone, and Refresh. The Staff Controls and
+Owner Controls panel posts stand in the new card style too: the
+same card picture in a red container, the same words as container
+text when the card service is down, and the same buttons under a
+divider; a pre-style post is replaced once at the first refresh.
+The hub re-renders on any
 write to a store it displays, through the store's change door
 (`src/store.js` addStoreChangeListener, armed by `armHubRefresh`),
 with the 30-minute job as the backstop for counts that move with
