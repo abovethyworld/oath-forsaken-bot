@@ -171,6 +171,63 @@ async function runTests() {
     ok('count basis: the hub counts the cards\' visible view, handled names out, resurfaced names back');
   }
 
+  // ---- 6. the time-driven check ---------------------------------------------------
+  {
+    // Pure crossing logic first.
+    const snap = (rows) => hub.stageMarkSnapshot(rows);
+    const base = snap({
+      notApplied: [{ userId: 'u1', stage: 1 }],
+      guests: [{ userId: 'g1', stage: 3 }],
+      goneQuiet: [{ userId: 'q1', mark: 14, spell: 's1' }],
+    });
+    assert.strictEqual(hub.timeMovementCrossed(null, base), false, 'no previous snapshot: nothing crossed');
+    assert.strictEqual(hub.timeMovementCrossed(base, snap({
+      notApplied: [{ userId: 'u1', stage: 1 }],
+      guests: [{ userId: 'g1', stage: 3 }],
+      goneQuiet: [{ userId: 'q1', mark: 14, spell: 's1' }],
+    })), false, 'the same stages and marks: nothing crossed');
+    assert.strictEqual(hub.timeMovementCrossed(base, snap({
+      notApplied: [{ userId: 'u1', stage: 3 }],
+      guests: [{ userId: 'g1', stage: 3 }],
+      goneQuiet: [{ userId: 'q1', mark: 14, spell: 's1' }],
+    })), true, 'a stage that rose crossed a boundary');
+    assert.strictEqual(hub.timeMovementCrossed(base, snap({
+      notApplied: [{ userId: 'u1', stage: 1 }],
+      guests: [{ userId: 'g1', stage: 3 }],
+      goneQuiet: [{ userId: 'q1', mark: 30, spell: 's1' }],
+    })), true, 'a mark that rose crossed a boundary');
+    assert.strictEqual(hub.timeMovementCrossed(base, snap({
+      notApplied: [{ userId: 'u1', stage: 1 }, { userId: 'u2', stage: 7 }],
+      guests: [{ userId: 'g1', stage: 3 }],
+      goneQuiet: [{ userId: 'q1', mark: 14, spell: 's1' }],
+    })), true, 'a person newly standing past a boundary crossed one');
+
+    // The wired check: the first look seeds, a quiet look pokes
+    // nothing, a crossed stage pokes the guarded refresh and the
+    // hub post moves.
+    const { client, sent, edits } = fakeHub();
+    hub.armHubRefresh(client);
+    let rows = {
+      notApplied: [{ userId: 'u1', name: 'Grub', since: NOW - 86400000, stage: 1 }],
+      guests: [],
+      goneQuiet: [],
+    };
+    const loadRows = async () => ({ rows });
+    assert.strictEqual(await hub.checkTimeMovement(client, { now: NOW, loadRows }), false, 'the first check seeds the snapshot');
+    assert.strictEqual(await hub.checkTimeMovement(client, { now: NOW, loadRows }), false, 'no movement: no poke');
+    await sleep(200);
+    const beforeCount = sent.length + edits.length;
+    rows = {
+      notApplied: [{ userId: 'u1', name: 'Grub', since: NOW - 86400000, stage: 3 }],
+      guests: [],
+      goneQuiet: [],
+    };
+    assert.strictEqual(await hub.checkTimeMovement(client, { now: NOW, loadRows }), true, 'a crossed stage is reported');
+    await sleep(2400);
+    assert.ok(sent.length + edits.length > beforeCount, 'the poke re-rendered the hub post');
+    ok('time-driven check: a crossed stage or mark pokes the same guarded refresh; quiet minutes poke nothing');
+  }
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\nhub-refresh-tests: ${passed} groups passed`);
 }

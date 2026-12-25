@@ -67,6 +67,13 @@ const TAG = '[staff-hub]';
 const PANEL_KEY = 'staff-hub';
 const PANEL_FILE = path.join(__dirname, '..', '..', 'data', 'panel-messages.json');
 const REFRESH_MS = 30 * 60 * 1000;
+// The time-driven check (Dec 25, 2026, fix-everything batch): a
+// short timer compares the reminder rows' stage and mark snapshot
+// against the last one seen and pokes the same guarded refresh
+// only when a boundary has been crossed, so time-driven movement
+// reaches the hub within a minute instead of riding the
+// 30-minute backstop alone. The backstop job stays.
+const TIME_CHECK_MS = 60 * 1000;
 const ZAMORAK_RED = 0xA31621;
 
 const TEXT = {
@@ -375,21 +382,82 @@ function refresh(client, opts) {
 const REFRESH_DEBOUNCE_MS = 1500;
 let armedClient = null;
 let refreshTimer = null;
-function pokeHubRefresh() {
+let pendingRefreshOpts = {};
+function pokeHubRefresh(opts) {
   if (!armedClient) return;
+  if (opts) pendingRefreshOpts = { ...pendingRefreshOpts, ...opts };
   if (refreshTimer) clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
     refreshTimer = null;
-    refresh(armedClient, { guarded: true }).catch(() => {});
+    const o = pendingRefreshOpts;
+    pendingRefreshOpts = {};
+    refresh(armedClient, { guarded: true, ...o }).catch(() => {});
   }, REFRESH_DEBOUNCE_MS);
   if (typeof refreshTimer.unref === 'function') refreshTimer.unref();
 }
-function armHubRefresh(client) {
+
+// The stage and mark snapshot the time-driven check compares: one
+// entry per waiting person, their current stage (Reminders rows)
+// or mark and spell (Gone Quiet rows). Pure.
+function stageMarkSnapshot(rows) {
+  const snap = {};
+  for (const r of (rows && rows.notApplied) || []) snap[`na:${r.userId}`] = Number(r.stage) || 0;
+  for (const r of (rows && rows.guests) || []) snap[`guest:${r.userId}`] = Number(r.stage) || 0;
+  for (const r of (rows && rows.goneQuiet) || []) snap[`gq:${r.userId}`] = `${r.spell || ''}:${Number(r.mark) || 0}`;
+  return snap;
+}
+
+// Whether any stage or mark boundary has been crossed between two
+// snapshots: a stage or mark that rose, a person newly standing
+// past a boundary, or a Gone Quiet spell change at a live mark.
+// Pure.
+function timeMovementCrossed(prev, next) {
+  if (!prev || !next) return false;
+  for (const [key, value] of Object.entries(next)) {
+    const before = prev[key];
+    if (typeof value === 'number') {
+      if (before === undefined ? value > 0 : value > before) return true;
+    } else {
+      const [spell, mark] = String(value).split(':');
+      const n = Number(mark) || 0;
+      if (before === undefined) { if (n > 0) return true; continue; }
+      const [oldSpell, oldMark] = String(before).split(':');
+      if (n > (Number(oldMark) || 0)) return true;
+      if (spell !== oldSpell && n > 0) return true;
+    }
+  }
+  return false;
+}
+
+let timeSnapshot = null;
+let timeTimer = null;
+
+// One time-driven check: recompute the rows, compare the snapshot,
+// and poke the same guarded refresh only when a stage or mark
+// boundary has passed. The first check seeds the snapshot and
+// pokes nothing. Returns whether a boundary was crossed.
+async function checkTimeMovement(client, { now = Date.now(), loadRows = null } = {}) {
+  const rows = await na.loadReminderRows(client, loadRows);
+  if (!rows) return false;
+  const snap = stageMarkSnapshot(rows);
+  const moved = timeMovementCrossed(timeSnapshot, snap);
+  timeSnapshot = snap;
+  if (moved) pokeHubRefresh({ loadRows, now });
+  return moved;
+}
+
+function armHubRefresh(client, opts = {}) {
   if (!client || armedClient === client) return;
   armedClient = client;
   store.addStoreChangeListener((name) => {
     if (HUB_FEED_STORES.has(name)) pokeHubRefresh();
   });
+  if (!timeTimer) {
+    timeTimer = setInterval(() => {
+      checkTimeMovement(client, opts).catch(() => {});
+    }, TIME_CHECK_MS);
+    if (typeof timeTimer.unref === 'function') timeTimer.unref();
+  }
 }
 
 async function handleStaffHubButton(interaction) {
@@ -418,5 +486,9 @@ module.exports = {
   handleStaffHubButton,
   armHubRefresh,
   pokeHubRefresh,
+  stageMarkSnapshot,
+  timeMovementCrossed,
+  checkTimeMovement,
+  TIME_CHECK_MS,
   HUB_FEED_STORES,
 };
