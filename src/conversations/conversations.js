@@ -438,14 +438,23 @@ function buildOpeningPing({ kind } = {}) {
   const roles = staffRoleIds();
   const content = roles.map((r) => `<@&${r}>`).join(' ');
   const card = buildKindCard(kind);
-  const payload = {
+  // The kind card rides in the new style; its words still come from
+  // buildKindCard through the one converter in modmail.js. The new
+  // style forbids a message content field beside its flag, so when
+  // a card rides, the staff-role ping line stands as the frame's
+  // first text (the mentions still ping: allowedMentions names the
+  // roles). With no card (a DM or staff door), the ping stays the
+  // plain content post it has always been.
+  if (card) {
+    return {
+      ...mm().embedToCardPayload(card, { leadText: content || null }),
+      allowedMentions: { users: [], roles },
+    };
+  }
+  return {
     content,
     allowedMentions: { users: [], roles },
   };
-  // The kind card rides in the new style; its words still come from
-  // buildKindCard through the one converter in modmail.js.
-  if (card) Object.assign(payload, mm().embedToCardPayload(card));
-  return payload;
 }
 
 function headerRow(threadId) {
@@ -820,17 +829,17 @@ function splitStaffOnlyLines(content) {
 async function relayToMember(client, rec, text, { guild, attachments } = {}) {
   const m = mm();
   const user = await client.users.fetch(rec.userId);
+  // A staff-opened conversation's first staff message carries the
+  // signed staff-opened line as the frame's first text (the new
+  // style forbids a content field beside its flag).
   const card = m.buildStaffDmPayload({
     guildName: guild ? guild.name : undefined,
     guildIcon: guild && typeof guild.iconURL === 'function' ? guild.iconURL() : undefined,
     text,
     attachments,
-  });
+  }, rec.staffLinePending ? { leadText: SIGNED.staffOpened } : {});
   const files = (attachments || []).map((a) => a && a.url).filter(Boolean);
   const payload = { ...card, files, allowedMentions: { parse: [] } };
-  // A staff-opened conversation's first staff message carries the
-  // signed staff-opened line.
-  if (rec.staffLinePending) payload.content = SIGNED.staffOpened;
   await user.send(payload);
   if (rec.staffLinePending) {
     await mutate(() => {
@@ -1192,7 +1201,7 @@ async function handleStartModal(interaction) {
     } catch {
       logLine(userId, res.rec.threadId, 'system', 'A staff message was not delivered to the member (the DM send failed).');
       await res.thread.send({ content: m.TEXT.dmNotDelivered, allowedMentions: { parse: [] } }).catch(() => {});
-      await interaction.editReply({ content: m.TEXT.dmFailed, ...m.buildStartedCardPayload({ username: member.user.username, threadId: res.thread.id }) });
+      await interaction.editReply({ ...m.buildStartedCardPayload({ username: member.user.username, threadId: res.thread.id }, { leadText: m.TEXT.dmFailed }) });
       return;
     }
     logLine(userId, res.rec.threadId, 'staff', firstVisible);

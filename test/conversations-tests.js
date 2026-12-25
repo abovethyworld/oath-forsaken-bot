@@ -418,11 +418,12 @@ test('panel door: private staff-only thread under Contact Staff, staff roles onl
   assert.ok(!t.memberSet.has(m.id), 'the member is NOT added to the thread (Dec 20, 2026 ruling)');
   const ping = t.sent[0];
   assert.ok(isPing(ping), 'the first post is the ping');
-  assert.strictEqual(ping.content, STAFF_ROLES.map((r) => `<@&${r}>`).join(' '));
-  assert.ok(!ping.content.includes(m.id), 'the member is never named in the ping');
+  assert.strictEqual(partsOf(ping)[0], STAFF_ROLES.map((r) => `<@&${r}>`).join(' '), 'the ping line stands as the frame\'s first text');
+  assert.strictEqual(ping.content, undefined, 'no content field rides beside the new-style flag');
+  assert.ok(!partsOf(ping).join(' ').includes(m.id), 'the member is never named in the ping');
   assert.deepStrictEqual(ping.allowedMentions, { users: [], roles: STAFF_ROLES }, 'exactly the staff roles');
-  assert.ok(!ping.content.includes(DOORMAN) || STAFF_ROLES.includes(DOORMAN), 'Doorman is never pinged');
-  assert.strictEqual(partsOf(ping)[0], '## ⚠️ Report');
+  assert.ok(!partsOf(ping).join(' ').includes(DOORMAN) || STAFF_ROLES.includes(DOORMAN), 'Doorman is never pinged');
+  assert.strictEqual(partsOf(ping)[1], '## ⚠️ Report');
   assert.ok(isHeader(t.sent[1]), 'then the header');
   const ids = rowsOf(t.sent[1])[0].components.map((b) => b.custom_id);
   assert.deepStrictEqual(ids, [`conv:close:${t.id}`, `conv:notes:${t.id}`], 'Close and Notes, keyed to the thread');
@@ -491,7 +492,7 @@ test('opening ping with no staff roles configured: still opens, pings nobody (ne
   } finally { config.roles.staff = saved; }
   const t = w.threads.get('thread1');
   assert.ok(t, 'the conversation opened');
-  assert.strictEqual(t.sent[0].content, '', 'no role to name, and the member is never named');
+  assert.strictEqual(t.sent[0].content, undefined, 'no content field: no role to name, and the member is never named');
   assert.strictEqual(partsOf(t.sent[0])[0], '## 💬 Inquiry', 'the card still posts');
   assert.deepStrictEqual(t.sent[0].allowedMentions, { users: [], roles: [] });
   assert.ok(!t.memberSet.has(m.id), 'the member is not added');
@@ -561,7 +562,7 @@ test('modmail property, every door: the member is never added, never pinged; the
     assert.ok(!t.memberSet.has(u.id), `${u.username} is never added to the thread`);
     const pings = t.sent.filter(isPing);
     assert.strictEqual(pings.length, 1, 'one opening ping');
-    assert.ok(!pings[0].content.includes(u.id), 'the ping never names the member');
+    assert.ok(!partsOf(pings[0]).join(' ').includes(u.id), 'the ping never names the member');
     assert.deepStrictEqual(pings[0].allowedMentions, { users: [], roles: STAFF_ROLES }, 'staff roles only');
     // Staff talk in the thread: a reply, then a // note.
     await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'an answer for you'));
@@ -581,17 +582,17 @@ test('modmail property, every door: the member is never added, never pinged; the
     assert.ok(!blob.includes('staffer-fake'), `${u.username}: no staff real name reaches the member`);
     const replies = u.sent.filter((p) => JSON.stringify(p).includes('an answer for you'));
     assert.strictEqual(replies.length, 1, `${u.username}: the staff reply arrives once`);
-    assert.strictEqual(partsOf(replies[0])[0], '**Oath Forsaken Staff**', 'only as the anonymous staff card');
+    assert.ok(partsOf(replies[0]).includes('**Oath Forsaken Staff**'), 'only as the anonymous staff card');
     for (const p of u.sent) {
       const parts = partsOf(p);
       assert.ok(parts.length > 1, 'everything the member gets is a card');
-      assert.ok(parts.includes(SIGNED_LITERAL.openedDm) || parts[0] === '**Oath Forsaken Staff**',
+      assert.ok(parts.includes(SIGNED_LITERAL.openedDm) || parts.includes('**Oath Forsaken Staff**'),
         'the member only ever gets the signed opening DM or the anonymous staff card');
     }
   }
   assert.ok(partsOf(pm.sent[0]).includes(SIGNED_LITERAL.openedDm), 'panel door: signed opening DM first');
   assert.ok(partsOf(dmu.sent[0]).includes(SIGNED_LITERAL.openedDm), 'DM door: signed opening DM first');
-  assert.strictEqual(st.sent[0].content, SIGNED.staffOpened, 'staff door: nothing until the first staff message, which carries the signed line');
+  assert.strictEqual(partsOf(st.sent[0])[0], SIGNED.staffOpened, 'staff door: nothing until the first staff message, which carries the signed line');
 });
 
 test('panel door with closed DMs: the conversation opens, staff are told in the thread the opening DM did not arrive', async () => {
@@ -1093,8 +1094,8 @@ test('staff-opened: the member gets nothing until the first staff message, which
   assert.strictEqual(convStore()[t.id].door, 'staff');
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'hello from staff'));
   assert.strictEqual(m.sent.length, 1);
-  assert.strictEqual(m.sent[0].content, SIGNED.staffOpened, 'the signed line rides with the first staff message');
-  assert.strictEqual(partsOf(m.sent[0])[1], 'hello from staff');
+  assert.strictEqual(partsOf(m.sent[0])[0], SIGNED.staffOpened, 'the signed line rides with the first staff message');
+  assert.strictEqual(partsOf(m.sent[0])[2], 'hello from staff');
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'second'));
   assert.strictEqual(m.sent[1].content, undefined, 'once only');
   assert.strictEqual(convStore()[t.id].staffLinePending, false);
@@ -1110,8 +1111,8 @@ test('staff-opened with a first message: the line rides with it; a second start 
     reply: async (p) => edits.push(p), deferReply: async () => {}, editReply: async (p) => edits.push(p),
   });
   await conversations.handleStartModal(modal('we need to talk'));
-  assert.strictEqual(m.sent[0].content, SIGNED.staffOpened);
-  assert.strictEqual(partsOf(m.sent[0])[1], 'we need to talk');
+  assert.strictEqual(partsOf(m.sent[0])[0], SIGNED.staffOpened);
+  assert.strictEqual(partsOf(m.sent[0])[2], 'we need to talk');
   const t = w.threads.get('thread1');
   assert.strictEqual(relayDescs(t)[0], 'we need to talk', 'mirrored in the thread');
   await conversations.handleStartModal(modal('again'));
@@ -1268,8 +1269,8 @@ test('per-line // (ruling 9): the staff Start modal first message holds back its
   const edits = [];
   await conversations.handleStartModal(startModal(w, m, '// internal: check their alts first\nHi, staff here. Got a minute?', edits));
   assert.strictEqual(m.sent.length, 1);
-  assert.strictEqual(m.sent[0].content, SIGNED.staffOpened);
-  assert.strictEqual(partsOf(m.sent[0])[1], 'Hi, staff here. Got a minute?');
+  assert.strictEqual(partsOf(m.sent[0])[0], SIGNED.staffOpened);
+  assert.strictEqual(partsOf(m.sent[0])[2], 'Hi, staff here. Got a minute?');
   assert.ok(!JSON.stringify(m.sent).includes('internal') && !JSON.stringify(m.sent).includes('//'), 'the // line never reaches the member');
   const t1 = w.threads.get('thread1');
   assert.match(relayDescs(t1)[0], /internal: check their alts first/, 'the thread mirror keeps the whole message');
@@ -1281,8 +1282,8 @@ test('per-line // (ruling 9): the staff Start modal first message holds back its
   assert.match(relayDescs(t2)[0], /just a note for staff/, 'the note is kept in the thread for staff');
   assert.strictEqual(convStore()[t2.id].staffLinePending, true, 'the staff-opened line still waits');
   await conversations.handleMessage(threadMsg(w, t2, STAFFER, staffMember(), 'Hello'));
-  assert.strictEqual(n.sent[0].content, SIGNED.staffOpened);
-  assert.strictEqual(partsOf(n.sent[0])[1], 'Hello');
+  assert.strictEqual(partsOf(n.sent[0])[0], SIGNED.staffOpened);
+  assert.strictEqual(partsOf(n.sent[0])[2], 'Hello');
 });
 
 test('R1e: a staff start for a member with an OLD modmail conversation points at it and opens nothing', async () => {
@@ -1550,7 +1551,7 @@ test('bug pass: two quick first staff lines carry the staff-opened words once', 
   const r = await conversations.openConversation(w.client, m, { door: 'staff', openedBy: 'staff', guild: w.guild });
   await Promise.all(['one', 'two'].map((x) => conversations.handleMessage(threadMsg(w, r.thread, STAFFER, staffMember(), x))));
   assert.strictEqual(m.sent.length, 2);
-  assert.strictEqual(m.sent.filter((p) => p.content === SIGNED.staffOpened).length, 1);
+  assert.strictEqual(m.sent.filter((p) => partsOf(p)[0] === SIGNED.staffOpened).length, 1);
 });
 
 test('bug pass: an old ticket whose thread will not archive keeps its record, so Close can be pressed again', async () => {

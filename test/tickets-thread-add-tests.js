@@ -90,7 +90,25 @@ const panelChannel = {
   threads: { create: async (o) => { events.push('create'); createOpts.push(o); return thread; } },
 };
 // The opening ping is the thread's first post; the header follows.
-const pings = () => sentPayloads.filter((p) => typeof p.content === 'string' && p.content.startsWith('<@'));
+// Since the card-style run the ping line stands as the first text
+// inside the kind card (the new style forbids a content field
+// beside its flag), so a ping is a payload whose first text — or
+// plain content — starts with a mention.
+function firstText(p) {
+  if (!p || !p.components) return '';
+  const j = JSON.parse(JSON.stringify(p.components.map((c) => (c.toJSON ? c.toJSON() : c))));
+  let out = '';
+  const walk = (o) => {
+    if (out || !o || typeof o !== 'object') return;
+    if (Array.isArray(o)) { o.forEach(walk); return; }
+    if (o.type === 10) { out = o.content; return; }
+    for (const v of Object.values(o)) walk(v);
+  };
+  walk(j);
+  return out;
+}
+const pingText = (p) => (typeof p.content === 'string' ? p.content : firstText(p));
+const pings = () => sentPayloads.filter((p) => pingText(p).startsWith('<@'));
 
 // roleMembers: Map roleId -> Map(memberId -> {}) for the role member
 // caches, or null for a role whose member cache is unusable (fallback
@@ -173,10 +191,10 @@ test('creation: holders of all five staff roles are added, the member never (Dec
   assert.ok(welcomeIdx > events.lastIndexOf('add:nick1'), 'the opening ping posts after every add');
   assert.strictEqual(sentPayloads.indexOf(pings()[0]), 0, 'the ping is the thread\'s first post');
   assert.strictEqual(pings().length, 1, 'one ping');
-  for (const r of STAFF) assert.ok(pings()[0].content.includes(`<@&${r}>`), `the ping names staff role ${r}`);
+  for (const r of STAFF) assert.ok(pingText(pings()[0]).includes(`<@&${r}>`), `the ping names staff role ${r}`);
   assert.deepStrictEqual(pings()[0].allowedMentions, { users: [], roles: STAFF.map(String) });
-  assert.ok(!pings()[0].content.includes('creator1'), 'the member is never named in the ping');
-  assert.ok(!pings()[0].content.includes(`<@&${config.tickets.applyPingRoleId}>`), 'Doorman is never pinged on a conversation');
+  assert.ok(!pingText(pings()[0]).includes('creator1'), 'the member is never named in the ping');
+  assert.ok(!pingText(pings()[0]).includes(`<@&${config.tickets.applyPingRoleId}>`), 'Doorman is never pinged on a conversation');
   assert.strictEqual(convRecord('thread1').userId, 'creator1', 'conversation recorded, keyed by the thread');
   assert.strictEqual(ticketRecords.size, 0, 'nothing written to the old ticket store');
   assert.ok(replies.some((r) => r.type === 'editReply' && r.content === 'Ticket created. Staff will reply in your DMs with the bot.'), 'creator told the ticket opened');

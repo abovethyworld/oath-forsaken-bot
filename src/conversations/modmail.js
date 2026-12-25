@@ -536,7 +536,7 @@ function textBlocks(text) {
   return out.length ? out : [''];
 }
 
-function embedToCardPayload(embedOrJson, { rows = [], authorWithTitle = false } = {}) {
+function embedToCardPayload(embedOrJson, { rows = [], authorWithTitle = false, leadText = null } = {}) {
   const json = embedOrJson && typeof embedOrJson.toJSON === 'function'
     ? embedOrJson.toJSON()
     : (embedOrJson || {});
@@ -552,12 +552,19 @@ function embedToCardPayload(embedOrJson, { rows = [], authorWithTitle = false } 
     // the frame, heading, fields, and foot included, and marked
     // with the same ellipsis the embed clamp used.
     let desc = String(json.description);
-    let fixedLen = headTexts.join('').length + 16;
+    let fixedLen = headTexts.join('').length + 16 + (leadText ? String(leadText).length : 0);
     for (const f of json.fields || []) fixedLen += String((f && f.name) || '').length + String((f && f.value) || '').length + 5;
     if (json.footer && json.footer.text) fixedLen += String(json.footer.text).length + 24;
     const room = 4000 - fixedLen;
     if (desc.length > room) desc = room > 1 ? `${desc.slice(0, room - 1)}…` : '';
     if (desc) headTexts.push(desc);
+  }
+  // A lead line (a ping line, a signed first line) rides as the
+  // frame's first text: the new style forbids a message content
+  // field beside the flag, so nothing in this lane pairs one with
+  // a card payload.
+  if (leadText) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(String(leadText)));
   }
   const thumbUrl = (json.thumbnail && json.thumbnail.url)
     || (json.author && json.author.icon_url) || null;
@@ -614,8 +621,8 @@ function buildUserRelayPayload(args = {}) {
 function buildStaffThreadPayload(args = {}) {
   return embedToCardPayload(buildStaffThreadEmbed(args));
 }
-function buildStaffDmPayload(args = {}) {
-  return embedToCardPayload(buildStaffDmEmbed(args));
+function buildStaffDmPayload(args = {}, opts = {}) {
+  return embedToCardPayload(buildStaffDmEmbed(args), opts);
 }
 function buildHeaderPayload(args = {}, rows = []) {
   return embedToCardPayload(buildHeaderEmbed(args), { rows, authorWithTitle: true });
@@ -629,8 +636,8 @@ function buildClosingLogPayload(args = {}) {
 function buildOpenedDmPayload(args = {}) {
   return embedToCardPayload(buildOpenedDmEmbed(args));
 }
-function buildStartedCardPayload(args = {}) {
-  return embedToCardPayload(buildStartedCard(args));
+function buildStartedCardPayload(args = {}, opts = {}) {
+  return embedToCardPayload(buildStartedCard(args), opts);
 }
 
 function isCardStyle(message) {

@@ -166,16 +166,29 @@ test('header failure shapes: Lookup failed and Log unavailable survive the conve
   assert.ok(parts.some((x) => x === '**Past modmails**\nLog unavailable'));
 });
 
-test('kind card rides the opening ping in the new style, signed words, ping content unchanged', () => {
+test('kind card rides the opening ping in the new style, signed words, ping line as the first text', () => {
   const p = conversations.buildOpeningPing({ kind: 'claim' });
   assert.strictEqual(p.flags, MessageFlags.IsComponentsV2);
   assert.strictEqual(p.embeds, undefined);
+  assert.strictEqual(p.content, undefined, 'no content field rides beside the flag (Discord rejects the pair)');
   const parts = partsOf(p);
-  assert.strictEqual(parts[0], `## ${conversations.SIGNED.cards.claim.title}`);
-  assert.strictEqual(parts[1], conversations.SIGNED.cards.claim.description);
-  assert.ok(typeof p.content === 'string' && p.content.length > 0, 'the staff-role ping content stands');
+  assert.ok(parts[0].includes('<@&'), 'the staff-role ping line stands first');
+  assert.strictEqual(parts[1], `## ${conversations.SIGNED.cards.claim.title}`);
+  assert.strictEqual(parts[2], conversations.SIGNED.cards.claim.description);
+  assert.ok(Array.isArray(p.allowedMentions.roles) && p.allowedMentions.roles.length > 0, 'the roles still ping');
   const empty = conversations.buildOpeningPing({});
   assert.strictEqual(empty.components, undefined, 'no kind, no card');
+  assert.ok(typeof empty.content === 'string', 'no card: the ping stays a plain content post, as today');
+});
+
+test('the staff-opened line rides inside the DM card, never as a content field beside the flag', () => {
+  const p = modmail.buildStaffDmPayload(
+    { guildName: 'Oath Forsaken', guildIcon: AV, text: 'first words', attachments: [] },
+    { leadText: conversations.SIGNED.staffOpened },
+  );
+  assert.strictEqual(p.content, undefined);
+  assert.strictEqual(partsOf(p)[0], conversations.SIGNED.staffOpened);
+  assert.strictEqual(partsOf(p)[1], '**Oath Forsaken Staff**');
 });
 
 test('opening DMs: signed line word for word, server name as the heading, icon at size 2', () => {
