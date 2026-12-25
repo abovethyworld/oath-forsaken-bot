@@ -406,8 +406,8 @@ async function handleOwnerControlsButton(interaction) {
 
   if (action === 'status') {
     await interaction.deferReply({ ephemeral: true });
-    const { buildBotStatusEmbed } = require('../commands');
-    await interaction.editReply({ embeds: [await buildBotStatusEmbed()] });
+    const { buildBotStatusPayload } = require('../commands');
+    await interaction.editReply(await buildBotStatusPayload());
     return;
   }
 
@@ -445,12 +445,12 @@ async function handleOwnerControlsButton(interaction) {
   }
 
   if (action === 'applystats') {
-    const { buildApplyStatsEmbed } = require('../applications/recruit');
-    const embed = buildApplyStatsEmbed(interaction.guildId, 30);
-    if (!embed) {
+    const { buildApplyStatsPayload } = require('../applications/recruit');
+    const payload = buildApplyStatsPayload(interaction.guildId, 30);
+    if (!payload) {
       await interaction.reply({ content: TEXT.applyStatsEmpty, ephemeral: true });
     } else {
-      await interaction.reply({ embeds: [embed], ephemeral: true });
+      await interaction.reply({ ...payload, ephemeral: true });
     }
     return;
   }

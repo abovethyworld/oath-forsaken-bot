@@ -72,7 +72,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   AttachmentBuilder, EmbedBuilder, SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  PermissionFlagsBits,
+  PermissionFlagsBits, ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, MediaGalleryBuilder,
+  MediaGalleryItemBuilder, MessageFlags,
 } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
@@ -1387,22 +1388,47 @@ function activityFallbackEmbed(body) {
   return e.setFooter({ text: 'The card service is down right now, so this is the plain version.' });
 }
 
+// Card style (Surface 15 of the card-style run): both activity forms
+// stand in Discord's new card style. The card picture rides in the
+// frame's gallery slot; the card-down fallback's exact words (from
+// activityFallbackEmbed, the words' single source, read back as JSON)
+// stand as container text with its footer line small at the foot. The
+// view buttons stand inside the frame under a divider, on the same
+// rows buttonsFor builds. embeds: [] rides so a classic fallback post
+// takes the new style on its first button-press edit.
+const HOUSE_RED = 0xA31621;
+
+function activityContainer(body, cardFile) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (cardFile) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL('attachment://activity.png'),
+    ));
+  } else {
+    const embed = activityFallbackEmbed(body).toJSON();
+    const parts = [`## ${embed.title}`, embed.description || ''];
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(parts.join('\n').slice(0, 4000)));
+    if (embed.footer && embed.footer.text) {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${embed.footer.text}`));
+    }
+  }
+  return container;
+}
+
 async function activityPayload(client, guild, user, state = { view: 'mine', metric: 'both', periodDays: 7 }) {
   const body = await buildBody(client, guild, user, state);
   const card = await fetchActivityCard(body);
-  if (card) {
-    return {
-      files: [new AttachmentBuilder(card, { name: 'activity.png' })],
-      embeds: [],
-      components: buttonsFor(user.id, state),
-    };
-  }
-  return {
-    embeds: [activityFallbackEmbed(body)],
-    files: [],
+  const container = activityContainer(body, !!card);
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(...buttonsFor(user.id, state));
+  const payload = {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    files: card ? [new AttachmentBuilder(card, { name: 'activity.png' })] : [],
     attachments: [],
-    components: buttonsFor(user.id, state),
+    components: [container],
   };
+  return payload;
 }
 
 async function handleActivityCommand(interaction) {
@@ -1516,7 +1542,7 @@ module.exports = {
     rosterStats,
     fmtHours, mergeBackfill, checkMerge, rollup,
     sanitizeChannelName, pickTopChannel, resolveChannelList, channelVisibleToMembers,
-    activityFallbackEmbed, parseButtonState, buttonsFor,
+    activityFallbackEmbed, activityContainer, parseButtonState, buttonsFor,
     buildBody, emojiRows, EMOJI_HOUR_CAP,
     sessions,
     reset() { data = null; dirty = false; sessions.clear(); iconCache.clear(); },

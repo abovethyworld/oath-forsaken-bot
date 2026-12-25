@@ -627,10 +627,13 @@ async function run() {
     };
     await activity.handleActivityButton(interaction);
     assert.ok(updated && updated.files.length === 1, 'button re-renders the card');
-    const metricBtn = updated.components[1].components[0];
+    // Card style (Surface 15): the buttons ride inside the frame's
+    // container; its action rows are the payload's rows now.
+    const actRows = updated.components[0].toJSON().components.filter((x) => x.type === 1);
+    const metricBtn = { data: actRows[1].components[0] };
     assert.ok(metricBtn.data.custom_id.includes(':messages:'), 'metric button cycles Both -> Messages');
     assert.strictEqual(metricBtn.data.label, 'Chart: Messages', 'metric label follows');
-    const viewBtns = updated.components[0].components;
+    const viewBtns = actRows[0].components.map((b) => ({ data: b }));
     assert.strictEqual(viewBtns.length, 3, 'three view buttons ride the card');
     assert.strictEqual(viewBtns[0].data.style, 4, 'the open view is red (Mine)');
     assert.strictEqual(viewBtns[0].data.disabled, true, 'the open view is locked');
@@ -638,12 +641,12 @@ async function run() {
 
     const viewBtn = { ...interaction, customId: `act:v:${U1}:top:both:7` };
     await activity.handleActivityButton(viewBtn);
-    assert.strictEqual(updated.components[0].components[1].data.style, 4, 'Top becomes the red view button');
-    assert.strictEqual(updated.components[1].components.length, 2, 'Top view drops the chart-metric button');
+    assert.strictEqual(updated.components[0].toJSON().components.filter((x) => x.type === 1)[0].components[1].style, 4, 'Top becomes the red view button');
+    assert.strictEqual(updated.components[0].toJSON().components.filter((x) => x.type === 1)[1].components.length, 2, 'Top view drops the chart-metric button');
 
     const periodBtn = { ...interaction, customId: `act:p:${U1}:mine:both:7` };
     await activity.handleActivityButton(periodBtn);
-    const pBtn = updated.components[1].components[1];
+    const pBtn = { data: updated.components[0].toJSON().components.filter((x) => x.type === 1)[1].components[1] };
     assert.ok(pBtn.data.custom_id.endsWith(':14'), 'period button flips 7d -> 14d');
     assert.strictEqual(pBtn.data.label, 'Last 14 days');
 

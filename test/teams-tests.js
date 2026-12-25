@@ -623,13 +623,18 @@ test('buildListingComponents: closed teams get no buttons', () => {
   assert.deepStrictEqual(buildListingComponents(team), []);
 });
 
+// Card style (Surface 15): the panel stands in the new style; its
+// words and buttons ride the container.
+const panelRows = (payload) => payload.components[0].toJSON().components.filter((x) => x.type === 1);
+const panelText = (payload) => payload.components[0].toJSON().components.filter((x) => x.type === 10).map((x) => x.content).join('\n');
+
 test('teamPanelPayload has a red Create Team button', () => {
   const payload = teamPanelPayload();
-  const btn = payload.components[0].toJSON().components[0];
+  const btn = panelRows(payload)[0].components[0];
   assert.strictEqual(btn.custom_id, 'team:create');
   assert.strictEqual(btn.label, 'Create Team');
   assert.strictEqual(btn.style, 4); // Danger
-  const desc = payload.embeds[0].toJSON().description;
+  const desc = panelText(payload);
   assert.ok(!desc.includes('—'));
   assert.ok(!/clean|stale/i.test(desc));
 });
@@ -934,16 +939,16 @@ test('buildTeamEmbed hides the signed-up line when the board shows', () => {
 
 test('team panel has a Link RSN button', () => {
   const payload = teamPanelPayload();
-  const ids = payload.components.flatMap((r) => r.components.map((b) => b.toJSON().custom_id));
+  const ids = panelRows(payload).flatMap((r) => r.components.map((b) => b.custom_id));
   assert.ok(ids.includes('team:rsn'), `expected team:rsn button, got ${ids.join(',')}`);
 });
 
 test('team panel is one row of five (settings holds the defaults)', () => {
   const payload = teamPanelPayload();
-  assert.strictEqual(payload.components.length, 1, 'single button row');
-  const ids = payload.components[0].components.map((b) => b.toJSON().custom_id);
+  assert.strictEqual(panelRows(payload).length, 1, 'single button row');
+  const ids = panelRows(payload)[0].components.map((b) => b.custom_id);
   assert.deepEqual(ids, ['team:create', 'team:rsn', 'team:specs', 'team:settings', 'team:myteams']);
-  const desc = payload.embeds[0].toJSON().description;
+  const desc = panelText(payload);
   assert.ok(!desc.includes('Account Badge'), 'no badge section in panel copy');
   assert.ok(!desc.includes('⛧ Region ⛧'), 'no region section in panel copy');
   assert.ok(desc.includes('⛧ Settings ⛧'), 'settings section present');
@@ -951,12 +956,12 @@ test('team panel is one row of five (settings holds the defaults)', () => {
 
 test('settings panel shows current defaults and five buttons', () => {
   const payload = settingsPanelPayload('test-user-no-defaults');
-  const ids = payload.components[0].components.map((b) => b.toJSON().custom_id);
+  const ids = panelRows(payload)[0].components.map((b) => b.custom_id);
   assert.deepEqual(ids, ['team:defregion', 'team:defhub', 'team:deffc', 'team:defworld', 'team:boardmode']);
-  const desc = payload.embeds[0].toJSON().description;
+  const desc = panelText(payload);
   assert.ok(desc.includes('not set'), 'unset values shown');
   assert.ok(desc.includes('Board: Complex'), 'complex is the default board mode');
-  const boardBtn = payload.components[0].components[4].toJSON();
+  const boardBtn = panelRows(payload)[0].components[4];
   assert.strictEqual(boardBtn.label, 'Board: Complex');
 });
 
@@ -1121,10 +1126,10 @@ console.log('==================================================');
 
 test('settings panel shows Clear All only for staff', () => {
   const memberPayload = settingsPanelPayload('test-user-no-defaults', false);
-  const memberIds = memberPayload.components[1].components.map((b) => b.toJSON().custom_id);
+  const memberIds = panelRows(memberPayload)[1].components.map((b) => b.custom_id);
   assert.ok(!memberIds.includes('team:clearall'), 'no clear-all for members');
   const staffPayload = settingsPanelPayload('test-user-no-defaults', true);
-  const staffIds = staffPayload.components[1].components.map((b) => b.toJSON().custom_id);
+  const staffIds = panelRows(staffPayload)[1].components.map((b) => b.custom_id);
   assert.ok(staffIds.includes('team:clearall'), 'clear-all for staff');
 });
 

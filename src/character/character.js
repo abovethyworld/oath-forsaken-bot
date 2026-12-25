@@ -22,15 +22,19 @@
 // RSN or WOM has no data, the card carries no stats block at all.
 const {
   SlashCommandBuilder,
-  EmbedBuilder,
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   StringSelectMenuBuilder,
+  ContainerBuilder,
+  TextDisplayBuilder,
+  SeparatorBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
 } = require('discord.js');
 const path = require('node:path');
 const store = require('../store');
-const { ZAMORAK_RED } = require('../utils');
 const { linkedRsns } = require('../staff/role-watch');
 const { getRsnEntry } = require('../teams');
 const { getStats } = require('../cards/wom');
@@ -301,31 +305,70 @@ function portraitUrlFor(data) {
   return null;
 }
 
+// Card style (Surface 15 of the card-style run): the character card
+// and the editor stand in Discord's new card style — one house-red
+// container carrying the Components V2 flag, no embeds, and never a
+// content field beside the flag. The card's name stands as the first
+// line under the heading, the stats as labelled lines, the portrait
+// in the gallery slot, the pet line small at the foot, and the Edit
+// character button inside the frame under a divider.
+const HOUSE_RED = 0xA31621;
+
+function v2Frame() {
+  return new ContainerBuilder().setAccentColor(HOUSE_RED);
+}
+
+function textPayload(text) {
+  const container = v2Frame();
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+  };
+}
+
 function cardPayload(data, { self = true, stats = null } = {}) {
-  const embed = new EmbedBuilder().setColor(ZAMORAK_RED).setTitle('Character');
+  const container = v2Frame();
+  const lines = ['## Character'];
+  let portrait = null;
+  let petLine = false;
   if (data && data.exists) {
-    embed.setAuthor({ name: data.name || 'Oath member' });
+    lines.push(`**${data.name || 'Oath member'}**`);
     // Stats come only from the WOM read (the stats argument) — the
     // record's own snapshot fields are deliberately never read here.
     if (stats) {
-      embed.addFields(
-        { name: 'Total level', value: String(stats.totalLevel), inline: true },
-        { name: 'Combat', value: String(stats.combat), inline: true },
-        { name: 'Total XP', value: Number(stats.totalXp).toLocaleString('en-US'), inline: true },
-      );
+      lines.push(`**Total level:** ${String(stats.totalLevel)}`);
+      lines.push(`**Combat:** ${String(stats.combat)}`);
+      lines.push(`**Total XP:** ${Number(stats.totalXp).toLocaleString('en-US')}`);
     }
-    const url = portraitUrlFor(data);
-    if (url) embed.setImage(url);
-    if (data.pet) embed.setFooter({ text: 'Pet equipped' });
+    portrait = portraitUrlFor(data);
+    if (data.pet) petLine = true;
   } else {
-    embed.setDescription('No character yet — the default look. Tap Edit character to design yours.');
-    embed.setImage(`${API_URL}/api/public/portrait/default.png`);
+    lines.push('No character yet — the default look. Tap Edit character to design yours.');
+    portrait = `${API_URL}/api/public/portrait/default.png`;
   }
-  const row = new ActionRowBuilder();
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(lines.join('\n')));
+  if (portrait) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL(portrait),
+    ));
+  }
+  if (petLine) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# Pet equipped'));
+  }
+  const payload = {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+  };
   if (self) {
-    row.addComponents(new ButtonBuilder().setCustomId('char:edit').setLabel('Edit character').setStyle(ButtonStyle.Primary));
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('char:edit').setLabel('Edit character').setStyle(ButtonStyle.Primary),
+    ));
   }
-  return { embeds: [embed], components: row.components.length ? [row] : [] };
+  return payload;
 }
 
 async function runCharacterCommand(interaction) {
@@ -423,8 +466,10 @@ function pageSlice(list, page, size = PAGE_SIZE) {
 }
 
 function editorPayload(s, catalogue, note) {
-  const embed = new EmbedBuilder().setColor(ZAMORAK_RED).setTitle('Edit character');
-  if (s.portrait) embed.setImage(s.portrait);
+  // The section words the embed carried, kept as one description
+  // string the container below carries as its text.
+  let description = '';
+  const embed = { setDescription(t) { description = t; } };
   const rows = [];
   rows.push(new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
@@ -549,8 +594,28 @@ function editorPayload(s, catalogue, note) {
     ));
     rows.push(actionRow(null));
   }
-  if (note) embed.setFooter({ text: note });
-  return { embeds: [embed], components: rows.slice(0, 5) };
+  const container = v2Frame();
+  const head = ['## Edit character'];
+  if (description) head.push(description);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(head.join('\n')));
+  if (s.portrait) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL(s.portrait),
+    ));
+  }
+  if (note) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${note}`));
+  }
+  const kept = rows.slice(0, 5);
+  if (kept.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...kept);
+  }
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+  };
 }
 
 async function openEditor(interaction) {
@@ -585,7 +650,7 @@ async function handleCharacterButton(interaction) {
   if (!catalogue) return interaction.reply({ content: 'The character catalogue is not answering right now.', ephemeral: true });
   if (action === 'cancel') {
     sessions.delete(token);
-    return interaction.update({ content: 'No changes saved.', embeds: [], components: [] });
+    return interaction.update(textPayload('No changes saved.'));
   }
   if (action === 'page' || action === 'spage' || action === 'cpage') {
     const delta = arg === 'next' ? 1 : -1;
@@ -611,7 +676,7 @@ async function handleCharacterButton(interaction) {
       return interaction.reply({ content: 'That could not be saved. If you picked a pet, it may no longer be on your collection log.', ephemeral: true });
     }
     sessions.delete(token);
-    return interaction.update({ content: 'Saved. Run /character to see your card.', embeds: [], components: [] });
+    return interaction.update(textPayload('Saved. Run /character to see your card.'));
   }
   return interaction.reply({ content: 'Unknown character action.', ephemeral: true });
 }
@@ -698,6 +763,7 @@ module.exports = {
   womStatsFor,
   cardPayload,
   editorPayload,
+  textPayload,
   newSession,
   getSession,
 };

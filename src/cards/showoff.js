@@ -1,7 +1,7 @@
 // !-prefixed show-off commands: !kc <activity> [name], !clog <activity|total> [name],
 // !profile [name], !leaderboard. Needs the Message Content privileged intent
 // (code + portal toggle).
-const { AttachmentBuilder, EmbedBuilder, SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const { AttachmentBuilder, SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags } = require('discord.js');
 const womMod = require('./wom');
 const { getStats, getCachedStats, statsFetchedAt, kcStandings, mergedPlayers, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, beginWriteBatch, endWriteBatch } = require('./wom');
 const { runRefresh, peekRefresh } = require('../refresh');
@@ -416,6 +416,19 @@ function rowHas(row, prefix) {
 // belong to the card that is still in the channel. keepRows is for a
 // profile opened from another card, whose buttons are not there yet.
 async function pressNote(interaction, payload, keepRows = false) {
+  // Card style (Surface 15): a new-style payload (a card-down fallback
+  // is the one that reaches here) is carried whole as the private
+  // note, so its container stands instead of the stale-card line.
+  if (payload && payload.flags) {
+    const note = {
+      flags: payload.flags,
+      embeds: [],
+      components: payload.components || [],
+      ephemeral: true,
+    };
+    await interaction.followUp(note).catch(() => {});
+    return;
+  }
   const note = { ephemeral: true };
   if (payload && payload.content) note.content = payload.content;
   if (payload && payload.embeds && payload.embeds.length) note.embeds = payload.embeds;
@@ -2055,21 +2068,75 @@ async function fetchCard(path, body) {
 // down the command says so; there is no old-style fallback card.
 const CARD_DOWN = { content: 'The card service is down right now. Try again in a bit.' };
 
+// ---- Card style (Surface 15 of the card-style run) -------------------
+// The member card family's answers stand in Discord's new card style:
+// one house-red container carrying the Components V2 flag, no embeds,
+// and never a content field beside the flag (Discord rejects that
+// pairing live). A payload built here that can land as an edit carries
+// embeds: [] so a classic post's standing embeds are cleared.
+const HOUSE_RED = 0xA31621;
+const CARD_DOWN_FOOTER = 'The card service is down right now, so this is the plain version.';
+
+// Words as container text: an optional heading, the lines under it,
+// and an optional small line at the foot. Returns the V2 payload
+// fields (flag, container, cleared embeds/files) for the caller to
+// spread into its reply, keeping any mirror fields it already sets.
+function v2TextFields({ title = null, lines = [], footer = null } = {}) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  const body = [];
+  if (title) body.push(`## ${String(title).slice(0, 256)}`);
+  for (const l of lines) if (typeof l === 'string' && l.trim()) body.push(l);
+  if (body.length) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(body.join('\n').slice(0, 4000)));
+  }
+  if (footer) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${String(footer).slice(0, 1000)}`));
+  }
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    attachments: [],
+    components: [container],
+  };
+}
+
+// A picture (an attachment the caller already built) in the frame's
+// gallery slot, an optional first text line above it, and optional
+// button or menu rows inside the frame under a divider.
+function v2PictureFields({ fileName, firstText = null, rows = [] } = {}) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (firstText) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(String(firstText).slice(0, 4000)));
+  }
+  container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+    new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`),
+  ));
+  if (rows && rows.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...rows);
+  }
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    attachments: [],
+    components: [container],
+  };
+}
+
 // Shared fallback for the /kc, /dry and /clog paths: when the card
-// fetch fails, reply with a plain embed carrying the headline numbers
-// the command already has in hand. Never throws; when there is nothing
-// to show (or anything goes wrong building it) it returns CARD_DOWN,
-// the message those paths gave before. fields: { title, lines: [str] }.
+// fetch fails, reply with the headline numbers the command already
+// has in hand, as container text in the new style (the title as the
+// heading, the lines under it, the card-down line small at the foot).
+// Never throws; when there is nothing to show (or anything goes wrong
+// building it) it returns CARD_DOWN, the message those paths gave
+// before. fields: { title, lines: [str] }. The name stands: it is the
+// shared card-down builder every caller and the comp hub's footer
+// read already call.
 function cardDownEmbed(fields) {
   try {
     const lines = ((fields && fields.lines) || []).filter((l) => typeof l === 'string' && l.trim());
     if (!fields || !fields.title || !lines.length) return CARD_DOWN;
-    const embed = new EmbedBuilder()
-      .setColor(0x6b0e0e)
-      .setTitle(String(fields.title).slice(0, 256))
-      .setDescription(lines.join('\n').slice(0, 4000))
-      .setFooter({ text: 'The card service is down right now, so this is the plain version.' });
-    return { embeds: [embed] };
+    return v2TextFields({ title: fields.title, lines, footer: CARD_DOWN_FOOTER });
   } catch {
     return CARD_DOWN;
   }
@@ -2103,9 +2170,17 @@ async function siteCardPayload(rsn) {
     // The site can answer 200 with a web page for a card it has not
     // built, so the bytes must be a real picture.
     if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIGNATURE)) return null;
+    // Card style (Surface 15): the member page link stands as the
+    // frame's first text and the card picture in its gallery slot.
+    // The content and files mirrors stay on the payload: the profile
+    // hub shell reads the picture out of files, and the existence
+    // probes read this payload for truthiness, both unchanged.
+    const link = `<${SITE_BASE}/members/${slug}.html>`;
+    const files = [new AttachmentBuilder(buf, { name: 'profile.png' })];
     return {
-      content: `<${SITE_BASE}/members/${slug}.html>`,
-      files: [new AttachmentBuilder(buf, { name: 'profile.png' })],
+      ...v2PictureFields({ fileName: 'profile.png', firstText: link }),
+      content: link,
+      files,
     };
   } finally {
     clearTimeout(timer);
@@ -2250,8 +2325,9 @@ async function replyPayload(message, rsn, payloadPromise) {
   const payload = await payloadPromise;
   if (loading) {
     // An edit keeps the old text unless it is replaced, so a card with
-    // no line of its own clears the loading line.
-    const edited = await loading.edit({ ...payload, content: payload.content || '' }).then(() => true).catch(() => false);
+    // no line of its own clears the loading line. A new-style payload
+    // (Surface 15) never takes a content field beside its flag.
+    const edited = await loading.edit(payload && payload.flags ? payload : { ...payload, content: payload.content || '' }).then(() => true).catch(() => false);
     if (edited) return;
   }
   await message.reply(payload).catch(() => {});
@@ -2299,21 +2375,21 @@ async function profilePayload(rsn, userId) {
     site = await siteCardPayload(rsn);
   } catch (e) {
     console.error('[profile] site card fetch failed:', e.message);
-    return { content: PROFILE_SITE_DOWN };
+    return profileTextPayload(PROFILE_SITE_DOWN);
   }
   if (site) return site;
   // No card. A misspelled name has none either: say that first.
   const st = await getStats(rsn).catch(() => null);
-  if (st && st.notFound) return { content: `Could not find the RuneScape name **${rsn}**. Check the spelling and try again.` };
+  if (st && st.notFound) return profileTextPayload(`Could not find the RuneScape name **${rsn}**. Check the spelling and try again.`);
   const trackedNames = await cardTrackedNames();
   // No readable population (null): the check holds no evidence
   // either way, so the honest answer is "not ready yet" - never
   // "not a member" on an unread list (Dec 23, 2026: a transient
   // store failure during a deploy emptied the lists for a moment
   // and the owner got the not-tracked answer about himself).
-  if (!trackedNames) return { content: PROFILE_NOT_READY };
+  if (!trackedNames) return profileTextPayload(PROFILE_NOT_READY);
   const tracked = trackedNames.some((n) => normName(n) === normName(rsn));
-  if (tracked) return { content: PROFILE_NOT_READY };
+  if (tracked) return profileTextPayload(PROFILE_NOT_READY);
   // Not tracked: the website builds no card for this name and a
   // lookup must never put a stranger on the site, so the overview
   // is drawn here instead, from the same live sources the other
@@ -2400,11 +2476,29 @@ async function generalProfileCardData(rsn, st, deps = {}) {
 // Nothing is written to the website - no roster row, no member
 // page, no saved card file; the lookup ends with this reply.
 async function generalProfilePayload(rsn, st) {
-  if (!st) return { content: 'Could not reach the stats service right now. Try again in a bit.' };
+  if (!st) return profileTextPayload('Could not reach the stats service right now. Try again in a bit.');
   const data = await generalProfileCardData(rsn, st);
   const card = await fetchCard('/profile', data);
-  if (card) return { files: [new AttachmentBuilder(card, { name: 'profile.png' })] };
-  return CARD_DOWN;
+  if (card) {
+    const files = [new AttachmentBuilder(card, { name: 'profile.png' })];
+    // Card style (Surface 15): the overview picture in the frame's
+    // gallery slot; the files mirror stays for the hub shell.
+    return { ...v2PictureFields({ fileName: 'profile.png' }), files };
+  }
+  return profileTextPayload(CARD_DOWN.content);
+}
+
+// A /profile-family text answer in the new style (Surface 15): the
+// same words as container text. The content mirror stays on the
+// payload: the profile hub shell reads the PROFILE_TEXTS answers out
+// of content, unchanged.
+function profileTextPayload(text) {
+  const payload = { ...v2TextFields({ lines: [text] }), content: text };
+  // No files field: the hub shell reads a missing files field as
+  // "no picture" and passes the answer through, exactly as it did
+  // with the classic content-only answers.
+  delete payload.files;
+  return payload;
 }
 
 async function handleProfileCommand(message, args) {
@@ -4101,7 +4195,10 @@ async function slashReply(interaction, payloadPromise, names = []) {
   // Defer failed (usually an expired interaction): editReply would fail
   // too, so bail instead of answering into the void.
   if (!deferred) return;
-  await interaction.editReply(cold ? { ...payload, content: payload.content || '' } : payload).catch((e) => {
+  // A new-style payload (Surface 15) never takes a content field
+  // beside its flag; the cold path's loading line is cleared by the
+  // container edit itself.
+  await interaction.editReply(cold && !(payload && payload.flags) ? { ...payload, content: payload.content || '' } : payload).catch((e) => {
     console.error('[slashReply] edit failed:', e && e.message);
   });
 }
@@ -6428,4 +6525,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, v2TextFields, v2PictureFields, profileTextPayload, CARD_DOWN_FOOTER, HOUSE_RED, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };

@@ -182,40 +182,48 @@ async function main() {
     portraitUrl: 'https://osrsfitness.oathforsaken.cc/api/public/portrait/look/1050-0-0-0-0-0-0-0.png',
   };
   const withLook = character.cardPayload(record, { stats: { rsn: 'MainName', totalLevel: 1500, combat: 100, totalXp: 12345678 } });
-  const cardJson = withLook.embeds[0].toJSON();
-  assert.strictEqual(cardJson.image.url, 'https://osrsfitness.oathforsaken.cc/api/public/portrait/look/1050-0-0-0-0-0-0-0.png', 'card uses the Worker portraitUrl');
-  assert.strictEqual(cardJson.fields.length, 3, 'stats header fields');
-  assert.deepStrictEqual(cardJson.fields.map((f) => f.value), ['1500', '100', '12,345,678'], 'fields carry the WOM numbers, XP comma-formatted');
-  assert.strictEqual(withLook.components[0].components[0].data.custom_id, 'char:edit', 'own card carries the Edit button');
+  // Card style (Surface 15): the card stands in the new style; its
+  // words and portrait ride the container.
+  const cardJson = withLook.components[0].toJSON();
+  const cardText = cardJson.components.filter((x) => x.type === 10).map((x) => x.content).join('\n');
+  const cardGallery = cardJson.components.find((x) => x.type === 12);
+  assert.strictEqual(cardGallery.items[0].media.url, 'https://osrsfitness.oathforsaken.cc/api/public/portrait/look/1050-0-0-0-0-0-0-0.png', 'card uses the Worker portraitUrl');
+  assert.ok(cardText.includes('**Total level:** 1500') && cardText.includes('**Combat:** 100') && cardText.includes('**Total XP:** 12,345,678'), 'stats lines carry the WOM numbers, XP comma-formatted');
+  const cardRows = cardJson.components.filter((x) => x.type === 1);
+  assert.strictEqual(cardRows[0].components[0].custom_id, 'char:edit', 'own card carries the Edit button');
   // The regression the owner hit: the record itself carries the fitness
   // starter floor (33 / 3 / 1,154). Without a WOM read the card must
   // show NO stats block — those numbers can never reach the card.
   const floor = character.cardPayload({ ...record, totalLevel: 33, combat: 3, totalXp: 1154 });
-  assert.strictEqual(floor.embeds[0].toJSON().fields, undefined, 'fitness snapshot numbers never render as the stats block');
+  const floorText = floor.components[0].toJSON().components.filter((x) => x.type === 10).map((x) => x.content).join('\n');
+  assert.ok(!floorText.includes('Total level'), 'fitness snapshot numbers never render as the stats block');
   const floorWithStats = character.cardPayload(
     { ...record, totalLevel: 33, combat: 3, totalXp: 1154 },
     { stats: { rsn: 'MainName', totalLevel: 1500, combat: 100, totalXp: 12345678 } },
   );
-  assert.deepStrictEqual(floorWithStats.embeds[0].toJSON().fields.map((f) => f.value), ['1500', '100', '12,345,678'], 'when both exist, only the WOM numbers render');
+  const fwsText = floorWithStats.components[0].toJSON().components.filter((x) => x.type === 10).map((x) => x.content).join('\n');
+  assert.ok(fwsText.includes('**Total level:** 1500') && fwsText.includes('**Total XP:** 12,345,678') && !fwsText.includes('**Total level:** 33'), 'when both exist, only the WOM numbers render');
   const stranger = character.cardPayload({ exists: false }, { self: false });
-  assert.strictEqual(stranger.components.length, 0, 'no Edit button on someone else\'s card');
-  assert.ok(stranger.embeds[0].toJSON().image.url.endsWith('/portrait/default.png'), 'no record = default portrait');
+  const strangerJson = stranger.components[0].toJSON();
+  assert.ok(!JSON.stringify(strangerJson).includes('char:edit'), 'no Edit button on someone else\'s card');
+  assert.ok(strangerJson.components.find((x) => x.type === 12).items[0].media.url.endsWith('/portrait/default.png'), 'no record = default portrait');
 
   // --- editor payloads ---
   const s = character.newSession('111111111111111111', { outfit: [1050, 0, 0, 0, 0, 0, 0, 0], design: null, pet: null }, cat);
+  const edRows = (p) => p.components[0].toJSON().components.filter((x) => x.type === 1);
   const gear = character.editorPayload(s, cat);
-  assert.strictEqual(gear.components.length, 4, 'gear section: section+slot+piece+actions rows');
-  const pieceRow = gear.components[2].components[0];
-  assert.ok(pieceRow.toJSON().options.some((o) => o.value === '1050'), 'piece select offers the slot items');
+  assert.strictEqual(edRows(gear).length, 4, 'gear section: section+slot+piece+actions rows');
+  const pieceRow = edRows(gear)[2].components[0];
+  assert.ok(pieceRow.options.some((o) => o.value === '1050'), 'piece select offers the slot items');
   s.section = 'style';
   const style = character.editorPayload(s, cat);
-  assert.strictEqual(style.components.length, 5, 'style section fits the five-row limit');
+  assert.strictEqual(edRows(style).length, 5, 'style section fits the five-row limit');
   s.section = 'colours';
-  assert.strictEqual(character.editorPayload(s, cat).components.length, 4, 'colours section rows');
+  assert.strictEqual(edRows(character.editorPayload(s, cat)).length, 4, 'colours section rows');
   s.section = 'pet';
   const petPayload = character.editorPayload(s, cat);
-  const petSelect = petPayload.components[1].components[0];
-  assert.deepStrictEqual(petSelect.toJSON().options.map((o) => o.value), ['0', '13262', '13178', '9955'], 'pet select = No pet + owned pets only (catalogue order intersect)');
+  const petSelect = edRows(petPayload)[1].components[0];
+  assert.deepStrictEqual(petSelect.options.map((o) => o.value), ['0', '13262', '13178', '9955'], 'pet select = No pet + owned pets only (catalogue order intersect)');
   assert.strictEqual(character.getSession(s.token, '222222222222222222'), null, 'session refuses a different user');
   assert.ok(character.getSession(s.token, '111111111111111111'), 'session opens for its owner');
 
@@ -245,7 +253,7 @@ async function main() {
   assert.strictEqual(body.pet, 13178);
   assert.deepStrictEqual(body.outfit, [], 'empty outfit sends an empty id list (the Worker validates an array of item ids)');
   assert.strictEqual(body.design, null, 'default design sends null');
-  assert.ok(updated && /Saved/.test(updated.content), 'save confirms in place');
+  assert.ok(updated && /Saved/.test(JSON.stringify(updated.components[0].toJSON())), 'save confirms in place');
 
   // --- the outfit wire shape: an array of the worn item ids, nothing else ---
   // The Worker's normaliseOutfit accepts ONLY an array of known item ids:
@@ -343,11 +351,11 @@ async function main() {
     assert.deepStrictEqual(character.offered(weapons, 8864).map((i) => i.id).sort(), [4151, 8864], '...but the worn one stays visible');
     const s5 = character.newSession('111111111111111111', draft, c2);
     s5.section = 'colours';
-    const labels = JSON.stringify(character.editorPayload(s5, c2).components.map((r) => r.toJSON()));
+    const labels = JSON.stringify(character.editorPayload(s5, c2).components[0].toJSON());
     assert.ok(labels.includes('"label":"Dark brown"'), 'a named colour shows its name');
     assert.ok(labels.includes('"label":"Colour 2"'), 'an unnamed colour keeps the numbered label');
     s5.section = 'style'; s5.stylePart = 'hair';
-    const styleLabels = JSON.stringify(character.editorPayload(s5, c2).components.map((r) => r.toJSON()));
+    const styleLabels = JSON.stringify(character.editorPayload(s5, c2).components[0].toJSON());
     assert.ok(styleLabels.includes('"label":"Mohawk"') && !styleLabels.includes('Afro (variant)'), 'the style picker does not list the hat variant');
   }
 

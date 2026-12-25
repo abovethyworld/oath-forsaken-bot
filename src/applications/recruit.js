@@ -1503,6 +1503,26 @@ function buildApplyStatsEmbed(guildId, days) {
   return embed;
 }
 
+// The Application Stats answer in the new card style (Surface 15 of
+// the card-style run; Surfaces 2 and 11 left this private reply for
+// its own call): one house-red container, the title as the heading,
+// the stats words as container text, word for word. The words come
+// from buildApplyStatsEmbed, the single source, read back as JSON so
+// the two forms can never drift. Returns null when the embed does.
+function buildApplyStatsPayload(guildId, days) {
+  const embed = buildApplyStatsEmbed(guildId, days);
+  if (!embed) return null;
+  const json = embed.toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${json.title}`));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(json.description));
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+  };
+}
+
 module.exports = {
   handleApplyButton,
   handleModalSubmit,
@@ -1517,6 +1537,7 @@ module.exports = {
   stampStarterCard,
   repostApplicationPanel,
   buildApplyStatsEmbed,
+  buildApplyStatsPayload,
   handleApplicantLeave,
   recoverIncompleteDecisions,
   // Exported for the smoke checks and the local flow sim.

@@ -338,11 +338,33 @@ async function helpCommand(interaction) {
   scheduleEphemeralDelete(interaction);
 }
 
+// The setup card in the new card style (Dec 25, 2026, Surface 15 of
+// the card-style run, named for this surface by Surface 9): one red
+// container, the title as the heading, the guide words as text in
+// their standing order (one text block per part, the parts the embed
+// joined with blank lines), a divider, then the same buttons inside
+// the frame. The words come from setupEmbed, the single source, read
+// back as JSON so the two forms can never drift.
+function setupPayload() {
+  const embed = setupEmbed().toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${embed.title}`));
+  for (const part of String(embed.description || '').split('\n\n')) {
+    if (part) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(part));
+  }
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(setupButtons());
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+  };
+}
+
 async function handleHelpButton(interaction) {
   if (interaction.customId !== 'help:setup') return;
   await interaction.reply({
-    embeds: [setupEmbed()],
-    components: [setupButtons()],
+    ...setupPayload(),
     ephemeral: true,
   });
   scheduleEphemeralDelete(interaction);
@@ -357,4 +379,4 @@ const commands = [
   },
 ];
 
-module.exports = { commands, handleHelpButton, setCommandIds, menuEmbed, menuButtons, menuPayload, THUMBNAIL_SIZE_MEDIUM_RESPONSIVE, MEMBER_GROUPS };
+module.exports = { commands, handleHelpButton, setCommandIds, menuEmbed, menuButtons, menuPayload, setupEmbed, setupButtons, setupPayload, THUMBNAIL_SIZE_MEDIUM_RESPONSIVE, MEMBER_GROUPS };

@@ -117,6 +117,13 @@ function press(customId, { components = [], user = OWNER, values, field } = {}) 
   return ix;
 }
 const rowsOf = (p) => ((p && p.components) || []).map((r) => r.toJSON());
+// Card style (Surface 15): a card-down note stands as container text.
+const noteText = (p) => {
+  const c = p && p.components && p.components[0];
+  if (!c) return '';
+  const j = c.toJSON ? c.toJSON() : c;
+  return (j.components || []).filter((x) => x.type === 10).map((x) => x.content).join('\n');
+};
 const ids = (p) => rowsOf(p).flatMap((r) => r.components.map((c) => c.custom_id || ''));
 const has = (p, prefix) => ids(p).some((i) => i.startsWith(prefix));
 const find = (p, prefix) => ids(p).find((i) => i.startsWith(prefix));
@@ -190,17 +197,17 @@ test('the plain version reaches the presser from the driest list, the way back a
   world.cardDown = true;
   const pick = press('drypick:uniques:Player_1', { values: ['b:zulrah'] });
   await S.handleDryPickSelect(pick);
-  assert.match(pick.note.embeds[0].data.description, /Kill count/);
+  assert.match(noteText(pick.note), /Kill count/);
   const back = press('lbback:kc:zulrah:Player_1');
   await S.handleLbBackButton(back);
-  assert.match(back.note.embeds[0].data.description, /500/);
+  assert.match(noteText(back.note), /500/);
   const refresh = press('refresh:kc:zulrah:Player_1');
   const file = `/tmp/refresh-test-${process.pid}.json`;
   try {
     await S.handleRefreshButton(refresh, { file, updateFn: async () => true });
   } finally { fs.rmSync(file, { force: true }); }
   assert.ok(!refresh.edited, 'the card is left alone');
-  assert.match(refresh.note.embeds[0].data.description, /500/);
+  assert.match(noteText(refresh.note), /500/);
   assert.match(refresh.card.content, /could not be redrawn/);
   assert.doesNotMatch(refresh.card.content, /^Refreshed/);
 });

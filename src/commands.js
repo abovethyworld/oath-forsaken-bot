@@ -133,6 +133,27 @@ async function buildBotStatusEmbed() {
   return embed;
 }
 
+// The Bot status answer in the new card style (Surface 15 of the
+// card-style run): one house-red container, the title as the heading,
+// and the five field blocks as labelled text, word for word. The
+// words come from buildBotStatusEmbed, the single source, read back
+// as JSON so the two forms can never drift.
+async function buildBotStatusPayload() {
+  const {
+    ContainerBuilder, TextDisplayBuilder, MessageFlags,
+  } = require('discord.js');
+  const embed = (await buildBotStatusEmbed()).toJSON();
+  const container = new ContainerBuilder().setAccentColor(0xA31621);
+  const blocks = [`## ${embed.title}`];
+  for (const f of embed.fields || []) blocks.push(`**${f.name}**\n${f.value}`);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(blocks.join('\n\n').slice(0, 4000)));
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+  };
+}
+
 // The Dec 14, 2026 restructure (owner order): exactly twelve
 // slash commands remain - the ten showoff card commands, /help and
 // /activity. /setup, /panel-text and /comp-roster were removed
@@ -178,4 +199,4 @@ async function handleCommand(interaction) {
   await cmd.run(interaction);
 }
 
-module.exports = { commands, handleCommand, buildBotStatusEmbed };
+module.exports = { commands, handleCommand, buildBotStatusEmbed, buildBotStatusPayload };

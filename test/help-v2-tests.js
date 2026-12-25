@@ -96,15 +96,21 @@ test('help command: the reply is private, new style, no embeds', async () => {
   if (hasFiles) assert.strictEqual(replied.files[0].name, 'help.png');
 });
 
-test('setup card: the View Setup Guide answer keeps its old shape and words', async () => {
+test('setup card: the View Setup Guide answer stands in the new style with its words (Surface 15)', async () => {
   let replied = null;
   const ix = { customId: 'help:setup', reply: async (p) => { replied = p; }, deleteReply: async () => {} };
   await guide.handleHelpButton(ix);
   assert.ok(replied, 'the button answered');
-  assert.strictEqual(replied.flags, undefined, 'no new-style flag on the setup card');
+  assert.strictEqual(replied.flags, 32768, 'the setup card carries the new-style flag');
   assert.strictEqual(replied.ephemeral, true);
-  assert.strictEqual(replied.embeds.length, 1, 'the setup card is still one embed');
-  assert.strictEqual(replied.embeds[0].toJSON().title, '⛧ Getting started with Oath Forsaken ⛧');
+  assert.deepStrictEqual(replied.embeds, [], 'no embeds on the setup card');
+  const c = replied.components[0].toJSON();
+  assert.strictEqual(c.type, 17, 'one container');
+  assert.strictEqual(c.accent_color, 0xA31621, 'the frame is house red');
+  const all = c.components.filter((x) => x.type === 10).map((x) => x.content).join('\n');
+  assert.ok(all.startsWith('## ⛧ Getting started with Oath Forsaken ⛧'), 'the title stands as the heading');
+  const ids = c.components.filter((x) => x.type === 1).flatMap((r) => r.components.map((b) => b.custom_id || b.url));
+  assert.deepStrictEqual(ids, ['team:rsn', 'https://oathforsaken.cc/guide/', 'https://oathforsaken.cc/guide/safety/', 'https://oathforsaken.cc/guide/setup-droptracker/']);
 });
 
 (async () => { for (const t of queue) await t(); console.log(`\n${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0); })();

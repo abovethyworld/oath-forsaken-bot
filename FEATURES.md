@@ -106,7 +106,8 @@ branch quietly reading or writing one of these without saying so.
    every linked name with the active one marked, never the
    active name alone. The writer moved out of `src/teams.js`,
    but `src/teams.js` itself is still a ~3,963-line file holding the
-   entire team finder, with the RSN re-export shim inside it
+   entire team finder (its panel, listings, and settings popup stand
+   in the new card style since Surface 15), with the RSN re-export shim inside it
    (~lines 355-362); 19 files in `src/` still require
    `src/teams.js`. No importer has been migrated off it yet. The
   `links-reconcile` job re-checks verified links and held posts
@@ -144,7 +145,7 @@ shortcuts. Files: `src/cards/showoff.js`, `src/cards/gains.js`, `src/cards/luck.
 RuneProfile cache, gains snapshots (kept by the `gains-snapshot`
 and `wom-gains` jobs), luck files (kept by the `luck-refresh`
 job), per-user card defaults. Connects to: WOM API, RuneProfile API, the card service
-(draws the pictures; plain embeds if it is down). Render engine:
+(draws the pictures; the same words as container text in the new card style if it is down, Surface 15). Render engine:
 the card service lives in this repo at
 `services/card-service/card_service.py` (the source of truth),
 running live as `/opt/oath-forsaken-bot/services/card-service/card_service.py`
@@ -157,7 +158,10 @@ it with `services/card-service/deploy-card-service.sh`.
 Command: /character (card + maker). Files: `src/character/character.js`. Pet sets
 sync from RuneProfile (`pet-sync` job). Connects to: the clan
 website's character service, which holds the character records
-(moved clan-side in the Dec 22, 2026 untwine).
+(moved clan-side in the Dec 22, 2026 untwine). The card, the maker,
+and the Save/Cancel answers stand in the new card style (Surface 15):
+the name and stat lines as text, the portrait in the gallery, the
+buttons inside the frame.
 
 ### 3. Guide
 Command: /help. Files: `src/guide/guide.js`, `src/guide/panel-text.js`. Wording source is
@@ -165,7 +169,9 @@ the bundled `src/guide/guide-content.json` plus panel-text overrides. The menu a
 the new card style (Components V2 container, house red): the banner picture in the gallery
 slot when the card service answers, the clan logo as a Section thumbnail at the responsive
 size (Medium Responsive) beside the title and intro, the command groups as text, and the
-same buttons inside the frame. The setup card behind View Setup Guide keeps its embed shape.
+same buttons inside the frame. The setup card behind View Setup Guide stands in the same
+new card style (Surface 15): its title as the heading, its words as text, its four buttons
+inside the frame.
 
 ### 4. Applications
 Panel: Join as Member / Join as Guest. Files: `src/applications/recruit.js`,

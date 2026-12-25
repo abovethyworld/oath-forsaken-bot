@@ -351,8 +351,10 @@ function fallbackLines(data) {
 // surface's exact words as container text, never an embed. The
 // fallback's words still come from showoff.cardDownEmbed (the shared
 // builder stays the source of its footer line for the other card
-// commands, unchanged): when it builds an embed, its title, lines,
-// and footer line are read back and carried as text; when it has
+// commands): when it builds a classic embed (a test fake may), its
+// title, lines, and footer line are read back and carried as text;
+// since Surface 15 it builds the new style itself, and its footer
+// line is read back from its container's small foot line; when it has
 // nothing to show it returns the shared card-down line, which stands
 // as container text here (a content field cannot ride beside the
 // new-style flag; Discord rejects the pairing live).
@@ -371,6 +373,22 @@ async function compCardPayload(data, userId, deps = {}) {
   if (down && Array.isArray(down.embeds) && down.embeds.length) {
     const embed = down.embeds[0].toJSON();
     const footLine = embed.footer && embed.footer.text ? embed.footer.text : null;
+    return buildPayload(data, { rows, footLine });
+  }
+  // Card style (Surface 15): the shared card-down builder now answers
+  // in the new style itself, so its footer line rides as the small
+  // line at the foot of its container. Read it back from there; the
+  // comp hub's own words and shape stand exactly as this surface
+  // left them.
+  if (down && down.flags && Array.isArray(down.components) && down.components.length) {
+    let footLine = null;
+    try {
+      const json = down.components[0].toJSON();
+      for (const part of json.components || []) {
+        const text = part && typeof part.content === 'string' ? part.content : '';
+        if (text.startsWith('-# ')) footLine = text.slice(3);
+      }
+    } catch { /* no footer read: the hub's text form stands without it */ }
     return buildPayload(data, { rows, footLine });
   }
   const line = down && typeof down.content === 'string' && down.content.trim()

@@ -14,6 +14,12 @@ const {
   TextInputStyle,
   PermissionFlagsBits,
   AttachmentBuilder,
+  ContainerBuilder,
+  TextDisplayBuilder,
+  SeparatorBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
   escapeMarkdown,
 } = require('discord.js');
 const fs = require('fs');
@@ -1030,6 +1036,77 @@ function buildTeamEmbed(team, opts) {
   return new EmbedBuilder().setColor(ZAMORAK_RED).setTitle(teamTitle(team)).setDescription(clampDesc(lines.join('\n'))).setTimestamp();
 }
 
+// Card style (Surface 15 of the card-style run): the Find a Team
+// family's posts stand in Discord's new card style — one house-red
+// container carrying the Components V2 flag, no embeds, and never a
+// content field beside the flag. The words come from each surface's
+// embed builder, read back as JSON so the forms can never drift: the
+// title stands as the heading, the description as text under it, a
+// divider, then the surface's button rows inside the frame. A payload
+// that can land as an edit carries embeds: [] so a classic post's
+// standing embeds are cleared on the converting edit.
+const HOUSE_RED = 0xA31621;
+
+function embedToContainer(json, { firstText = null, imageName = null, rows = [] } = {}) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (firstText) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(String(firstText).slice(0, 4000)));
+  }
+  const body = [];
+  if (json.title) body.push(`## ${json.title}`);
+  if (json.description) body.push(json.description);
+  if (body.length) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(body.join('\n').slice(0, 4000)));
+  }
+  if (imageName) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL(`attachment://${imageName}`),
+    ));
+  }
+  if (json.timestamp) {
+    const unix = Math.floor(new Date(json.timestamp).getTime() / 1000);
+    if (Number.isFinite(unix)) {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# <t:${unix}:f>`));
+    }
+  }
+  if (rows.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...rows);
+  }
+  return container;
+}
+
+function v2Payload(container, extra = {}) {
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    embeds: [],
+    components: [container],
+    ...extra,
+  };
+}
+
+// The team listing post in the new style: the role ping line as the
+// frame's first text (its mention carried by allowedMentions, the
+// Surface 12 shape), the listing words from buildTeamEmbed, the
+// party-board picture in the gallery slot when the board draws, the
+// timestamp small at the foot, and the listing buttons inside the
+// frame. opts: { file, pingRoleId } — the ping line and its mention
+// ride only on the first post, never on a refresh edit.
+function listingPayload(team, { file = null, pingRoleId = null } = {}) {
+  const json = buildTeamEmbed(team, { hideSignedUp: !!file }).toJSON();
+  const container = embedToContainer(json, {
+    firstText: pingRoleId ? `<@&${pingRoleId}>` : null,
+    imageName: file ? 'party-board.png' : null,
+    rows: buildListingComponents(team),
+  });
+  const payload = v2Payload(container, {
+    files: file ? [file] : [],
+    allowedMentions: pingRoleId ? { roles: [pingRoleId] } : { parse: [] },
+  });
+  if (!file) payload.attachments = [];
+  return payload;
+}
+
 function shortName(name, max = 24) {
   return name.length > max ? `${name.slice(0, max - 1)}…` : name;
 }
@@ -1149,33 +1226,29 @@ function sizeOptionsFor(activity) {
 }
 
 function teamPanelPayload() {
-  return {
-    embeds: [
-      new EmbedBuilder()
-        .setColor(ZAMORAK_RED)
-        .setTitle('⛧ Find a Team ⛧')
-        .setDescription(
-          'Press Create Team, pick an activity, set it up, post it. Teams show up in <#' + teamListingsChannelId() + '>.\n\n' +
-          '⛧ Link RSN ⛧\n' +
-          'Link your RSN once. Your stats show on the team board, pulled from Wise Old Man.\n\n' +
-          '⛧ My Spec Weapons ⛧\n' +
-          'Press the spec weapons you own, so teams can see what you bring.\n\n' +
-          '⛧ Settings ⛧\n' +
-          'Your defaults: Region, Party Hub, FC, World, Board Style.\n\n' +
-          '⛧ My Teams ⛧\n' +
-          'See your open teams and jump back to them.'
-        ),
-    ],
-    components: [
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('team:create').setLabel('Create Team').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('teamparty')),
-        new ButtonBuilder().setCustomId('team:rsn').setLabel('Link RSN').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('rsnlink')),
-        new ButtonBuilder().setCustomId('team:specs').setLabel('My Spec Weapons').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('myspecs')),
-        new ButtonBuilder().setCustomId('team:settings').setLabel('Settings').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('teamsettings')),
-        new ButtonBuilder().setCustomId('team:myteams').setLabel('My Teams').setStyle(ButtonStyle.Secondary).setEmoji('📋')
-      ),
-    ],
-  };
+  const json = new EmbedBuilder()
+    .setColor(ZAMORAK_RED)
+    .setTitle('⛧ Find a Team ⛧')
+    .setDescription(
+      'Press Create Team, pick an activity, set it up, post it. Teams show up in <#' + teamListingsChannelId() + '>.\n\n' +
+      '⛧ Link RSN ⛧\n' +
+      'Link your RSN once. Your stats show on the team board, pulled from Wise Old Man.\n\n' +
+      '⛧ My Spec Weapons ⛧\n' +
+      'Press the spec weapons you own, so teams can see what you bring.\n\n' +
+      '⛧ Settings ⛧\n' +
+      'Your defaults: Region, Party Hub, FC, World, Board Style.\n\n' +
+      '⛧ My Teams ⛧\n' +
+      'See your open teams and jump back to them.'
+    )
+    .toJSON();
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('team:create').setLabel('Create Team').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('teamparty')),
+    new ButtonBuilder().setCustomId('team:rsn').setLabel('Link RSN').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('rsnlink')),
+    new ButtonBuilder().setCustomId('team:specs').setLabel('My Spec Weapons').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('myspecs')),
+    new ButtonBuilder().setCustomId('team:settings').setLabel('Settings').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('teamsettings')),
+    new ButtonBuilder().setCustomId('team:myteams').setLabel('My Teams').setStyle(ButtonStyle.Secondary).setEmoji('📋')
+  );
+  return v2Payload(embedToContainer(json, { rows: [row] }));
 }
 
 // ─── Settings popup: per-user defaults (region, hub, world, board style) ──
@@ -1192,35 +1265,33 @@ function settingsPanelPayload(userId, isStaffUser = false) {
   const rsnEntry = getRsnEntry(userId);
   const altCount = Math.max(0, rsnEntry.rsns.length - 1);
   const rsnLabel = rsnEntry.active ? rsnEntry.active + (altCount ? ` (+${altCount} alt${altCount > 1 ? 's' : ''})` : '') : 'not set';
-  return {
-    embeds: [
-      new EmbedBuilder()
-        .setColor(ZAMORAK_RED)
-        .setTitle('⛧ Team Settings ⛧')
-        .setDescription(
-          'Your defaults. New teams you post use these.\n\n' +
-          `🌍 Region: ${regionLabel}\n` +
-          `${emojiTag('partyhub')} Party Hub: ${d.partyHub || 'not set'}\n` +
-          `${emojiTag('fcchat')} FC: ${d.fc || 'not set'}\n` +
-          `🌐 World: ${d.world || 'not set'}\n` +
-          `📊 Board: ${boardLabel}\n` +
-          `⚔️ RSN: ${rsnLabel}`
-        ),
-    ],
-    components: [
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('team:defregion').setLabel('Set Region').setStyle(ButtonStyle.Danger),
-        new ButtonBuilder().setCustomId('team:defhub').setLabel('Party Hub').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('partyhub')),
-        new ButtonBuilder().setCustomId('team:deffc').setLabel('Set FC').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('fcchat')),
-        new ButtonBuilder().setCustomId('team:defworld').setLabel('Set World').setStyle(ButtonStyle.Danger),
-        new ButtonBuilder().setCustomId('team:boardmode').setLabel(`Board: ${boardLabel}`).setStyle(ButtonStyle.Danger)
-      ),
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('team:rsnswitch').setLabel('Switch RSN').setStyle(ButtonStyle.Danger).setEmoji('⚔️'),
-        ...(isStaffUser ? [new ButtonBuilder().setCustomId('team:clearall').setLabel('Clear All Teams').setStyle(ButtonStyle.Danger).setEmoji('🗑️')] : [])
-      ),
-    ],
-  };
+  const json = new EmbedBuilder()
+    .setColor(ZAMORAK_RED)
+    .setTitle('⛧ Team Settings ⛧')
+    .setDescription(
+      'Your defaults. New teams you post use these.\n\n' +
+      `🌍 Region: ${regionLabel}\n` +
+      `${emojiTag('partyhub')} Party Hub: ${d.partyHub || 'not set'}\n` +
+      `${emojiTag('fcchat')} FC: ${d.fc || 'not set'}\n` +
+      `🌐 World: ${d.world || 'not set'}\n` +
+      `📊 Board: ${boardLabel}\n` +
+      `⚔️ RSN: ${rsnLabel}`
+    )
+    .toJSON();
+  const rows = [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('team:defregion').setLabel('Set Region').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId('team:defhub').setLabel('Party Hub').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('partyhub')),
+      new ButtonBuilder().setCustomId('team:deffc').setLabel('Set FC').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('fcchat')),
+      new ButtonBuilder().setCustomId('team:defworld').setLabel('Set World').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId('team:boardmode').setLabel(`Board: ${boardLabel}`).setStyle(ButtonStyle.Danger)
+    ),
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('team:rsnswitch').setLabel('Switch RSN').setStyle(ButtonStyle.Danger).setEmoji('⚔️'),
+      ...(isStaffUser ? [new ButtonBuilder().setCustomId('team:clearall').setLabel('Clear All Teams').setStyle(ButtonStyle.Danger).setEmoji('🗑️')] : [])
+    ),
+  ];
+  return v2Payload(embedToContainer(json, { rows }));
 }
 
 // ─── RSN switching: link alts, pick the active name for team boards ──
@@ -1946,22 +2017,16 @@ async function finalizeCreation(interaction, creation) {
   await interaction.update({ content: 'Posting your team...', components: [] }).catch(() => {});
 
   const roleId = activityRoleId(creation.activity);
-  const content = roleId ? `<@&${roleId}>` : null;
   let msg;
   let board = null;
   try {
     team.channelId = channel.id;
     board = await partyBoardFile(team, interaction.client).catch(() => null);
     const file = board ? board.file : null;
-    const embed = buildTeamEmbed(team, { hideSignedUp: !!file });
-    if (file) embed.setImage('attachment://party-board.png');
-    msg = await channel.send({
-      content,
-      allowedMentions: roleId ? { roles: [roleId] } : { parse: [] },
-      embeds: [embed],
-      components: buildListingComponents({ ...team, messageId: 'pending' }),
-      files: file ? [file] : [],
-    });
+    msg = await channel.send(listingPayload(
+      { ...team, messageId: 'pending' },
+      { file, pingRoleId: roleId },
+    ));
   } catch (err) {
     console.error('Team post failed:', err.message);
     await interaction.followUp({ content: 'Could not post that team. Tell staff.', ephemeral: true }).catch(() => {});
@@ -1985,8 +2050,13 @@ async function finalizeCreation(interaction, creation) {
     return;
   }
 
-  // Patch the buttons with the real message id now that we have it.
-  await msg.edit({ components: buildListingComponents(team) }).catch((err) => console.warn('Team button patch failed:', err.message));
+  // Patch the buttons with the real message id now that we have it:
+  // the full converted payload rebuilt, the ping line's words kept
+  // as the frame's first text with its mention suppressed on the edit.
+  const patchPayload = listingPayload(team, { file: board ? board.file : null });
+  delete patchPayload.files;
+  delete patchPayload.attachments;
+  await msg.edit(patchPayload).catch((err) => console.warn('Team button patch failed:', err.message));
 
   if (board && board.staleRsns.length) {
     // Board drew with expired stats; refresh behind it without blocking.
@@ -3485,12 +3555,11 @@ async function renderListing(client, team) {
     return null;
   });
   const file = board ? board.file : null;
-  const embed = buildTeamEmbed(team, { hideSignedUp: !!file });
-  const payload = { embeds: [embed], components: buildListingComponents(team), files: file ? [file] : [] };
-  // No board this time: clear attachments so a stale board image from a
-  // previous refresh does not stay under the new embed.
-  if (!file) payload.attachments = [];
-  if (file) embed.setImage('attachment://party-board.png');
+  // The converted payload (Surface 15): embeds: [] inside it clears a
+  // pre-style listing's standing embed on this first refresh edit, and
+  // attachments: [] (set by listingPayload when no board draws) clears
+  // a stale board image from a previous refresh.
+  const payload = listingPayload(team, { file });
   await msg.edit(payload).catch((err) => console.warn('Team refresh failed:', err.message));
   if (board && board.staleRsns.length) {
     // Board drew with expired stats; refresh behind it without blocking.
@@ -3901,6 +3970,7 @@ module.exports = {
   REGIONS,
   buildTeamEmbed,
   buildListingComponents,
+  listingPayload,
   teamPanelPayload,
   settingsPanelPayload,
   rsnSwitchPayload,

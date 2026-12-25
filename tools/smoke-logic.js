@@ -98,12 +98,27 @@ function ok(name, cond, extra) {
   else { fail++; fails.push(name); console.log('FAIL', name, extra || ''); }
 }
 function compsOf(payload) {
-  return (payload.components || []).map((r) => {
+  let rows = payload.components || [];
+  // Card style: buttons ride inside the one container; read its rows.
+  if (rows.length === 1 && rows[0] && rows[0].toJSON && rows[0].toJSON().type === 17) {
+    rows = rows[0].toJSON().components.filter((x) => x.type === 1);
+    return rows.map((j) => (j.components || []).map((c) => ({
+      id: c.custom_id || '', label: c.label || c.placeholder || '', style: c.style, url: c.url || '',
+    })));
+  }
+  return rows.map((r) => {
     const j = r.toJSON ? r.toJSON() : r;
     return (j.components || []).map((c) => ({
       id: c.custom_id || '', label: c.label || c.placeholder || '', style: c.style,
     }));
   });
+}
+function textsOf(payload) {
+  const rows = payload.components || [];
+  if (rows.length === 1 && rows[0] && rows[0].toJSON) {
+    return rows[0].toJSON().components.filter((x) => x.type === 10).map((x) => x.content).join('\n');
+  }
+  return '';
 }
 function flat(p) { return compsOf(p).flat(); }
 function pickOptionCount(payload, prefix) {
@@ -1745,8 +1760,7 @@ function sec(name) {
   setupIx.deleteReply = async () => {};
   await GD.handleHelpButton(setupIx);
   const setupPayload = setupIx.replied;
-  const setupDesc = setupPayload && setupPayload.embeds && setupPayload.embeds[0]
-    && setupPayload.embeds[0].data.description;
+  const setupDesc = setupPayload ? textsOf(setupPayload) : '';
   ok('help: setup card renders the getting-started steps + scam line',
     !!setupDesc && setupPayload.ephemeral === true
       && setupDesc.includes('1. Link your RSN.')
@@ -1851,8 +1865,7 @@ function sec(name) {
       const ix2 = fakeIx('help:setup');
       ix2.deleteReply = async () => {};
       await GD2.handleHelpButton(ix2);
-      const desc2 = ix2.replied && ix2.replied.embeds && ix2.replied.embeds[0]
-        && ix2.replied.embeds[0].data.description;
+      const desc2 = ix2.replied ? textsOf(ix2.replied) : '';
       ok('help: a data-dir guide shadow is never served',
         !!desc2 && !desc2.includes('SHADOW TEXT') && desc2.includes('1. Link your RSN.'),
         desc2 ? desc2.slice(0, 120) : 'no reply');
@@ -3801,7 +3814,7 @@ function sec(name) {
     ok('B3: young-account flag carries parse: []', /log\.send\(\{ content: flag\.text, allowedMentions: \{ parse: \[\] \} \}\)/.test(ixs));
     ok('B4: CC pings name the one role, no parse roles', !cc.includes("parse: ['roles']") && cc.split('allowedMentions: { roles: [CC_UPDATER_ROLE_ID] }').length >= 3);
     ok('B6: bump tap within 10 min is not counted', bt.includes('BUMP_DEDUPE_MS = 10 * 60 * 1000') && bt.includes('That bump is already logged <t:'));
-    ok('B8: team post pings only its activity role', tm.includes('allowedMentions: roleId ? { roles: [roleId] } : { parse: [] }'));
+    ok('B8: team post pings only its activity role', tm.includes('allowedMentions: pingRoleId ? { roles: [pingRoleId] } : { parse: [] }'));
     ok('B8: team create cooldown, 2 minutes, ephemeral denial', tm.includes('TEAM_CREATE_COOLDOWN_MS = 2 * 60 * 1000') && tm.includes('Slow down. One team post every 2 minutes.') && tm.indexOf('teamCreateCooldowns.set(cdUser') < tm.indexOf('Posting your team...'));
     ok('B14: archived or locked ticket thread is stale', tk.includes('!existing.archived && !existing.locked'));
     ok('B16: decision recorded and checked in applications.json', rc.includes('__decided') && rc.split('isThreadDecided(interaction.guildId, thread)').length === 4 && rc.includes('markThreadDecided('));
