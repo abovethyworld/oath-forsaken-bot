@@ -1,6 +1,6 @@
 // Google Calendar → Discord event embed (bot idea #11).
 // Reads the public "Oath Forsaken Event Calendar" via API key,
-// posts a Zamorak-themed 2-week agenda embed in #event-calendar.
+// posts a Zamorak-themed 30-day agenda in #event-calendar.
 // Refreshes daily + on the Staff Controls "Calendar sync" button
 // (the /calendar-sync command was retired in the Dec 10, 2026
 // command cleanup; the button sat on Owner Controls for a day,
@@ -11,6 +11,14 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ContainerBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
+  SectionBuilder,
+  SeparatorBuilder,
+  TextDisplayBuilder,
+  ThumbnailBuilder,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -161,6 +169,100 @@ function buildEmbed(events, thumbnailUrl = THUMBNAIL_URL, bannerUrl = BANNER_URL
   return { embed, components: [viewCalendarButton()] };
 }
 
+// The post in the new card style (Dec 25, 2026, Surface 10 of the
+// card-style run): one red container holding the title and the intro
+// line, the event sections as text, the banner picture in the
+// gallery slot at the foot, a divider, then the same View Calendar
+// button. The words come from buildEmbed, the single source, read
+// back as JSON so the two forms can never drift. When a thumbnail
+// URL resolves, the title and intro stand in a Section with the
+// calendar art as its Thumbnail accessory; no thumbnail URL is
+// configured today, so the standing post carries the plain heading
+// form, exactly as the classic post carries no thumbnail today.
+const HOUSE_RED = 0xA31621;
+
+// Thumbnail sizes (Discord's component reference, Dec 17, 2026):
+// Large Responsive 0, Large 1, Medium Responsive 2, Medium 3,
+// Small 4. The responsive values shrink the picture on their own
+// when the message has less room, such as on a phone, so the words
+// beside the picture keep the room. The heading block here is the
+// title plus one short intro line and the art is the calendar's
+// identity picture, not the content, so it takes Medium Responsive:
+// medium beside the heading on a wide screen, stepped down on its
+// own when the message narrows. The installed discord.js (14.27.0)
+// exposes no size setter and no size constant on ThumbnailBuilder,
+// so the value rides the builder's data, which the builder's
+// toJSON carries into the payload unchanged (pinned in
+// test/event-calendar-v2-tests.js).
+const THUMBNAIL_SIZE_MEDIUM_RESPONSIVE = 2;
+
+function buildPayload(events, thumbnailUrl = THUMBNAIL_URL, bannerUrl = BANNER_URL) {
+  const { embed } = buildEmbed(events, thumbnailUrl, bannerUrl);
+  const json = embed.toJSON();
+  const header = '*Next 30 days. Times show in your own timezone.*';
+  const description = String(json.description || '');
+  let body = description.startsWith(header)
+    ? description.slice(header.length).replace(/^\n\n/, '')
+    : description;
+  if (!body && Array.isArray(json.fields) && json.fields.length) {
+    body = json.fields.map((f) => f.value).join('\n\n');
+  }
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  const titleDisplay = new TextDisplayBuilder().setContent(`## ${json.title}`);
+  const introDisplay = new TextDisplayBuilder().setContent(header);
+  if (thumbnailUrl) {
+    container.addSectionComponents(
+      new SectionBuilder()
+        .addTextDisplayComponents(titleDisplay, introDisplay)
+        .setThumbnailAccessory(new ThumbnailBuilder({
+          media: { url: thumbnailUrl },
+          size: THUMBNAIL_SIZE_MEDIUM_RESPONSIVE,
+        })),
+    );
+  } else {
+    container.addTextDisplayComponents(titleDisplay, introDisplay);
+  }
+  if (body) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(body));
+  }
+  if (bannerUrl) {
+    container.addMediaGalleryComponents(
+      new MediaGalleryBuilder().addItems(
+        new MediaGalleryItemBuilder().setURL(bannerUrl),
+      ),
+    );
+  }
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(viewCalendarButton());
+  // The classic post's embed timestamp becomes a small subtext line
+  // at the foot of the frame, so a member can still see how fresh
+  // the agenda is.
+  if (json.timestamp) {
+    const unix = Math.floor(new Date(json.timestamp).getTime() / 1000);
+    if (Number.isFinite(unix)) {
+      container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(`-# <t:${unix}:R>`),
+      );
+    }
+  }
+  return { flags: MessageFlags.IsComponentsV2, components: [container] };
+}
+
+function isCardStyle(message) {
+  const flags = message && message.flags;
+  if (!flags) return false;
+  if (typeof flags.has === 'function') return flags.has(MessageFlags.IsComponentsV2);
+  return (Number(flags) & MessageFlags.IsComponentsV2) !== 0;
+}
+
+function carriesCalendarTitle(message) {
+  try {
+    return JSON.stringify((message && message.components) || []).includes('Event Calendar');
+  } catch {
+    return false;
+  }
+}
+
 function viewCalendarButton() {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -214,7 +316,7 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
   // Resolve fresh signed image URLs so embeds never break on expiry.
   const thumbnailUrl = await resolveImageUrl(client, BOT_COMMANDS_CHANNEL_ID, THUMBNAIL_MSG_ID, THUMBNAIL_URL, 'thumbnail');
   const bannerUrl = await resolveImageUrl(client, BOT_COMMANDS_CHANNEL_ID, BANNER_MSG_ID, BANNER_URL, 'banner');
-  const { embed, components } = buildEmbed(events, thumbnailUrl, bannerUrl);
+  const payload = buildPayload(events, thumbnailUrl, bannerUrl);
 
   // Find existing calendar message to update, or post new one. Prefer the
   // persisted message id: the scan fallback only covers the last 20 messages,
@@ -241,17 +343,34 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
       existing = messages.find(
         (m) =>
           m.author.id === client.user.id &&
-          m.embeds.some(
+          (m.embeds.some(
             (e) =>
               e.title === '⛧ Event Calendar ⛧' ||
               e.title === 'Oath Forsaken Event Calendar' ||
               e.title === '⛧ Upcoming Events ⛧'
-          )
+          ) ||
+            carriesCalendarTitle(m))
       );
     }
   }
-  const payload = { embeds: [embed], components };
-  if (existing) {
+  if (existing && !isCardStyle(existing)) {
+    // One-time conversion: Discord sets the new style when a message
+    // is created and never by edit, so a pre-style post is replaced
+    // once. The new post goes up first and the record repoints to it;
+    // only then is the old post deleted, and a pin on the old post
+    // carries to the new one. A failed send leaves the old post and
+    // the record exactly as they stand.
+    const sent = await channel.send(payload).catch((e) => { console.error("[event-calendar.js] Non-fatal error:", e.message); return null; });
+    if (sent) {
+      const wasPinned = Boolean(existing.pinned);
+      savePostedMessageId(channel.id, sent.id);
+      if (wasPinned) await sent.pin().catch(() => {});
+      await existing.delete().catch(() => {});
+      console.log('Calendar: converted the standing post to the new card style');
+    } else {
+      console.error('Calendar: conversion send failed, leaving the existing embed untouched');
+    }
+  } else if (existing) {
     await existing.edit(payload).catch((e) => console.error("[event-calendar.js] Non-fatal error:", e.message));
     if (existing.id !== storedId) savePostedMessageId(channel.id, existing.id);
     console.log('Calendar: updated existing embed');
@@ -267,4 +386,4 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
 // panel as the "Calendar sync" button, which runs syncCalendar.
 const commands = [];
 
-module.exports = { commands, syncCalendar, fetchEvents, buildEmbed };
+module.exports = { commands, syncCalendar, fetchEvents, buildEmbed, buildPayload, THUMBNAIL_SIZE_MEDIUM_RESPONSIVE };

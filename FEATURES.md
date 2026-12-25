@@ -349,7 +349,11 @@ Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-
 swept by the `bounties-sweep` job), suggestions (`src/community/suggestions.js`),
 bump tool (`src/community/bump-tool.js`), event rosters (`src/community/roster.js`), self-serve
 role panels (config-driven), boost thanks (`src/community/boost-thanks.js`), the
-event calendar (`src/community/event-calendar.js`, Google Calendar).
+event calendar (`src/community/event-calendar.js`, Google Calendar; the standing post stands in
+the new card style: a Components V2 container in house red carrying buildEmbed's words as
+text, the banner picture in a gallery at the foot, the View Calendar button inside the
+frame, and, when a thumbnail URL is configured, the calendar art as a Section thumbnail at
+the responsive size, Medium Responsive).
 
 ### 13. Website outputs
 The website reads a published contract, not the bot's data folder
