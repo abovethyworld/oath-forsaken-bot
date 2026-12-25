@@ -469,7 +469,8 @@ async function recordMemberPick(client, guildId, userId, gameMode, badge) {
       store.setApplicationAnswers(guildId, userId, next);
     }
     if (!badge) return;
-    const { getRsnEntry, setStatedBadge, syncModeRoles } = require('../teams');
+    const { setStatedBadge, syncModeRoles } = require('../teams');
+    const { getRsnEntry } = require('../rsn-links');
     const entry = getRsnEntry(userId) || {};
     const linked = new Set((entry.rsns || []).map((r) => String(r).toLowerCase()));
     let targets = names.filter((rsn) => linked.has(String(rsn).toLowerCase()));

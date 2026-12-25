@@ -9,7 +9,8 @@
 const fs = require('fs');
 const path = require('path');
 const { atomicWrite } = require('../store');
-const { loadRsnLinks, normalizeRsnEntry, verifiedOwnerOf, renameLinkedRsn, markVerified, moveBadgeStatement } = require('../teams');
+const { moveBadgeStatement } = require('../teams');
+const { loadRsnLinks, normalizeRsnEntry, verifiedOwnerOf, renameLinkedRsn, markVerified } = require('../rsn-links');
 const { getPlayerById, getPlayerIdentity } = require('../cards/wom');
 const { staffLog, recordPath } = require('../website/plugin-connect');
 

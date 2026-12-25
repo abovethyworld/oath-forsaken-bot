@@ -9,7 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { getClogPages } = require('../cards/runeprofile');
-const { getRsn, getRsnEntry } = require('../teams');
+const { getRsn, getRsnEntry } = require('../rsn-links');
 const { normName } = require('../membership');
 
 const LUCK = (() => {

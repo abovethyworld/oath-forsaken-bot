@@ -39,7 +39,8 @@ const { buildInitiateWelcome, buildGuestWelcome, isStaff, safeRoleAdd, getPingRo
 const { recordFor, seedRecord, setRecord } = require('../panel-store');
 const { getStats } = require('../cards/wom');
 const { isOpenApplication } = require('./application-open');
-const { addRsn, setActiveRsn, verifiedOwnerOf, otherLinkHolderOf, setStatedBadge, syncModeRoles, BADGES } = require('../teams');
+const { setStatedBadge, syncModeRoles, BADGES } = require('../teams');
+const { addRsn, setActiveRsn, verifiedOwnerOf, otherLinkHolderOf } = require('../rsn-links');
 
 // In-progress decision locks: userId -> true. Prevents double-decision races
 // when two staff click approve/deny on the same application simultaneously.

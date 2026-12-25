@@ -43,6 +43,7 @@ const DATA = path.join(__dirname, '..', 'data');
 // partner and name-lookup target); SPACED is an account whose name
 // contains a space.
 const T = require(path.join(__dirname, '..', 'src', 'teams.js'));
+const RL = require(path.join(__dirname, '..', 'src', 'rsn-links.js'));
 const GD = require(path.join(__dirname, '..', 'src', 'guide', 'guide.js'));
 function readDataJson(name) {
   try { return JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8')); } catch { return null; }
@@ -50,7 +51,7 @@ function readDataJson(name) {
 const linksFile = readDataJson('rsn-links.json') || {};
 const gainsFile = readDataJson('wom-gains.json') || {};
 function linkedRsns(uid) {
-  try { const e = T.getRsnEntry(uid); return (e && e.rsns) || []; } catch { return []; }
+  try { const e = RL.getRsnEntry(uid); return (e && e.rsns) || []; } catch { return []; }
 }
 function pickFixtures() {
   const uids = Object.keys(linksFile);

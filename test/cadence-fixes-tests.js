@@ -47,17 +47,17 @@ test('the claim path itself checks expiry (not only the sweep)', () => {
 test('competitions is scheduled on its designed 3-hour cadence', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
   const line = src.split('\n').find((l) => l.includes("name: 'competitions'"));
-  assert.ok(line && line.includes('periodMs: 3 * jobs.HOUR_MS'), `competitions entry carries the 3h period: ${line}`);
+  assert.ok(line && line.includes('periodMs: 3 * HOUR_MS'), `competitions entry carries the 3h period: ${line}`);
   const champ = src.split('\n').find((l) => l.includes("name: 'champions'"));
-  assert.ok(champ && champ.includes('jobs.HOUR_MS'), 'champions hourly period still in place');
+  assert.ok(champ && champ.includes('periodMs: HOUR_MS'), 'champions hourly period still in place');
 });
 
 test('calendar and leaver-close run on their tightened periods (Dec 18 rulings)', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
   const cal = src.split('\n').find((l) => l.includes("name: 'calendar'"));
-  assert.ok(cal && cal.includes('periodMs: 3 * jobs.HOUR_MS'), `calendar on 3h: ${cal}`);
+  assert.ok(cal && cal.includes('periodMs: 3 * HOUR_MS'), `calendar on 3h: ${cal}`);
   const lc = src.split('\n').find((l) => l.includes("name: 'leaver-close'"));
-  assert.ok(lc && lc.includes('periodMs: 6 * jobs.HOUR_MS'), `leaver-close on 6h: ${lc}`);
+  assert.ok(lc && lc.includes('periodMs: 6 * HOUR_MS'), `leaver-close on 6h: ${lc}`);
 });
 
 // ---- wom-sync catch-up ----

@@ -20,7 +20,7 @@ const config = require('./config');
 const { atomicWrite, getMembership, loadJsonPlain } = require('./store');
 const { HOUR_MS } = require('./utils');
 const { getMembers } = require('./guild-cache');
-const { getRsnEntry } = require('./teams');
+const { getRsnEntry } = require('./rsn-links');
 
 const CACHE_FILE = path.join(__dirname, '..', 'data', 'total-levels.json');
 const CACHE_TTL_MS = 12 * HOUR_MS;

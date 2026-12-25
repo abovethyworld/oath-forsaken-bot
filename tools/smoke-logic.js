@@ -44,6 +44,7 @@ const DATA = path.join(__dirname, '..', 'data');
 // partner and name-lookup target); SPACED is an account whose name
 // contains a space.
 const T = require(path.join(__dirname, '..', 'src', 'teams.js'));
+const RL = require(path.join(__dirname, '..', 'src', 'rsn-links.js'));
 const GD = require(path.join(__dirname, '..', 'src', 'guide', 'guide.js'));
 const L = require(path.join(__dirname, '..', 'src', 'cards', 'luck.js'));
 function readDataJson(name) {
@@ -52,7 +53,7 @@ function readDataJson(name) {
 const linksFile = readDataJson('rsn-links.json') || {};
 const gainsFile = readDataJson('wom-gains.json') || {};
 function linkedRsns(uid) {
-  try { const e = T.getRsnEntry(uid); return (e && e.rsns) || []; } catch { return []; }
+  try { const e = RL.getRsnEntry(uid); return (e && e.rsns) || []; } catch { return []; }
 }
 function pickFixtures() {
   const uids = Object.keys(linksFile);
@@ -930,16 +931,16 @@ function sec(name) {
           '990000000000000202': { rsns: ['Mine Name'] },
         }));
         ok('h2: otherLinkHolderOf finds an unverified holder',
-          T.otherLinkHolderOf('squat name', '990000000000000202') === '990000000000000201'
-          && T.otherLinkHolderOf('Squat Name', '990000000000000201') === null);
+          RL.otherLinkHolderOf('squat name', '990000000000000202') === '990000000000000201'
+          && RL.otherLinkHolderOf('Squat Name', '990000000000000201') === null);
         ok('h2: markVerified refuses a name on another member\'s list',
-          T.markVerified('990000000000000202', 'Squat Name', 5) === false
-          && !T.loadRsnLinks()['990000000000000202'].rsns.includes('Squat Name')
-          && !(T.loadRsnLinks()['990000000000000201'].verified || []).includes('Squat Name'));
+          RL.markVerified('990000000000000202', 'Squat Name', 5) === false
+          && !RL.loadRsnLinks()['990000000000000202'].rsns.includes('Squat Name')
+          && !(RL.loadRsnLinks()['990000000000000201'].verified || []).includes('Squat Name'));
         ok('h2: markVerified still stamps a free name and the holder\'s own name',
-          T.markVerified('990000000000000202', 'Free Name', 6) === true
-          && T.markVerified('990000000000000202', 'Mine Name', 7) === true
-          && T.loadRsnLinks()['990000000000000202'].verified.includes('Mine Name'));
+          RL.markVerified('990000000000000202', 'Free Name', 6) === true
+          && RL.markVerified('990000000000000202', 'Mine Name', 7) === true
+          && RL.loadRsnLinks()['990000000000000202'].verified.includes('Mine Name'));
       } finally {
         console.error = errs2;
         if (tSaved === null) { try { fs.unlinkSync(tFile); } catch {} } else fs.writeFileSync(tFile, tSaved);
@@ -3671,19 +3672,19 @@ function sec(name) {
     ok('B9: checkBumpTool clears the reminder id on 10008', btS.includes('err.code === 10008') && btS.includes('state.reminderMessageId = null;') && btS.includes('channel.messages.fetch(state.reminderMessageId)'));
     // B12: due logic
     const T0 = Date.parse('2026-11-28T12:00:00Z');
-    ok('B12: never-run job is due', J.isDue(undefined, J.DAY_MS, T0) && J.isDue('garbage', J.DAY_MS, T0));
-    ok('B12: fresh job is not due', !J.isDue(new Date(T0 - 3600e3).toISOString(), J.DAY_MS, T0));
-    ok('B12: job older than its period is due (boundary inclusive)', J.isDue(new Date(T0 - J.DAY_MS).toISOString(), J.DAY_MS, T0) && J.isDue(new Date(T0 - 30 * 3600e3).toISOString(), J.DAY_MS, T0));
+    ok('B12: never-run job is due', J.isDue(undefined, U.DAY_MS, T0) && J.isDue('garbage', U.DAY_MS, T0));
+    ok('B12: fresh job is not due', !J.isDue(new Date(T0 - 3600e3).toISOString(), U.DAY_MS, T0));
+    ok('B12: job older than its period is due (boundary inclusive)', J.isDue(new Date(T0 - U.DAY_MS).toISOString(), U.DAY_MS, T0) && J.isDue(new Date(T0 - 30 * 3600e3).toISOString(), U.DAY_MS, T0));
     // scheduler: runs only due jobs, skips fresh ones
     {
       const ranJobs = [];
-      const status = { fresh: { lastOk: new Date(T0 - 1000).toISOString() }, old: { lastOk: new Date(T0 - 2 * J.DAY_MS).toISOString() } };
+      const status = { fresh: { lastOk: new Date(T0 - 1000).toISOString() }, old: { lastOk: new Date(T0 - 2 * U.DAY_MS).toISOString() } };
       const sch = J.createDueScheduler({
         table: [
-          { name: 'fresh', periodMs: J.DAY_MS, fn: () => {} },
-          { name: 'old', periodMs: J.DAY_MS, fn: () => {} },
-          { name: 'never', periodMs: J.DAY_MS, fn: () => {} },
-          { name: 'syncjob', periodMs: J.DAY_MS, sync: true, fn: () => {} },
+          { name: 'fresh', periodMs: U.DAY_MS, fn: () => {} },
+          { name: 'old', periodMs: U.DAY_MS, fn: () => {} },
+          { name: 'never', periodMs: U.DAY_MS, fn: () => {} },
+          { name: 'syncjob', periodMs: U.DAY_MS, sync: true, fn: () => {} },
         ],
         run: async (n) => { ranJobs.push(n); },
         runSync: (n) => { ranJobs.push(n); },
@@ -3704,7 +3705,7 @@ function sec(name) {
     ok('B36c: unhandledRejection alerts Bot Health', /unhandledRejection[\s\S]{0,400}alertHealth/.test(ix));
     ok('B36a: WOM sync and role-watch sweeps run through run()', src('wom-sync/wom-sync-alerts.js').includes("track('wom-sync-sweep'") && src('wom-sync/wom-sync-alerts.js').includes("track('role-watch-sweep'") && ix.includes('startWomSyncAlerts(client, run)'));
     // B36b
-    const PER = { a: J.DAY_MS, b: 60 * 1000, c: J.HOUR_MS };
+    const PER = { a: U.DAY_MS, b: 60 * 1000, c: U.HOUR_MS };
     const st = { a: { lastOk: new Date(T0 - 49 * 3600e3).toISOString() }, b: { lastOk: new Date(T0 - 30 * 1000).toISOString() }, c: { lastOk: new Date(T0 - 3 * 3600e3).toISOString() }, d: { lastOk: '2000-01-01T00:00:00Z' } };
     ok('B36b: stale = lastOk older than 2x period; unknown and never-run jobs are ignored', JSON.stringify(J.staleJobs(st, PER, T0)) === JSON.stringify(['a', 'c']) && J.staleJobs({}, PER, T0).length === 0);
     // B35

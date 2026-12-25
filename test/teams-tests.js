@@ -28,10 +28,6 @@ const {
   teamPanelPayload,
   settingsPanelPayload,
   rsnSwitchPayload,
-  normalizeRsnEntry,
-  getRsnEntry,
-  addRsn,
-  setActiveRsn,
   boardApplies,
   boardSkillForTeam,
   clogPageForActivity,
@@ -53,6 +49,7 @@ const {
   setStatedBadge,
   mutateTeams,
 } = require('../src/teams');
+const { normalizeRsnEntry, getRsnEntry, addRsn, setActiveRsn } = require('../src/rsn-links');
 const { combatLevel, parseStats, cacheLookup, CACHE_MS } = require('../src/cards/wom');
 const { parseClogPage, parseClogTotal, clogCacheKey } = require('../src/cards/runeprofile');
 const { progressBar, prettyMetric } = require('../src/cards/showoff');

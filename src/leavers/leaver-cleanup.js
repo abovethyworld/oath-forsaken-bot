@@ -56,10 +56,10 @@ const events = require('../events');
 const { atomicWrite } = require('../store');
 const { safeFetch, isStaff, needChannel, DAY_MS } = require('../utils');
 const { loadLinks } = require('../membership');
-const { getRsnEntry, mutateRsnLinks } = require('../teams');
 const { addEntry: addCcEntry, removeEntriesForUser } = require('../cc-checklist');
 const { recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('./departed');
-const { normRsnName } = require('../rsn-links');
+const { normRsnName, getRsnEntry, mutateRsnLinks } = require('../rsn-links');
+const { loadRankHolders } = require('../website/friends');
 const { logDeparture } = require('./departure-log');
 const caseCard = require('./case-card');
 const { ACCESS_ROLE_IDS, roleIdsOf } = require('../staff/role-watch');
@@ -70,7 +70,6 @@ const { ACCESS_ROLE_IDS, roleIdsOf } = require('../staff/role-watch');
 const staffGatedKind = (kind) => kind === 'kick' || kind === 'ban' || kind === 'unknown';
 
 const CASES_FILE = path.join(__dirname, '..', '..', 'data', 'cleanup-cases.json');
-const RANKS_FILE = path.join(__dirname, '..', '..', 'data', 'rank-holders.json');
 const CLOSED_FILE = path.join(__dirname, '..', '..', 'data', 'cleanup-closed.json');
 const CLOSE_AFTER_MS = 7 * DAY_MS;
 const TAG = '[leaver-cleanup]';
@@ -157,8 +156,10 @@ function heldRankName(userId, member) {
     if (r.roleId && held.has(r.roleId)) return r.name.split(' ')[0];
   }
   if (member) return null;
-  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
-  const raw = store.loadJsonPlain(RANKS_FILE, () => null);
+  // The published rank-holders list, through the reader door in
+  // src/website/friends.js (the store's snapshot read underneath,
+  // STORE_BACKEND aware).
+  const raw = loadRankHolders();
   if (Array.isArray(raw)) {
     const row = raw.find((x) => x && x.discordId === String(userId));
     if (row && typeof row.rank === 'string' && row.rank) return row.rank;

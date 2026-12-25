@@ -6,7 +6,8 @@ const womMod = require('./wom');
 const { getStats, getCachedStats, statsFetchedAt, kcStandings, mergedPlayers, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, beginWriteBatch, endWriteBatch } = require('./wom');
 const { runRefresh, peekRefresh } = require('../refresh');
 const { getClogPageWithItems, getClogPages, getClogTotal, getClogSummary, getProfile, getCachedClogTotal, getCachedClogPage, getCachedClogPageItems, seedCollectionLog, hasCachedClogPages } = require('./runeprofile');
-const { ACTIVITIES, kcColumnsForTeam, getRsn, clogPageForActivity, loadRsnLinks, rsnLinkRow, getRsnEntry, getStatedBadge, setStatedBadge, womBadgeFor, badgeForAccount, BADGE_WORDS } = require('../teams');
+const { ACTIVITIES, kcColumnsForTeam, clogPageForActivity, rsnLinkRow, getStatedBadge, setStatedBadge, womBadgeFor, badgeForAccount, BADGE_WORDS } = require('../teams');
+const { getRsn, loadRsnLinks, getRsnEntry } = require('../rsn-links');
 const { decodePng } = require('./party-board');
 const { getItemIcon } = require('./item-icons');
 const { luckForPage, itemLuckScores, dryReport, scoredCounters, pluginCountersFor, inDryView } = require('./luck');
@@ -2625,7 +2626,7 @@ async function rankedNames() {
   const extras = lbExtras(dataDir);
   for (const n of extras.members) push(n);
   for (const n of extras.friends) push(n);
-  const friends = require('../store').loadJsonPlain(path.join(dataDir, 'friends.json'), () => null);
+  const friends = require('../website/friends').loadFriends();
   if (Array.isArray(friends)) for (const e of friends) push(e.rsn);
   return names;
 }
@@ -2683,7 +2684,7 @@ async function cardTrackedNames() {
   if (!Array.isArray(groupNames)) return null;
   const extras = lbExtras(dataDir, { handFile: false });
   for (const n of extras.members) push(n);
-  const friends = require('../store').loadJsonPlain(path.join(dataDir, 'friends.json'), () => null);
+  const friends = require('../website/friends').loadFriends();
   if (Array.isArray(friends)) for (const e of friends) push(e.rsn);
   return names;
 }

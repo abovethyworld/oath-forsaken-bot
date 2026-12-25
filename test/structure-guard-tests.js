@@ -165,6 +165,40 @@ test('wom-group.json is named in code only by its owners', () => {
   }
 });
 
+// Rank-holders snapshot door (Dec 25, 2026): the file's one writer
+// and one reader door both live in src/website/friends.js
+// (loadRankHolders / loadRankHoldersChecked). Same shape as the
+// doors above: a src file whose code names the file must be the
+// owner or a named direct reader, so any new direct reader fails
+// here and gets routed through the door instead.
+const RANK_HOLDERS_OWNER = 'website/friends.js';
+const RANK_HOLDERS_DIRECT_READERS = new Map([
+  ['competitions/champions.js', 'names the file only inside the Bot Health alert text that tells staff which snapshot failed to load; its reads go through the door'],
+]);
+
+test('rank-holders.json is named in code only by its owner or a named direct reader', () => {
+  for (const file of walkJs(SRC)) {
+    const rel = path.relative(SRC, file).split(path.sep).join('/');
+    if (rel === RANK_HOLDERS_OWNER || RANK_HOLDERS_DIRECT_READERS.has(rel)) continue;
+    assert.ok(!codeOnly(fs.readFileSync(file, 'utf8')).includes('rank-holders.json'), `${rel} names rank-holders.json in code: read through src/website/friends.js instead`);
+  }
+});
+
+// Friends list door (Dec 25, 2026, same round): data/friends.json
+// is published by the same sweep as rank-holders and read only
+// through loadFriends in src/website/friends.js. Same shape as the
+// doors above.
+const FRIENDS_OWNER = 'website/friends.js';
+const FRIENDS_DIRECT_READERS = new Map([]);
+
+test('friends.json is named in code only by its owner or a named direct reader', () => {
+  for (const file of walkJs(SRC)) {
+    const rel = path.relative(SRC, file).split(path.sep).join('/');
+    if (rel === FRIENDS_OWNER || FRIENDS_DIRECT_READERS.has(rel)) continue;
+    assert.ok(!codeOnly(fs.readFileSync(file, 'utf8')).includes('friends.json'), `${rel} names friends.json in code: read through src/website/friends.js instead`);
+  }
+});
+
 // Shared-rule guard (Dec 24, 2026: the name-fold guard widened to
 // every shared rule with one home, per the adopted drift system).
 // A shared rule lives in exactly one home; a file outside the home

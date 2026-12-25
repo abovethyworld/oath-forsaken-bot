@@ -16,11 +16,11 @@ const store = require('../store');
 const jobStatus = require('../job-status');
 const { getStats } = require('../cards/wom');
 const { isStaff } = require('../utils');
+const { loadFriends } = require('../website/friends');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
 const CSV_FILE = path.join(DATA_DIR, 'comp-roster.csv');
 const NAMES_FILE = path.join(DATA_DIR, 'comp-names.txt');
-const FRIENDS_FILE = path.join(DATA_DIR, 'friends.json');
 const OVERRIDES_FILE = path.join(DATA_DIR, 'comp-roster-overrides.json');
 const BADGES_FILE = path.join(DATA_DIR, 'badges.json');
 
@@ -203,7 +203,8 @@ async function refreshCompRoster(guild) {
       }
       const links = rsnLinks.loadLinksSafe();
       const groupNames = womGroup.loadGroupNames() || [];
-      const friendRsns = readJson(FRIENDS_FILE, []).map((e) => e && e.rsn).filter(Boolean);
+      const friendsRaw = loadFriends();
+      const friendRsns = (friendsRaw && typeof friendsRaw === 'object' ? friendsRaw : []).map((e) => e && e.rsn).filter(Boolean);
 
       // Type every RSN the roster might carry, through the bot's
       // cached, paced Wise Old Man lookups.

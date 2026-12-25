@@ -107,9 +107,11 @@ branch quietly reading or writing one of these without saying so.
    active name alone. The writer moved out of `src/teams.js`,
    but `src/teams.js` itself is still a ~3,963-line file holding the
    entire team finder (its panel, listings, and settings popup stand
-   in the new card style since Surface 15), with the RSN re-export shim inside it
-   (~lines 355-362); 19 files in `src/` still require
-   `src/teams.js`. No importer has been migrated off it yet. The
+   in the new card style since Surface 15). Every caller reads the
+   link store through `src/rsn-links.js` directly (the Dec 25, 2026
+   bridge removal: the re-export shim that stood inside
+   `src/teams.js` is gone, and no file enters the store through
+   `src/teams.js`). The
   `links-reconcile` job re-checks verified links and held posts
   hourly.
 3. **The Wise Old Man group list** (`data/wom-group.json`) - refreshed

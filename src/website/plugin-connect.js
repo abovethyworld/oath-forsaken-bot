@@ -16,7 +16,7 @@ const {
 } = require('discord.js');
 const { atomicWrite } = require('../store');
 const config = require('../config');
-const { getRsnEntry, removeRsn, markVerified, verifiedOwnerOf } = require('../teams');
+const { getRsnEntry, removeRsn, markVerified, verifiedOwnerOf } = require('../rsn-links');
 const { getPlayerIdentity } = require('../cards/wom');
 const { normName } = require('../membership');
 

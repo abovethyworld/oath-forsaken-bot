@@ -35,10 +35,10 @@ require.cache[womPath].exports = {
   ...realWom,
   getStats: async (name) => ({ displayName: String(name).replace(/\b\w/g, (c) => c.toUpperCase()), username: String(name).toLowerCase() }),
 };
-// The link write path: teams.linkRsnQuiet is a spy, set before staff-link loads.
-const teams = require('../src/teams');
+// The link write path: rsn-links.linkRsnQuiet is a spy, set before staff-link loads.
+const rsnLinks = require('../src/rsn-links');
 const linkCalls = [];
-teams.linkRsnQuiet = (id, rsn) => { linkCalls.push([id, rsn]); return true; };
+rsnLinks.linkRsnQuiet = (id, rsn) => { linkCalls.push([id, rsn]); return true; };
 
 const { isOwner, isStaff } = require('../src/utils');
 const ownerControls = require('../src/staff/owner-controls');

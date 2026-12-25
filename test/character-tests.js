@@ -34,9 +34,10 @@ require.cache[rpPath] = {
     getClogPageWithItems: async (rsn) => clogPages.get(rsn) || null,
   },
 };
-const teamsPath = require.resolve(path.join(__dirname, '..', 'src', 'teams'));
-require.cache[teamsPath] = {
+const rsnLinksPath = require.resolve(path.join(__dirname, '..', 'src', 'rsn-links'));
+require.cache[rsnLinksPath] = {
   exports: {
+    ...require('../src/rsn-links'),
     getRsnEntry: (userId) => {
       if (userId === '222222222222222222') return { rsns: ['FirstName', 'SecondName'], active: 'SecondName', verified: [] };
       if (userId === '111111111111111111') return { rsns: ['MainName', 'AltName'], active: null, verified: [] };

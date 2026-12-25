@@ -18,7 +18,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { addRsn, linkRsnQuiet, verifiedOwnerOf, otherLinkHolderOf } = require('../teams');
+const { addRsn, linkRsnQuiet, verifiedOwnerOf, otherLinkHolderOf } = require('../rsn-links');
 const { RSN_SHAPE } = require('../membership');
 const { DAY_MS } = require('../utils');
 

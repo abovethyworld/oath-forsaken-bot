@@ -8,16 +8,7 @@
 // group members, Friends of the Clan, linked active RSNs) and refreshes
 // each profile through the normal cache-first, paced RuneProfile
 // layer. On a warm cache the sweep costs no requests at all.
-const fs = require('fs');
-const path = require('path');
 const { getProfile, getClogSummary, getClogPages } = require('./cards/runeprofile');
-
-const DATA_DIR = path.join(__dirname, '..', 'data');
-
-function readJson(name) {
-  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
-  return require('./store').loadJsonPlain(path.join(DATA_DIR, name), () => null);
-}
 
 function dedupeNames(rsns) {
   const names = new Map(); // lowercase -> display RSN, first writer wins
@@ -33,14 +24,14 @@ function dedupeNames(rsns) {
 
 function trackedNames() {
   const rsns = [];
-  // The group list and the link store are read through their doors
-  // (src/wom-group.js, src/rsn-links.js); friends.json has no door
-  // and stays a plain snapshot read.
+  // The group list, the link store, and the friends list are all
+  // read through their doors (src/wom-group.js, src/rsn-links.js,
+  // src/website/friends.js).
   const groupNames = require('./wom-group').loadGroupNames();
   if (Array.isArray(groupNames)) {
     for (const rsn of groupNames) rsns.push(rsn);
   }
-  const friends = readJson('friends.json');
+  const friends = require('./website/friends').loadFriends();
   if (Array.isArray(friends)) {
     for (const f of friends) rsns.push(f && f.rsn);
   }

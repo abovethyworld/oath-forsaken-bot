@@ -32,7 +32,7 @@ const { syncSeniority, seedMembership } = require('./ranks/seniority');
 const { syncCalendar } = require('./community/event-calendar');
 const { backfill, recordJoin } = require('./join-dates');
 const { syncDrift } = require('./staff/permissions');
-const { getPingRole, HOUR_MS } = require('./utils');
+const { getPingRole, HOUR_MS, DAY_MS } = require('./utils');
 const { scheduleEphemeralDelete, scheduleMessageDelete, isPlainEphemeralNote, delayForNote } = require('./auto-delete');
 const store = require('./store');
 const { handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleAutocomplete, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapModal, handleLeaderboardSelect, handleDryPickSelect, handleHubSelect, handleHubModal, handleLbProfileSelect, kcEntry, refreshProfileLuck, syncWomGains } = require('./cards/showoff');
@@ -242,7 +242,7 @@ client.once(Events.ClientReady, async (c) => {
     // Leaver-close runs every 6 hours (the owner's ruling, Dec 18,
     // 2026): daily left a case open up to a day past its day-7
     // boundary.
-    { name: 'leaver-close', fn: () => require('./leavers/leaver-cleanup').closeExpiredCases(client, guildNow()), periodMs: 6 * jobs.HOUR_MS },
+    { name: 'leaver-close', fn: () => require('./leavers/leaver-cleanup').closeExpiredCases(client, guildNow()), periodMs: 6 * HOUR_MS },
     { name: 'leaver-reconcile', fn: () => require('./leavers/leaver-cleanup').reconcileMembership(client, guildNow()) },
     // Case cards walk twice a day (Dec 24, 2026, leaver tracking
     // design B): every open case's card is refreshed from the
@@ -250,7 +250,7 @@ client.once(Events.ClientReady, async (c) => {
     // detected for closed cards. Leg events (case open, restore,
     // the close gate) refresh the card on their own; this walk is
     // the cadence that catches the legs nobody touches.
-    { name: 'case-cards', fn: () => require('./leavers/case-card').refreshAllCards(client, guildNow()), periodMs: 12 * jobs.HOUR_MS },
+    { name: 'case-cards', fn: () => require('./leavers/case-card').refreshAllCards(client, guildNow()), periodMs: 12 * HOUR_MS },
     { name: 'friends', fn: () => syncFriends(client) },
     { name: 'total-roles', fn: () => syncTotalRoles(client) },
     { name: 'wom-group', fn: () => syncWomGroup() },
@@ -258,32 +258,32 @@ client.once(Events.ClientReady, async (c) => {
     // Champions runs hourly, not daily: comps end Friday 10am ET and
     // the daily slot landed 19 minutes before the Dec 18, 2026 BOTW
     // end, which left the winners unfiled for a full day.
-    { name: 'champions', fn: () => syncChampions(client), periodMs: jobs.HOUR_MS },
+    { name: 'champions', fn: () => syncChampions(client), periodMs: HOUR_MS },
     // Competitions runs every 3 hours, matching the standings
     // snapshot cadence the module is built for (one snapshot per
     // comp per 3 hours); daily left the live page and the momentum
     // view up to a day behind the comps it serves.
-    { name: 'competitions', fn: () => syncCompetitions(), periodMs: 3 * jobs.HOUR_MS },
+    { name: 'competitions', fn: () => syncCompetitions(), periodMs: 3 * HOUR_MS },
     // Card population guard (Dec 23, 2026): every 3 hours, the
     // competitions / calendar cadence, the bot's tracked names are
     // compared against the cards the website has actually built;
     // a divergence raises a no-ping Bot Health entry (the runtime
     // half of the StoryboardIM fix - the publisher list is pinned
     // in tests, this watches the live system).
-    { name: 'card-population', fn: () => require('./website/card-population').checkCardPopulation(client), periodMs: 3 * jobs.HOUR_MS },
+    { name: 'card-population', fn: () => require('./website/card-population').checkCardPopulation(client), periodMs: 3 * HOUR_MS },
     // Front room sync (Dec 25, 2026): the new-member copies of the
     // standing Rules and Clan-Ranks stay one for one with the
     // standing channels. Message events mirror a change as it
     // happens; this hourly walk repairs any drift the events
     // missed and stays silent while the pairs agree.
-    { name: 'front-room-sync', fn: () => frontRoomSync.reconcileFrontRoom(client), periodMs: jobs.HOUR_MS },
+    { name: 'front-room-sync', fn: () => frontRoomSync.reconcileFrontRoom(client), periodMs: HOUR_MS },
     { name: 'wom-warm', fn: () => warmMemberStats(), label: 'WOM member warm failed' },
     { name: 'profiles', fn: () => warmProfiles() },
     { name: 'drift', fn: () => syncDrift(client) },
     // Calendar runs every 3 hours (the owner's ruling, Dec 18, 2026):
     // a daily refresh left a moved or new event invisible on the
     // panel for up to a day.
-    { name: 'calendar', fn: () => syncCalendar(client), periodMs: 3 * jobs.HOUR_MS },
+    { name: 'calendar', fn: () => syncCalendar(client), periodMs: 3 * HOUR_MS },
     { name: 'thread-keepawake', fn: () => keepThreadAwake(client) },
     { name: 'rename-watch', fn: () => watchRenames(client), label: 'Rename watch failed' },
     { name: 'pet-sync', fn: () => syncAllPets(), label: 'Pet ownership sync failed' },
@@ -294,7 +294,7 @@ client.once(Events.ClientReady, async (c) => {
     // Staff Hub card (Dec 19, 2026): the one-card merge, refreshed on
     // the same 30-minute cadence as Needs Attention.
     { name: 'staff-hub', fn: () => refreshStaffHub(), periodMs: 30 * 60 * 1000 },
-  ].map((j) => ({ periodMs: jobs.DAY_MS, ...j }));
+  ].map((j) => ({ periodMs: DAY_MS, ...j }));
   const refreshStaffHub = async () => {
     const ok = await require('./staff/staff-hub').refresh(client);
     if (!ok) throw new Error('Staff Hub refresh skipped: panel channel or guild unavailable');
@@ -546,18 +546,18 @@ client.once(Events.ClientReady, async (c) => {
   const PERIODS = {
     ...Object.fromEntries(DAILY.map((j) => [j.name, j.periodMs])),
     'site-link-merge': 60 * 1000,
-    'gains-snapshot': 6 * jobs.HOUR_MS,
+    'gains-snapshot': 6 * HOUR_MS,
     'bump-tool': 10 * 60 * 1000,
-    'bounties-sweep': 6 * jobs.HOUR_MS,
-    'bounty-sync': jobs.DAY_MS,
-    'luck-refresh': 6 * jobs.HOUR_MS,
-    'wom-gains': jobs.DAY_MS,
+    'bounties-sweep': 6 * HOUR_MS,
+    'bounty-sync': DAY_MS,
+    'luck-refresh': 6 * HOUR_MS,
+    'wom-gains': DAY_MS,
     'roles-snapshot': 5 * 60 * 1000,
-    'teams-sweep': jobs.HOUR_MS,
-    'links-reconcile': jobs.HOUR_MS,
-    'wom-sync-sweep': jobs.DAY_MS,
-    'reminder-panel': jobs.HOUR_MS,
-    'role-watch-sweep': jobs.DAY_MS,
+    'teams-sweep': HOUR_MS,
+    'links-reconcile': HOUR_MS,
+    'wom-sync-sweep': DAY_MS,
+    'reminder-panel': HOUR_MS,
+    'role-watch-sweep': DAY_MS,
     'comp-reminders': 30 * 60 * 1000,
   };
   const watchdog = setInterval(() => {
@@ -565,7 +565,7 @@ client.once(Events.ClientReady, async (c) => {
     if (stale.length) {
       alertHealth(client, 'stale-jobs', `Stale jobs (no success in over twice their period): ${stale.join(', ')}.`).catch(() => {});
     }
-  }, jobs.HOUR_MS);
+  }, HOUR_MS);
   watchdog.unref();
 });
 

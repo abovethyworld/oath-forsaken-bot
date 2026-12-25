@@ -447,8 +447,9 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
   async function promoteWithRecord(userId, taps) {
     const store = require('../src/store');
     const teams = require('../src/teams');
+    const rsnLinks = require('../src/rsn-links');
     const rsn = `Fake Rsn ${userId.slice(-4)}`;
-    teams.addRsn(userId, rsn);
+    rsnLinks.addRsn(userId, rsn);
     store.setApplicationAnswers('g-tix', userId, {
       rsn, gameMode: null, prelink: { names: [{ name: rsn, badge: null }], linkState: 'typed', dropped: [] },
     });
@@ -490,9 +491,10 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     await t(`the pick lands on the active linked RSN with ${label}`, async () => {
       const store = require('../src/store');
       const teams = require('../src/teams');
+      const rsnLinks = require('../src/rsn-links');
       const userId = `u-norec-${record ? 'old' : 'none'}-${Date.now() % 100000}`;
-      teams.addRsn(userId, 'Fake Alt Rsn');
-      teams.addRsn(userId, 'Fake Live Rsn'); // the last one added is active
+      rsnLinks.addRsn(userId, 'Fake Alt Rsn');
+      rsnLinks.addRsn(userId, 'Fake Live Rsn'); // the last one added is active
       if (record) store.setApplicationAnswers('g-tix', userId, record);
       for (const id of ['member:kind:ironman', 'member:pick:hc', ...(record ? ['member:confirm'] : [])]) {
         const i = ticketInteraction(id, [R.guest]);
@@ -507,9 +509,10 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
   await t('a failed promotion writes no gameMode or badge', async () => {
     const store = require('../src/store');
     const teams = require('../src/teams');
+    const rsnLinks = require('../src/rsn-links');
     const userId = `u-pick-fail-${Date.now() % 100000}`;
     const rsn = 'Fake Rsn Fail';
-    teams.addRsn(userId, rsn);
+    rsnLinks.addRsn(userId, rsn);
     store.setApplicationAnswers('g-tix', userId, { rsn, gameMode: null, prelink: { names: [{ name: rsn, badge: null }], linkState: 'typed', dropped: [] } });
     const i = ticketInteraction('member:pick:gim', [R.guest]);
     i.member.id = userId; i.user.id = userId;
@@ -540,6 +543,7 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     const path = require('path');
     const store = require('../src/store');
     const teams = require('../src/teams');
+    const rsnLinks = require('../src/rsn-links');
     const { bottomRankEntry } = require('../src/utils');
     const MEMBERSHIP = path.join(__dirname, '..', 'data', 'membership.json');
     const readBytes = () => (fs.existsSync(MEMBERSHIP) ? fs.readFileSync(MEMBERSHIP) : null);
@@ -571,7 +575,7 @@ function buttonInteraction(customId, roleIds, userId = 'u1') {
     async function halfFail(label, failOn, { guildId = 'g-tix', prior = true } = {}) {
       const userId = `u-half-${label.replace(/\W+/g, '').toLowerCase()}-${Date.now() % 100000}`;
       const rsn = `Fake Half ${userId.slice(-5)}`;
-      teams.addRsn(userId, rsn);
+      rsnLinks.addRsn(userId, rsn);
       store.setApplicationAnswers(guildId, userId, { rsn, gameMode: null, prelink: { names: [{ name: rsn, badge: null }], linkState: 'typed', dropped: [] } });
       if (prior) store.setMembershipStanding(guildId, userId, 'guest', 'approval');
       store.markSeniorityAssigned(guildId, { [userId]: 'Zealot' });

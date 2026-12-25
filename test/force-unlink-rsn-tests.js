@@ -12,7 +12,7 @@ let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
 const pc = require('../src/website/plugin-connect');
-const teams = require('../src/teams');
+const rsnLinks = require('../src/rsn-links');
 
 const ADMIN = { has: () => true };
 const stubClient = { channels: { fetch: async () => null } };
@@ -50,8 +50,8 @@ test('storedRsn folds underscores and spaces both ways', () => {
 
 test('full confirm flow unlinks an underscore RSN (no half-unlink)', async () => {
   const targetId = '222222222222222222';
-  teams.linkRsnQuiet(targetId, 'Dake_st_farm');
-  assert.ok(teams.getRsnEntry(targetId).rsns.includes('Dake_st_farm'), 'seeded link present');
+  rsnLinks.linkRsnQuiet(targetId, 'Dake_st_farm');
+  assert.ok(rsnLinks.getRsnEntry(targetId).rsns.includes('Dake_st_farm'), 'seeded link present');
   const customId = await pickRsn(targetId, 'Dake_st_farm');
   let replied = null;
   await pc.handleForceUnlinkButton({
@@ -63,15 +63,15 @@ test('full confirm flow unlinks an underscore RSN (no half-unlink)', async () =>
   });
   assert.ok(replied, 'confirm answered');
   assert.ok(!replied.content.includes('no link under that name'), `no false no-link claim: ${replied.content}`);
-  assert.ok(!teams.getRsnEntry(targetId).rsns.includes('Dake_st_farm'), 'link actually removed');
+  assert.ok(!rsnLinks.getRsnEntry(targetId).rsns.includes('Dake_st_farm'), 'link actually removed');
 });
 
 test('forceUnlinkRsn with a folded spelling still finds and removes the link', async () => {
   const targetId = '444444444444444444';
-  teams.linkRsnQuiet(targetId, 'Dake_st_farm');
+  rsnLinks.linkRsnQuiet(targetId, 'Dake_st_farm');
   const res = await pc.forceUnlinkRsn(stubClient, '333333333333333333', targetId, 'Dake st farm');
   assert.strictEqual(res.hadLink, true);
-  assert.ok(!teams.getRsnEntry(targetId).rsns.includes('Dake_st_farm'), 'link removed via folded spelling');
+  assert.ok(!rsnLinks.getRsnEntry(targetId).rsns.includes('Dake_st_farm'), 'link removed via folded spelling');
 });
 
 (async () => { for (const t of queue) await t(); console.log(`\n${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0); })();

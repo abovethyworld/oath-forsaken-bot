@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const wom = require('../src/cards/wom');
 const rp = require('../src/cards/runeprofile');
 const teams = require('../src/teams');
+const rsnLinks = require('../src/rsn-links');
 const icons = require('../src/cards/item-icons');
 const OWNER = '111';
 const STRANGER = '222';
@@ -60,11 +61,13 @@ Object.assign(rp, {
 });
 const links = { [OWNER]: { rsns: [ME, 'Player 2'], active: ME } };
 Object.assign(teams, {
+  getStatedBadge: () => 'main',
+  badgeForAccount: () => null,
+});
+Object.assign(rsnLinks, {
   getRsn: (uid) => (links[uid] ? links[uid].active : null),
   getRsnEntry: (uid) => links[uid] || { rsns: [], active: null },
   loadRsnLinks: () => links,
-  getStatedBadge: () => 'main',
-  badgeForAccount: () => null,
 });
 Object.assign(icons, { getItemIcon: async () => null });
 const store = require('../src/store');

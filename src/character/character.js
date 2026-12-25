@@ -36,7 +36,7 @@ const {
 const path = require('node:path');
 const store = require('../store');
 const { linkedRsns } = require('../staff/role-watch');
-const { getRsnEntry } = require('../teams');
+const { getRsnEntry } = require('../rsn-links');
 const { getStats } = require('../cards/wom');
 const runeprofile = require('../cards/runeprofile');
 

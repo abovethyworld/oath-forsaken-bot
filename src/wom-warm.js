@@ -11,22 +11,15 @@
 // a published seniority rank) but who are not on the WOM group list,
 // and refreshes the missing or stale ones through the normal paced
 // getStats path, a few per run.
-const fs = require('fs');
-const path = require('path');
 const config = require('./config');
 const store = require('./store');
 const { safeFetch } = require('./utils');
 const { getStats, getCachedStats } = require('./cards/wom');
 const { loadLinks, entryRsns, loadGroupNames, normName } = require('./membership');
+const { loadRankHolders } = require('./website/friends');
 
-const RANKS_FILE = path.join(__dirname, '..', 'data', 'rank-holders.json');
 const MAX_PER_RUN = 10;
 const REPORT_NAME_CAP = 25;
-
-function readJson(file) {
-  // Stage 5: through the store's snapshot read (STORE_BACKEND aware).
-  return store.loadJsonPlain(file, () => null);
-}
 
 // Discord ids holding member standing: a recorded membership for
 // this guild, or a place in the published rank holders list.
@@ -36,7 +29,9 @@ function memberStandingIds() {
   for (const [userId, rec] of Object.entries(records || {})) {
     if (rec && rec.standing === 'member') ids.add(String(userId));
   }
-  const ranks = readJson(RANKS_FILE);
+  // The published rank-holders list, through the reader door in
+  // src/website/friends.js (the store's snapshot read underneath).
+  const ranks = loadRankHolders();
   if (Array.isArray(ranks)) {
     for (const r of ranks) {
       if (r && r.discordId) ids.add(String(r.discordId));

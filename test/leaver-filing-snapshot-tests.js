@@ -60,12 +60,14 @@ stubModule('../src/membership', {
   entryRsns: (e) => (e && Array.isArray(e.rsns) ? e.rsns : []),
   computeOwnerMap: () => new Map(),
 });
-stubModule('../src/teams', {
+stubModule('../src/rsn-links', {
+  ...require('../src/rsn-links'),
   getRsnEntry: (userId) => {
     const e = linksFixture[userId];
     return e ? clone(e) : { rsns: [], active: null, verified: [], womIds: {} };
   },
   mutateRsnLinks: (fn) => { fn(linksFixture); },
+  normRsnName: normName,
 });
 const ccFiled = [];
 stubModule('../src/cc-checklist', {

@@ -358,13 +358,11 @@ function mutateTeams(fn) {
 
 // ─── RSN links ────────────────────────────────────────────────────
 // The RSN link store (reader, writer, entry logic) lives in
-// src/rsn-links.js. These names are re-exported here for one
-// release so existing callers of src/teams keep working unchanged;
-// new code should require src/rsn-links directly.
+// src/rsn-links.js. This module requires the names its own flows
+// use, like every other caller; nothing is re-exported from here.
 const {
-  loadRsnLinks, getRsn, normalizeRsnEntry, getRsnEntry, mutateRsnLinks,
-  addRsn, linkRsnQuiet, setActiveRsn, verifiedOwnerOf, otherLinkHolderOf,
-  markVerified, removeRsn, renameLinkedRsn,
+  loadRsnLinks, getRsn, normalizeRsnEntry, getRsnEntry,
+  addRsn, setActiveRsn, verifiedOwnerOf,
 } = require('./rsn-links');
 
 // ─── Spec weapons (special-attack weapons members own) ──
@@ -3976,17 +3974,6 @@ module.exports = {
   rsnSwitchPayload,
   rsnLinkRow,
   teamsChannelId,
-  normalizeRsnEntry,
-  getRsnEntry,
-  mutateRsnLinks,
-  addRsn,
-  linkRsnQuiet,
-  verifiedOwnerOf,
-  otherLinkHolderOf,
-  markVerified,
-  removeRsn,
-  renameLinkedRsn,
-  setActiveRsn,
   handleTeamButton,
   handleTeamSelect,
   handleStepSelect,
@@ -3995,8 +3982,6 @@ module.exports = {
   boardApplies,
   boardSkillForTeam,
   clogPageForActivity,
-  loadRsnLinks,
-  getRsn,
   SPECS,
   SPEC_CATS,
   specsForActivity,

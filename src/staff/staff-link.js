@@ -26,7 +26,7 @@ const {
 } = require('discord.js');
 const config = require('../config');
 const { isStaff } = require('../utils');
-const { linkRsnQuiet, verifiedOwnerOf } = require('../teams');
+const { linkRsnQuiet, verifiedOwnerOf } = require('../rsn-links');
 const { computeOwnerMap, entryRsns, loadLinks, normName, RSN_SHAPE } = require('../membership');
 const { getStats } = require('../cards/wom');
 

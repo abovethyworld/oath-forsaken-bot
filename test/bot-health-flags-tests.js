@@ -15,6 +15,7 @@
 const assert = require('node:assert');
 const { Collection } = require('discord.js');
 const jobs = require('../src/jobs');
+const { HOUR_MS } = require('../src/utils');
 
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
@@ -79,9 +80,9 @@ test('probe: exclusion users who are present resolve normally', async () => {
 test('stale: a boot-recorded reminder-panel success is not stale at the first watchdog tick', () => {
   const boot = Date.parse('2026-12-13T20:38:00Z');
   const status = { 'reminder-panel': { lastOk: new Date(boot + 4 * 60 * 1000).toISOString() } };
-  const stale = jobs.staleJobs(status, { 'reminder-panel': jobs.HOUR_MS }, boot + jobs.HOUR_MS);
+  const stale = jobs.staleJobs(status, { 'reminder-panel': HOUR_MS }, boot + HOUR_MS);
   assert.deepStrictEqual(stale, [], 'not stale one hour after boot');
-  const staleLater = jobs.staleJobs(status, { 'reminder-panel': jobs.HOUR_MS }, boot + 3 * jobs.HOUR_MS);
+  const staleLater = jobs.staleJobs(status, { 'reminder-panel': HOUR_MS }, boot + 3 * HOUR_MS);
   assert.deepStrictEqual(staleLater, ['reminder-panel'], 'still flags when a sweep truly stops succeeding');
 });
 

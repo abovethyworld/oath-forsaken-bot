@@ -214,8 +214,7 @@ async function gatherFacts(client, guild, userId, theCase, deps = {}) {
     }
   }
   try {
-    const dataDir = path.join(__dirname, '..', '..', 'data');
-    const friends = store.loadJsonPlain(path.join(dataDir, 'friends.json'), () => null);
+    const friends = require('../website/friends').loadFriends();
     facts.friendByName = new Map();
     if (Array.isArray(friends)) {
       for (const e of friends) if (e && e.rsn) facts.friendByName.set(fold(e.rsn), String(e.discordId || ''));

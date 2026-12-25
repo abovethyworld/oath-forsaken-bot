@@ -77,10 +77,10 @@ const VAULT_MAX_AGE_MS = 180 * DAY_MS;
 let vaultPruned = false;
 
 function memberRsnKeys() {
-  // Lazy: teams.js requires this module.
+  // Lazy: the link store (src/rsn-links.js) is only needed here.
   const keys = new Set();
   try {
-    for (const entry of Object.values(require('../teams').loadRsnLinks() || {})) {
+    for (const entry of Object.values(require('../rsn-links').loadRsnLinks() || {})) {
       const e = entry && typeof entry === 'object' ? entry : {};
       for (const n of [...(Array.isArray(e.rsns) ? e.rsns : []), e.rsn, e.active]) {
         if (n) keys.add(String(n).toLowerCase().trim());

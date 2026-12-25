@@ -14,10 +14,10 @@ const { atomicWrite, loadJsonSafe } = require('../store');
 const { getGroupCompetitions, getCompetition } = require('../cards/wom');
 const { DAY_MS } = require('../utils');
 const { totalGainedOf, perMetricOf } = require('./competitions');
+const { loadRankHoldersChecked } = require('../website/friends');
 
 const CHAMPIONS_FILE = path.join(__dirname, '..', '..', 'data', 'champions.json');
 const RESULTS_FILE = path.join(__dirname, '..', '..', 'data', 'comp-results.json');
-const RANKS_FILE = path.join(__dirname, '..', '..', 'data', 'rank-holders.json');
 const SENIORITY_FILE = path.join(__dirname, '..', '..', 'data', 'seniority.json');
 
 // The seniority ranks the last seniority sync published, by Discord
@@ -442,23 +442,14 @@ function loadRankIndex(deps, norm) {
   // The snapshot is trusted only when the file on disk really is
   // the published array: a missing file, or one that does not parse
   // as an array, means the publish never landed or was damaged, and
-  // filings depending on it are held (see fileTitleSets). Checked
-  // with a direct read because the store loader deliberately
-  // returns an empty array for a corrupt file, which is exactly
-  // the case that must not look like "nobody holds a rank".
-  let ok = false;
-  try {
-    ok = Array.isArray(JSON.parse(fs.readFileSync(RANKS_FILE, 'utf8')));
-  } catch {
-    ok = false;
-  }
+  // filings depending on it are held (see fileTitleSets). The read
+  // goes through the door in src/website/friends.js
+  // (loadRankHoldersChecked), whose ok flag is that direct parse
+  // check: the store loader deliberately returns an empty array for
+  // a corrupt file, which is exactly the case that must not look
+  // like "nobody holds a rank".
+  const { rows, ok } = loadRankHoldersChecked();
   const empty = { byUser: new Map(), byRsn: new Map(), ok };
-  let rows;
-  try {
-    rows = loadJsonSafe(RANKS_FILE, () => [], Array.isArray);
-  } catch {
-    return empty;
-  }
   if (!Array.isArray(rows)) return empty;
   const byUser = new Map();
   const byRsn = new Map();

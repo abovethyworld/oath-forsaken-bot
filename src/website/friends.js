@@ -9,13 +9,14 @@
 // so it costs no extra Discord calls. The same file also publishes the
 // WOM group membership (syncWomGroup below), which the site uses as part
 // of its members list.
+const fs = require('fs');
 const path = require('path');
 const config = require('../config');
 const { atomicWrite } = require('../store');
 const store = require('../store');
 const membership = require('../membership');
 const { getMembers } = require('../guild-cache');
-const { getRsnEntry } = require('../teams');
+const { getRsnEntry } = require('../rsn-links');
 const { getGroupMembers, getGroupMemberships } = require('../cards/wom');
 const tenure = require('../ranks/tenure');
 const { heldRankOf } = require('../utils');
@@ -57,6 +58,45 @@ async function syncFriends(client) {
   atomicWrite(FRIENDS_FILE, friends);
   atomicWrite(RANKS_FILE, rankHolders);
   return friends.length;
+}
+
+// ─── Rank-holders snapshot: the one reader door ───
+// data/rank-holders.json is published by syncFriends above and read
+// only through these two functions, so every reader sees the same
+// snapshot the same way. loadRankHolders is the plain read (the
+// store's snapshot read, STORE_BACKEND aware; null when the snapshot
+// is missing or unreadable). loadRankHoldersChecked serves readers
+// that must tell "the publish never landed" apart from "nobody
+// holds a rank": ok is a direct on-disk parse check, because the
+// store loader deliberately serves an empty value for a damaged
+// snapshot, which is exactly the case those readers must not see as
+// an empty list; the rows still come through the store loader.
+function loadRankHolders() {
+  return store.loadJsonPlain(RANKS_FILE, () => null);
+}
+
+function loadRankHoldersChecked() {
+  let ok = false;
+  try {
+    ok = Array.isArray(JSON.parse(fs.readFileSync(RANKS_FILE, 'utf8')));
+  } catch {
+    ok = false;
+  }
+  let rows = [];
+  try {
+    rows = store.loadJsonSafe(RANKS_FILE, () => [], Array.isArray);
+  } catch {
+    rows = [];
+  }
+  return { rows: Array.isArray(rows) ? rows : [], ok };
+}
+
+// ─── Friends list: the one reader door ───
+// data/friends.json is published by syncFriends above and read only
+// through this function (the store's snapshot read underneath,
+// STORE_BACKEND aware; null when the list is missing or unreadable).
+function loadFriends() {
+  return store.loadJsonPlain(FRIENDS_FILE, () => null);
 }
 
 // The website's members list is the clan's WOM group. Publish its display
@@ -121,4 +161,4 @@ async function syncWomGroup() {
   return names.length;
 }
 
-module.exports = { syncFriends, syncWomGroup };
+module.exports = { syncFriends, syncWomGroup, loadRankHolders, loadRankHoldersChecked, loadFriends };

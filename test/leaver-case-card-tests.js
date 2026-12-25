@@ -91,12 +91,14 @@ stubModule('../src/rsn-links', {
   normRsnName: realRsnLinks.normRsnName,
   nameForList: realRsnLinks.nameForList,
 });
-stubModule('../src/teams', {
+stubModule('../src/rsn-links', {
+  ...require('../src/rsn-links'),
   getRsnEntry: (userId) => {
     const e = linksFixture[userId];
     return e ? clone(e) : { rsns: [], active: null, verified: [], womIds: {} };
   },
   mutateRsnLinks: (fn) => { fn(linksFixture); },
+  normRsnName: normName,
 });
 stubModule('../src/cc-checklist', {
   load: () => ({ entries: clone(ccEntriesFixture), messageId: null, page: 0 }),

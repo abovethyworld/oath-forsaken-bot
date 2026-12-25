@@ -39,6 +39,7 @@ Object.assign(icons, { getItemIcon: async () => null });
 global.fetch = async () => { throw new TypeError('pass3 tests run offline'); };
 
 const teams = require('../src/teams');
+const rsnLinks = require('../src/rsn-links');
 const pc = require('../src/website/plugin-connect');
 const S = require('../src/cards/showoff');
 
@@ -132,7 +133,7 @@ test('reconcile stamps womId without erasing a sync that landed mid-lookup', asy
   } finally {
     identImpl = async () => null;
     try { fs.unlinkSync(recFile); } catch { /* already gone */ }
-    try { teams.removeRsn('pass3-user', 'Pass3 Racer'); } catch { /* cleanup only */ }
+    try { rsnLinks.removeRsn('pass3-user', 'Pass3 Racer'); } catch { /* cleanup only */ }
   }
 });
 

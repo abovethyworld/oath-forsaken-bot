@@ -289,7 +289,7 @@ function restoreFile(file, orig) {
   console.log('\nB-1 plugin link verification');
   {
     const pluginConnect = require('../src/website/plugin-connect');
-    const teams = require('../src/teams');
+    const rsnLinks = require('../src/rsn-links');
     const { recordHasSyncData } = pluginConnect._internals;
     const syncDir = path.join(DATA, 'plugin-sync');
     const membersDir = path.join(syncDir, 'members');
@@ -317,8 +317,8 @@ function restoreFile(file, orig) {
           slayerLog: { monsters: { Abyssal: { kills: 3, streak: 1 } } },
         }));
         await pluginConnect.reconcileVerifiedLinks();
-        assert.ok(!teams.getRsnEntry('user-bare').verified.includes('Bare Claim'), 'bare stamp must not verify');
-        assert.ok(teams.getRsnEntry('user-data').verified.includes('Data Claim'), 'synced record verifies');
+        assert.ok(!rsnLinks.getRsnEntry('user-bare').verified.includes('Bare Claim'), 'bare stamp must not verify');
+        assert.ok(rsnLinks.getRsnEntry('user-data').verified.includes('Data Claim'), 'synced record verifies');
       } finally {
         restoreFile(bareFile, null);
         restoreFile(dataFile, null);
@@ -346,13 +346,13 @@ function restoreFile(file, orig) {
           '',
         ].join('\n'));
         await pluginConnect.verifyFromHeldPosts();
-        assert.ok(teams.getRsnEntry('user-b1').verified.includes('Held Test Rsn'), 'first sync verifies');
-        assert.ok(!teams.getRsnEntry('user-b1').verified.includes('Owned Rsn'), 'a record owned by another member never auto-verifies');
+        assert.ok(rsnLinks.getRsnEntry('user-b1').verified.includes('Held Test Rsn'), 'first sync verifies');
+        assert.ok(!rsnLinks.getRsnEntry('user-b1').verified.includes('Owned Rsn'), 'a record owned by another member never auto-verifies');
         // Second sweep: a rival tries the name user-b1 now holds.
         fs.appendFileSync(heldFile, JSON.stringify({ ts: '2026-12-16T00:02:00Z', discordId: 'user-rival', rsn: 'Held Test Rsn', field: 'drops' }) + '\n');
         await pluginConnect.verifyFromHeldPosts();
-        assert.ok(!teams.getRsnEntry('user-rival').verified.includes('Held Test Rsn'), 'rival claim on a held name is refused');
-        assert.strictEqual(teams.verifiedOwnerOf('Held Test Rsn'), 'user-b1');
+        assert.ok(!rsnLinks.getRsnEntry('user-rival').verified.includes('Held Test Rsn'), 'rival claim on a held name is refused');
+        assert.strictEqual(rsnLinks.verifiedOwnerOf('Held Test Rsn'), 'user-b1');
       } finally {
         restoreFile(heldRecFile, null);
         restoreFile(ownedRecFile, null);
