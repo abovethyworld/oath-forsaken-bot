@@ -51,6 +51,12 @@ const {
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
+  ContainerBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
+  SeparatorBuilder,
+  TextDisplayBuilder,
 } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
@@ -130,6 +136,7 @@ const HEADINGS = [
 ];
 
 const EMBED_COLOR = 0xA31621;
+const HOUSE_RED = 0xA31621; // the hub's frame red (card-style run, Surface 1)
 const EMBED_FOOTER = "Fixed cases aren't posted again. The bot changes nothing in the group; adds, removals and renames are done by hand. Hit ✅ once a case is fixed by hand. Clear All settles the list.";
 
 // The standing embed when nothing is open. One line, kept in the
@@ -174,11 +181,14 @@ function buttonNameOf(c, num) {
   return `${num}`;
 }
 
-// The panel payload for an ordered case list: one embed (a page of
-// cases, numbered across pages, grouped under their headings) plus
-// button rows - one named check button per case, page flips when
-// the cases pass one page, and Clear All. It never mentions anyone
-// (the ping is its own message).
+// The panel's words and buttons for an ordered case list: one embed
+// shape (a page of cases, numbered across pages, grouped under their
+// headings) plus button rows - one named check button per case, page
+// flips when the cases pass one page, and Clear All. It never mentions
+// anyone (the ping is its own message). buildPayload below turns this
+// into the posted message; the embed shape stays the words' single
+// source (its title, description and footer are the card-service-down
+// text, word for word).
 function buildPanelPayload(cases, page = 0) {
   const list = orderCases(cases);
   const embed = { title: PANEL_TITLE, color: EMBED_COLOR, footer: { text: EMBED_FOOTER } };
@@ -224,6 +234,41 @@ function buildPanelPayload(cases, page = 0) {
     new ButtonBuilder().setCustomId('womsync:clearall').setLabel('Clear All').setStyle(ButtonStyle.Danger).setEmoji('🗑️'),
   );
   return { embeds: [embed], components: [doneRow, navRow], allowedMentions: { parse: [] } };
+}
+
+// The panel post in the new card style (Dec 24, 2026, Surface 6 of
+// the card-style run): one red container holding the card picture
+// (or, when the card service is down, the panel's words as text), a
+// divider, then the button rows. Built here, not in the shared
+// staff-card helper: panelMessage is the helper Surface 4 froze for
+// this surface, so this module shapes its own payload and the
+// helper stays untouched. A pre-style post cannot take the new
+// style by edit (Discord sets the style at creation), so the first
+// refresh after the conversion deletes the old post and the new
+// post takes its place and its pin (see updatePanel).
+function buildPayload(files, built) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (files) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL('attachment://wom-sync.png').setDescription('WOM Sync'),
+    ));
+  } else {
+    const embed = built.embeds[0];
+    const parts = [`## ${embed.title}`, embed.description];
+    if (embed.footer && embed.footer.text) parts.push(embed.footer.text);
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(parts.join('\n\n')));
+  }
+  const rows = built.components || [];
+  if (rows.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...rows);
+  }
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    files: files || [],
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
 }
 
 // The ping for one new case: the configured ping role only, nobody else.
@@ -923,10 +968,11 @@ async function updatePanel(client, state, cases, { force = false } = {}) {
   // The card form (Dec 19, 2026): the same page of cases as a
   // picture, the case buttons under it unchanged. The form rides the
   // signature so a card-service outage and recovery each re-render
-  // the panel once.
+  // the panel once; the style marker (v2, Dec 24, 2026) rides it too,
+  // so the first pass after the card-style conversion re-renders once.
   const cardFileList = await staffCard.cardFiles('wom-sync.png',
     staffCard.womCard(list, state.page, PER_PAGE, state.sent, Date.now(), HEADINGS));
-  const sig = `${signatureOf(list, state.page)}:${cardFileList ? 'card' : 'embed'}`;
+  const sig = `${signatureOf(list, state.page)}:${cardFileList ? 'card' : 'text'}:v2`;
   let action = 'silent';
   try {
     let msg = null;
@@ -942,12 +988,34 @@ async function updatePanel(client, state, cases, { force = false } = {}) {
       msg = res.value;
     }
     const built = buildPanelPayload(list, state.page);
-    const payload = staffCard.panelMessage(cardFileList, built.components, built);
+    const payload = buildPayload(cardFileList, built);
     if (!msg) {
       const posted = await channel.send(payload);
       state.messageId = posted.id;
       state.sig = sig;
       action = 'posted';
+    } else if (msg.flags && typeof msg.flags.has === 'function'
+      && !msg.flags.has(MessageFlags.IsComponentsV2)) {
+      // Conversion (Dec 24, 2026): a pre-style post cannot take the
+      // new card style by edit, so the first refresh that finds one
+      // deletes it and the fresh post below takes its place and its
+      // pin. A message whose flags cannot be read is left to the
+      // plain edit path. A failed delete posts nothing: the next
+      // refresh retries rather than duplicating the panel.
+      const pinNew = !!msg.pinned;
+      try {
+        await msg.delete();
+      } catch (err) {
+        console.error('[wom-sync] old post delete failed:', err.message);
+        return null;
+      }
+      const posted = await channel.send(payload);
+      state.messageId = posted.id;
+      state.sig = sig;
+      action = 'posted';
+      if (pinNew && typeof posted.pin === 'function') {
+        await posted.pin().catch((err) => console.error('[wom-sync] pin failed:', err.message));
+      }
     } else if (force || state.sig !== sig) {
       await msg.edit(payload);
       state.sig = sig;
@@ -1518,6 +1586,8 @@ module.exports = {
   PANEL_THREAD_NAME,
   PER_PAGE,
   buildPanelPayload,
+  buildPayload,
+  buttonNameOf,
   buildPingPayload,
   orderCases,
   caseId,

@@ -291,6 +291,14 @@ and Refresh buttons under a divider. The roster is not a standing
 post: the Owner Controls door posts it fresh, a tap on a converted
 post re-renders it in place, and the first tap on a pre-style post
 deletes it and posts the converted roster fresh in its place.
+The WOM Sync panel post (`src/wom-sync/wom-sync-alerts.js`) stands
+in the new card style the same way: the WOM Sync card picture in a
+red container, the panel words (title, section headings, case
+rows, footer) as container text when the card service is down,
+and the same named Done buttons, paging, and Clear All under a
+divider; a pre-style post is replaced once at the first refresh.
+The per-case pings in the WOM Sync thread are plain text posts and
+keep their shape.
 The hub re-renders on any
 write to a store it displays, through the store's change door
 (`src/store.js` addStoreChangeListener, armed by `armHubRefresh`),

@@ -2344,8 +2344,9 @@ function sec(name) {
     const fakeGuildW = { id: GIDW, members: { fetch: async () => guildMembersW, cache: guildMembersW } };
     // The WOM panel renders as a card now (Dec 19, 2026); this block
     // reads the panel's words, so pin the card fetch off and let the
-    // panel use its embed fallback, whose text is asserted here. The
-    // card payload is pinned in test/staff-cards-tests.js.
+    // panel use its container-text fallback (the new card style's
+    // card-service-down form, Dec 24, 2026), whose text is asserted
+    // here. The card payload is pinned in test/wom-sync-v2-tests.js.
     const realFetchCardW = S.fetchCard;
     S.fetchCard = async () => null;
     const fakeClientW = {
@@ -2434,10 +2435,26 @@ function sec(name) {
     }
 
     const panelMsgW = () => liveMsgsW.get(ws.loadState().messageId);
+    // The panel post stands in the new card style now (Dec 24, 2026):
+    // with the card fetch pinned off above, its words stand as the
+    // container's text display (title line, description, footer), so
+    // the description this block asserts on is read back out of it.
+    const panelPartsW = (msg) => {
+      const c = (msg.components || [])[0];
+      const j = c && c.toJSON ? c.toJSON() : c;
+      const t = j && (j.components || []).find((x) => x.type === 10);
+      return t ? t.content.split('\n\n') : [];
+    };
+    const panelDescW = (msg) => panelPartsW(msg).slice(1, -1).join('\n\n');
+    const panelTitleW = (msg) => (panelPartsW(msg)[0] || '').replace(/^## /, '');
     const buttonIdFor = (needle) => {
       const msg = panelMsgW();
-      const comps = msg.components.map((r) => (r.toJSON ? r.toJSON() : r).components).flat();
-      const lines = msg.embeds[0].description.split('\n');
+      const comps = msg.components
+        .map((r) => (r.toJSON ? r.toJSON() : r).components || [])
+        .flat()
+        .filter((p) => p.type === 1)
+        .flatMap((row) => row.components);
+      const lines = panelDescW(msg).split('\n');
       const lineNo = lines.find((l) => l.includes(needle));
       const num = Number(lineNo.match(/^\*\*(\d+)\./)[1]);
       // Buttons carry the case's name now, not its number (Dec 24,
@@ -2454,8 +2471,8 @@ function sec(name) {
       ok('womsync: first run finds no thread, creates "WOM Sync" under staff chat and stores its id',
         postedLeave === true && threadCreates === 1 && stateLeave.threadId === 'wom-thread-1');
       ok('womsync: the panel posts in the new thread, never in the CC thread',
-        womSent().length >= 2 && !sentW.some((x) => x.where === ccThreadIdW && x.embeds && x.embeds[0] && (x.embeds[0].title === '⛧ WOM Sync Check ⛧'))
-        && womSent()[0].embeds[0].title === '⛧ WOM Sync Check ⛧' && !womSent()[0].content,
+        womSent().length >= 2 && !sentW.some((x) => x.where === ccThreadIdW && panelTitleW(x) === '⛧ WOM Sync Check ⛧')
+        && panelTitleW(womSent()[0]) === '⛧ WOM Sync Check ⛧' && !womSent()[0].embeds && !womSent()[0].content,
         JSON.stringify(womSent().map((x) => x.content || 'panel')));
       ok('womsync: first run deletes the old tracked-less posts from the CC thread, bystanders stay',
         deletesW.includes(oldPostW.id) && deletesW.includes(oldPost2W.id) && !deletesW.includes(bystanderW.id)
@@ -2493,7 +2510,7 @@ function sec(name) {
       ok('womsync: a fresh case edits the panel in place and posts one new owner-only ping',
         swept2 === true && editsW.length === 1 && newSends.length === 1
         && newSends[0].content.startsWith(`<@&${ws.PING_ROLE_ID}> `) && newSends[0].content.includes('Stayer is a member, but Stayer Rsn')
-        && panelMsgW().embeds[0].description.includes('Stayer: add Stayer Rsn to the group.'),
+        && panelDescW(panelMsgW()).includes('Stayer: add Stayer Rsn to the group.'),
         JSON.stringify(newSends));
       ok('womsync: a repeat sweep with the same drift stays silent',
         (await ws.runSweep(fakeClientW)) === false && sentW.length === sentBefore + 1 && editsW.length === 1);
@@ -2510,7 +2527,7 @@ function sec(name) {
       const settledAfter = readFixtureW('sync-settled.json');
       ok('womsync buttons: ✅ on a missing case settles its RSNs only, clears it and deletes its ping',
         settledAfter.rsns.includes('stayer rsn') && settledAfter.userIds.length === 0
-        && !panelMsgW().embeds[0].description.includes('Stayer: add')
+        && !panelDescW(panelMsgW()).includes('Stayer: add')
         && deletesW.includes(stayerPingId)
         && !Object.keys(ws.loadState().pings).some((k) => k.startsWith('missing:'))
         && doneMissing.some((c) => c[0] === 'editReply' && c[1].content === ws.TEXT.cleared(2)),
@@ -2521,7 +2538,7 @@ function sec(name) {
       const doneRemoveKept = await tap(buttonIdFor('Leaver (Leaver Rsn)'));
       ok('womsync buttons: ✅ on a removal still in the group keeps the case and says so',
         doneRemoveKept.some((c) => c[0] === 'editReply' && c[1].content === ws.TEXT.stillInGroup('Leaver Rsn'))
-        && panelMsgW().embeds[0].description.includes('Leaver (Leaver Rsn)')
+        && panelDescW(panelMsgW()).includes('Leaver (Leaver Rsn)')
         && readFixtureW('sync-settled.json').rsns.length === rsnsBeforeRemove,
         JSON.stringify(doneRemoveKept));
       // WOM down on the recheck: the failure note, case stays.
@@ -2529,7 +2546,7 @@ function sec(name) {
       const doneRemoveFail = await tap(buttonIdFor('Leaver (Leaver Rsn)'));
       ok('womsync buttons: a failed live recheck keeps the removal and says so',
         doneRemoveFail.some((c) => c[0] === 'editReply' && c[1].content === ws.TEXT.checkFailed)
-        && panelMsgW().embeds[0].description.includes('Leaver (Leaver Rsn)'));
+        && panelDescW(panelMsgW()).includes('Leaver (Leaver Rsn)'));
       // Names out of the group: ✅ clears it, still no settle write.
       womM.getGroupMembers = async () => groupStub;
       groupStub = ['Mystery Name'];
@@ -2537,7 +2554,7 @@ function sec(name) {
       const removePing = ws.loadState().pings[removeKey];
       await tap(buttonIdFor('Leaver (Leaver Rsn)'));
       ok('womsync buttons: ✅ on a removal whose names left the group clears it and its ping, without settling',
-        !panelMsgW().embeds[0].description.includes('Leaver (Leaver Rsn)')
+        !panelDescW(panelMsgW()).includes('Leaver (Leaver Rsn)')
         && deletesW.includes(removePing) && readFixtureW('sync-settled.json').rsns.length === rsnsBeforeRemove);
 
       // Unknown aggregate: one case, settle every name in it.
@@ -2547,7 +2564,7 @@ function sec(name) {
       const afterUnknown = readFixtureW('sync-settled.json');
       ok('womsync buttons: ✅ on the unknown case settles every name in it',
         afterUnknown.rsns.includes('mystery name') && afterUnknown.rsns.includes('other mystery')
-        && panelMsgW().embeds[0].description === 'Nothing open. Discord and the Wise Old Man group match.',
+        && panelDescW(panelMsgW()) === 'Nothing open. Discord and the Wise Old Man group match.',
         JSON.stringify(afterUnknown));
 
       // Rename: settle both the link RSN and the group's new name.
@@ -2556,8 +2573,8 @@ function sec(name) {
       groupStub = ['Marc'];
       guildCacheM.invalidateCache();
       await ws.runSweep(fakeClientW);
-      ok('womsync: a rename case lands on the panel', panelMsgW().embeds[0].description.includes('Marc: link says Marc Old, group says Marc.'),
-        panelMsgW().embeds[0].description);
+      ok('womsync: a rename case lands on the panel', panelDescW(panelMsgW()).includes('Marc: link says Marc Old, group says Marc.'),
+        panelDescW(panelMsgW()));
       await tap(buttonIdFor('link says Marc Old'));
       const afterRename = readFixtureW('sync-settled.json');
       ok('womsync buttons: ✅ on a rename settles the link RSN and the group name',
@@ -2576,8 +2593,8 @@ function sec(name) {
       const sentPre = sentW.length;
       ok('applicant: addApplicantNameCase files a case and returns true',
         (await ws.addApplicantNameCase(fakeClientW, { userId: APP, typed: 'Newbie One', names: ['Newbie One'] })) === true
-        && panelMsgW().embeds[0].description.includes(`**1.** <@${APP}> applied as Newbie One. Not found on Wise Old Man: Newbie One. Check the spelling with them.`)
-        && panelMsgW().embeds[0].description.includes('**Applied, name not on Wise Old Man**')
+        && panelDescW(panelMsgW()).includes(`**1.** <@${APP}> applied as Newbie One. Not found on Wise Old Man: Newbie One. Check the spelling with them.`)
+        && panelDescW(panelMsgW()).includes('**Applied, name not on Wise Old Man**')
         && ws.loadState().appCases[APP].names[0] === 'Newbie One');
       const appPings = sentW.slice(sentPre).filter((x) => typeof x.content === 'string' && x.content);
       ok('applicant: a new case pings the owner role once',
@@ -2585,8 +2602,8 @@ function sec(name) {
       const sentMid = sentW.length;
       await ws.addApplicantNameCase(fakeClientW, { userId: APP, typed: 'Newbie 1', names: ['Newbie 1'] });
       ok('applicant: filing again replaces the line with no new ping',
-        sentW.length === sentMid && panelMsgW().embeds[0].description.includes('applied as Newbie 1.')
-        && !panelMsgW().embeds[0].description.includes('Newbie One'));
+        sentW.length === sentMid && panelDescW(panelMsgW()).includes('applied as Newbie 1.')
+        && !panelDescW(panelMsgW()).includes('Newbie One'));
       ok('applicant: bad input returns false and never throws',
         (await ws.addApplicantNameCase(fakeClientW, {})) === false
         && (await ws.addApplicantNameCase(null, { userId: APP, typed: 'x', names: ['x'] })) === false
@@ -2594,7 +2611,7 @@ function sec(name) {
       womM.getStats = async () => null; // lookup fails: keep the case
       await ws.runSweep(fakeClientW);
       ok('applicant: the sweep keeps the case when a lookup fails and never prunes it',
-        !!ws.loadState().appCases[APP] && panelMsgW().embeds[0].description.includes(`<@${APP}>`));
+        !!ws.loadState().appCases[APP] && panelDescW(panelMsgW()).includes(`<@${APP}>`));
       womM.getStats = async () => ({ notFound: true });
       await ws.runSweep(fakeClientW);
       ok('applicant: the sweep keeps the case while the name is still not found', !!ws.loadState().appCases[APP]);
@@ -2603,7 +2620,7 @@ function sec(name) {
       await ws.runSweep(fakeClientW);
       ok('applicant: the sweep clears the case when the name resolves on WOM and takes its ping down',
         !ws.loadState().appCases[APP] && deletesW.includes(appPingId)
-        && panelMsgW().embeds[0].description === 'Nothing open. Discord and the Wise Old Man group match.');
+        && panelDescW(panelMsgW()) === 'Nothing open. Discord and the Wise Old Man group match.');
       womM.getStats = async () => { throw new Error('should not be called'); };
       await ws.addApplicantNameCase(fakeClientW, { userId: APP, typed: 'Linked Name', names: ['Linked Name'] });
       writeFixtureW('rsn-links.json', { [APP]: { rsns: ['linked name'] } });
@@ -2649,7 +2666,7 @@ function sec(name) {
         postedClan === true && clanPings.length === 1
         && clanPings[0].content.startsWith(`<@&${ws.PING_ROLE_ID}> `)
         && clanPings[0].content.includes('Clan Out')
-        && panelMsgW().embeds[0].description.includes('Clan Out (Clan Out Rsn)'),
+        && panelDescW(panelMsgW()).includes('Clan Out (Clan Out Rsn)'),
         JSON.stringify(clanSends.map((x) => x.content || 'panel')));
       ok('womsync: the clan-removal departure is snapshotted as a panel removal',
         !!depM.loadDeparted()[UW.clanout] && depM.loadDeparted()[UW.clanout].via === 'panel');
