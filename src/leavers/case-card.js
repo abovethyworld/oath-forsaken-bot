@@ -33,8 +33,8 @@
 // render of it, edited in place when the render changes.
 //
 // The thread post is a working surface, not the record (Dec 25,
-// 2026 fix, the owner's order after the Surface 7 conversion reposted
-// seven settled cards into the thread): a card stands in the
+// 2026 fix, after the Surface 7 conversion reposted seven
+// settled cards into the thread): a card stands in the
 // thread only while the case has work left on it. A settled card
 // (every leaving leg Proven, or the case already closed, with no
 // unproven return leg) has its post taken down at the next card
