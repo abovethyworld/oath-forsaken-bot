@@ -470,7 +470,8 @@
         "questions": [
           {
             "id": "rsn",
-            "label": "What is your RSN",
+            "label": "What is your RSN?",
+            "placeholder": "Your in-game name. More than one? List them with commas between.",
             "style": "short",
             "required": true
           },
@@ -496,7 +497,8 @@
         "questions": [
           {
             "id": "rsn",
-            "label": "What is your RSN",
+            "label": "What is your RSN?",
+            "placeholder": "Your in-game name. More than one? List them with commas between.",
             "style": "short",
             "required": true
           },
@@ -522,7 +524,8 @@
         "questions": [
           {
             "id": "rsn",
-            "label": "What is your RSN",
+            "label": "What is your RSN?",
+            "placeholder": "Your in-game name. More than one? List them with commas between.",
             "style": "short",
             "required": true
           },
