@@ -626,9 +626,9 @@ async function reconcileEntryResolution(guild) {
 
 // ---- The how-to pair (Dec 24, 2026) -----------------------------------
 // The checklist post and the "How to Use the CC Checklist" post land
-// as a pair (the owner, Dec 24, 2026: the two need to be sent at the same
-// time, or the thread gets the annoying timestamp break between
-// them). Any pass that creates or replaces the checklist post posts
+// as a pair (owner's ruling, Dec 24, 2026: the two need to be sent
+// at the same time, or the thread gets the annoying timestamp break
+// between them). Any pass that creates or replaces the checklist post posts
 // the how-to in the same pass, immediately after it; a pass that
 // only edits the standing checklist post leaves the how-to
 // untouched. The pair moves as one unit: the panel record tracks
