@@ -475,22 +475,13 @@ portrait route 404s.
   recorded on every invocation. The counts surface on the Bot
   status embed (Owner Controls) so dead commands are visible
   before a cleanup round instead of guessed at.
-- **Find-A-Team** - `src/teams.js`: the team finder, revived
-  Dec 25, 2026. The panel (panel-store key `team-panel`) stands in
-  the find-a-team channel under the header picture, posted or
-  refreshed at boot by `ensureTeamPanel`; staff can repost it with
-  `postTeamPanel`. The Post a Team button opens the activity
-  picker and the step form (the activity, its questions, an
-  optional note; size is locked from the listing after posting).
-  Listings post to the open-teams channel as cards in the new
-  style: the organizer's team, its members and spots on the card,
-  Join and Leave buttons, role-claim buttons on role teams, and
-  Close and Delete for the organizer or staff. A full team marks
-  itself full on the card. Posting and joining take clan standing
-  (the Member, Guest, or Friend of the Clan role); nothing in the
-  flow pings anyone; one person holds one open listing at a time.
-  The `teams-sweep` job closes filled listings and clears expired
-  ones hourly.
+- **Find-A-Team** - `src/teams.js`: the team finder. Stood back
+  down on Dec 25, 2026 by the owner's word, hours after a one-day
+  revival: the panel post is removed and the boot ensure is not
+  wired, so the module sits dormant (see the dormant list below).
+  The listings machinery and the link store in the same file stay
+  in place, and the `teams-sweep` job still clears expired
+  listings hourly.
 
 ## The box (inactive, detached, kept)
 
@@ -515,6 +506,22 @@ Removed from the trunk Dec 22, 2026:
   module stays on main: the Staff Hub reads its queue math.
 
 Dormant on main, named so nobody mistakes them for live doors:
+- Find-A-Team's panel (`teams.postTeamPanel` and
+  `teams.ensureTeamPanel`, panel-store key `team-panel`) - the
+  panel post was removed and the boot ensure unwired on
+  Dec 25, 2026, by the owner's word. Two known defects stand in
+  the dormant code, found by a live press pass that day and proven
+  before the stand-down: (1) the category step times out
+  unanswered - pressing a category (Raids) on the Post a Team
+  picker gets no response, because 15 of the 18 activity emoji
+  IDs in `config.teams.activityEmojis` point at emojis the guild
+  deleted (the same-name replacements stand live under new IDs),
+  Discord rejects the activity-picker payload over the dead IDs,
+  and the category handler swallows the rejection; (2) the
+  open-teams listings channel is not visible to Member holders -
+  its overwrites carry no Member, Guest, or Friend of the Clan
+  entry, unlike the find-a-team channel's. Fix both before any
+  revival.
 - `src/competitions/wrapped-demo.js` is NOT in the box and is not
   dormant: it is live code the recap depends on; see branch 6.
 - Comp Week in a Box - not in this repo's main at all; it lives on

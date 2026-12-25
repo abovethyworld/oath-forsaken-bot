@@ -3932,10 +3932,11 @@ async function postTeamPanel(interaction) {
   await interaction.editReply(`Team panel posted/refreshed in ${channel}.`);
 }
 
-// Boot ensure: the panel stands in the find-a-team channel under the
-// header picture, posted or refreshed in place through the panel
-// store. Runs at startup beside the other panel ensures, so the
-// posting route stands without a staff repost.
+// Panel ensure: posts or refreshes the panel in the find-a-team
+// channel through the panel store. NOT wired at boot: the owner
+// stood the feature back down on Dec 25, 2026 and the panel post was
+// removed, so nothing calls this at startup and the module sits
+// dormant. Kept beside postTeamPanel for a possible return.
 async function ensureTeamPanel(client) {
   const channelId = teamsChannelId();
   if (!channelId) return null;
