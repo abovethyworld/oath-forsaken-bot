@@ -282,7 +282,13 @@ the new card style the same way: the checklist card picture in a
 red container, the checklist words as container text when the card
 service is down, and the same named Done/Hold, paging, and Clear
 All buttons under a divider; a pre-style post is replaced once at
-the first refresh.
+the first refresh. The checklist post and the "How to Use the CC
+Checklist" post land as a pair: any pass that creates or replaces
+the checklist post posts the how-to (its words frozen) immediately
+after it in the same pass, the panel record tracks both ids
+(messageId and howToMessageId), a replace pass takes the old pair
+down first so the thread never stacks a second how-to, and a pass
+that only edits the standing post leaves the how-to untouched.
 The Quiet Roster post (`src/staff/quiet-roster.js`) stands in the
 new card style the same way: the roster card picture in a red
 container, the roster words as container text when the card

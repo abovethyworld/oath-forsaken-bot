@@ -172,13 +172,15 @@ test('conversion: a pinned pre-style post is deleted once, replaced, re-pinned, 
   cardUp = true;
   assert.strictEqual(await cc.refreshChecklist(guild), true);
   assert.deepStrictEqual(log.deleted, ['OLD-1'], 'the pre-style post is deleted');
-  assert.strictEqual(log.sent.length, 1, 'one new post lands');
+  assert.strictEqual(log.sent.length, 2, 'the pair lands: the checklist post and the how-to under it');
   assert.strictEqual(log.sent[0][1].flags, MessageFlags.IsComponentsV2, 'the new post stands in the new style');
+  assert.strictEqual(log.sent[1][1].embeds[0].toJSON().title, cc.HOWTO_TITLE, 'the second post is the how-to');
   assert.deepStrictEqual(log.pins, [log.sent[0][0]], 'the pin carries to the new post');
   assert.strictEqual(disk.messageId, log.sent[0][0], 'the panel record points at the new post');
+  assert.strictEqual(disk.howToMessageId, log.sent[1][0], 'the panel record points at the how-to post');
 
   assert.strictEqual(await cc.refreshChecklist(guild), true);
-  assert.strictEqual(log.sent.length, 1, 'the converted post is not replaced again');
+  assert.strictEqual(log.sent.length, 2, 'the converted post is not replaced again');
   assert.deepStrictEqual(log.deleted, ['OLD-1'], 'nothing else is ever deleted');
   assert.strictEqual(log.edits.length, 1, 'the second refresh edits in place');
   assert.strictEqual(log.edits[0][1].flags, MessageFlags.IsComponentsV2, 'the edit stays in the new style');
@@ -201,7 +203,9 @@ test('conversion with the card service down: the replacement still stands in the
   try {
     assert.strictEqual(await cc.refreshChecklist(guild), true);
     assert.deepStrictEqual(log.deleted, ['OLD-2']);
-    assert.strictEqual(log.sent.length, 1);
+    assert.strictEqual(log.sent.length, 2, 'the pair lands even with the card service down');
+    assert.strictEqual(log.sent[1][1].embeds[0].toJSON().title, cc.HOWTO_TITLE, 'the second post is the how-to');
+    assert.strictEqual(disk.howToMessageId, log.sent[1][0], 'the panel record points at the how-to post');
     assert.strictEqual(log.sent[0][1].flags, MessageFlags.IsComponentsV2, 'the fallback replacement is new-style too');
     assert.deepStrictEqual(log.sent[0][1].files, [], 'the fallback carries no picture');
     assert.deepStrictEqual(log.pins, [], 'an unpinned post gains no pin');

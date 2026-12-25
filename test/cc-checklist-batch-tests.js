@@ -92,7 +92,7 @@ test('batch of N: N panel entries, exactly 1 refresh message + 1 ping message li
   assert.strictEqual(handled.length, 4);
   assert.strictEqual(disk.entries.length, 4, 'entries stay individual');
   assert.ok(disk.entries.every((e) => e.id && !e.pingMsgId));
-  const pings = sends.filter((s) => s.flags === undefined);
+  const pings = sends.filter((s) => typeof s.content === 'string'); // content-carrying sends are pings; the how-to post carries an embed and no content (pair, Dec 24, 2026)
   assert.strictEqual(pings.length, 1, 'exactly one ping message');
   assert.strictEqual(roleMentions(pings[0]), 1, 'one role mention');
   for (const x of ['<@1>', '<@2>', '<@3>', 'Nobody', '4 new CC updates']) assert.ok(pings[0].content.includes(x), x);
@@ -107,7 +107,7 @@ test('existing addEntry still pings once per entry (unchanged)', async () => {
   reset();
   await cc.addEntry(guild, '7', 'None', 'Zealot');
   await cc.addEntry(guild, '8', 'None', 'Zealot');
-  assert.strictEqual(sends.filter((s) => s.flags === undefined).length, 2);
+  assert.strictEqual(sends.filter((s) => typeof s.content === 'string').length, 2);
 });
 
 const owners = new Map([['foo', '1'], ['bar', '2'], ['baz', '3']]);
@@ -115,7 +115,7 @@ const END = Date.parse('2026-12-08T15:00:00Z');
 const D = 86400000;
 const gclient = { guilds: { cache: { get: () => guild } } };
 const mkE = (id, rsns, extra = {}) => ({ id, title: `W${id} SOTW`, endsAt: new Date(END).toISOString(), winners: [], perMetric: { a: rsns.map((r) => ({ rsn: r, gained: 1 })) }, ...extra });
-const pings = () => sends.filter((s) => s.flags === undefined).length;
+const pings = () => sends.filter((s) => typeof s.content === 'string').length;
 
 test('sweep push: title-set = exactly 1 ping; title-set + title-off = exactly 2; no-op = 0', async () => {
   reset();
@@ -144,14 +144,14 @@ test('sweep push: title-set = exactly 1 ping; title-set + title-off = exactly 2;
 
 // --- batch post cleanup ---
 const batchItems = (...ids) => ids.map((u) => ({ userId: u, oldRank: 'None', newRank: 'SOTW Winner', what: 'title set' }));
-const batchMsgOf = () => sends.findIndex((s) => s.flags === undefined) + 1 && `m${sends.findIndex((s) => s.flags === undefined) + 1}`;
+const batchMsgOf = () => sends.findIndex((s) => typeof s.content === 'string') + 1 && `m${sends.findIndex((s) => typeof s.content === 'string') + 1}`;
 
 test('batch stamps both created entries with the batch message id; deduped item is not stamped', async () => {
   reset();
   await cc.addEntry(guild, '5', 'None', 'SOTW Winner'); // already on the panel (and its own ping message)
   const sendsBefore = sends.length;
   await cc.addEntriesBatch(guild, batchItems('5', '1', '2'));
-  const batchSends = sends.slice(sendsBefore).filter((s) => s.flags === undefined);
+  const batchSends = sends.slice(sendsBefore).filter((s) => typeof s.content === 'string');
   assert.strictEqual(batchSends.length, 1, 'exactly one batch message');
   const id = `m${sends.indexOf(batchSends[0]) + 1}`;
   const byUser = (u) => disk.entries.find((e) => e.userId === u);
@@ -232,7 +232,7 @@ test('Clear All (real confirmclear handler) deletes every live batch post', asyn
   await cc.addEntriesBatch(guild, batchItems('1', '2'));
   const first = batchMsgOf();
   await cc.addEntriesBatch(guild, batchItems('3'));
-  const second = `m${sends.map((s, i) => (s.flags === undefined ? i + 1 : 0)).filter(Boolean).pop()}`;
+  const second = `m${sends.map((s, i) => (typeof s.content === 'string' ? i + 1 : 0)).filter(Boolean).pop()}`;
   assert.notStrictEqual(first, second);
   const replies = [];
   const interaction = { customId: 'cc:confirmclear', guild, member: { roles: { cache: { has: () => true, some: () => true } } }, update: async (r) => { replies.push(r); }, deferUpdate: async () => {}, editReply: async (r) => { replies.push(r); } };
