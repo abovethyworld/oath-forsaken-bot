@@ -107,6 +107,7 @@ const {
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
   MessageFlags,
+  MessageReferenceType,
   ModalBuilder,
   SectionBuilder,
   SeparatorBuilder,
@@ -281,6 +282,42 @@ function relayFallbackText(message) {
     if (question) return `[Poll: ${question}]`;
   } catch { /* fall through to empty */ }
   return '';
+}
+
+// ---- Forwarded messages ------------------------------------------------
+// A forwarded message carries a snapshot of the original: the
+// library rebuilds the original as a Message on the snapshot
+// (reference ids filled in), and Message#forward posts a true
+// forward of it into another channel. Until Dec 25, 2026 a member
+// who forwarded a message into the conversation hit the flattened
+// fallback at best and a dead end at worst; the relay now carries
+// the forward itself, and only a failed forward falls back to the
+// flattened words, so the message is never lost either way.
+function forwardSourceOf(message) {
+  try {
+    if (!message || !message.reference || message.reference.type !== MessageReferenceType.Forward) return null;
+    const snaps = message.messageSnapshots;
+    const first = snaps && typeof snaps.first === 'function' ? snaps.first() : null;
+    return first || null;
+  } catch { return null; }
+}
+
+// Post the forwarded original into the thread as a native forward.
+// Returns true when the forward landed; false when there is no
+// forward to carry or Discord refused it (the caller then relays
+// the flattened words instead). A native forward carries no card
+// wrapper and no mentions of its own: Discord sets that shape, and
+// the relay's own posts keep the card style and the no-ping rule.
+async function relayForwardToThread(message, thread) {
+  const source = forwardSourceOf(message);
+  if (!source || typeof source.forward !== 'function' || !thread) return false;
+  try {
+    await source.forward(thread);
+    return true;
+  } catch (err) {
+    console.error(`${TAG} forward relay failed, flattened relay used:`, err.message);
+    return false;
+  }
 }
 
 // Whether a message carries anything at all (sticker, forward,
@@ -1542,6 +1579,16 @@ async function handleModmailMessage(message, opts = {}) {
           }
         }
       }
+      // A forwarded message with no words of its own (an
+      // embed-only original) still carries: the native forward
+      // below moves it, and the log line marks it. embedText stays
+      // empty, so a failed forward has nothing to flatten into.
+      const fwdSource = forwardSourceOf(message);
+      if (!text && fwdSource) {
+        text = '(forwarded message)';
+        embedText = '';
+        embedAttachments = [];
+      }
       if (!text) {
         // Nothing relayable, but something WAS sent: never silence.
         if (messageHasContent(message)) {
@@ -1566,6 +1613,24 @@ async function handleModmailMessage(message, opts = {}) {
           });
         }
         return;
+      }
+      if (fwdSource) {
+        // The forwarded original lands in the thread as a true
+        // forward. Only a refused forward falls back to the
+        // flattened card relay below.
+        const carried = await relayForwardToThread(message, thread);
+        if (carried) {
+          logLine(message.author.id, 'user', text);
+          return;
+        }
+        if (!embedText) {
+          await notifyDmNotDelivered(message, {
+            logText: 'A forwarded message could not be carried into the thread and was not delivered; the member was sent the failure notice.',
+            alertKey: `modmail-relay-failed:${message.author.id}`,
+            alertText: `Modmail: a member's forwarded DM could not be carried into their open thread (user ${message.author.id}). The message was not delivered; the member was sent the failure notice.`,
+          });
+          return;
+        }
       }
       const payload = buildUserRelayPayload({
         user: {
@@ -1620,6 +1685,21 @@ async function handleModmailMessage(message, opts = {}) {
     }
     const attachments = [...message.attachments.values()];
     const text = relayText(message.content, attachments);
+    // A staff forward in the thread carries to the member's DMs as
+    // a true forward (Dec 25, 2026), the same door the member side
+    // uses. A refused forward falls through to the notice below.
+    const staffFwd = forwardSourceOf(message);
+    if (staffFwd && canUse(message.member)) {
+      try {
+        const user = await message.client.users.fetch(found.userId);
+        const dmChannel = await user.createDM();
+        await staffFwd.forward(dmChannel);
+        logLine(found.userId, 'staff', relayFallbackText(message) || '(forwarded message)');
+        return;
+      } catch (err) {
+        console.error(`${TAG} staff forward relay failed for ${found.userId}:`, err.message);
+      }
+    }
     if (!text) {
       // A sticker, forward, or poll in the thread relays nothing
       // on its own (class 5, staff side): tell the staffer in the
@@ -1722,6 +1802,8 @@ module.exports = {
   handleModmailMessage,
   openConversation,
   relayFallbackText,
+  forwardSourceOf,
+  relayForwardToThread,
   messageHasContent,
   logAvailable,
 };

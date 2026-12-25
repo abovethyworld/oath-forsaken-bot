@@ -744,6 +744,16 @@ async function handleDm(message, opts = {}) {
       }
     }
   }
+  // A forwarded message with no words of its own (an embed-only
+  // original) still carries: the native forward inside the lane
+  // moves it, and the log line marks it. embedText stays empty, so
+  // a refused forward has nothing to flatten into.
+  const fwdSource = m.forwardSourceOf(message);
+  if (!text && fwdSource) {
+    text = '(forwarded message)';
+    embedText = '';
+    embedAttachments = [];
+  }
   if (!text) {
     if (m.messageHasContent(message)) {
       await notDelivered(message, null, {
@@ -779,6 +789,24 @@ async function handleDm(message, opts = {}) {
         alertText: `Conversations: a DM from <@${uid}> (user ${uid}) could not be opened into a conversation thread. The message was not delivered; the member was sent the failure notice.`,
       });
       return;
+    }
+    if (fwdSource) {
+      // The forwarded original lands in the thread as a true
+      // forward. Only a refused forward falls back to the
+      // flattened card relay below.
+      const carried = await m.relayForwardToThread(message, thread).catch(() => false);
+      if (carried) {
+        logLine(uid, thread.id, 'user', text);
+        return;
+      }
+      if (!embedText) {
+        await notDelivered(message, thread.id, {
+          logText: 'A forwarded message could not be carried into the thread and was not delivered; the member was sent the failure notice.',
+          alertKey: `conversations-relay-failed:${uid}`,
+          alertText: `Conversations: a forwarded DM from <@${uid}> (user ${uid}) could not be carried into their open thread. The message was not delivered; the member was sent the failure notice.`,
+        });
+        return;
+      }
     }
     const payload = m.buildUserRelayPayload({
       user: { id: uid, username: message.author.username, avatarUrl: avatarOf(message.author) },
@@ -881,6 +909,35 @@ async function handleThreadMessage(message) {
   if (named && named.has(rec.userId)) {
     await message.channel.members.remove(rec.userId)
       .catch((e) => console.error(`${TAG} could not take the mentioned member out of thread ${rec.threadId}:`, e.message));
+  }
+  // A staff forward in the thread carries to the member's DMs as
+  // a true forward (Dec 25, 2026), the same door the member side
+  // uses. A refused forward falls through to the not-relayable
+  // notice below, so it never looks sent when it was not.
+  const fwdSource = m.forwardSourceOf(message);
+  if (fwdSource) {
+    await serial(`t:${rec.threadId}`, async () => {
+      const live = recordForThread(loadStore(message.client), rec.threadId);
+      if (!live) {
+        await message.channel.send({ content: m.TEXT.dmNotDelivered, allowedMentions: { parse: [] } })
+          .catch((e) => console.error(`${TAG} not-delivered notice failed:`, e.message));
+        await message.channel.setArchived(true, 'Conversation closed').catch(() => {});
+        return;
+      }
+      try {
+        const user = await message.client.users.fetch(rec.userId);
+        const dmChannel = await user.createDM();
+        await fwdSource.forward(dmChannel);
+      } catch (err) {
+        console.error(`${TAG} staff forward relay failed for ${rec.userId}:`, err.message);
+        logLine(rec.userId, rec.threadId, 'system', 'A staff forwarded message was not delivered to the member (the forward failed).');
+        await message.channel.send({ content: m.TEXT.dmNotDelivered, allowedMentions: { parse: [] } })
+          .catch((e) => console.error(`${TAG} not-delivered notice failed:`, e.message));
+        return;
+      }
+      logLine(rec.userId, rec.threadId, 'staff', m.relayFallbackText(message) || '(forwarded message)');
+    });
+    return;
   }
   // Per line: every "//" line is held back; a message of nothing but
   // "//" lines is a staff note and relays nothing at all.

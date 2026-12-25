@@ -482,6 +482,36 @@ test('replies ping nobody: member relays and staff mirrors carry parse: []', asy
   assert.deepStrictEqual(m.sent[m.sent.length - 1].allowedMentions, { parse: [] });
 });
 
+test('forwarded DM: the original lands in the thread as a true forward; a refused forward falls back to the flattened words; a staff forward reaches the member DM', async () => {
+  const m = makeUser('300000000000000008', 'fake-hal');
+  const w = makeWorld({ users: [m] });
+  const forwardedTo = [];
+  const source = { content: 'the original words', attachments: new Map(), forward: async (ch) => { forwardedTo.push(ch.id); } };
+  const snaps = new Collection([['orig1', source]]);
+  await conversations.handleMessage(dm(w, m, '', { reference: { type: 1 }, messageSnapshots: snaps }));
+  const t = w.threads.get('thread1');
+  assert.ok(t, 'the conversation opened');
+  assert.deepStrictEqual(forwardedTo, ['thread1'], 'the original was forwarded into the thread as a forward');
+  assert.ok(!t.sent.some((p) => partsOf(p).join('\n').includes('the original words')), 'no flattened card copy of the forward was posted');
+
+  // A refused forward falls back to the flattened card relay, so
+  // the words still reach staff.
+  const badSource = { content: 'second original', attachments: new Map(), forward: async () => { throw new Error('Missing Access'); } };
+  const snaps2 = new Collection([['orig2', badSource]]);
+  await conversations.handleMessage(dm(w, m, '', { reference: { type: 1 }, messageSnapshots: snaps2 }));
+  assert.ok(t.sent.some((p) => partsOf(p).join('\n').includes('second original')), 'the refused forward fell back to the flattened relay');
+
+  // Staff side: a forward typed in the thread reaches the member's
+  // DMs as a forward.
+  const dmForwardedTo = [];
+  m.createDM = async () => ({ id: 'dmchan1' });
+  const staffSource = { content: 'staff original', attachments: new Map(), forward: async (ch) => { dmForwardedTo.push(ch.id); } };
+  const snaps3 = new Collection([['orig3', staffSource]]);
+  const sm = { ...threadMsg(w, t, STAFFER, staffMember(), ''), reference: { type: 1 }, messageSnapshots: snaps3 };
+  await conversations.handleMessage(sm);
+  assert.deepStrictEqual(dmForwardedTo, ['dmchan1'], 'the staff forward landed in the member DM channel');
+});
+
 test('opening ping with no staff roles configured: still opens, pings nobody (never the member), Bot Health told', async () => {
   const m = makeUser('300000000000000006', 'fake-fay');
   const w = makeWorld({ users: [m] });
