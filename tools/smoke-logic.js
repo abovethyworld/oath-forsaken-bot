@@ -1459,7 +1459,18 @@ function sec(name) {
       // separate surface in the same thread - its render carries
       // a "Roles left the server" proof line - so card renders
       // are filtered out here and pinned by the card's own tests.
-      const noticesCl = sentCl.filter((m) => !/^\*\*Leaver case —|^\*\*[^\n]+\nLeft <t:/.test((m && m.content) || ''));
+      const cardTextOf = (m) => {
+      if (!m) return '';
+      if (typeof m.content === 'string' && m.content) return m.content;
+      try {
+        const c = (m.components || [])[0];
+        const j = c && typeof c.toJSON === 'function' ? c.toJSON() : c;
+        const t = ((j && j.components) || []).find((x) => x.type === 10);
+        return t ? t.content : '';
+      } catch { return ''; }
+    };
+    const isCardRender = (m) => /^\*\*Leaver case —|^\*\*[^\n]+\nLeft <t:|^## [^\n]+\nLeft <t:/.test(cardTextOf(m));
+    const noticesCl = sentCl.filter((m) => !isCardRender(m));
       ok('cleanup: a leave posts no cleanup paragraph and no restore button (Dec 9 ruling)',
         !noticesCl.some((m) => typeof m.content === 'string' && m.content.includes('left the server'))
         && !noticesCl.some((m) => JSON.stringify(m.components || []).includes(`cleanup:restore:${UCL.leaver}`)),
@@ -1567,7 +1578,18 @@ function sec(name) {
       cardByName: { 'part2 young rsn': false, 'part2 old rsn': false, 'part2 fail rsn': false },
       trackedNames: [], memberRoles: null,
     };
-    const notices2 = () => sent2.filter((m) => !/^\*\*Leaver case —|^\*\*[^\n]+\nLeft <t:/.test((m && m.content) || ''));
+    const cardTextOf2 = (m) => {
+      if (!m) return '';
+      if (typeof m.content === 'string' && m.content) return m.content;
+      try {
+        const c = (m.components || [])[0];
+        const j = c && typeof c.toJSON === 'function' ? c.toJSON() : c;
+        const t = ((j && j.components) || []).find((x) => x.type === 10);
+        return t ? t.content : '';
+      } catch { return ''; }
+    };
+    const isCardRender2 = (m) => /^\*\*Leaver case —|^\*\*[^\n]+\nLeft <t:|^## [^\n]+\nLeft <t:/.test(cardTextOf2(m));
+    const notices2 = () => sent2.filter((m) => !isCardRender2(m));
     const thread2 = { send: async (o) => { sent2.push(o); return { id: 'p2' }; } };
     const client2 = { channels: { fetch: async () => thread2 }, guilds: { cache: new Map() } };
     const cases2 = () => (fs.existsSync(LC2.CASES_FILE) ? JSON.parse(fs.readFileSync(LC2.CASES_FILE, 'utf8')) : {});

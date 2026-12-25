@@ -61,13 +61,18 @@ const {
   ButtonBuilder,
   ButtonStyle,
   AuditLogEvent,
+  ContainerBuilder,
+  TextDisplayBuilder,
+  SeparatorBuilder,
+  MessageFlags,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config');
 const store = require('../store');
-const { isOwner, safeFetch } = require('../utils');
+const { isOwner, safeFetch, safeFetchResult } = require('../utils');
 
+const HOUSE_RED = 0xA31621;
 const TAG = '[standing-watch]';
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'standing-watch.json');
 const COALESCE_MS = 8000;
@@ -285,6 +290,40 @@ function entryButtons(userId, implied, name) {
   )];
 }
 
+// The entry post in the new card style (Dec 24, 2026, Surface 7
+// of the card-style run): one red container holding the entry's
+// words as text, a divider, then the Record and Dismiss buttons.
+// This surface has no card picture and no embed form: the words
+// are the surface, so the card form and the fallback are the same
+// payload. The title line stands as the container's heading, so
+// the entry reads title first at a glance; every word under it is
+// entryText's, unchanged. A resolved entry carries the same frame
+// with no buttons.
+function headingText(text) {
+  const nl = text.indexOf('\n');
+  if (nl < 0) return `## ${text}`;
+  return `## ${text.slice(0, nl)}${text.slice(nl)}`;
+}
+
+function buildPayload(text, rows) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(headingText(text)));
+  if (rows && rows.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...rows);
+  }
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
+function isV2Message(msg) {
+  return !!(msg && msg.flags && typeof msg.flags.has === 'function'
+    && msg.flags.has(MessageFlags.IsComponentsV2));
+}
+
 const resolvedRecorded = (userId, standing, byId) =>
   `⛧ Standing watch ⛧\nResolved — <@${userId}> is now recorded as **${label(standing)}**, by <@${byId}>.`;
 const resolvedDismissed = (userId, byId) =>
@@ -296,15 +335,31 @@ const resolvedDeparted = (userId) =>
 
 // Edit an open entry's message to its resolved text, buttons off.
 // Best-effort: a deleted message or channel just leaves the state
-// cleanup to the caller.
+// cleanup to the caller. A pre-style post cannot take the new
+// style by edit, so it is deleted once and the resolved post takes
+// its place in the same channel; a post that reads gone (10008)
+// gets the same fresh resolved post. A transient fetch error
+// leaves the entry as it stands rather than risk a duplicate.
 async function editEntry(client, open, text) {
   if (!client || !open || !open.messageId || !open.channelId) return false;
   try {
     const channel = await safeFetch(client.channels.fetch(open.channelId), 'standing watch entry channel');
     if (!channel || !channel.messages) return false;
-    const msg = await safeFetch(channel.messages.fetch(open.messageId), 'standing watch entry message');
-    if (!msg) return false;
-    await msg.edit({ content: text, components: [], allowedMentions: { parse: [] } });
+    const res = await safeFetchResult(channel.messages.fetch(open.messageId), 'standing watch entry message');
+    if (res.error && !res.gone) return false;
+    const payload = buildPayload(text, null);
+    if (res.value) {
+      const msg = res.value;
+      const flagsReadable = msg.flags && typeof msg.flags.has === 'function';
+      if (flagsReadable && !isV2Message(msg)) {
+        await msg.delete();
+        await channel.send(payload);
+        return true;
+      }
+      await msg.edit(payload);
+      return true;
+    }
+    await channel.send(payload);
     return true;
   } catch (err) {
     console.error(`${TAG} entry edit failed:`, err.message);
@@ -319,18 +374,39 @@ async function postOrEditEntry(client, info) {
   const state = loadState();
   const existing = state.open[info.userId];
   const text = entryText(info);
-  const components = entryButtons(info.userId, info.implied, info.name);
+  const payload = buildPayload(text, entryButtons(info.userId, info.implied, info.name));
+  let carryPin = false;
   if (existing && existing.messageId && existing.channelId) {
     try {
       const channel = await safeFetch(client.channels.fetch(existing.channelId), 'standing watch entry channel');
-      const msg = channel && channel.messages
-        ? await safeFetch(channel.messages.fetch(existing.messageId), 'standing watch entry message')
-        : null;
-      if (msg) {
-        await msg.edit({ content: text, components, allowedMentions: { parse: [] } });
-        state.open[info.userId] = { ...existing, ...info, messageId: existing.messageId, channelId: existing.channelId };
-        saveState(state);
-        return state.open[info.userId];
+      const res = channel && channel.messages
+        ? await safeFetchResult(channel.messages.fetch(existing.messageId), 'standing watch entry message')
+        : { value: null, gone: true, error: null };
+      if (res.error && !res.gone) {
+        // Temporary Discord error (not 10008): skip this pass
+        // rather than post a second entry for the same member.
+        console.error(`${TAG} open entry fetch failed, skipping:`, res.error.message);
+        return null;
+      }
+      if (res.value) {
+        const msg = res.value;
+        const flagsReadable = msg.flags && typeof msg.flags.has === 'function';
+        if (!flagsReadable || isV2Message(msg)) {
+          await msg.edit(payload);
+          state.open[info.userId] = { ...existing, ...info, messageId: existing.messageId, channelId: existing.channelId };
+          saveState(state);
+          return state.open[info.userId];
+        }
+        // Conversion: a pre-style post cannot take the new style
+        // by edit, so it is deleted once and the fresh post below
+        // takes its place (and its pin, when it carries one).
+        carryPin = !!msg.pinned;
+        try {
+          await msg.delete();
+        } catch (err) {
+          console.error(`${TAG} pre-style entry delete failed, skipping:`, err.message);
+          return null;
+        }
       }
     } catch (err) {
       console.error(`${TAG} open entry edit failed, posting fresh:`, err.message);
@@ -341,7 +417,10 @@ async function postOrEditEntry(client, info) {
     console.error(`${TAG} no Bot Health channel available for ${info.userId}`);
     return null;
   }
-  const msg = await channel.send({ content: text, components, allowedMentions: { parse: [] } });
+  const msg = await channel.send(payload);
+  if (carryPin && typeof msg.pin === 'function') {
+    await msg.pin().catch((e) => console.error(`${TAG} entry pin carry failed:`, e.message));
+  }
   state.open[info.userId] = { ...info, messageId: msg.id, channelId: channel.id };
   saveState(state);
   return state.open[info.userId];
@@ -625,6 +704,11 @@ module.exports = {
   hasOpenEntry,
   isDismissed,
   entryTouchesRoles,
+  entryText,
+  entryButtons,
+  buildPayload,
+  postOrEditEntry,
+  editEntry,
   findActor,
   onMemberUpdate,
   handleStandingWatchButton,

@@ -220,7 +220,14 @@ per departure the bot sees, with the outcome and the gate's reason). A leave
 or a removal opens a case with a full snapshot; the link parks inside the
 case; rejoining restores standing, link, roles, and rank eligibility, and
 the return lands on the same case card as a Returned section. Jobs:
-leaver-close (6h), leaver-reconcile (daily), case-cards (12h).
+leaver-close (6h), leaver-reconcile (daily), case-cards (12h). Standing
+Watch entries and case cards post in Discord's new card style
+(Components V2, Dec 24, 2026): each post is a house-red container
+carrying its words as text (the Standing Watch title and the case
+card's name line as the heading), the Standing Watch Record and
+Dismiss buttons inside the frame; a pre-style post is replaced once
+at its next refresh, and a case card whose post reads gone is
+reposted once and repointed.
 
 ### 9. WOM Sync (drift watch)
 Files: `src/wom-sync/wom-sync-alerts.js`, `src/wom-sync/rename-watch.js`

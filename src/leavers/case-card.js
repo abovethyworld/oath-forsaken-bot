@@ -33,11 +33,18 @@
 // render of it, edited in place when the render changes.
 const fs = require('fs');
 const path = require('path');
+const {
+  ContainerBuilder,
+  TextDisplayBuilder,
+  MessageFlags,
+} = require('discord.js');
 const config = require('../config');
 const store = require('../store');
 const { entryRsns } = require('../membership');
 const { normRsnName, nameForList } = require('../rsn-links');
-const { DAY_MS } = require('../utils');
+const { DAY_MS, safeFetchResult } = require('../utils');
+
+const HOUSE_RED = 0xA31621;
 
 const CARDS_FILE = path.join(__dirname, '..', '..', 'data', 'case-cards.json');
 const TAG = '[case-card]';
@@ -771,6 +778,54 @@ async function ensureThread(client, cards) {
   }
 }
 
+// The card post in the new card style (Dec 24, 2026, Surface 7
+// of the card-style run): one red container holding the staff
+// card's words as text. This surface has no card picture, no
+// buttons, and no embed form: the words are the surface, so the
+// card form and the fallback are the same payload. The name line
+// stands as the container's heading, so the person's name reads
+// first and biggest; every word under it is renderStaffCard's,
+// unchanged.
+function staffCardText(card) {
+  const text = renderStaffCard(card);
+  const nl = text.indexOf('\n');
+  const first = nl < 0 ? text : text.slice(0, nl);
+  const rest = nl < 0 ? '' : text.slice(nl);
+  const m = first.match(/^\*\*(.+)\*\*$/);
+  return (m ? `## ${m[1]}` : first) + rest;
+}
+
+function buildStaffPayload(card) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(staffCardText(card)));
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
+// The words a standing card message carries, whichever style it
+// stands in: the container's text for a new-style post, the plain
+// content for a pre-style one. Null when neither can be read.
+function messageTextOf(msg) {
+  if (!msg) return null;
+  if (typeof msg.content === 'string' && msg.content) return msg.content;
+  try {
+    const asJson = (x) => (x && typeof x.toJSON === 'function' ? x.toJSON() : x);
+    const json = asJson(msg);
+    for (const rawPart of (json && json.components) || []) {
+      const part = asJson(rawPart);
+      const subs = part && Array.isArray(part.components) ? part.components : [];
+      for (const rawSub of subs) {
+        const sub = asJson(rawSub);
+        if (sub && typeof sub.content === 'string') return sub.content;
+      }
+    }
+  } catch { /* unreadable shape: the caller treats it as changed */ }
+  return null;
+}
+
 async function syncCardMessage(client, cards, userId, deps = {}) {
   try {
     if (!client || deps.noDiscord) return;
@@ -778,20 +833,49 @@ async function syncCardMessage(client, cards, userId, deps = {}) {
     if (!card) return;
     const thread = await ensureThread(client, cards);
     if (!thread) return;
-    const text = renderStaffCard(card);
+    const text = staffCardText(card);
+    const payload = buildStaffPayload(card);
     if (card.messageId) {
-      // The card already has a message: edit it in place. A
-      // fetch that cannot find it (a transient failure, or the
-      // message was removed by hand) never re-sends - a duplicate
-      // card in the thread is worse than a render that waits for
-      // the next refresh, and the store stays the record.
+      // The card already has a message. A transient fetch error
+      // still skips the pass and posts nothing - a duplicate card
+      // in the thread is worse than a render that waits for the
+      // next refresh, and the store stays the record. A post that
+      // reads gone (10008) is reposted once below and the record
+      // repointed: a card whose post is gone is a card staff
+      // cannot see, and one repost per proven-gone read never
+      // stacks a duplicate.
       if (!thread.messages || typeof thread.messages.fetch !== 'function') return;
-      const msg = await thread.messages.fetch(card.messageId).catch(() => null);
-      if (!msg) return;
-      if (msg.content !== text) await msg.edit({ content: text, allowedMentions: { parse: [] } });
-      return;
+      const res = await safeFetchResult(thread.messages.fetch(card.messageId), 'case-card message');
+      if (res.error && !res.gone) return;
+      if (res.value) {
+        const msg = res.value;
+        const flagsReadable = msg.flags && typeof msg.flags.has === 'function';
+        if (flagsReadable && !msg.flags.has(MessageFlags.IsComponentsV2)) {
+          // Conversion: a pre-style post cannot take the new
+          // style by edit, so it is deleted once and the fresh
+          // post below takes its place (and its pin, when it
+          // carries one). A failed delete posts nothing: the
+          // next refresh retries rather than duplicating the card.
+          const pinned = !!msg.pinned;
+          try {
+            await msg.delete();
+          } catch (e) {
+            console.error(`${TAG} pre-style card delete failed for ${userId}:`, e.message);
+            return;
+          }
+          const sent = await thread.send(payload);
+          card.messageId = sent.id;
+          saveCards(cards);
+          if (pinned && typeof sent.pin === 'function') {
+            await sent.pin().catch((e) => console.error(`${TAG} card pin carry failed for ${userId}:`, e.message));
+          }
+          return;
+        }
+        if (messageTextOf(msg) !== text) await msg.edit(payload);
+        return;
+      }
     }
-    const sent = await thread.send({ content: text, allowedMentions: { parse: [] } });
+    const sent = await thread.send(payload);
     card.messageId = sent.id;
     saveCards(cards);
   } catch (e) {
@@ -807,4 +891,5 @@ module.exports = {
   openCard, refreshCase, refreshAllCards, ensureCardsForOpenCases,
   markReturned, markClosed, legGate, cardLegProofs,
   renderCard, renderStaffCard, staffNameOf, syncCardMessage,
+  staffCardText, buildStaffPayload, messageTextOf,
 };

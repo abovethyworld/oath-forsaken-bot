@@ -6,6 +6,23 @@
 // Stubs only: in-memory store, fake guild/members/channel, stubbed
 // sibling modules. No Discord, no data/ writes.
 const assert = require('node:assert');
+const { MessageFlags } = require('discord.js');
+// New card style (Surface 7): entry posts are Components V2
+// containers; the words live in the container's text display and
+// the buttons in its action rows.
+function payloadText(p) {
+  if (!p) return '';
+  if (typeof p.content === 'string' && p.content) return p.content;
+  const c = (p.components || [])[0];
+  const j = c && typeof c.toJSON === 'function' ? c.toJSON() : c;
+  const t = ((j && j.components) || []).find((x) => x.type === 10);
+  return t ? t.content : '';
+}
+function payloadButtons(p) {
+  const c = (p.components || [])[0];
+  const j = c && typeof c.toJSON === 'function' ? c.toJSON() : c;
+  return ((j && j.components) || []).filter((x) => x.type === 1).flatMap((r) => r.components);
+}
 
 const config = require('../src/config');
 const GID = config.guildId;
@@ -111,6 +128,8 @@ const healthChannel = {
     const msg = {
       id: `hm${++healthSeq}`,
       payload,
+      pinned: false,
+      flags: { has: (f) => !!(msg.payload && msg.payload.flags === f) },
       edit: async (p) => { msg.payload = p; healthEdits.push(p); return msg; },
     };
     healthMsgs.set(msg.id, msg);
@@ -214,9 +233,9 @@ async function run() {
       { coalesceMs: 0, fetchAuditLogs: humanAudit(id, MEMBER) });
     assert.strictEqual(seen, true);
     assert.strictEqual(healthSends.length, 1, 'one entry posted');
-    assert.ok(healthSends[0].content.includes(`<@${id}>`), 'entry names the member');
-    assert.ok(healthSends[0].content.includes(`<@${HUMAN}>`), 'entry names who made the change');
-    assert.ok(healthSends[0].content.includes('no record'), 'entry states the record side');
+    assert.ok(payloadText(healthSends[0]).includes(`<@${id}>`), 'entry names the member');
+    assert.ok(payloadText(healthSends[0]).includes(`<@${HUMAN}>`), 'entry names who made the change');
+    assert.ok(payloadText(healthSends[0]).includes('no record'), 'entry states the record side');
     assert.ok(openOf(id), 'open entry stored');
     assert.deepStrictEqual(clearFlagCalls, [['norecord', id], ['friend', id]],
       'posting supersedes the panel flags');
@@ -252,9 +271,9 @@ async function run() {
     const seen = await sw.onMemberUpdate(client, fakeMember(id, []), newM,
       { coalesceMs: 0, fetchAuditLogs: humanAudit(id, RANK) });
     assert.strictEqual(seen, true, 'rank held with no record flags');
-    const btn = healthSends[0].components[0].components[0];
-    assert.strictEqual(btn.data.custom_id, `swatch:record:${id}`);
-    assert.strictEqual(btn.data.label, 'Record User1004 as Member');
+    const btn = payloadButtons(healthSends[0])[0];
+    assert.strictEqual(btn.custom_id, `swatch:record:${id}`);
+    assert.strictEqual(btn.label, 'Record User1004 as Member');
   }
 
   // ---- A Guest role alone flags as guest ------------------------------------
@@ -266,7 +285,7 @@ async function run() {
     const seen = await sw.onMemberUpdate(client, fakeMember(id, []), newM,
       { coalesceMs: 0, fetchAuditLogs: humanAudit(id, GUEST) });
     assert.strictEqual(seen, true, 'guest role with no record flags');
-    assert.ok(healthSends[0].content.includes('**Guest**'));
+    assert.ok(payloadText(healthSends[0]).includes('**Guest**'));
   }
 
   // ---- Departed and settled members are skipped ------------------------------
@@ -316,7 +335,7 @@ async function run() {
     const seen2 = await sw.onMemberUpdate(client, fakeMember(id, [GUEST]), newM,
       { coalesceMs: 0, fetchAuditLogs: auditEmpty });
     assert.strictEqual(seen2, true, 'unnamed change + an old record: flagged without an actor');
-    assert.ok(healthSends[0].content.includes('not named in the audit log'));
+    assert.ok(payloadText(healthSends[0]).includes('not named in the audit log'));
     assert.strictEqual(openOf(id).actorId, null);
   }
 
@@ -339,7 +358,7 @@ async function run() {
     assert.strictEqual(healthSends.length, 0, 'nothing posts before the window closes');
     await new Promise((r) => setTimeout(r, 120));
     assert.strictEqual(healthSends.length, 1, 'the burst produced exactly one entry');
-    assert.ok(healthSends[0].content.includes('**Member**'), 'the entry reflects the final state');
+    assert.ok(payloadText(healthSends[0]).includes('**Member**'), 'the entry reflects the final state');
   }
 
   // ---- Buttons ------------------------------------------------------------------
@@ -385,8 +404,9 @@ async function run() {
     assert.ok(refreshCount >= 1, 'the comp roster refresh is scheduled');
     assert.ok(!openOf(id), 'the entry is resolved');
     const stored = healthMsgs.get(msgId);
-    assert.ok(stored.payload.content.includes('now recorded as **Member**'), 'the entry shows the resolution');
-    assert.deepStrictEqual(stored.payload.components, [], 'the buttons come off');
+    assert.ok(payloadText(stored.payload).includes('now recorded as **Member**'), 'the entry shows the resolution');
+    assert.strictEqual(stored.payload.flags, MessageFlags.IsComponentsV2, 'the resolved entry stands in the new style');
+    assert.deepStrictEqual(payloadButtons(stored.payload), [], 'the buttons come off');
     assert.strictEqual(ix._replies.length, 1);
     assert.ok(ix._replies[0].ephemeral, 'the tap answer is private');
   }
@@ -479,7 +499,7 @@ async function run() {
     const seen = await sw.onMemberUpdate(client, fakeMember(id, [MEMBER]), newM,
       { coalesceMs: 0, fetchAuditLogs: humanAudit(id, FRIEND) });
     assert.strictEqual(seen, true, 'a hand move to Friend flags');
-    assert.ok(healthSends[0].content.includes('**Friend of the Clan**'));
+    assert.ok(payloadText(healthSends[0]).includes('**Friend of the Clan**'));
     const ix = fakeInteraction(`swatch:record:${id}`, ownerMember(), g);
     await sw.handleStandingWatchButton(ix);
     assert.deepStrictEqual(standingClears, [id], 'Friend is recorded by clearing the record');
