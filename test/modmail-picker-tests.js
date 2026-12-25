@@ -249,7 +249,7 @@ async function main() {
     const modal = rec.calls.showModal[0];
     assert.strictEqual(modal.data.custom_id, 'modmail:start:200000000000000001');
     assert.strictEqual(modal.data.title, TEXT.modalTitle);
-    const inputs = modal.components.map((row) => row.data.component);
+    const inputs = modal.toJSON().components.map((row) => row.component);
     assert.strictEqual(inputs.length, 1);
     assert.strictEqual(inputs[0].custom_id, 'message');
     assert.strictEqual(inputs[0].required, false);
