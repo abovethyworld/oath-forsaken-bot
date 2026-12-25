@@ -283,6 +283,14 @@ red container, the checklist words as container text when the card
 service is down, and the same named Done/Hold, paging, and Clear
 All buttons under a divider; a pre-style post is replaced once at
 the first refresh.
+The Quiet Roster post (`src/staff/quiet-roster.js`) stands in the
+new card style the same way: the roster card picture in a red
+container, the roster words as container text when the card
+service is down, and the same section tabs, window flip, paging,
+and Refresh buttons under a divider. The roster is not a standing
+post: the Owner Controls door posts it fresh, a tap on a converted
+post re-renders it in place, and the first tap on a pre-style post
+deletes it and posts the converted roster fresh in its place.
 The hub re-renders on any
 write to a store it displays, through the store's change door
 (`src/store.js` addStoreChangeListener, armed by `armHubRefresh`),

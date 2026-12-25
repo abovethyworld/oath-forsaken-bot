@@ -417,9 +417,12 @@ test('card button: an owner press re-renders the card in place', async () => {
   assert.strictEqual(ix.log.updates.length, 0, 'the deferred reply is edited, never update()');
   assert.strictEqual(ix.log.edits.length, 1);
   const payload = ix.log.edits[0];
-  assert.strictEqual(payload.components.length, 2, 'section row + nav row ride the card');
-  assert.ok((payload.files && payload.files.length) || (payload.embeds && payload.embeds.length),
-    'a card image or the fallback embed is attached');
+  assert.strictEqual(payload.flags, 32768, 'the re-render carries the new-style flag');
+  assert.strictEqual(payload.components.length, 1, 'one container rides the card');
+  const parts = payload.components[0].toJSON().components;
+  assert.strictEqual(parts.filter((p) => p.type === 1).length, 2, 'section row + nav row ride inside the container');
+  assert.ok((payload.files && payload.files.length) || parts[0].type === 10,
+    'a card image in the gallery slot, or the words as text when the card service is down');
 });
 // Regression (Dec 15, 2026): the live failure behind the owner's
 // screenshot — the roster payload awaited a raw guild.members
@@ -487,7 +490,7 @@ test('card buttons: every controller kind acks first and lands on its state', as
     assert.strictEqual(ix.log.updates.length, 0, `${customId}: no update()`);
     assert.strictEqual(ix.log.followUps.length, 0, `${customId}: no failure surfaced`);
     assert.strictEqual(ix.log.edits.length, 1, `${customId}: card edited in`);
-    const rows = ix.log.edits[0].components.map((r) => r.toJSON());
+    const rows = ix.log.edits[0].components[0].toJSON().components.filter((p) => p.type === 1);
     const secBtn = rows[0].components.find((c) => c.custom_id.includes(`:${section}:`));
     assert.ok(secBtn, `${customId}: section state ${section} rides the card`);
     assert.strictEqual(rows[1].components[0].label, windowLabel, `${customId}: window ${windowLabel}`);

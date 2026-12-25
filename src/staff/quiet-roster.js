@@ -42,8 +42,22 @@
 // bypass) on the post and on every card button. The Owner Controls
 // panel button shipped on the owner's go (Dec 12, 2026), after he ruled
 // on the rendered proofs (see owner-controls.js).
+//
+// The new card style (Dec 24, 2026, Surface 5 of the card-style
+// run): the roster post stands as a Components V2 message. The same
+// card picture sits in a red container; under a divider, the same
+// section tabs and nav buttons. When the card service is down, the
+// fallback is the same words as container text, never an old-style
+// embed. The roster is not a standing post (no panel record): the
+// Owner Controls door posts a fresh message each time, and a button
+// tap re-renders that message in place. A pre-style roster message
+// cannot take the new style by edit (Discord sets the style at
+// creation), so the first tap on one deletes it and posts the
+// converted roster fresh in the same thread, once.
 const {
   AttachmentBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags,
+  SeparatorBuilder, TextDisplayBuilder,
 } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
@@ -52,6 +66,7 @@ const { loadLinks, computeOwnerMap } = require('../membership');
 const { isOwner, fmtDayLong } = require('../utils');
 
 const TAG = '[quiet-roster]';
+const HOUSE_RED = 0xA31621; // the hub's frame red (Surface 1)
 
 const TEXT = {
   ownerOnly: 'Owner only.',
@@ -426,18 +441,34 @@ async function quietRosterPayload(guild, state) {
   });
   const btnState = { section: body.section, window: body.window, page: body.page, pages: body.pages };
   const card = await fetchQuietCard(body);
-  if (card) {
-    return {
-      files: [new AttachmentBuilder(card, { name: 'quiet-roster.png' })],
-      embeds: [],
-      components: buttonsFor(btnState),
-    };
+  const files = card ? [new AttachmentBuilder(card, { name: 'quiet-roster.png' })] : null;
+  return buildPayload(body, files, buttonsFor(btnState));
+}
+
+// The roster post in the new card style: one red container holding
+// the card picture (or, when the card service is down, the roster's
+// words as text), a divider, then the button rows. quietFallbackEmbed
+// stays the fallback words' single source; the fallback text is its
+// title, description and footer, word for word.
+function buildPayload(body, files, rows) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (files) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL('attachment://quiet-roster.png').setDescription('Quiet roster'),
+    ));
+  } else {
+    const embed = quietFallbackEmbed(body).toJSON();
+    const parts = [`## ${embed.title}`, embed.description];
+    if (embed.footer && embed.footer.text) parts.push(embed.footer.text);
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(parts.join('\n\n')));
   }
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(...rows);
   return {
-    embeds: [quietFallbackEmbed(body)],
-    files: [],
-    attachments: [],
-    components: buttonsFor(btnState),
+    flags: MessageFlags.IsComponentsV2,
+    files: files || [],
+    components: [container],
+    allowedMentions: { parse: [] },
   };
 }
 
@@ -483,6 +514,20 @@ async function handleQuietRosterButton(interaction) {
   try {
     const state = parseButtonState(interaction.customId.split(':'));
     const payload = await quietRosterPayload(interaction.guild, state);
+    // Conversion (Dec 24, 2026): a pre-style roster message cannot
+    // take the new card style by edit, so the first tap on one
+    // deletes it and the converted roster posts fresh in the same
+    // thread. A message whose flags cannot be read is left to the
+    // plain edit path. A failed delete posts nothing (the throw
+    // lands in the follow-up below): the next tap retries rather
+    // than duplicating the roster.
+    const msg = interaction.message;
+    if (msg && msg.flags && typeof msg.flags.has === 'function'
+      && !msg.flags.has(MessageFlags.IsComponentsV2)) {
+      await msg.delete();
+      await interaction.channel.send(payload);
+      return;
+    }
     await interaction.editReply(payload);
   } catch (err) {
     console.error(`${TAG} button render failed:`, err.message);
@@ -515,6 +560,7 @@ module.exports = {
   buttonsFor,
   parseButtonState,
   quietFallbackEmbed,
+  buildPayload,
   quietRosterPayload,
   postQuietRoster,
   handleQuietRosterButton,
