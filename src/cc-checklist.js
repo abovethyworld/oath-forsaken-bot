@@ -13,9 +13,15 @@ const {
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ContainerBuilder,
   EmbedBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
   PermissionFlagsBits,
+  SeparatorBuilder,
   SlashCommandBuilder,
+  TextDisplayBuilder,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -49,6 +55,16 @@ async function guardAllows(guild, target, newRank, gone) {
     return true;
   }
 }
+
+// The new card style (Dec 24, 2026, Surface 3 of the card-style
+// run): the panel post stands as a Components V2 message. The same
+// checklist card picture sits in a red container; under a divider,
+// the same buttons. When the card service is down, the fallback is
+// the same words as container text, never an old-style embed. A
+// pre-style post cannot take the new style by edit (Discord sets
+// the style at creation), so the first refresh after the conversion
+// deletes the old post and the new post takes its place and its pin.
+const HOUSE_RED = 0xA31621; // the hub's frame red (Surface 1)
 
 // All IDs from config.json — no hardcoded IDs in this file.
 const CC = config.ccChecklist || {};
@@ -431,6 +447,36 @@ function buildButtons(entries, page) {
   return rows;
 }
 
+// The panel post in the new card style: one red container holding
+// the card picture (or, when the card service is down, the panel's
+// words as text), a divider, then the button rows. buildEmbed stays
+// the words' single source; the fallback text is its title,
+// description and footer, word for word.
+function buildPayload(entries, page, files) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (files) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL('attachment://cc-checklist.png').setDescription('CC Rank Checklist'),
+    ));
+  } else {
+    const embed = buildEmbed(entries, page).toJSON();
+    const parts = [`## ${embed.title}`, embed.description];
+    if (embed.footer && embed.footer.text) parts.push(embed.footer.text);
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(parts.join('\n\n')));
+  }
+  const rows = buildButtons(entries, page);
+  if (rows.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...rows);
+  }
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    files: files || [],
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
 // B13: the checklist thread is fetched (archived threads are not in the
 // cache after a restart), unarchived, and reported to Bot Health if gone.
 function getChecklistThread(guild) {
@@ -588,15 +634,14 @@ async function refreshChecklist(guild) {
   const channel = await getChecklistThread(guild);
   if (!channel) return false;
 
-  // Clamp the saved page into range so a stale page value cannot render a blank embed
+  // Clamp the saved page into range so a stale page value cannot render a blank panel
   const totalPages = Math.ceil(data.entries.length / PER_PAGE);
   const page = Math.min(Math.max(0, data.page || 0), Math.max(0, totalPages - 1));
-  const embed = buildEmbed(data.entries, page);
-  const components = buildButtons(data.entries, page);
   const files = await staffCard.cardFiles('cc-checklist.png', buildCard(data.entries, page, Date.now()));
-  const payload = staffCard.panelMessage(files, components, { embeds: [embed], components });
+  const payload = buildPayload(data.entries, page, files);
 
   try {
+    let pinNew = false;
     if (data.messageId) {
       const res = await safeFetchResult(channel.messages.fetch(data.messageId), 'cc-checklist refresh');
       if (res.error && !res.gone) {
@@ -605,16 +650,37 @@ async function refreshChecklist(guild) {
         return false;
       }
       if (res.value) {
-        await res.value.edit(payload).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
-        return true;
+        // Conversion (Dec 24, 2026): a pre-style post cannot take
+        // the new card style by edit, so the first refresh that
+        // finds one deletes it and the fresh post below takes its
+        // place and its pin. A message whose flags cannot be read
+        // is left to the plain edit path. A failed delete posts
+        // nothing: the next refresh retries rather than duplicating
+        // the panel.
+        if (res.value.flags && typeof res.value.flags.has === 'function'
+          && !res.value.flags.has(MessageFlags.IsComponentsV2)) {
+          pinNew = !!res.value.pinned;
+          try {
+            await res.value.delete();
+          } catch (err) {
+            console.error('[cc-checklist] old post delete failed:', err.message);
+            return false;
+          }
+        } else {
+          await res.value.edit(payload).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
+          return true;
+        }
       }
     }
-    // No existing message, post a new one
+    // No existing message (or the pre-style post was just deleted), post a new one
     const msg = await channel.send(payload);
     // Reload before saving so entry changes made during the send are not clobbered
     const fresh = load();
     fresh.messageId = msg.id;
     save(fresh);
+    if (pinNew && typeof msg.pin === 'function') {
+      await msg.pin().catch((e) => console.error('[cc-checklist] pin failed:', e.message));
+    }
     return true;
   } catch (err) {
     console.error('CC checklist refresh failed:', err.message);
@@ -1242,4 +1308,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, listTextOf, buildCard, buildButtons };
+module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, listTextOf, buildCard, buildButtons, buildEmbed, buildPayload };

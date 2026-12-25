@@ -271,6 +271,12 @@ Owner Controls panel posts stand in the new card style too: the
 same card picture in a red container, the same words as container
 text when the card service is down, and the same buttons under a
 divider; a pre-style post is replaced once at the first refresh.
+The CC Rank Checklist panel post (`src/cc-checklist.js`) stands in
+the new card style the same way: the checklist card picture in a
+red container, the checklist words as container text when the card
+service is down, and the same named Done/Hold, paging, and Clear
+All buttons under a divider; a pre-style post is replaced once at
+the first refresh.
 The hub re-renders on any
 write to a store it displays, through the store's change door
 (`src/store.js` addStoreChangeListener, armed by `armHubRefresh`),

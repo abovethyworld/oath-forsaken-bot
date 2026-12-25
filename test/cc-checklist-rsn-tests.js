@@ -42,7 +42,13 @@ const guild = { id: 'g', client: {} };
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 const reset = () => { disk = { entries: [], messageId: null, page: 0 }; sends.length = 0; edits.length = 0; };
-const panelText = () => edits.length ? edits[edits.length - 1].embeds[0].data.description : (sends.find((s) => s.embeds) || { embeds: [{ data: {} }] }).embeds[0].data.description;
+const payloadText = (p) => {
+  if (!p || !Array.isArray(p.components) || !p.components.length) return '';
+  const c = typeof p.components[0].toJSON === 'function' ? p.components[0].toJSON() : p.components[0];
+  const t = (c.components || []).find((x) => x.type === 10);
+  return t ? t.content : '';
+};
+const panelText = () => edits.length ? payloadText(edits[edits.length - 1]) : payloadText(sends.find((s) => s.flags !== undefined));
 
 test('panel entry for a linked member renders <@id> [ActiveRSN]', async () => {
   reset();
