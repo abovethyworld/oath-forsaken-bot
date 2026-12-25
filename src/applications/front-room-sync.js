@@ -2,8 +2,8 @@
 
 // Front room sync (Dec 25, 2026): the new-member copies of the
 // standing Rules and Clan-Ranks channels stay one for one with the
-// standing channels. the owner's words: "Ok they need to be synced" and
-// "One for one."
+// standing channels. The owner's words: "Ok they need to be synced"
+// and "One for one."
 //
 // The standing posts are hand-kept by the owner and staff, and the bot
 // never posts in the standing channels. The copies in THE GATE are
