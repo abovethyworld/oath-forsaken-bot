@@ -978,7 +978,7 @@ function teamTitle(team) {
   const pre = preLabel(team.activity, team.pre);
   if (team.status === 'closed') return `${emoji}${base} (Closed)`;
   const sizeStr = sizeStrFor(team);
-  return `${emoji}${base}${pre ? ` (${pre})` : ''}${sizeStr ? ` · ${sizeStr}` : ''}`;
+  return `${emoji}${base}${pre ? ` (${pre})` : ''}${sizeStr ? ` · ${sizeStr}` : ''}${isTeamFull(team) ? ' (Full)' : ''}`;
 }
 
 function buildTeamEmbed(team, opts) {
@@ -1083,13 +1083,13 @@ function v2Payload(container, extra = {}) {
   };
 }
 
-// The team listing post in the new style: the role ping line as the
-// frame's first text (its mention carried by allowedMentions, the
-// Surface 12 shape), the listing words from buildTeamEmbed, the
-// party-board picture in the gallery slot when the board draws, the
-// timestamp small at the foot, and the listing buttons inside the
-// frame. opts: { file, pingRoleId } — the ping line and its mention
-// ride only on the first post, never on a refresh edit.
+// The team listing post in the new style: the listing words from
+// buildTeamEmbed, the party-board picture in the gallery slot when
+// the board draws, the timestamp small at the foot, and the listing
+// buttons inside the frame. opts: { file, pingRoleId } — a ping
+// line and its mention ride only when a caller passes a role; the
+// posting route never does (no pings in the flow, Dec 25, 2026),
+// so listings go up with mentions suppressed.
 function listingPayload(team, { file = null, pingRoleId = null } = {}) {
   const json = buildTeamEmbed(team, { hideSignedUp: !!file }).toJSON();
   const container = embedToContainer(json, {
@@ -1228,7 +1228,7 @@ function teamPanelPayload() {
     .setColor(ZAMORAK_RED)
     .setTitle('⛧ Find a Team ⛧')
     .setDescription(
-      'Press Create Team, pick an activity, set it up, post it. Teams show up in <#' + teamListingsChannelId() + '>.\n\n' +
+      'Press Post a Team, pick an activity, set it up, post it. Teams show up in <#' + teamListingsChannelId() + '>.\n\n' +
       '⛧ Link RSN ⛧\n' +
       'Link your RSN once. Your stats show on the team board, pulled from Wise Old Man.\n\n' +
       '⛧ My Spec Weapons ⛧\n' +
@@ -1240,7 +1240,7 @@ function teamPanelPayload() {
     )
     .toJSON();
   const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('team:create').setLabel('Create Team').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('teamparty')),
+    new ButtonBuilder().setCustomId('team:create').setLabel('Post a Team').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('teamparty')),
     new ButtonBuilder().setCustomId('team:rsn').setLabel('Link RSN').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('rsnlink')),
     new ButtonBuilder().setCustomId('team:specs').setLabel('My Spec Weapons').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('myspecs')),
     new ButtonBuilder().setCustomId('team:settings').setLabel('Settings').setStyle(ButtonStyle.Danger).setEmoji(emojiTag('teamsettings')),
@@ -1254,6 +1254,19 @@ function teamPanelPayload() {
 // (config.roles.staff or Administrator, via utils.isStaff).
 function hasTeamStaffRole(interactionOrMember) {
   return isStaff(interactionOrMember);
+}
+
+// Posting and joining take clan standing: the Member, Guest, or
+// Friend of the Clan role (the same role reads as the rest of the
+// bot). A fresh join holding none of them is refused. Staff pass on
+// their staff roles.
+const TEAM_STANDING_NOTE = 'The team finder is for clan members, guests, and friends of the clan.';
+function hasTeamStanding(interactionOrMember) {
+  const member = (interactionOrMember && interactionOrMember.member) || interactionOrMember;
+  if (!member || !member.roles || !member.roles.cache) return false;
+  if (isStaff(interactionOrMember)) return true;
+  const standing = [config.roles && config.roles.member, config.roles && config.roles.guest, config.roles && config.roles.friend];
+  return standing.some((id) => id && member.roles.cache.has(id));
 }
 
 function settingsPanelPayload(userId, isStaffUser = false) {
@@ -1466,7 +1479,7 @@ async function handleMyTeamsButton(interaction) {
     (t) => t.status === 'open' && (t.organizerId === userId || (t.members || {})[userId])
   );
   if (!mine.length) {
-    await interaction.reply({ content: 'You have no open teams. Hit Create Team to start one.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'You have no open teams. Hit Post a Team to start one.', ephemeral: true }).catch(() => {});
     return;
   }
   const lines = mine.map((t) => {
@@ -1978,6 +1991,15 @@ function buildTeamFromData(activityKey, preId, data, organizer) {
   return { team };
 }
 
+// The one open listing a person holds, or null. Posting takes one
+// open listing at a time (the revival rule, Dec 25, 2026).
+function openTeamOf(state, userId) {
+  for (const team of Object.values((state && state.teams) || {})) {
+    if (team && team.organizerId === userId && team.status === 'open') return team;
+  }
+  return null;
+}
+
 async function finalizeCreation(interaction, creation) {
   pendingCreations.delete(interaction.user.id);
   // Claim the cooldown before the first await so a double tap cannot post twice.
@@ -1998,6 +2020,11 @@ async function finalizeCreation(interaction, creation) {
     releaseCd();
     return;
   }
+  if (openTeamOf(loadState(), interaction.user.id)) {
+    await interaction.update({ content: 'You already have a team posted. Close it before posting another.', components: [] }).catch(() => {});
+    releaseCd();
+    return;
+  }
 
   const channelId = teamListingsChannelId();
   if (!channelId) {
@@ -2014,16 +2041,17 @@ async function finalizeCreation(interaction, creation) {
 
   await interaction.update({ content: 'Posting your team...', components: [] }).catch(() => {});
 
-  const roleId = activityRoleId(creation.activity);
   let msg;
   let board = null;
   try {
     team.channelId = channel.id;
     board = await partyBoardFile(team, interaction.client).catch(() => null);
     const file = board ? board.file : null;
+    // No ping rides the post (the revival rule, Dec 25, 2026): the
+    // listing goes up with mentions suppressed.
     msg = await channel.send(listingPayload(
       { ...team, messageId: 'pending' },
-      { file, pingRoleId: roleId },
+      { file },
     ));
   } catch (err) {
     console.error('Team post failed:', err.message);
@@ -2049,8 +2077,7 @@ async function finalizeCreation(interaction, creation) {
   }
 
   // Patch the buttons with the real message id now that we have it:
-  // the full converted payload rebuilt, the ping line's words kept
-  // as the frame's first text with its mention suppressed on the edit.
+  // the full converted payload rebuilt on the posted message.
   const patchPayload = listingPayload(team, { file: board ? board.file : null });
   delete patchPayload.files;
   delete patchPayload.attachments;
@@ -2074,12 +2101,12 @@ async function finalizeCreation(interaction, creation) {
 async function handleStepButton(interaction, stepId, value) {
   const creation = getCreation(interaction.user.id);
   if (!creation) {
-    await interaction.reply({ content: 'That creation expired. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That creation expired. Start over with Post a Team.', ephemeral: true }).catch(() => {});
     return;
   }
   const step = creation.steps[creation.idx];
   if (!step || step.id !== stepId || step.kind !== 'buttons') {
-    await interaction.reply({ content: 'That team setup is out of date. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That team setup is out of date. Start over with Post a Team.', ephemeral: true }).catch(() => {});
     return;
   }
   const valid = (step.options || []).some((o) => o.id === value);
@@ -2098,12 +2125,12 @@ async function handleStepSelect(interaction) {
   const value = interaction.values && interaction.values[0];
   const creation = getCreation(interaction.user.id);
   if (!creation) {
-    await interaction.reply({ content: 'That creation expired. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That creation expired. Start over with Post a Team.', ephemeral: true }).catch(() => {});
     return;
   }
   const step = creation.steps[creation.idx];
   if (!step || step.id !== stepId || step.kind !== 'select' || !value) {
-    await interaction.reply({ content: 'That team setup is out of date. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That team setup is out of date. Start over with Post a Team.', ephemeral: true }).catch(() => {});
     return;
   }
   const valid = (step.options || []).some((o) => o.id === value);
@@ -2118,12 +2145,12 @@ async function handleStepSelect(interaction) {
 async function handleStepTypeOpen(interaction, stepId) {
   const creation = getCreation(interaction.user.id);
   if (!creation) {
-    await interaction.reply({ content: 'That creation expired. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That creation expired. Start over with Post a Team.', ephemeral: true }).catch(() => {});
     return;
   }
   const step = creation.steps[creation.idx];
   if (!step || step.id !== stepId || step.kind !== 'optionalText') {
-    await interaction.reply({ content: 'That team setup is out of date. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That team setup is out of date. Start over with Post a Team.', ephemeral: true }).catch(() => {});
     return;
   }
   const modal = new ModalBuilder()
@@ -2146,12 +2173,12 @@ async function handleStepTypeOpen(interaction, stepId) {
 async function handleStepSkip(interaction, stepId) {
   const creation = getCreation(interaction.user.id);
   if (!creation) {
-    await interaction.reply({ content: 'That creation expired. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That creation expired. Start over with Post a Team.', ephemeral: true }).catch(() => {});
     return;
   }
   const step = creation.steps[creation.idx];
   if (!step || step.id !== stepId || step.kind !== 'optionalText') {
-    await interaction.reply({ content: 'That team setup is out of date. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That team setup is out of date. Start over with Post a Team.', ephemeral: true }).catch(() => {});
     return;
   }
   creation.data[stepId] = null;
@@ -2163,12 +2190,12 @@ async function handleStepModal(interaction) {
   const stepId = interaction.customId.split(':')[2];
   const creation = getCreation(interaction.user.id);
   if (!creation) {
-    await interaction.reply({ content: 'That creation expired. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That creation expired. Start over with Post a Team.', ephemeral: true }).catch(() => {});
     return;
   }
   const step = creation.steps[creation.idx];
   if (!step || step.id !== stepId || step.kind !== 'optionalText') {
-    await interaction.reply({ content: 'That team setup is out of date. Start over with Create Team.', ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: 'That team setup is out of date. Start over with Post a Team.', ephemeral: true }).catch(() => {});
     return;
   }
   let value;
@@ -3451,6 +3478,10 @@ async function handleTeamModal(interaction) {
 }
 
 async function handleCreate(interaction) {
+  if (!hasTeamStanding(interaction)) {
+    await interaction.reply({ content: TEAM_STANDING_NOTE, ephemeral: true }).catch(() => {});
+    return;
+  }
   const row = new ActionRowBuilder();
   for (const c of CATEGORIES) {
     row.addComponents(
@@ -3569,48 +3600,11 @@ async function renderListing(client, team) {
   return msg;
 }
 
-async function sendFillPing(client, team) {
-  try {
-    // Re-check fullness against fresh state: a leave may have landed
-    // between the join mutation and this ping.
-    const fresh = loadState().teams[team.messageId];
-    if (!fresh || fresh.status !== 'open' || !isTeamFull(fresh)) return;
-    const channel = await client.channels.fetch(team.channelId).catch(() => null);
-    if (!channel || !channel.isTextBased()) return;
-    // Refill after a leave: delete the previous fill ping so it is not
-    // orphaned when the new ping's id overwrites the stored one.
-    if (fresh.fillPingMsgId) {
-      const oldPing = await channel.messages.fetch(fresh.fillPingMsgId).catch(() => null);
-      if (oldPing) await oldPing.delete().catch(() => {});
-    }
-    const mentions = Object.keys(team.members)
-      .map((id) => `<@${id}>`)
-      .join(' ');
-    const whereParts = [];
-    if (team.world) whereParts.push(`World ${team.world}`);
-    if (team.hub) whereParts.push(`hub ${team.hub}`);
-    const where = whereParts.length ? `${whereParts.join(', ')}. ` : '';
-    const msg = await channel.send({
-      content: `${mentions} Team's full. ${where}`.trimEnd(),
-      allowedMentions: { users: Object.keys(team.members) },
-    }).catch((err) => {
-      console.warn('Fill ping send failed:', err.message);
-      return null;
-    });
-    if (msg) {
-      // Store the ping id through the mutex so a concurrent join/leave
-      // can't be clobbered by this save.
-      await mutateTeams((state) => {
-        const t = state.teams[team.messageId];
-        if (t) t.fillPingMsgId = msg.id;
-      }).catch((err) => console.warn('Fill ping id save failed:', err.message));
-    }
-  } catch (err) {
-    console.warn('Team fill ping failed:', err.message);
-  }
-}
-
 async function handleJoin(interaction, messageId) {
+  if (!hasTeamStanding(interaction)) {
+    await interaction.reply({ content: TEAM_STANDING_NOTE, ephemeral: true }).catch(() => {});
+    return;
+  }
   const userId = interaction.user.id;
   const res = await mutateTeams((state) => {
     const team = state.teams[messageId];
@@ -3632,7 +3626,6 @@ async function handleJoin(interaction, messageId) {
   const team = res.team || null;
   if (team) {
     await refreshListing(interaction.client, team);
-    if (res.filled && res.fillPing) await sendFillPing(interaction.client, team);
   }
   await maybeNudgeRsn(interaction, userId);
 }
@@ -3660,6 +3653,10 @@ async function handleLeave(interaction, messageId) {
 }
 
 async function handleRoleClaim(interaction, messageId, roleIdx) {
+  if (!hasTeamStanding(interaction)) {
+    await interaction.reply({ content: TEAM_STANDING_NOTE, ephemeral: true }).catch(() => {});
+    return;
+  }
   const userId = interaction.user.id;
   const res = await mutateTeams((state) => {
     const team = state.teams[messageId];
@@ -3687,7 +3684,6 @@ async function handleRoleClaim(interaction, messageId, roleIdx) {
   const team = res.team || null;
   if (team) {
     await refreshListing(interaction.client, team);
-    if (res.filled && res.fillPing) await sendFillPing(interaction.client, team);
   }
   await maybeNudgeRsn(interaction, userId);
 }
@@ -3936,6 +3932,18 @@ async function postTeamPanel(interaction) {
   await interaction.editReply(`Team panel posted/refreshed in ${channel}.`);
 }
 
+// Boot ensure: the panel stands in the find-a-team channel under the
+// header picture, posted or refreshed in place through the panel
+// store. Runs at startup beside the other panel ensures, so the
+// posting route stands without a staff repost.
+async function ensureTeamPanel(client) {
+  const channelId = teamsChannelId();
+  if (!channelId) return null;
+  const channel = await client.channels.fetch(channelId).catch(() => null);
+  if (!channel || !channel.isTextBased()) return null;
+  return postOrEdit(channel, 'team-panel', teamPanelPayload());
+}
+
 // No slash commands: /setup-team-panel was retired in the
 // Dec 10, 2026 command cleanup - the panel posts through the single
 // /setup command, which dispatches to postTeamPanel (exported below).
@@ -3943,6 +3951,9 @@ const commands = [];
 
 module.exports = {
   postTeamPanel,
+  ensureTeamPanel,
+  hasTeamStanding,
+  openTeamOf,
   ACTIVITIES,
   CATEGORIES,
   PRE_CHOICES,

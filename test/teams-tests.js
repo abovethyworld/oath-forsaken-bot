@@ -48,6 +48,9 @@ const {
   getStatedBadge,
   setStatedBadge,
   mutateTeams,
+  hasTeamStanding,
+  openTeamOf,
+  listingPayload,
 } = require('../src/teams');
 const { normalizeRsnEntry, getRsnEntry, addRsn, setActiveRsn } = require('../src/rsn-links');
 const { combatLevel, parseStats, cacheLookup, CACHE_MS } = require('../src/cards/wom');
@@ -625,15 +628,79 @@ test('buildListingComponents: closed teams get no buttons', () => {
 const panelRows = (payload) => payload.components[0].toJSON().components.filter((x) => x.type === 1);
 const panelText = (payload) => payload.components[0].toJSON().components.filter((x) => x.type === 10).map((x) => x.content).join('\n');
 
-test('teamPanelPayload has a red Create Team button', () => {
+test('teamPanelPayload has a red Post a Team button', () => {
   const payload = teamPanelPayload();
   const btn = panelRows(payload)[0].components[0];
   assert.strictEqual(btn.custom_id, 'team:create');
-  assert.strictEqual(btn.label, 'Create Team');
+  assert.strictEqual(btn.label, 'Post a Team');
   assert.strictEqual(btn.style, 4); // Danger
   const desc = panelText(payload);
   assert.ok(!desc.includes('—'));
   assert.ok(!/clean|stale/i.test(desc));
+});
+
+// ─── Revival rules (Dec 25, 2026): standing, one open listing, no pings ──
+
+const { Collection } = require('discord.js');
+function fakeMember(roleIds) {
+  const cache = new Collection(roleIds.map((id) => [id, { id }]));
+  return { roles: { cache }, permissions: { has: () => false } };
+}
+
+test('hasTeamStanding passes member, guest, and friend roles and refuses a fresh join', () => {
+  const roles = config.roles;
+  assert.strictEqual(hasTeamStanding(fakeMember([roles.member])), true);
+  assert.strictEqual(hasTeamStanding(fakeMember([roles.guest])), true);
+  assert.strictEqual(hasTeamStanding(fakeMember([roles.friend])), true);
+  assert.strictEqual(hasTeamStanding(fakeMember([])), false);
+  assert.strictEqual(hasTeamStanding(fakeMember(['1559575596407857182'])), false); // Oath Forsakers alone is not standing
+  assert.strictEqual(hasTeamStanding({ member: fakeMember([roles.member]) }), true);
+  assert.strictEqual(hasTeamStanding({ member: fakeMember([]) }), false);
+  assert.strictEqual(hasTeamStanding(null), false);
+  assert.strictEqual(hasTeamStanding({}), false);
+});
+
+test('openTeamOf finds only the organizer own open listing', () => {
+  const state = {
+    teams: {
+      a: { organizerId: 'u1', status: 'open' },
+      b: { organizerId: 'u1', status: 'closed' },
+      c: { organizerId: 'u2', status: 'open' },
+    },
+  };
+  assert.strictEqual(openTeamOf(state, 'u1'), state.teams.a);
+  assert.strictEqual(openTeamOf(state, 'u2'), state.teams.c);
+  assert.strictEqual(openTeamOf(state, 'u3'), null);
+  assert.strictEqual(openTeamOf({ teams: {} }, 'u1'), null);
+  assert.strictEqual(openTeamOf(null, 'u1'), null);
+});
+
+test('listingPayload without a ping role suppresses every mention', () => {
+  const team = {
+    activity: 'nex', organizerId: 'u1', memberNames: { u1: 'Poster' },
+    members: { u1: true }, roles: null, roleMode: null, pre: null,
+    world: null, region: null, hub: null, fc: null, note: null,
+    contract: null, scale: null, raidLevel: null, layout: null,
+    size: 5, mass: false, status: 'open', createdAt: Date.now(),
+    closedAt: null, messageId: 'm1', channelId: 'c1',
+  };
+  const payload = listingPayload(team, {});
+  assert.deepStrictEqual(payload.allowedMentions, { parse: [] });
+  const all = JSON.stringify(payload);
+  assert.ok(!all.includes('<@&'), 'no role mention rides the listing');
+});
+
+test('a full open team marks itself full in the title', () => {
+  const team = {
+    activity: 'nex', organizerId: 'u1', memberNames: { u1: 'Poster' },
+    members: { u1: true, u2: true }, roles: null, roleMode: null, pre: null,
+    world: null, region: null, hub: null, fc: null, note: null,
+    contract: null, scale: null, raidLevel: null, layout: null,
+    size: 2, mass: false, status: 'open', createdAt: Date.now(),
+    closedAt: null, messageId: 'm1', channelId: 'c1',
+  };
+  const title = buildTeamEmbed(team).toJSON().title;
+  assert.ok(title.includes('(Full)'), `title was: ${title}`);
 });
 
 // ─── Sweep predicate ──────────────────────────────────────────────

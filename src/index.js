@@ -44,7 +44,7 @@ const { handleModalSubmit, youngAccountFlag } = require('./applications/recruit'
 const frontRoomSync = require('./applications/front-room-sync');
 const { handleSuggestModal } = require('./community/suggestions');
 const { sweepExpiredBounties } = require('./community/bounty');
-const { handleTeamModal, handleTeamSelect, handleTeamStepSelect, sweepExpiredTeams, sweepPendingButtons } = require('./teams');
+const { handleTeamModal, handleTeamSelect, handleTeamStepSelect, sweepExpiredTeams, sweepPendingButtons, ensureTeamPanel } = require('./teams');
 const { reconcileVerifiedLinks, verifyFromHeldPosts, surfaceHeldPosts, publishRolesSnapshot, revokeCodeFor, handleForceUnlinkSelect, handleForceUnlinkRsnSelect } = require('./website/plugin-connect');
 const { watchRenames } = require('./wom-sync/rename-watch');
 const { syncFriends, syncWomGroup } = require('./website/friends');
@@ -427,6 +427,7 @@ client.once(Events.ClientReady, async (c) => {
         return ok;
       });
       await step('panel:modmail', () => ensureModmailPanel(client));
+      await step('panel:team-panel', () => ensureTeamPanel(client));
       await step('staff-hub', () => refreshStaffHub());
       // Thread-notification sweep (standing rule, Dec 10, 2026): clear
       // any "started a thread" system messages (type 18 only) left in
