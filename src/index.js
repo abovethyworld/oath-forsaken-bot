@@ -41,6 +41,7 @@ const { handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderbo
 const { handleCharacterSelect, syncAllPets } = require('./character/character');
 const { snapshotToday } = require('./cards/gains');
 const { handleModalSubmit, youngAccountFlag } = require('./applications/recruit');
+const frontRoomSync = require('./applications/front-room-sync');
 const { handleSuggestModal } = require('./community/suggestions');
 const { sweepExpiredBounties } = require('./community/bounty');
 const { handleTeamModal, handleTeamSelect, handleTeamStepSelect, sweepExpiredTeams, sweepPendingButtons } = require('./teams');
@@ -270,6 +271,12 @@ client.once(Events.ClientReady, async (c) => {
     // half of the StoryboardIM fix - the publisher list is pinned
     // in tests, this watches the live system).
     { name: 'card-population', fn: () => require('./website/card-population').checkCardPopulation(client), periodMs: 3 * jobs.HOUR_MS },
+    // Front room sync (Dec 25, 2026): the new-member copies of the
+    // standing Rules and Clan-Ranks stay one for one with the
+    // standing channels. Message events mirror a change as it
+    // happens; this hourly walk repairs any drift the events
+    // missed and stays silent while the pairs agree.
+    { name: 'front-room-sync', fn: () => frontRoomSync.reconcileFrontRoom(client), periodMs: jobs.HOUR_MS },
     { name: 'wom-warm', fn: () => warmMemberStats(), label: 'WOM member warm failed' },
     { name: 'profiles', fn: () => warmProfiles() },
     { name: 'drift', fn: () => syncDrift(client) },
@@ -760,6 +767,23 @@ client.on(Events.VoiceStateUpdate, (oldState, newState) => {
 // A member who leaves mid-session has it closed, not left accruing.
 client.on(Events.GuildMemberRemove, (member) => {
   require('./cards/activity').onMemberRemove(member);
+});
+
+// Front room sync: a post created, edited, or deleted in the
+// standing Rules or Clan-Ranks channel is mirrored into its
+// new-member copy as it happens. The module ignores every other
+// channel; the hourly front-room-sync job repairs any drift.
+client.on(Events.MessageCreate, async (message) => {
+  await frontRoomSync.onMessageCreate(client, message);
+});
+client.on(Events.MessageUpdate, async (oldMessage, newMessage) => {
+  await frontRoomSync.onMessageUpdate(client, oldMessage, newMessage);
+});
+client.on(Events.MessageDelete, async (message) => {
+  await frontRoomSync.onMessageDelete(client, message);
+});
+client.on(Events.MessageBulkDelete, async (messages) => {
+  await frontRoomSync.onMessageBulkDelete(client, messages);
 });
 // The lookup thread auto-archives after a quiet week (10080 is Discord's cap): reopen it.
 client.on(Events.ThreadUpdate, async (oldThread, newThread) => {

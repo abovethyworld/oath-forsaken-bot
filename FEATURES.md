@@ -187,6 +187,19 @@ stamp lands in whichever style the starter stands in. The pick
 screens keep their content-plus-buttons shape (shared with the
 Become a Member door, which rewrites their button ids).
 
+The front room: the duplicate Rules and Clan-Ranks channels in
+THE GATE (config `channels.rulesCopy` / `channels.clanRanksCopy`)
+carry the standing channels' posts for new members, who cannot
+see the standing pair. The `front-room-sync` job and the message
+events wired in `src/index.js` keep the copies one for one with
+the standing channels (`src/applications/front-room-sync.js`):
+a post added, edited, or deleted in a standing channel is
+mirrored into its copy as it happens, and the hourly walk repairs
+any drift the events missed. Sync flows standing to copy only;
+the bot never writes in the standing channels. The pairing lives
+in `data/front-room-sync.json`. A repair that cannot be completed
+raises one Bot Health entry, no pings.
+
 ### 5. Tenure and seniority (ranks)
 Files: `src/ranks/tenure.js`, `src/ranks/seniority.js`, `src/ranks/role-sync-panel.js` (its render
 rides the Owner Controls Sync seniority answer in the new card style: buildEmbed's words as
