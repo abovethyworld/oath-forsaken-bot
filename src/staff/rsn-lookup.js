@@ -7,6 +7,7 @@ const path = require('node:path');
 const config = require('../config');
 const { ZAMORAK_RED, deleteThreadNotification, safeFetchResult } = require('../utils');
 const store = require('../store');
+const { pinMessage } = require('../pin-door');
 
 const PARENT_ID = (config.rsnLookup || {}).parentChannelId;
 const THREAD_NAME = 'RSN Lookup';
@@ -182,7 +183,7 @@ function isV2Message(msg) {
 // the replacement when the old post was pinned).
 async function sendStanding(thread, state, payload, wasPinned) {
   const sent = await thread.send(payload);
-  if (wasPinned) { try { await sent.pin(); } catch { /* best effort */ } }
+  if (wasPinned) await pinMessage(thread.client, sent, { key: 'rsn-lookup', label: 'the RSN Lookup post' });
   state.messageId = sent.id;
   saveState(state);
   return sent;
@@ -319,7 +320,7 @@ async function handleLookupMessage(message) {
       // place and its pin.
       await standing.delete().catch(() => {});
       const sent = await message.channel.send(payload);
-      try { await sent.pin(); } catch { /* best effort */ }
+      await pinMessage(message.client, sent, { key: 'rsn-lookup', label: 'the RSN Lookup post' });
       const fresh = loadState();
       fresh.messageId = sent.id;
       saveState(fresh);
@@ -327,7 +328,7 @@ async function handleLookupMessage(message) {
     }
     // Heal: the standing message is proven gone (10008). This is the only send the handler ever does.
     const sent = await message.channel.send(payload);
-    try { await sent.pin(); } catch { /* best effort */ }
+    await pinMessage(message.client, sent, { key: 'rsn-lookup', label: 'the RSN Lookup post' });
     // Reload before saving, same pattern as refreshPanel's state handling.
     const fresh = loadState();
     fresh.messageId = sent.id;

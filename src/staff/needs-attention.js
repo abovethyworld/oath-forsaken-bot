@@ -74,6 +74,7 @@ const path = require('node:path');
 const config = require('../config');
 const store = require('../store');
 const { postOrEdit, recordFor } = require('../panel-store');
+const { pinMessage } = require('../pin-door');
 const { ZAMORAK_RED, isStaff, HOUR_MS, DAY_MS } = require('../utils');
 const { isOpenApplication } = require('../applications/application-open');
 
@@ -686,8 +687,8 @@ async function doRefresh(client, { files = FILES, now = Date.now(), loadRows = n
     if (!msg) return false; // transient fetch failure: the recorded panel stays, nothing posted
     // A fresh post (first run, or the recorded one was deleted) is
     // pinned once. An edit in place leaves the pin state alone.
-    if (msg.id !== before && typeof msg.pin === 'function') {
-      await msg.pin().catch((err) => console.error(`${TAG} pin failed:`, err.message));
+    if (msg.id !== before) {
+      await pinMessage(client, msg, { key: 'needs-attention', label: 'the Needs Attention panel' });
     }
     return true;
   } catch (err) {

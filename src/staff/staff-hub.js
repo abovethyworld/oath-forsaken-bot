@@ -58,6 +58,7 @@ const path = require('path');
 const config = require('../config');
 const store = require('../store');
 const { postOrEdit } = require('../panel-store');
+const { pinMessage } = require('../pin-door');
 const { isStaff, DAY_MS } = require('../utils');
 const { fetchCard } = require('../cards/showoff');
 const na = require('./needs-attention');
@@ -348,8 +349,8 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     const msg = await postOrEdit(channel, PANEL_KEY, payload);
     if (!msg) return false;
     lastRenderedSig = sig;
-    if (msg.id !== before && typeof msg.pin === 'function') {
-      await msg.pin().catch((err) => console.error(`${TAG} pin failed:`, err.message));
+    if (msg.id !== before) {
+      await pinMessage(client, msg, { key: 'staff-hub', label: 'the Staff Hub panel' });
     }
     return true;
   } catch (err) {

@@ -31,6 +31,7 @@ const { DateTime } = require('luxon');
 const config = require('../config');
 const { atomicWrite } = require('../store');
 const { isStaff, needChannel } = require('../utils');
+const { pinMessage } = require('../pin-door');
 
 const ZONE = 'America/New_York';
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'bump-tool.json');
@@ -216,7 +217,7 @@ async function refreshPublicPanel(client, state, mayRecreate = true) {
       return null;
     });
     if (!panel) return;
-    if (msg.pinned) await panel.pin().catch(() => {});
+    if (msg.pinned) await pinMessage(client, panel, { key: 'bump-tool', label: 'the Bump tool panel' });
     const after = loadState();
     after.publicPanelMessageId = panel.id;
     after.lastPublicRender = panelRenderStamp(after);
@@ -265,7 +266,7 @@ async function ensurePublicPanel(client, state) {
   let posted = false;
   if (!current.publicPanelMessageId) {
     const panel = await channel.send(publicPanelPayload(current));
-    await panel.pin().catch(() => {});
+    await pinMessage(client, panel, { key: 'bump-tool', label: 'the Bump tool panel' });
     current = loadState();
     current.publicPanelMessageId = panel.id;
     current.lastPublicRender = panelRenderStamp(current);

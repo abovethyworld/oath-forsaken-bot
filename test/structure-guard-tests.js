@@ -22,7 +22,7 @@ const LOOSE_OK = new Set([
   'membership.js', 'rsn-links.js', 'wom-group.js', 'cc-checklist.js', 'actionable.js',
   'teams.js', // the team finder itself; the RSN link store already moved to src/rsn-links.js (the re-export shim inside teams.js is the leftover bridge)
   // shared helpers
-  'utils.js', 'guild-cache.js', 'panel-store.js', 'join-dates.js',
+  'utils.js', 'guild-cache.js', 'panel-store.js', 'pin-door.js', 'join-dates.js',
   'wom-limiter.js', 'refresh.js', 'thread-keepawake.js',
   'command-usage.js', 'auto-delete.js', 'profile-warm.js', 'wom-warm.js',
   'total-roles.js',
