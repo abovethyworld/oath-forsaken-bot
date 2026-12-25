@@ -1,6 +1,6 @@
 {
   "dependencies": {
-    "discord.js": "^14.16.0",
+    "discord.js": "^14.28.1",
     "dotenv": "^16.4.0",
     "luxon": "^3.5.0",
     "undici": "^6.27.0"
