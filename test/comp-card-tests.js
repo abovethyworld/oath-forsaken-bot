@@ -98,7 +98,9 @@ test('refresh keeps the original caller in the body', async () => {
   await hub.handleCompHubButton(ix, deps(sent));
   const [, body] = sent[0];
   assert.strictEqual(body.callerLine, 'You: Sam_Iron, 3rd of 3 with +12,345.');
-  assert.strictEqual(ix.log[1][1].components[0].toJSON().components[0].custom_id, 'comphub:refresh:111');
+  const c = ix.log[1][1].components[0].toJSON();
+  const row = c.components.find((x) => x.type === 1);
+  assert.strictEqual(row.components[0].custom_id, 'comphub:refresh:111');
 });
 
 test('unlinked caller: the card carries a Link RSN button', async () => {
@@ -108,27 +110,34 @@ test('unlinked caller: the card carries a Link RSN button', async () => {
   await hub.handleCompCommand(ix, deps(sent));
   const [, body] = sent[0];
   assert.strictEqual(body.callerLine, 'Link your RSN to see your own place here.');
-  const rows = ix.log[1][1].components.map((r) => r.toJSON());
-  const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
+  const c = ix.log[1][1].components[0].toJSON();
+  const ids = c.components.filter((x) => x.type === 1).flatMap((r) => r.components.map((b) => b.custom_id));
   assert.ok(ids.includes('team:rsn'), 'Link RSN button present');
   assert.ok(ids.includes('comphub:refresh:999'), 'Refresh kept');
 });
 
-test('card service down: plain fallback with the headline lines, Refresh kept, no picture', async () => {
+test('card service down: card-style text fallback with the headline lines, Refresh kept, no picture', async () => {
   hub._resetCache();
   const ix = fakeInteraction();
   await hub.handleCompCommand(ix, deps([], { fetchCard: async () => null, cardDownEmbed }));
   const payload = ix.log[1][1];
   assert.ok(!payload.files || !payload.files.length, 'no picture');
   assert.deepStrictEqual(payload.attachments, [], 'a stale picture is cleared');
-  const embed = payload.embeds[0].toJSON();
-  assert.strictEqual(embed.title, 'Skill of the Week: Mining');
-  assert.ok(embed.description.includes('Ends in 2 days 4 hours'));
-  assert.ok(embed.description.includes('1. Rock Lord  +1,250,000'));
-  assert.ok(embed.description.includes('You: Sam_Iron, 3rd of 3 with +12,345.'));
-  assert.ok(embed.description.includes('Boss of the Week: Zulrah: won by Zul Champ'));
-  assert.strictEqual(embed.footer.text, 'The card service is down right now, so this is the plain version.');
-  assert.strictEqual(payload.components[0].toJSON().components[0].custom_id, 'comphub:refresh:111');
+  assert.ok(!payload.embeds, 'no embed in the new style');
+  assert.ok(!payload.content, 'no content field beside the flag');
+  assert.strictEqual(payload.flags, 32768);
+  const c = payload.components[0].toJSON();
+  assert.strictEqual(c.accent_color, 0xA31621);
+  const texts = c.components.filter((x) => x.type === 10).map((x) => x.content);
+  const all = texts.join('\n');
+  assert.ok(all.includes('## Skill of the Week: Mining'));
+  assert.ok(all.includes('Ends in 2 days 4 hours'));
+  assert.ok(all.includes('1. Rock Lord  +1,250,000'));
+  assert.ok(all.includes('You: Sam_Iron, 3rd of 3 with +12,345.'));
+  assert.ok(all.includes('Boss of the Week: Zulrah: won by Zul Champ'));
+  assert.ok(texts.some((t) => t === '-# The card service is down right now, so this is the plain version.'), 'the card-down footer line stands as the foot line');
+  const row = c.components.find((x) => x.type === 1);
+  assert.strictEqual(row.components[0].custom_id, 'comphub:refresh:111');
   assert.deepStrictEqual(payload.allowedMentions, { parse: [] });
 });
 
@@ -140,7 +149,10 @@ test('nothing to show: the shared card-down line still answers', async () => {
     '111',
     { fetchCard: async () => null, cardDownEmbed },
   );
-  assert.strictEqual(payload.content, CARD_DOWN.content);
+  assert.ok(!payload.content, 'no content field beside the flag');
+  assert.strictEqual(payload.flags, 32768);
+  const texts = payload.components[0].toJSON().components.filter((x) => x.type === 10).map((x) => x.content);
+  assert.ok(texts.includes(CARD_DOWN.content), 'the shared card-down line stands as container text');
   assert.deepStrictEqual(payload.allowedMentions, { parse: [] });
 });
 

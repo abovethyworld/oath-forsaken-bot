@@ -23,11 +23,15 @@ const {
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
-  EmbedBuilder,
+  ContainerBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
+  SeparatorBuilder,
   SlashCommandBuilder,
+  TextDisplayBuilder,
 } = require('discord.js');
 const config = require('../config');
-const { ZAMORAK_RED } = require('../utils');
 const { normalizeCompetition } = require('./competitions');
 const { loadChampions } = require('./champions');
 const { loadLinksSafe, activeRsnOfEntry, normRsnName } = require('../rsn-links');
@@ -259,33 +263,55 @@ function refreshId(userId) {
   return `${PREFIX}:refresh:${userId}`;
 }
 
-function buildCardPayload(data, userId) {
-  const lines = [];
-  if (data.status === 'running') {
-    lines.push(data.timeLeft);
-    lines.push('');
-    if (data.top3.length) {
-      for (const r of data.top3) lines.push(`${r.place}. ${r.rsn}  ${r.gained}`);
-    } else {
-      lines.push(data.boardLine);
-    }
-    lines.push('');
-    lines.push(data.callerLine);
+const HOUSE_RED = 0xA31621; // the card-style frame red (Surface 1)
+
+// The reply in Discord's new card style (Surface 13): one house-red
+// container carrying the Components V2 flag, no embeds, and never a
+// content field beside the flag (Discord rejects that pairing live).
+// Card up: the drawn comp card picture stands in the gallery slot.
+// Card down: the surface's exact words stand as container text (the
+// title as the heading, the fallback lines under it), with the
+// card-down footer line as a small line at the foot when footLine is
+// given. The button rows stand inside the frame under a divider.
+function buildPayload(data, { buf = null, rows = [], footLine = null } = {}) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (buf) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL('attachment://comp.png').setDescription(data.title || 'Competitions'),
+    ));
   } else {
-    lines.push(data.statusLine);
+    container.addTextDisplayComponents(new TextDisplayBuilder()
+      .setContent([`## ${data.title}`, ...fallbackLines(data)].join('\n')));
+    if (footLine) {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${footLine}`));
+    }
   }
-  const past = data.pastWinners.length
-    ? data.pastWinners.map((p) => `${p.title}: won by ${p.winner}`).join('\n')
-    : data.pastWinnersLine;
-  const embed = new EmbedBuilder()
-    .setColor(ZAMORAK_RED)
-    .setTitle(data.title)
-    .setDescription(lines.join('\n'))
-    .addFields({ name: 'Past winners', value: past });
-  const row = new ActionRowBuilder().addComponents(
+  if (rows.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...rows);
+  }
+  const payload = {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    allowedMentions: NO_PINGS,
+  };
+  if (buf) {
+    payload.files = [new AttachmentBuilder(buf, { name: 'comp.png' })];
+  } else {
+    payload.files = [];
+    payload.attachments = [];
+  }
+  return payload;
+}
+
+function refreshRow(userId) {
+  return new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(refreshId(userId)).setLabel('Refresh').setStyle(ButtonStyle.Secondary),
   );
-  return { embeds: [embed], components: [row], allowedMentions: NO_PINGS };
+}
+
+function buildCardPayload(data, userId) {
+  return buildPayload(data, { rows: [refreshRow(userId)] });
 }
 
 // The headline lines the plain fallback carries (the same words
@@ -312,30 +338,50 @@ function fallbackLines(data) {
 
 // The /comp reply (Dec 21, 2026): a drawn card from the card
 // service, the same data the embed carried. Card down: the plain
-// fallback embed with the headline lines, the shape the other
-// card commands use. An unlinked caller on a running comp also
-// gets the Link RSN button under the card.
+// fallback with the headline lines. An unlinked caller on a running
+// comp also gets the Link RSN button under the card.
+//
+// Card style (Surface 13): both forms stand in the new style. The
+// drawn card rides in the frame's gallery slot; the fallback is the
+// surface's exact words as container text, never an embed. The
+// fallback's words still come from showoff.cardDownEmbed (the shared
+// builder stays the source of its footer line for the other card
+// commands, unchanged): when it builds an embed, its title, lines,
+// and footer line are read back and carried as text; when it has
+// nothing to show it returns the shared card-down line, which stands
+// as container text here (a content field cannot ride beside the
+// new-style flag; Discord rejects the pairing live).
 async function compCardPayload(data, userId, deps = {}) {
   const showoff = require('../cards/showoff');
   const fetchCard = deps.fetchCard || showoff.fetchCard;
   const cardDownEmbed = deps.cardDownEmbed || showoff.cardDownEmbed;
-  const rows = [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(refreshId(userId)).setLabel('Refresh').setStyle(ButtonStyle.Secondary),
-  )];
+  const rows = [refreshRow(userId)];
   if (data.status === 'running' && !data.callerLinked) {
     const { rsnLinkRow } = require('../teams');
     rows.push(...rsnLinkRow());
   }
   const buf = await fetchCard('/comp', data).catch(() => null);
-  if (buf) {
-    return {
-      files: [new AttachmentBuilder(buf, { name: 'comp.png' })],
-      components: rows,
-      allowedMentions: NO_PINGS,
-    };
-  }
+  if (buf) return buildPayload(data, { buf, rows });
   const down = cardDownEmbed({ title: data.title, lines: fallbackLines(data) });
-  return { ...down, files: [], attachments: [], components: rows, allowedMentions: NO_PINGS };
+  if (down && Array.isArray(down.embeds) && down.embeds.length) {
+    const embed = down.embeds[0].toJSON();
+    const footLine = embed.footer && embed.footer.text ? embed.footer.text : null;
+    return buildPayload(data, { rows, footLine });
+  }
+  const line = down && typeof down.content === 'string' && down.content.trim()
+    ? down.content
+    : 'The card service is down right now. Try again in a bit.';
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(line));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(...rows);
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    files: [],
+    attachments: [],
+    components: [container],
+    allowedMentions: NO_PINGS,
+  };
 }
 
 // ---- Handlers ------------------------------------------------------
@@ -356,7 +402,14 @@ async function handleCompHubButton(interaction, deps = {}) {
   await interaction.deferUpdate();
   const userId = ownerId || interaction.user.id;
   const data = await gatherCardData(userId, deps);
-  await interaction.editReply(await compCardPayload(data, userId, deps));
+  const payload = await compCardPayload(data, userId, deps);
+  // Conversion (Surface 13): a reply posted before the card style
+  // takes the new style on its first Refresh tap, edited in place:
+  // a classic message edited with the V2 flag reads back converted
+  // (proven live against Discord at this surface's build, a classic
+  // embed post edited to flag 32768 with no embeds). No delete, no
+  // repost: the module stays read-only, as its ruling requires.
+  await interaction.editReply(payload);
 }
 
 const commands = [
@@ -374,6 +427,7 @@ module.exports = {
   commands,
   buildCompCardData,
   buildCardPayload,
+  buildPayload,
   compCardPayload,
   fallbackLines,
   callerRowFor,

@@ -195,7 +195,7 @@ Ascendant, the top rank, is hand-picked: no bot path, on purpose.
 Files: `src/competitions/competitions.js` (standings every 3h to the site and /comp),
 `src/competitions/champions.js` (hourly: ended comps archived to `champions.json` and
 `comp-results.json`, winner roles, title entries, the title-off pass,
-the off-group checklist sweep), `src/competitions/comp-hub.js` (/comp), `src/competitions/comp-roster.js`
+the off-group checklist sweep), `src/competitions/comp-hub.js` (/comp: the reply stands in the new card style, the drawn card in the frame's gallery or the exact words as container text when the card service is down), `src/competitions/comp-roster.js`
 (the name list staff build comps from), `src/competitions/comp-reminders.js` (Tuesday
 and Friday comp-week posts), `src/competitions/wrapped-recap.js` (the recap deck),
 `src/competitions/comp-reader.js` (the comp-history reader and comp model both
