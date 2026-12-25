@@ -141,7 +141,13 @@ const {
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
+  ContainerBuilder,
   EmbedBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
+  SeparatorBuilder,
+  TextDisplayBuilder,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -160,7 +166,8 @@ const GONE_QUIET_THREAD_NAME = 'Gone Quiet';
 const PANEL_TITLE = '⛧ Reminders ⛧';
 const GONE_QUIET_TITLE = '⛧ Gone Quiet ⛧';
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
-const STYLE_VERSION = 13; // in the panel signature: a restyle re-renders once (13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
+const HOUSE_RED = 0xA31621; // the hub's frame red (card-style run, Surface 1)
+const STYLE_VERSION = 14; // in the panel signature: a restyle re-renders once (14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const PER_PAGE = 5; // the CC Rank Checklist panel's page size
 const NOT_APPLIED_STAGES = [1, 3, 7];
@@ -919,6 +926,41 @@ const VIEW_STATE = {
   gq: { messageId: 'messageIdGq', sig: 'sigGq', page: 'pageGq' },
 };
 
+// The new card style (Dec 24, 2026, Surface 4 of the card-style
+// run): each card post stands as a Components V2 message. The same
+// card picture sits in a red container; under a divider, the same
+// buttons. When the card service is down, the fallback is the same
+// words as container text, never an old-style embed. A pre-style
+// post cannot take the new style by edit (Discord sets the style
+// at creation), so the first refresh after the conversion deletes
+// the old post and the new post takes its place and its pin. The
+// payload is built here, not in the shared staff-card helper:
+// panelMessage also serves the WOM Sync panel, a later surface.
+function buildPayload(view, files, components, embed) {
+  const fileName = view === 'gq' ? 'gone-quiet.png' : 'reminders.png';
+  const label = view === 'gq' ? 'Gone Quiet' : 'Reminders';
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  if (files) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL(`attachment://${fileName}`).setDescription(label),
+    ));
+  } else {
+    const e = embed.toJSON();
+    container.addTextDisplayComponents(new TextDisplayBuilder()
+      .setContent([`## ${e.title}`, e.description].join('\n\n')));
+  }
+  if (components && components.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...components);
+  }
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    files: files || [],
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
 // Refresh ONE card (the Reminders card or the Gone Quiet card)
 // from its view rows. The clamped page (panelPage) drives all
 // three renders - embed, card and buttons - and rides the
@@ -939,11 +981,7 @@ async function updateViewPanel(thread, state, view, rows, contacted) {
     ? await staffCard.cardFiles('gone-quiet.png', staffCard.goneQuietCard(rows, contacted, Date.now(), pg.page))
     : await staffCard.cardFiles('reminders.png', staffCard.reminderCard(rows, contacted, Date.now(), pg.page));
   const sig = JSON.stringify({ v: STYLE_VERSION, view, page: pg.page, rows, contacted: contacted || {}, card: !!files });
-  const payload = staffCard.panelMessage(files, components, {
-    embeds: [embed],
-    components,
-    allowedMentions: { parse: [] },
-  });
+  const payload = buildPayload(view, files, components, embed);
   if (state[keys.messageId]) {
     const res = await safeFetchResult(thread.messages.fetch(state[keys.messageId]), 'reminder panel');
     if (res.error && !res.gone) {
@@ -954,6 +992,30 @@ async function updateViewPanel(thread, state, view, rows, contacted) {
       return sig;
     }
     if (res.value) {
+      // Conversion (Dec 24, 2026): a pre-style post cannot take the
+      // new card style by edit, so the first refresh that finds one
+      // deletes it and the fresh post below takes its place and its
+      // pin. A message whose flags cannot be read is left to the
+      // plain edit path. A failed delete posts nothing: the next
+      // refresh retries rather than duplicating the card. The
+      // conversion check runs before the signature check, so a
+      // failed conversion retries even when the sig already moved.
+      if (res.value.flags && typeof res.value.flags.has === 'function'
+        && !res.value.flags.has(MessageFlags.IsComponentsV2)) {
+        const pinNew = !!res.value.pinned;
+        try {
+          await res.value.delete();
+        } catch (err) {
+          console.error(`${TAG} old post delete failed:`, err.message);
+          return sig;
+        }
+        const msg = await thread.send(payload);
+        state[keys.messageId] = msg.id;
+        if (pinNew && typeof msg.pin === 'function') {
+          await msg.pin().catch((err) => console.error(`${TAG} pin failed:`, err.message));
+        }
+        return sig;
+      }
       if (state[keys.sig] !== sig) await res.value.edit(payload);
       return sig;
     }
@@ -1039,6 +1101,31 @@ async function loadRows(client) {
     now: Date.now(),
   });
   return { guild, members, rows: { ...rows, goneQuiet } };
+}
+
+// The thread move's take-down (Dec 24, 2026): a Gone Quiet card
+// message recorded before the move still sits in the Reminders
+// thread. Delete that copy and clear its recorded id, so the
+// update in the card's own thread posts it fresh there. Only a
+// copy actually found in the Reminders thread clears the id: a
+// live card in its own thread reads as gone (10008) from the
+// Reminders thread, and clearing on that reading wiped the live
+// card's id on every sweep and reposted the card each time (the
+// duplicates the Surface 4 live check found in the Gone Quiet
+// thread). A proven-gone or transient fetch keeps the id; the
+// update in the card's own thread reads the same id there and
+// posts fresh only when the card is truly gone from its own home.
+async function takeDownMovedGoneQuietCard(remindersThread, state) {
+  if (!state.messageIdGq) return;
+  const res = await safeFetchResult(remindersThread.messages.fetch(state.messageIdGq), 'gone quiet card (thread move)');
+  if (!res.value) return;
+  try {
+    await res.value.delete();
+    state.messageIdGq = null;
+    state.sigGq = null;
+  } catch (err) {
+    console.warn(`${TAG} old gone quiet card delete failed:`, err.message);
+  }
 }
 
 // One sweep: recompute the rows, post any stage pings owed (owner
@@ -1147,26 +1234,7 @@ async function sweepReminders(client) {
   state.sig = usedSig || JSON.stringify({ v: STYLE_VERSION, view: 'reminders', page: panelPage(stageView, state.page || 0).page, rows: stageView, contacted: state.contacted });
   const gqView = goneQuietViewOf(view);
   if (gqThread) {
-    // The thread move's take-down: a Gone Quiet card message
-    // recorded before the move still sits in the Reminders
-    // thread. Delete that copy, then the update below posts the
-    // card fresh in its own thread. A proven-gone fetch clears
-    // the id the same way; a transient error keeps it, and the
-    // update still lands the card in the new thread (its fetch
-    // of the old id there reads as gone).
-    if (gqThread.id !== thread.id && state.messageIdGq) {
-      const res = await safeFetchResult(thread.messages.fetch(state.messageIdGq), 'gone quiet card (thread move)');
-      if (res.value) {
-        let deleted = false;
-        try { await res.value.delete(); deleted = true; } catch (err) {
-          console.warn(`${TAG} old gone quiet card delete failed:`, err.message);
-        }
-        if (deleted) { state.messageIdGq = null; state.sigGq = null; }
-      } else if (res.gone) {
-        state.messageIdGq = null;
-        state.sigGq = null;
-      }
-    }
+    if (gqThread.id !== thread.id) await takeDownMovedGoneQuietCard(thread, state);
     const usedSigGq = await updateGoneQuietPanel(gqThread, state, gqView, state.contacted);
     state.sigGq = usedSigGq || JSON.stringify({ v: STYLE_VERSION, view: 'gq', page: panelPage(gqView, state.pageGq || 0).page, rows: gqView, contacted: state.contacted });
   }
@@ -1328,6 +1396,8 @@ module.exports = {
   buttonNameOf,
   GONE_QUIET_TITLE,
   buildGoneQuietEmbed,
+  buildPayload,
+  takeDownMovedGoneQuietCard,
   updateGoneQuietPanel,
   canMarkContact,
   pingTarget,

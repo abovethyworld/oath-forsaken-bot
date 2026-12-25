@@ -246,7 +246,13 @@ message with its own page and signature, and the Staff Hub's
 Reminders and Gone Quiet buttons jump to their own card. Every person on either card carries a
 named button (their name is the label) that runs their Mark
 contacted; a name handled at its current stage or quiet mark
-leaves its card until the next stage or mark.
+leaves its card until the next stage or mark. Both card posts stand
+in Discord's new card style (Components V2): the card picture in a
+red container, the same words as container text when the card
+service is down, and the same named buttons under a divider; a
+pre-style post is replaced once at the first refresh, and the
+thread-move take-down clears the Gone Quiet card's recorded id
+only when it deletes the old copy in the Reminders thread.
 The panel re-renders when membership changes: the store fires its
 membership-change listener on every membership write, the panel
 answers with a debounced refresh sweep, and a server departure
