@@ -215,9 +215,19 @@ the CC grant - never as a ladder entry for staff, never on hold
 (`seniority-holds.json`), never while a winner title is live.
 A staff holder's filing is the staff rank hold instead
 (`src/cc-checklist.js` reconcileStaffHolds): one standing checklist
-entry at their staff rank, covering their main account and every
-linked alt, held until a Done tap on the entry confirms the rank
-was set in game, and released when the staff role goes. A
+entry at their staff rank, held until a Done tap on the entry
+confirms the rank was set in game, and released when the staff
+role goes. The accounts the hold covers are the person's linked
+accounts that stand in the Wise Old Man group - the group's
+accounts are the active staff accounts - read live at render
+through the one group reader (`src/wom-group.js`), so an account
+joining or leaving the group flows through on the next panel
+refresh; a linked account outside the group stays off the hold,
+and an unreadable group list falls back to the full linked list.
+The owner's hold renders its target as the in-game key ranks
+instead of the role name: the gold key (Owner) on the active
+account, a silver key (Deputy Owner) on every other listed
+account, because the owner can only wear the key rank. A
 role-change trigger in `src/ranks/seniority.js` runs the same pass
 for one person the moment a staff, Member, or Guest role lands on
 or leaves them; the daily sync stays as the backstop.

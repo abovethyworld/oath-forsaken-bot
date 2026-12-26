@@ -26,10 +26,11 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
-const { safeFetch, safeFetchResult, ZAMORAK_RED, isStaff, staffRankOf, needChannel } = require('./utils');
+const { safeFetch, safeFetchResult, ZAMORAK_RED, isStaff, staffRankOf, isOwner, needChannel } = require('./utils');
 const { atomicWrite } = require('./store');
 const { isActionable, buildGoneIndex } = require('./actionable');
 const staffCard = require('./staff/staff-card');
+const womGroup = require('./wom-group');
 
 // ---- Fire-time guard (Dec 9, 2026, stale-state batch) ----------------
 // Every entry filed here is staff work ordered against a person.
@@ -98,6 +99,27 @@ function newRankDisplay(newRank) {
   return rankDisplay(newRank || '');
 }
 
+// The target an entry renders. A plain entry names its new rank,
+// and so does a staff hold - except the owner's hold (Dec 26,
+// 2026): the owner can only wear the key rank in game, so the
+// hold names the keys per account instead of the role name. The
+// gold key (Owner) goes on the active account, a silver key
+// (Deputy Owner) on every other listed account. The stored
+// newRank keeps the role name either way - it is the hold's
+// identity for the record and the retarget checks - and only
+// this wording changes.
+function targetDisplayOf(e, links) {
+  if (!e || !e.staffHold || !e.ownerHold) return newRankDisplay(e ? e.newRank : '');
+  let list = groupAccountListOf(e.userId, links);
+  if (!list) list = rsnLinks.rsnListOf(e.userId, links || loadLinks());
+  if (!list.length) return 'Gold key (Owner)';
+  const main = list.find((x) => x.active) || list[0];
+  const alts = list.filter((x) => x !== main);
+  let text = `Gold key (Owner) on ${main.rsn}`;
+  if (alts.length) text += `, silver key (Deputy Owner) on ${alts.map((x) => x.rsn).join(', ')}`;
+  return text;
+}
+
 // The RSN recorded on the entry itself at filing time (Dec 14,
 // 2026). A leaver's entry is filed AFTER their link is parked in
 // the cleanup case, so the live link lookup in whoOf finds nothing
@@ -107,6 +129,24 @@ function newRankDisplay(newRank) {
 function filedRsnOf(e) {
   const rsn = e && typeof e.filedRsn === 'string' ? e.filedRsn.trim() : '';
   return rsn || null;
+}
+
+// The accounts a staff hold covers (Dec 26, 2026): the person's
+// linked accounts that stand in the Wise Old Man group. The
+// group's accounts are the active staff accounts; a linked
+// account outside the group is not the clan chat's rank work
+// and stays off the hold. Matching is the shared RSN fold, the
+// same way the rest of the bot matches names. Returns the
+// filtered [{ rsn, active }] list - empty when no linked account
+// stands in the group - or null when the group list cannot be
+// read: an unreadable list judges nobody (the B-12 rule), and
+// the caller falls back to the full linked list.
+function groupAccountListOf(userId, links) {
+  const names = womGroup.loadGroupNames();
+  if (!names) return null;
+  const group = new Set(names.map((n) => rsnLinks.normRsnName(n)).filter(Boolean));
+  return rsnLinks.rsnListOf(userId, links || loadLinks())
+    .filter((x) => group.has(rsnLinks.normRsnName(x.rsn)));
 }
 
 // The RSN text an entry renders: the person's FULL linked list
@@ -119,8 +159,17 @@ function filedRsnOf(e) {
 // their open leaver case, where the link is parked; the RSN
 // recorded at filing time is the last fallback, for entries that
 // hold nothing else.
+// A staff hold is the one exception (Dec 26, 2026): its list is
+// the group accounts only (groupAccountListOf above), read live
+// at render, so an account joining or leaving the group flows
+// through on the next panel refresh. No in-group accounts render
+// as no list at all; the hold itself still stands.
 function listTextOf(e, links) {
   if (!e || !e.userId) return filedRsnOf(e);
+  if (e.staffHold) {
+    const inGroup = groupAccountListOf(e.userId, links);
+    if (inGroup) return rsnLinks.formatRsnList(inGroup);
+  }
   const live = rsnLinks.rsnListTextOf(e.userId, links || loadLinks());
   if (live) return live;
   const fromCase = rsnLinks.formatRsnList(caseIdentityOf(e.userId).list);
@@ -320,7 +369,7 @@ function buildEmbed(entries, page) {
   const lines = pageEntries.map((e, i) => {
     const num = start + i + 1;
     const holdTag = e.held ? ' \u23f8\ufe0f **HELD**' : '';
-    return `**${num}.** ${whoOf(e, links)} - ${oldRankDisplay(e.oldRank)} \u2192 **${newRankDisplay(e.newRank)}**${holdTag}\n\u26e7 <t:${e.at}:R>`;
+    return `**${num}.** ${whoOf(e, links)} - ${oldRankDisplay(e.oldRank)} \u2192 **${targetDisplayOf(e, links)}**${holdTag}\n\u26e7 <t:${e.at}:R>`;
   });
 
   let desc = lines.join('\n\n');
@@ -351,7 +400,7 @@ function buildCard(entries, page, now) {
     const rsn = e.userId ? listTextOf(e, links) : filedRsnOf(e);
     const name = staffCard.cleanWho(e.name, rsn);
     const date = staffCard.longDay((e.at || 0) * 1000);
-    const facts = `${plainRank(oldRankDisplay(e.oldRank))} to ${plainRank(newRankDisplay(e.newRank))}`
+    const facts = `${plainRank(oldRankDisplay(e.oldRank))} to ${plainRank(targetDisplayOf(e, links))}`
       + `${date ? `, ${date}` : ''}${e.held ? ' · HELD' : ''}`;
     const waited = staffCard.fmtWaited(now - (e.at || 0) * 1000);
     // The card draws the real rank icons beside the rank names
@@ -362,8 +411,10 @@ function buildCard(entries, page, now) {
     const rankLine = {
       old: e.oldRank && e.oldRank !== 'None' ? slug(e.oldRank) : null,
       oldName: plainRank(oldRankDisplay(e.oldRank)),
-      new: e.newRank && e.newRank !== 'Remove' ? slug(e.newRank) : null,
-      newName: plainRank(newRankDisplay(e.newRank)),
+      // The owner's hold targets the key ranks, not a rank icon:
+      // no slug, the wording in newName carries it.
+      new: e.staffHold && e.ownerHold ? null : (e.newRank && e.newRank !== 'Remove' ? slug(e.newRank) : null),
+      newName: plainRank(targetDisplayOf(e, links)),
       tail: `${date ? `, ${date}` : ''}${e.held ? ' \u00b7 HELD' : ''}`,
     };
     return {
@@ -623,7 +674,7 @@ async function reconcileEntryResolution(guild) {
       const sent = await require('./bot-health').alertHealth(
         guild.client,
         `cc-unresolvable:${e.id}`,
-        `CC checklist entry no longer resolves: ${who} - ${oldRankDisplay(e.oldRank)} → **${newRankDisplay(e.newRank)}**. The member has left the server; the entry is still open and the panel shows the recorded name.`
+        `CC checklist entry no longer resolves: ${who} - ${oldRankDisplay(e.oldRank)} → **${targetDisplayOf(e, links)}**. The member has left the server; the entry is still open and the panel shows the recorded name.`
       ).catch(() => false);
       if (sent) {
         const d2 = load();
@@ -840,7 +891,7 @@ async function addEntry(guild, userId, oldRank, newRank, filed, opts = {}) {
     && !WINNER_KIND_RANKS.includes(normalizedOld)) {
     const staffRank = staffRankOf(res.member);
     if (staffRank) {
-      await reconcileStaffHolds(guild, [{ userId, staffRank, oldRank: normalizedOld }]);
+      await reconcileStaffHolds(guild, [{ userId, staffRank, oldRank: normalizedOld, ownerHold: isOwner(res.member) }]);
       return;
     }
   }
@@ -1179,6 +1230,13 @@ async function updateOpenEntryRank(guild, userId, rsns, toRank) {
 // holder: the reconcile closes any that slipped in, sparing
 // title grants and title removals, which are separate work.
 // Filings are quiet, like seniority's (Dec 22, 2026).
+// The accounts a hold covers are the person's linked accounts
+// in the Wise Old Man group (Dec 26, 2026, later the same day):
+// the render filters the live link list by the live group list,
+// so the entry itself stores no account list. The owner's hold
+// is flagged ownerHold off the live owner role: its target
+// renders as the in-game key ranks (targetDisplayOf), because
+// the owner can only wear the key rank.
 const LADDER_RANK_NAMES = new Set(Object.keys(RANK_ROLE_IDS).map((n) => n.split(' ')[0]));
 
 function isLadderGrant(e) {
@@ -1186,10 +1244,11 @@ function isLadderGrant(e) {
 }
 
 // Reconcile the staff treatment for a set of people. Each target
-// is { userId, staffRank, oldRank }: staffRank is the rank the
-// person should hold (null when they hold no staff role, which
-// releases the hold), oldRank is the ladder rank to show as the
-// hold entry's starting point when one files. Guards and name
+// is { userId, staffRank, oldRank, ownerHold }: staffRank is the
+// rank the person should hold (null when they hold no staff
+// role, which releases the hold), oldRank is the ladder rank to
+// show as the hold entry's starting point when one files, and
+// ownerHold marks the owner's hold for the key-rank wording. Guards and name
 // resolution run BEFORE the one load -> mutate -> save stretch
 // (the N4 rule), and a target whose guard fails (positive
 // evidence of a departure) is left entirely to the leaver flows.
@@ -1246,6 +1305,14 @@ async function reconcileStaffHolds(guild, targets) {
     }
     const rec = data.staffHolds[t.userId];
     if (holdEntry) {
+      if (!!holdEntry.ownerHold !== !!t.ownerHold) {
+        // The owner flag follows the live owner role: it keys
+        // the key-rank wording on the panel, so it converges on
+        // the same passes that file and retarget.
+        if (t.ownerHold) holdEntry.ownerHold = true;
+        else delete holdEntry.ownerHold;
+        changed = true;
+      }
       if (holdEntry.newRank !== t.staffRank) {
         // The staff rank changed under them: retarget the hold.
         // The stale ping names the old target, so it goes, the
@@ -1275,6 +1342,7 @@ async function reconcileStaffHolds(guild, targets) {
         held: false,
         staffHold: true,
       };
+      if (t.ownerHold) entry.ownerHold = true;
       const nm = nameById.get(t.userId);
       if (nm) entry.name = nm;
       data.entries.push(entry);
@@ -1375,7 +1443,7 @@ async function auditClear(interaction, entry, clearedCount) {
     const channel = await interaction.client.channels.fetch(channelId).catch(() => null);
     if (!channel) return;
     const what = entry
-      ? `${whoOf(entry)} - ${oldRankDisplay(entry.oldRank)} → **${newRankDisplay(entry.newRank)}**`
+      ? `${whoOf(entry)} - ${oldRankDisplay(entry.oldRank)} → **${targetDisplayOf(entry)}**`
       : `all ${clearedCount} entries`;
     await channel.send({
       content: `CC checklist: <@${interaction.user.id}> cleared ${what}.`,
@@ -1511,7 +1579,7 @@ async function handleCcButton(interaction) {
         if (channel) {
           await ensureCcUpdatersInThread(interaction.guild, channel);
           const pingMsg = await channel.send({
-            content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: ${whoOf(stash.entry)} - ${oldRankDisplay(stash.entry.oldRank)} → **${newRankDisplay(stash.entry.newRank)}**`,
+            content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: ${whoOf(stash.entry)} - ${oldRankDisplay(stash.entry.oldRank)} → **${targetDisplayOf(stash.entry)}**`,
             allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
           }).catch((e) => { console.error('[cc-checklist] Restore ping send failed:', e.message); return null; });
           if (pingMsg) {
@@ -1597,4 +1665,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, reconcileStaffHolds, isLadderGrant, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, listTextOf, buildCard, buildButtons, buildEmbed, buildPayload, buildHowToPayload, isHowToMessage, HOWTO_TITLE, HOWTO_COLOR, HOWTO_DESCRIPTION };
+module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, reconcileStaffHolds, isLadderGrant, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, targetDisplayOf, groupAccountListOf, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, listTextOf, buildCard, buildButtons, buildEmbed, buildPayload, buildHowToPayload, isHowToMessage, HOWTO_TITLE, HOWTO_COLOR, HOWTO_DESCRIPTION };

@@ -30,7 +30,7 @@ const store = require('../store');
 const { addEntry: addCcEntry, updateOpenEntryRank, reconcileStaffHolds } = require('../cc-checklist');
 const { reconcileStaffBundle, observeStaffBundleChange } = require('../staff/staff-bundle');
 const { getMembers } = require('../guild-cache');
-const { MONTH_MS, buildPromotionWelcome, isStaff, staffRankOf, bottomRankEntry, heldRankShortOf, heldRankOf, rankShortName } = require('../utils');
+const { MONTH_MS, buildPromotionWelcome, isStaff, staffRankOf, isOwner, bottomRankEntry, heldRankShortOf, heldRankOf, rankShortName } = require('../utils');
 const membership = require('../membership');
 const tenure = require('./tenure');
 
@@ -234,7 +234,7 @@ const rsnsOf = (id) => {
 async function fileCcEntry(guild, member, oldRankName, newRankName) {
   const staffRank = staffRankOf(member);
   if (staffRank) {
-    await reconcileStaffHolds(guild, [{ userId: member.id, staffRank, oldRank: oldRankName }])
+    await reconcileStaffHolds(guild, [{ userId: member.id, staffRank, oldRank: oldRankName, ownerHold: isOwner(member) }])
       .catch((e) => { console.error('[seniority.js] Non-fatal error:', e.message); });
     return;
   }
@@ -527,7 +527,7 @@ async function syncSeniority(client, { dryRun = false } = {}) {
         const targets = [];
         for (const m of members.values()) {
           if (m.user.bot || !isRecordedMember(m.id)) continue;
-          targets.push({ userId: m.id, staffRank: staffRankOf(m), oldRank: heldRankShortOf(m) || undefined });
+          targets.push({ userId: m.id, staffRank: staffRankOf(m), oldRank: heldRankShortOf(m) || undefined, ownerHold: isOwner(m) });
         }
         if (targets.length) {
           const s = await reconcileStaffHolds(guild, targets);
@@ -565,7 +565,7 @@ async function syncMemberSeniority(client, member, opts = {}) {
     if (!member || !member.guild || (member.user && member.user.bot)) return false;
     const guild = member.guild;
     const staffRank = staffRankOf(member);
-    await reconcileStaffHolds(guild, [{ userId: member.id, staffRank, oldRank: heldRankShortOf(member) || undefined }])
+    await reconcileStaffHolds(guild, [{ userId: member.id, staffRank, oldRank: heldRankShortOf(member) || undefined, ownerHold: isOwner(member) }])
       .catch((e) => console.error('[seniority] staff hold reconcile failed:', e.message));
     // The staff bundle rides the same pass (Dec 26, 2026): the
     // bundle module reads the person's live roles and the old
