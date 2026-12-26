@@ -62,9 +62,13 @@ const WEEK_MS = 7 * DAY_MS;
 const ID_RE = /^\d{17,20}$/;
 // The what-lands-here guide card the dashboard replaces (posted
 // Dec 26, 2026 in the Mod-And-Notes cleanup). A one-time
-// migration constant: once the dashboard stands, this exact post
-// comes down; nothing else is ever deleted by id.
-const LEGACY_GUIDE_POST_ID = (config.channels && config.channels.modnotesGuidePost) || null;
+// migration pointer: once the dashboard stands, this exact post
+// comes down; nothing else is ever deleted by id. The id lives in
+// config under modnotes.guideMessageId, not under channels: it
+// names a message, and the boot config probe resolves every
+// channels entry as a channel, so a message id there read as a
+// missing channel on every boot.
+const LEGACY_GUIDE_POST_ID = (config.modnotes && config.modnotes.guideMessageId) || null;
 
 const TEXT = {
   title: 'Mod and Notes',
