@@ -65,6 +65,7 @@ const { warmMemberStats } = require('./wom-warm');
 const { onMemberLeave: onWomSyncLeave, onMemberRejoin: onWomSyncRejoin, startWomSyncAlerts } = require('./wom-sync/wom-sync-alerts');
 const { ensureReminderPanel, sweepReminders, armPanelRefresh, pokePanelRefresh } = require('./reminders/reminder-panel');
 const { ensureModmailPanel } = require('./conversations/modmail');
+const { ensureModnotesDashboard } = require('./staff/modnotes-dashboard');
 // The one conversation engine (merge session 2, Dec 20, 2026): every
 // DM and Contact Staff / Modmail thread message goes through its
 // router, which hands old-store conversations to src/conversations/modmail.js.
@@ -428,6 +429,7 @@ client.once(Events.ClientReady, async (c) => {
         return ok;
       });
       await step('panel:modmail', () => ensureModmailPanel(client));
+      await step('panel:modnotes-dashboard', () => ensureModnotesDashboard(client));
       await step('staff-hub', () => refreshStaffHub());
       // Thread-notification sweep (standing rule, Dec 10, 2026): clear
       // any "started a thread" system messages (type 18 only) left in
@@ -535,6 +537,11 @@ client.once(Events.ClientReady, async (c) => {
   // modmail or conversations store re-renders the panel at once
   // (modmail's armModmailPanelRefresh).
   require('./conversations/modmail').armModmailPanelRefresh(client);
+  // Mod-And-Notes dashboard: the same change door keeps the card
+  // current - every write to the staff-notes store (a staffer's
+  // add, a removal, an AutoMod block filing) re-renders it at
+  // once (modnotes-dashboard's armDashboardRefresh).
+  require('./staff/modnotes-dashboard').armDashboardRefresh(client);
   // A skipped sweep (panel thread unreachable, member list
   // unavailable) returns false without throwing; turn that into a
   // recorded failure so job status never claims a success that did
@@ -686,6 +693,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
     } else if (interaction.isUserSelectMenu()) {
       if (interaction.customId === 'note:pickmember') {
         await handleNoteMemberSelect(interaction);
+      } else if (interaction.customId === 'moddash:pickadd') {
+        await require('./staff/modnotes-dashboard').handleDashboardAddSelect(interaction);
+      } else if (interaction.customId === 'moddash:pickview') {
+        await require('./staff/modnotes-dashboard').handleDashboardViewSelect(interaction);
       } else if (interaction.customId === 'tfinder:pick') {
         await require('./conversations/transcript-finder').handleFinderMemberSelect(interaction);
       } else if (interaction.customId === 'stafflink:member') {

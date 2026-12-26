@@ -133,18 +133,21 @@ async function runTests() {
     assert.deepStrictEqual(frontLinks.map((l) => l.url),
       ['https://x/1', 'https://x/2', 'https://x/5', 'https://x/6'], 'front links land where they land today');
     const secondLinks = rows[1].components.filter((c) => c.type === 2 && c.style === 5);
-    assert.deepStrictEqual(secondLinks.map((l) => l.label), ['WOM Sync', 'Modmail'],
-      'the two less-used queues sit together on the second row');
+    assert.deepStrictEqual(secondLinks.map((l) => l.label), ['WOM Sync', 'Modmail', 'Mod and Notes'],
+      'the two less-used queues sit together on the second row, the Mod and Notes link beside them');
     assert.deepStrictEqual(secondLinks.map((l) => l.url),
-      ['https://x/3', `https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`],
-      'WOM Sync keeps its destination; the Modmail link lands on the Modmail channel itself (Dec 26, 2026)');
+      ['https://x/3', `https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`,
+        `https://discord.com/channels/${GUILD}/${config.channels.modLog}`],
+      'WOM Sync keeps its destination; the Modmail link lands on the Modmail channel itself (Dec 26, 2026); '
+      + 'Mod and Notes lands on the channel until a dashboard post id is stored');
     const controls = rows.flatMap((r) => r.components).filter((c) => c.type === 2 && c.style !== 5);
     assert.deepStrictEqual(controls.map((c) => c.custom_id), ['hub:refresh'],
       'Refresh is the only working button on the post');
     assert.strictEqual(rows[1].components[rows[1].components.length - 1].custom_id, 'hub:refresh',
       'Refresh rides at the end of the second row');
     const everyLink = [...frontLinks, ...secondLinks];
-    assert.strictEqual(everyLink.length, 6, 'all six queues land from the hub in one tap');
+    assert.strictEqual(everyLink.length, 7, 'all six queues land from the hub in one tap, plus the Mod and Notes jump');
+    assert.strictEqual(frontLinks.length + 1, 5, 'the front row is unchanged: the four everyday queues only');
     const flat = rows.flatMap((r) => r.components);
     assert.strictEqual(flat.filter((c) => c.type === 3).length, 0, 'no pickers on the dashboard');
     assert.ok(!flat.some((c) => String(c.custom_id || '').startsWith('remind:')), 'no Mark contacted on the hub');
@@ -159,6 +162,27 @@ async function runTests() {
     assert.strictEqual(hub.menuComponentsFor, undefined, 'the menu list builder is gone');
     assert.strictEqual(hub.TEXT.more, undefined, 'the menu words are gone');
     ok('dashboard: six links out front in two rows, Refresh last, no More queues menu anywhere');
+  }
+
+  // ---- 6b. Mod and Notes link: the dashboard post once its id is stored -----
+  {
+    const dash = require('../src/staff/modnotes-dashboard');
+    files.set(dash.STATE_FILE, { postId: '1586515065631285299' });
+    try {
+      const model = hub.buildModel({ queueRows: queueRows(), now: NOW });
+      const rows = hub.buttonRowsFor(model, GUILD).map((r) => r.toJSON());
+      const secondLinks = rows[1].components.filter((c) => c.type === 2 && c.style === 5);
+      const mn = secondLinks.find((l) => l.label === 'Mod and Notes');
+      assert.ok(mn, 'the Mod and Notes link stands on the second row');
+      assert.strictEqual(mn.url,
+        `https://discord.com/channels/${GUILD}/${config.channels.modLog}/1586515065631285299`,
+        'with a stored dashboard post id, the link lands on the dashboard post itself');
+      assert.strictEqual(hub.modnotesButton(GUILD).toJSON().url, mn.url, 'the button builder reads the same door');
+      assert.ok(hub.HUB_FEED_STORES.has('modnotes-dashboard'), 'a dashboard repost pokes a hub re-render');
+    } finally {
+      files.delete(dash.STATE_FILE);
+    }
+    ok('mod and notes link: channel fallback, then the dashboard post itself once its id is stored');
   }
 
   // ---- 7. card payload + text fallback, both in the new style -------------------

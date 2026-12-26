@@ -73,16 +73,21 @@ test('Contact Staff panel: card shape, signed words word for word, four buttons 
   assert.ok(btns.every((b) => b.style === 4), 'every button Danger, as today');
 });
 
-test('Modmail panel: card shape, words word for word, Start button inside the frame', () => {
+test('Modmail panel: dashboard shape, words word for word, both buttons inside the frame', () => {
   const p = modmail.panelPayload();
   const parts = partsOf(p);
   assert.strictEqual(parts[0], `## ${modmail.TEXT.panelTitle}`);
   assert.strictEqual(parts[1], modmail.TEXT.panelBody);
-  assert.strictEqual(parts[2], `**${modmail.TEXT.panelHowTitle}**\n${modmail.TEXT.panelHow}`);
+  // No stats read: the dashboard shows its unavailable line, never
+  // a wrong zero (the dashboard rebuild, Dec 26, 2026).
+  assert.strictEqual(parts[2], modmail.TEXT.waitingUnavailable);
+  assert.strictEqual(parts[3], `**${modmail.TEXT.panelHowTitle}**\n${modmail.TEXT.panelHow}`);
   assert.strictEqual(parts[parts.length - 1], `-# ${modmail.TEXT.panelFooter}`);
   const btns = rowsOf(p)[0].components;
   assert.strictEqual(btns[0].custom_id, 'modmail:start');
   assert.strictEqual(btns[0].label, modmail.TEXT.startButton);
+  assert.strictEqual(btns[1].label, modmail.TEXT.openButton);
+  assert.strictEqual(btns[1].style, 5, 'Open modmails is a link button');
 });
 
 test('member-side mirror: the member picture beside the words at size 2, words and foot carried', () => {

@@ -62,6 +62,7 @@ const { pinMessage } = require('../pin-door');
 const { isStaff, DAY_MS } = require('../utils');
 const { fetchCard } = require('../cards/showoff');
 const na = require('./needs-attention');
+const modnotesDashboard = require('./modnotes-dashboard');
 
 const TAG = '[staff-hub]';
 const PANEL_KEY = 'staff-hub';
@@ -80,6 +81,7 @@ const TEXT = {
   title: 'Staff Hub',
   footer: 'Refreshes every 30 minutes, or tap Refresh.',
   refresh: 'Refresh',
+  modnotes: 'Mod and Notes',
   staffOnly: 'That button is for staff only.',
   refreshed: 'Staff Hub is up to date.',
   refreshFailed: 'Could not refresh the card right now. Try again in a bit.',
@@ -202,6 +204,20 @@ function linkButtonFor(row, guildId) {
     .setURL(url);
 }
 
+// The Mod and Notes link (Dec 26, 2026, owner order): not a
+// queue — no count rides on the card for it — just a jump to the
+// dashboard post in Mod-And-Notes, the same special-case shape
+// as the Modmail channel jump above. The destination is read
+// from the dashboard module at render time: the dashboard post
+// itself once its id is stored (the dashboard's boot step runs
+// before the hub's), the channel until then.
+function modnotesButton(guildId) {
+  return new ButtonBuilder()
+    .setStyle(ButtonStyle.Link)
+    .setLabel(TEXT.modnotes)
+    .setURL(modnotesDashboard.dashboardPostUrl(guildId));
+}
+
 // The two rows that stand on the post: the everyday queue links,
 // then the remaining queue links beside Refresh.
 function buttonRowsFor(model, guildId) {
@@ -214,7 +230,11 @@ function buttonRowsFor(model, guildId) {
   const refreshBtn = new ButtonBuilder()
     .setCustomId('hub:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Primary);
   const secondRow = new ActionRowBuilder()
-    .addComponents(...ordered.slice(FRONT_ROW_COUNT).map((row) => linkButtonFor(row, guildId)), refreshBtn);
+    .addComponents(
+      ...ordered.slice(FRONT_ROW_COUNT).map((row) => linkButtonFor(row, guildId)),
+      modnotesButton(guildId),
+      refreshBtn,
+    );
   return [frontRow, secondRow];
 }
 
@@ -313,6 +333,9 @@ const HUB_FEED_STORES = new Set([
   'applications', 'application-stats', 'membership',
   'cc-checklist', 'wom-sync-alerts', 'modmail', 'conversations',
   'reminder-panel', 'join-dates', 'rsn-links', 'activity',
+  // The dashboard's own record: a reposted Mod-And-Notes
+  // dashboard moves the hub's Mod and Notes link, nothing else.
+  'modnotes-dashboard',
 ]);
 
 // The last queue rows this process rendered. A change-driven
@@ -348,7 +371,10 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     if (!channel || typeof channel.send !== 'function' || channel.id !== channelId) return false;
     const queueRows = await computeQueueRows(client, { files, now, loadRows });
     if (!queueRows) return false;
-    const sig = JSON.stringify(queueRows);
+    // The Mod and Notes link's destination rides in the
+    // signature too: a reposted dashboard changes no queue row,
+    // but the hub must still re-render to follow it.
+    const sig = JSON.stringify({ rows: queueRows, modnotes: modnotesDashboard.dashboardPostUrl(guild.id) });
     if (guarded && lastRenderedSig !== null && sig === lastRenderedSig) return true;
     const model = buildModel({ queueRows, now });
 
@@ -496,6 +522,7 @@ module.exports = {
   TEXT,
   QUEUE_ORDER,
   modmailChannelUrl,
+  modnotesButton,
   toneForAge,
   buildModel,
   buttonRowsFor,

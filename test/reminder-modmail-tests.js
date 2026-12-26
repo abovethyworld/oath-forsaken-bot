@@ -480,6 +480,8 @@ check('modmail panel: card style - blood red frame, the words as text, Start but
   const expected = [
     TEXT.panelBody,
     '',
+    TEXT.waitingUnavailable,
+    '',
     `**${TEXT.panelHowTitle}**`,
     '⛧ Type in the thread and it goes to their DMs.',
     '',
@@ -487,7 +489,7 @@ check('modmail panel: card style - blood red frame, the words as text, Start but
     '',
     '⛧ Lines starting with // stay in the thread.',
   ].join('\n');
-  assert.strictEqual(`${texts[1]}\n\n${texts[2]}`, expected);
+  assert.strictEqual(`${texts[1]}\n\n${texts[2]}\n\n${texts[3]}`, expected);
   assert.strictEqual(texts[texts.length - 1], '-# Messages are anonymous to the member.');
   const btn = c.components.filter((x) => x.type === 1)[0].components[0];
   assert.strictEqual(btn.custom_id, 'modmail:start');

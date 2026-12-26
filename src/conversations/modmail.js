@@ -124,7 +124,7 @@ const path = require('node:path');
 const config = require('../config');
 const { atomicWrite, loadJsonSafe, loadJsonPlain, storeExists, addStoreChangeListener } = require('../store');
 const { alertHealth } = require('../bot-health');
-const { isStaff, deleteThreadNotification, clampDesc, labelForTextInput } = require('../utils');
+const { isStaff, deleteThreadNotification, clampDesc, labelForTextInput, DAY_MS } = require('../utils');
 // The one thread-add copy and the signed member-facing wording live
 // in the conversation engine (merge session 2, Dec 20, 2026).
 const conversations = require('./conversations');
@@ -154,8 +154,18 @@ const TEXT = {
   startButton: 'Start modmail',
   openButton: 'Open modmails',
   waitingNone: 'No conversations waiting.',
-  waitingCount: (n) => (n === 1 ? '1 conversation waiting.' : `${n} conversations waiting.`),
   waitingUnavailable: 'The waiting count is unavailable right now.',
+  // The dashboard rebuild (Dec 26, 2026): counts at the top, the
+  // waiting list under them, in the Mod-And-Notes dashboard's
+  // shape. The counts name exactly what the records prove.
+  dashWaitingNow: (n) => `Waiting now: **${n}**`,
+  dashOpenedWeek: (n) => `Opened in the last 7 days: **${n}**`,
+  dashClosedWeek: (n) => `Closed in the last 7 days: **${n}**`,
+  dashWaitingTitle: 'Waiting',
+  dashWaitingLine: (name, lane, waited) => (lane
+    ? `${name} · ${lane} · waiting ${waited}`
+    : `${name} · waiting ${waited}`),
+  staffStarted: 'Staff-started',
   closeButton: 'Close',
   modalTitle: 'Start modmail',
   pickBody: 'Pick a member below. You can add a first message, then the thread opens under Contact Staff.',
@@ -1255,84 +1265,226 @@ async function replaceWithStaffEmbed(message) {
   return 'replaced';
 }
 
-// ---- Panel ----------------------------------------------------------------
-// The CC Rank Checklist / Reminders shape: ONE description, no
-// fields - the body, a bold How-it-works heading, then the points
-// as blank-line-separated ⛧ lines. The colour stays the house
-// blood red: it is the modmail identity colour and matches the
-// member-side DM embeds.
+// ---- Panel dashboard ------------------------------------------------------
+// The dashboard rebuild (Dec 26, 2026, owner order: the panel
+// "should be built like a card dashboard as well" — a count line
+// and two buttons was not a dashboard). The panel now stands in
+// the Mod-And-Notes dashboard's shape: counts at the top, the
+// waiting list under them, the standing How-it-works words, and
+// the two buttons (Start modmail, Open modmails). The colour
+// stays the house blood red: it is the modmail identity colour
+// and matches the member-side DM embeds.
 //
-// The links change (Dec 26, 2026, owner order): with a queue row
-// the panel also carries the waiting count under the body and an
-// Open modmails link button beside Start modmail, landing where
-// the Staff Hub's Modmail button landed before the change (the
-// oldest waiting conversation's thread; see queueRowFromStores).
-// The standing words are untouched. Called with no row, the
-// payload is the shape it has always been.
-function waitingLineFor(queue) {
-  if (!queue || !queue.available) return TEXT.waitingUnavailable;
-  if (!queue.count) return TEXT.waitingNone;
-  return TEXT.waitingCount(queue.count);
+// Every number comes from the conversation records themselves:
+//  - waiting now: the open records across this module's store
+//    and the conversation engine's store — the same set Needs
+//    Attention counts, so the panel and the hub never disagree;
+//  - opened / closed in the last 7 days: the "Conversation
+//    opened" / "Conversation closed" system lines both engines
+//    write into their transcript logs, counted in the window.
+//    Nothing else in the records proves a week count, so
+//    nothing else is claimed.
+// The waiting time on each row is honest about its source: the
+// time since the member's last message in the transcript log
+// when the log proves one, otherwise the time since the
+// conversation opened. Rows run longest-waiting first, the
+// order staff work the queue. A read that fails hands back null
+// and the panel renders its unavailable line rather than a wrong
+// zero (the hub's rule, Dec 21, 2026: an unreadable queue is not
+// an empty one).
+const WEEK_MS = 7 * DAY_MS;
+const SNOWFLAKE_EPOCH = 1420070400000n;
+
+function snowflakeTime(id) {
+  try {
+    return Number((BigInt(String(id)) >> 22n) + SNOWFLAKE_EPOCH);
+  } catch {
+    return null;
+  }
 }
 
-function panelPayload(queue) {
+// The member's last message time for one conversation, from its
+// transcript entries ('user' lines at or after the open; the
+// engine's thread id matched when the entry carries one — the
+// legacy log has no thread ids, but the legacy store holds one
+// open conversation per member, so the window is the match).
+// Null when the log proves no member message.
+function lastMemberMessageAt(entries, { threadId, openedAt }) {
+  let best = null;
+  for (const e of entries || []) {
+    if (!e || e.from !== 'user' || !Number.isFinite(e.at)) continue;
+    if (threadId && e.threadId && String(e.threadId) !== String(threadId)) continue;
+    if (Number.isFinite(openedAt) && e.at < openedAt - 5000) continue;
+    if (best === null || e.at > best) best = e.at;
+  }
+  return best;
+}
+
+function countSystemLines(log, prefix, cutoff) {
+  let n = 0;
+  for (const entries of Object.values(log || {})) {
+    if (!Array.isArray(entries)) continue;
+    for (const e of entries) {
+      if (e && e.from === 'system' && typeof e.text === 'string'
+        && e.text.startsWith(prefix) && Number.isFinite(e.at) && e.at >= cutoff) n += 1;
+    }
+  }
+  return n;
+}
+
+// Pure: tests drive this with fixture stores and logs. nameFor
+// answers a member's display name or null (the row then reads
+// "A member" — never a raw id). The Open modmails target is the
+// longest-waiting conversation's thread, with the Contact Staff
+// channel as the standing fallback when none are waiting.
+function panelStatsFromRecords({ legacyState, engineState, legacyLog, engineLog, now, nameFor, guildId }) {
+  const na = require('../staff/needs-attention');
+  const cutoff = now - WEEK_MS;
+  const waiting = [];
+  const push = ({ userId, threadId, openedAt, lane, entries }) => {
+    const opened = Number.isFinite(openedAt) ? openedAt : snowflakeTime(threadId);
+    const lastMsg = lastMemberMessageAt(entries, { threadId, openedAt: opened });
+    const waitingSince = lastMsg !== null ? lastMsg : opened;
+    waiting.push({
+      userId,
+      threadId: threadId || null,
+      name: (typeof nameFor === 'function' ? nameFor(userId) : null) || 'A member',
+      lane: lane || null,
+      openedAt: opened,
+      waitingSince,
+      waited: Number.isFinite(waitingSince) ? na.fmtWaited(now - waitingSince) : null,
+    });
+  };
+  const legacyConvs = (legacyState && legacyState.conversations) || {};
+  for (const [userId, conv] of Object.entries(legacyConvs)) {
+    if (!conv || typeof conv !== 'object') continue;
+    push({
+      userId,
+      threadId: conv.threadId,
+      openedAt: conv.openedAt,
+      lane: conv.openedBy && conv.openedBy !== 'user' ? TEXT.staffStarted : null,
+      entries: (legacyLog && legacyLog[userId]) || [],
+    });
+  }
+  const engineConvs = (engineState && engineState.conversations) || {};
+  for (const [threadId, rec] of Object.entries(engineConvs)) {
+    if (!rec || typeof rec !== 'object' || typeof rec.userId !== 'string') continue;
+    push({
+      userId: rec.userId,
+      threadId: rec.threadId || threadId,
+      openedAt: rec.openedAt,
+      lane: rec.door === 'staff'
+        ? TEXT.staffStarted
+        : (rec.kind ? (conversations.KIND_LABEL[rec.kind] || null) : null),
+      entries: (engineLog && engineLog[rec.userId]) || [],
+    });
+  }
+  // Longest waiting first; ties by the earlier open, then by
+  // thread id, so the order never wobbles between renders.
+  waiting.sort((a, b) => (a.waitingSince || 0) - (b.waitingSince || 0)
+    || (a.openedAt || 0) - (b.openedAt || 0)
+    || String(a.threadId).localeCompare(String(b.threadId)));
+  const gid = guildId || config.guildId;
+  const first = waiting[0];
+  const fallbackChannel = (config.tickets && config.tickets.panelChannelId)
+    || (config.modmail && config.modmail.parentChannelId);
+  const url = first && first.threadId
+    ? `https://discord.com/channels/${gid}/${first.threadId}`
+    : (fallbackChannel
+      ? `https://discord.com/channels/${gid}/${fallbackChannel}`
+      : `https://discord.com/channels/${gid}`);
+  return {
+    waiting: waiting.length,
+    openedWeek: countSystemLines(legacyLog, 'Conversation opened', cutoff)
+      + countSystemLines(engineLog, 'Conversation opened', cutoff),
+    closedWeek: countSystemLines(legacyLog, 'Conversation closed', cutoff)
+      + countSystemLines(engineLog, 'Conversation closed', cutoff),
+    list: waiting,
+    url,
+  };
+}
+
+// The live read behind the panel: both stores and both logs
+// through their owners' doors. Either log unavailable (a
+// quarantined transcript) makes the week counts unprovable, so
+// the whole read hands back null and the panel shows its
+// unavailable line. Names come from the client's caches — the
+// guild member's display name, else the cached account name.
+function panelNameFor(client) {
+  const guild = client && client.guilds && client.guilds.cache
+    ? client.guilds.cache.get(config.guildId)
+    : null;
+  return (userId) => {
+    const m = guild && guild.members && guild.members.cache
+      ? guild.members.cache.get(userId)
+      : null;
+    if (m) return m.displayName || (m.user && m.user.username) || null;
+    const u = client && client.users && client.users.cache
+      ? client.users.cache.get(userId)
+      : null;
+    return u ? u.globalName || u.username || null : null;
+  };
+}
+
+function modmailDashboardStats(client) {
+  try {
+    const legacyState = loadStateSnapshot();
+    if (!legacyState) return null;
+    if (!logAvailable() || !conversations.logAvailable()) return null;
+    return panelStatsFromRecords({
+      legacyState,
+      engineState: conversations.loadStore(),
+      legacyLog: loadLog(),
+      engineLog: conversations.loadLog(),
+      now: Date.now(),
+      nameFor: panelNameFor(client),
+      guildId: config.guildId,
+    });
+  } catch (err) {
+    console.error(`${TAG} panel dashboard read failed:`, err.message);
+    return null;
+  }
+}
+
+function panelPayload(stats) {
   const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${TEXT.panelTitle}`));
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(TEXT.panelBody));
-  if (queue) {
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(waitingLineFor(queue)));
+  if (stats) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      `${TEXT.dashWaitingNow(stats.waiting)}\n${TEXT.dashOpenedWeek(stats.openedWeek)}\n${TEXT.dashClosedWeek(stats.closedWeek)}`,
+    ));
+    if (stats.list.length) {
+      const lines = stats.list.map((w) => TEXT.dashWaitingLine(w.name, w.lane, w.waited || 'under an hour'));
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+        `**${TEXT.dashWaitingTitle}**\n${lines.join('\n')}`,
+      ));
+    } else {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(TEXT.waitingNone));
+    }
+  } else {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(TEXT.waitingUnavailable));
   }
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${TEXT.panelHowTitle}**\n${TEXT.panelHow}`));
   container.addSeparatorComponents(new SeparatorBuilder());
   const buttons = [
     new ButtonBuilder().setCustomId('modmail:start').setLabel(TEXT.startButton).setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(TEXT.openButton)
+      .setURL(stats ? stats.url : `https://discord.com/channels/${config.guildId}`),
   ];
-  if (queue) {
-    buttons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(TEXT.openButton)
-      .setURL(queue.url || `https://discord.com/channels/${config.guildId}`));
-  }
   container.addActionRowComponents(new ActionRowBuilder().addComponents(...buttons));
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${TEXT.panelFooter}`));
   return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
 }
 
-// ---- Panel queue ------------------------------------------------------------
-// The panel's waiting count and its Open modmails destination are
-// the Needs Attention queue math's own Modmail row (the same row
-// the Staff Hub counts from): every open conversation across this
-// module's store and the conversation engine's store, and the
-// oldest waiting conversation's thread as the jump target (the
-// Contact Staff channel when none is waiting). Read through that
-// door, never recounted here, so the panel and the hub can never
-// disagree. A failed read hands back null and the panel renders
-// its unavailable line rather than a wrong zero (the hub's rule,
-// Dec 21, 2026: an unreadable queue is not an empty one).
-function queueRowFromStores(stores, guildId) {
-  const na = require('../staff/needs-attention');
-  const rows = na.computeCounts(stores, { guildId: guildId || config.guildId, now: Date.now(), nameFor: () => null });
-  const row = (rows || []).find((r) => r.key === 'modmail');
-  if (!row) return null;
-  return { available: !!row.available, count: row.count, url: row.url || null };
-}
-
-function modmailQueueRow() {
-  try {
-    const na = require('../staff/needs-attention');
-    return queueRowFromStores(na.readStores(na.FILES), config.guildId);
-  } catch (err) {
-    console.error(`${TAG} panel queue read failed:`, err.message);
-    return null;
-  }
-}
-
 // Boot entry: post the start panel in the Modmail channel; when it already
 // exists, EDIT it so a presentation change actually lands on the
-// live panel instead of only on a future repost. The queue row
-// (waiting count + Open modmails target) rides along: a caller
-// that already computed it (the change refresh below) passes it
-// in; anyone else gets it read fresh here. A failed read renders
-// the unavailable line, never a wrong zero.
-async function ensureModmailPanel(client, queue) {
+// live panel instead of only on a future repost. The dashboard
+// stats ride along: a caller that already computed them (the
+// change refresh below) passes them in; anyone else gets them
+// read fresh here. A failed read renders the unavailable line,
+// never a wrong zero.
+async function ensureModmailPanel(client, stats) {
   const parent = await findParent(client);
   if (!parent) {
     // With the Mod-And-Notes fallback gone (class 18), a missing
@@ -1344,7 +1496,7 @@ async function ensureModmailPanel(client, queue) {
     }
     return false;
   }
-  const q = queue === undefined ? (modmailQueueRow() || { available: false, count: null, url: null }) : queue;
+  const q = stats === undefined ? modmailDashboardStats(client) : stats;
   const state = loadState();
   if (state.panelMessageId) {
     try {
@@ -1393,31 +1545,31 @@ async function ensureModmailPanel(client, queue) {
 // ---- Panel refresh ----------------------------------------------------------
 // Kept current the way the Staff Hub's counts are kept current
 // (Dec 26, 2026): the hub re-renders off the store's change door,
-// and the panel does the same. Every write to this module's store
-// or the conversation engine's store pokes a debounced re-render;
-// a render whose count and jump target match the last one makes
-// no Discord edit, so a burst of writes lands as one edit and a
-// write that moves neither (a relay, a reply-as flip) lands as
-// none. The count and the target move only on an open or a close,
-// both of which write one of the two stores, so no timer backstop
-// is needed behind the door. index.js arms it once at startup
-// with the live client, beside the hub's own arm.
+// and the panel does the same. Every write to either conversation
+// store pokes a debounced re-render, and so does every write to
+// either transcript log: a member's message moves their waiting
+// time without touching a conversation store. A render whose
+// dashboard matches the last one makes no Discord edit, so a
+// burst of writes lands as one edit and a write that moves
+// nothing on the card (a reply-as flip) lands as none. index.js
+// arms it once at startup with the live client, beside the hub's
+// own arm.
 const PANEL_REFRESH_DEBOUNCE_MS = 1500;
 let panelClient = null;
 let panelTimer = null;
 let lastPanelSig = null;
 
-function panelQueueSig(queue) {
-  if (!queue) return 'none';
-  return JSON.stringify([queue.available ? 1 : 0, queue.count, queue.url || null]);
+function panelDashboardSig(stats) {
+  if (!stats) return 'none';
+  return JSON.stringify(stats);
 }
 
 async function refreshModmailPanel(client) {
   try {
-    const queue = modmailQueueRow() || { available: false, count: null, url: null };
-    const sig = panelQueueSig(queue);
+    const stats = modmailDashboardStats(client);
+    const sig = panelDashboardSig(stats);
     if (lastPanelSig !== null && sig === lastPanelSig) return true;
-    const ok = await ensureModmailPanel(client, queue);
+    const ok = await ensureModmailPanel(client, stats);
     if (ok) lastPanelSig = sig;
     return ok;
   } catch (err) {
@@ -1440,7 +1592,8 @@ function armModmailPanelRefresh(client) {
   if (!client || panelClient === client) return;
   panelClient = client;
   addStoreChangeListener((name) => {
-    if (name === 'modmail' || name === 'conversations') pokeModmailPanelRefresh();
+    if (name === 'modmail' || name === 'conversations'
+      || name === 'modmail-log' || name === 'conversations-log') pokeModmailPanelRefresh();
   });
 }
 
@@ -1937,9 +2090,9 @@ module.exports = {
   ensureStaffInModmailThread,
   ensureModmailPanel,
   panelPayload,
-  waitingLineFor,
-  queueRowFromStores,
-  modmailQueueRow,
+  panelStatsFromRecords,
+  modmailDashboardStats,
+  panelDashboardSig,
   refreshModmailPanel,
   armModmailPanelRefresh,
   pickerPayload,

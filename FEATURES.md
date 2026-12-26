@@ -296,12 +296,22 @@ picture in the card's corner slot, only in that conversation and
 only for that member of staff; anonymous replies keep the shared
 staff name and no picture. The header label always shows the
 current setting, and the thread mirror and the transcript keep the
-true author either way. The Modmail panel carries the waiting
-count and an Open modmails link beside Start modmail (Dec 26,
-2026): the count is the Needs Attention queue math's own Modmail
-row, the link lands on the oldest waiting conversation (the jump
-the Staff Hub's Modmail button used to make), and a store-change
-refresh off the same door the hub uses keeps both current.
+true author either way. The Modmail panel is a dashboard in the
+Mod-And-Notes dashboard's shape (Dec 26, 2026, replacing the
+links build's count line from earlier that day): counts at the
+top (waiting now, from the open records across both conversation
+stores — the same set Needs Attention counts; opened and closed
+in the last 7 days, from the "Conversation opened" / "Conversation
+closed" system lines in both transcript logs), the waiting list
+under them (name first, the lane the record carries, longest
+waiting first; a row's wait runs from the member's last logged
+message when the log proves one, else from the open), the
+standing How-it-works words, and Start modmail beside Open
+modmails (the link lands on the longest-waiting conversation's
+thread, the Contact Staff channel when none are waiting). A
+store-change refresh off the same door the hub uses — either
+conversation store or either transcript log — keeps it current,
+debounced and signature-guarded.
 
 ### 8. Leavers and restores
 Files: `src/leavers/leaver-cleanup.js`, `src/leavers/departed.js`, `src/leavers/standing-reconcile.js`,
@@ -465,6 +475,23 @@ staff members are never noted by this door, and each alert files at
 most once: the module's state file (`data/automod-notes.json`) holds
 the first-arm watermark and the handled alert ids, so the channel's
 standing backlog and gateway redeliveries never re-file.
+Mod-And-Notes dashboard (`src/staff/modnotes-dashboard.js`): one
+standing card pinned in Mod-And-Notes under the header photo (it
+replaced the what-lands-here guide card), carrying the week's note
+and AutoMod block counts, the people with the most notes standing,
+the five newest notes, and Leave a note / View notes buttons. Both
+buttons run the notes module's own flows (the native person picker,
+the shared `note:add` modal, the `/note view` payload) — text only
+on this door, photos stay on the doors that carry them — and the
+card reads the one notes store through the notes module's doors,
+so it can never disagree with `/note view`. A boot step ensures
+the post stands pinned; the store's change door re-renders it on
+every `staff-notes` write (staffer adds, removals, AutoMod
+filings), debounced and signature-guarded the Modmail panel's way.
+The Staff Hub's second row carries a Mod and Notes link button to
+the dashboard post (its stored id read at render time, the
+channel as the fallback), sequenced after the dashboard's boot
+step; the hub's rows and counts are untouched by it.
 
 ### 12. Community extras
 Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,

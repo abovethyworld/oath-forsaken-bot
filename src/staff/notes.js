@@ -1080,6 +1080,7 @@ module.exports = {
   fetchBanList,
   openNotesPicker,
   handleNoteButton,
+  buildNoteModal,
   fileSystemNote,
   targetTagForGuild,
   // For tests.

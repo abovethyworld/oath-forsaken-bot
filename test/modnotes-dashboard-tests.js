@@ -1,0 +1,412 @@
+// Tests for the Mod-And-Notes dashboard (src/staff/modnotes-dashboard.js,
+// Dec 26, 2026, the owner's order "Now build the system"):
+//  - the counts math over the notes store: the 7-day window, the
+//    AutoMod split (the notes sync files every block as a note
+//    authored "AutoMod"), the most-notes-standing order, and the
+//    newest-five order — all read from the ONE store the notes
+//    module keeps, through its own doors;
+//  - the render shape: counts at the top, names first, the newest
+//    notes with their first words and dates, the two buttons, and
+//    no raw Discord ids as text anywhere on the card;
+//  - the Leave a note flow: button → native user picker → the
+//    shared note:add modal → the note files through saveNoteNow
+//    with the pressing staffer as author, its copy post in
+//    Mod-And-Notes, text only (no photo prompt on this door);
+//  - the View notes flow: button → picker → the /note view shape,
+//    ephemeral;
+//  - the standing post: the boot ensure posts it pinned, edits it
+//    in place after, takes the legacy guide card down, and the
+//    signature-guarded refresh re-renders on an add and on a
+//    removal while leaving an unmoved card alone.
+// Run with: node test/modnotes-dashboard-tests.js
+// Stubs only: in-memory JSON store in place of the data files, fake
+// guild/channel/interactions. No Discord, no real data/ writes.
+const assert = require('node:assert');
+const path = require('node:path');
+
+// In-memory files in place of the real store's disk reads/writes.
+// Installed before notes.js and modnotes-dashboard.js load.
+const files = new Map();
+const storePath = require.resolve('../src/store');
+const realStore = require('../src/store');
+require.cache[storePath].exports = {
+  ...realStore,
+  loadJsonSafe: (file, fallback, validate) => {
+    if (!files.has(file)) return fallback();
+    const data = files.get(file);
+    if (validate && !validate(data)) return fallback();
+    return JSON.parse(JSON.stringify(data));
+  },
+  atomicWrite: (file, data) => { files.set(file, JSON.parse(JSON.stringify(data))); },
+};
+
+const { Collection } = require('discord.js');
+const notes = require('../src/staff/notes');
+const dash = require('../src/staff/modnotes-dashboard');
+const config = require('../src/config');
+
+const STAFF_ROLE = config.roles.staff[0];
+const MODLOG_ID = config.channels.modLog;
+const GUILD = config.guildId;
+const DAY = 24 * 3600 * 1000;
+const NOW = Date.UTC(2026, 11, 26, 17, 0, 0);
+
+const AUTHOR = { id: '111111111111111111', tag: 'staffer', username: 'staffer' };
+const MEMBER_ONE = { id: '333333333333333333', tag: 'memberone', username: 'memberone' };
+const MEMBER_TWO = { id: '444444444444444444', tag: 'membertwo', username: 'membertwo' };
+const NONSTAFF = { id: '555555555555555555', tag: 'regular', username: 'regular' };
+const BANNED = { id: '666666666666666666', tag: 'bannedone', username: 'bannedone' };
+
+let passed = 0;
+function ok(name) { passed += 1; console.log(`ok ${passed} - ${name}`); }
+
+function contTexts(p) {
+  return p.components[0].toJSON().components.filter((c) => c.type === 10).map((c) => c.content);
+}
+function contRows(p) {
+  return p.components[0].toJSON().components.filter((c) => c.type === 1);
+}
+
+// ─── Fake Discord surface ───────────────────────────────────────────
+function fakeMember(user, staff, displayName) {
+  return {
+    id: user.id,
+    user,
+    displayName: displayName || user.username,
+    roles: { cache: new Collection(staff ? [[STAFF_ROLE, { id: STAFF_ROLE }]] : []) },
+    permissions: { has: () => false },
+  };
+}
+
+let modLogPosts; let modLogMessages; let modLogEdits; let modLogPins; let modLogDeletes;
+function makeModLog() {
+  return {
+    id: MODLOG_ID,
+    guild: null, // set by makeGuild
+    send: async (payload) => {
+      const msg = {
+        id: `post${modLogPosts.length + 1}`,
+        payload,
+        pinned: false,
+        edit: async (p) => { modLogEdits.push({ id: msg.id, payload: p }); msg.payload = p; return msg; },
+        pin: async () => { msg.pinned = true; modLogPins.push(msg.id); },
+        delete: async () => { modLogDeletes.push(msg.id); modLogMessages.delete(msg.id); },
+      };
+      modLogPosts.push(msg);
+      modLogMessages.set(msg.id, msg);
+      return msg;
+    },
+    messages: {
+      fetch: async (id) => {
+        const m = modLogMessages.get(id);
+        if (!m) { const e = new Error('Unknown Message'); e.code = 10008; throw e; }
+        return m;
+      },
+    },
+  };
+}
+
+function makeGuild(modLog) {
+  const members = new Map();
+  const add = (m) => members.set(m.id, m);
+  add(fakeMember(AUTHOR, true, 'Staffer'));
+  add(fakeMember(MEMBER_ONE, false, 'Member One'));
+  add(fakeMember(MEMBER_TWO, false, 'Member Two'));
+  add(fakeMember(NONSTAFF, false, 'Regular Rick'));
+  const guild = {
+    id: GUILD,
+    members: { cache: members, fetch: async () => null },
+    channels: {
+      cache: new Map([[MODLOG_ID, modLog]]),
+      fetch: async () => null,
+    },
+  };
+  modLog.guild = guild;
+  return guild;
+}
+
+const USERS = { [BANNED.id]: BANNED };
+const fakeClientFor = (modLog) => ({
+  channels: { fetch: async (id) => (id === MODLOG_ID ? modLog : null) },
+  users: { fetch: async (id) => USERS[id] || null },
+  guilds: { cache: new Map() },
+});
+
+function baseIx({ user, staff, guild, client }) {
+  const ix = {
+    user,
+    member: fakeMember(user, staff),
+    guild,
+    guildId: GUILD,
+    client,
+    replies: [],
+    modal: null,
+    reply: async (payload) => { ix.replies.push(payload); return payload; },
+    update: async (payload) => { ix.replies.push(payload); return payload; },
+    showModal: async (modal) => { ix.modal = modal; },
+    deferReply: async () => {},
+    editReply: async (payload) => { ix.replies.push(payload); return payload; },
+  };
+  return ix;
+}
+
+function resetWorld() {
+  files.clear();
+  modLogPosts = [];
+  modLogMessages = new Map();
+  modLogEdits = [];
+  modLogPins = [];
+  modLogDeletes = [];
+  notes.clearPendingAdds();
+  dash._setLastSig(null);
+}
+
+function seedNotes(data) {
+  files.set(notes.NOTES_FILE, data);
+}
+function readNotes() {
+  return files.get(notes.NOTES_FILE) || notes.emptyNotes();
+}
+
+async function runTests() {
+  // ---- 1. counts math: the window and the AutoMod split ----------------------
+  {
+    resetWorld();
+    const data = notes.emptyNotes();
+    const add = (userId, authorTag, at) => notes.addNote(data, {
+      userId, authorId: authorTag === 'AutoMod' ? null : AUTHOR.id, authorTag, text: 'x', at,
+    });
+    add(MEMBER_ONE.id, 'staffer', NOW - DAY); // in window, staff
+    add(MEMBER_ONE.id, 'AutoMod', NOW - 2 * DAY); // in window, block
+    add(MEMBER_TWO.id, 'AutoMod', NOW - 7 * DAY); // exactly at the edge: in
+    add(MEMBER_TWO.id, 'AutoMod', NOW - 7 * DAY - 1); // 1ms too old: out
+    add(MEMBER_TWO.id, 'staffer', NOW - 30 * DAY); // standing, out of window
+    const stats = dash.computeDashboard(data, NOW);
+    assert.strictEqual(stats.weekNotes, 3, 'three notes inside the 7-day window');
+    assert.strictEqual(stats.weekBlocks, 2, 'two of them are AutoMod blocks');
+    ok('counts: 7-day window with an inclusive edge, AutoMod split out of the same store');
+  }
+
+  // ---- 2. most standing + newest five -----------------------------------------
+  {
+    resetWorld();
+    const data = notes.emptyNotes();
+    const add = (userId, at, text) => notes.addNote(data, {
+      userId, authorId: AUTHOR.id, authorTag: 'staffer', text: text || 'x', at,
+    });
+    // MEMBER_TWO: 3 standing, MEMBER_ONE: 3 standing (newer newest), BANNED: 1.
+    add(MEMBER_TWO.id, NOW - 20 * DAY, 'old two');
+    add(MEMBER_ONE.id, NOW - 19 * DAY, 'old one');
+    add(MEMBER_TWO.id, NOW - 18 * DAY);
+    add(MEMBER_ONE.id, NOW - 17 * DAY);
+    add(MEMBER_TWO.id, NOW - 16 * DAY);
+    add(MEMBER_ONE.id, NOW - 15 * DAY, 'newest one');
+    add(BANNED.id, NOW - 14 * DAY, 'the banned note');
+    const stats = dash.computeDashboard(data, NOW);
+    assert.deepStrictEqual(stats.top.map((p) => [p.userId, p.count]),
+      [[MEMBER_ONE.id, 3], [MEMBER_TWO.id, 3], [BANNED.id, 1]],
+      'tied counts break by whose newest note is newer');
+    assert.deepStrictEqual(stats.newest.map(({ note }) => note.id), [7, 6, 5, 4, 3],
+      'newest five across everyone, filing order (id) newest first');
+    assert.strictEqual(stats.newest[0].userId, BANNED.id);
+    const empty = dash.computeDashboard(notes.emptyNotes(), NOW);
+    assert.deepStrictEqual([empty.weekNotes, empty.weekBlocks, empty.top, empty.newest], [0, 0, [], []]);
+    ok('lists: most standing capped and ordered, newest five by id, empty store reads as zeros');
+  }
+
+  // ---- 3. first words ---------------------------------------------------------
+  {
+    assert.strictEqual(dash.firstWords('  hello\n\n  world  '), 'hello world');
+    const long = dash.firstWords('a'.repeat(100));
+    assert.strictEqual(long.length, 60);
+    assert.ok(long.endsWith('…'));
+    ok('first words: whitespace folded, long notes cut with an ellipsis');
+  }
+
+  // ---- 4. render shape ----------------------------------------------------------
+  {
+    resetWorld();
+    const data = notes.emptyNotes();
+    notes.addNote(data, { userId: MEMBER_ONE.id, authorId: null, authorTag: 'AutoMod', text: 'Blocked by the word rules', at: NOW - DAY });
+    notes.addNote(data, { userId: MEMBER_ONE.id, authorId: AUTHOR.id, authorTag: 'staffer', text: 'Warned about caps in clan chat', at: NOW });
+    const stats = dash.computeDashboard(data, NOW);
+    const names = new Map([[MEMBER_ONE.id, 'Member One']]);
+    const p = dash.dashboardPayload(stats, (id) => names.get(id) || null);
+    const texts = contTexts(p);
+    assert.strictEqual(texts[0], '## Mod and Notes');
+    assert.ok(texts[1].includes('Notes filed in the last 7 days: **2**'), 'week count at the top');
+    assert.ok(texts[1].includes('AutoMod blocks in the last 7 days: **1**'), 'block count at the top');
+    assert.ok(texts[2].includes('**Most notes standing**') && texts[2].includes('Member One — 2 notes'), 'names first on the standing list');
+    assert.ok(texts[3].includes('**Newest notes**'), 'newest section stands');
+    assert.ok(texts[3].includes('Member One · Warned about caps in clan chat · '), 'newest line: name, first words, date');
+    assert.ok(texts[3].indexOf('Warned') < texts[3].indexOf('Blocked'), 'newest first inside the list');
+    const btns = contRows(p)[0].components;
+    assert.deepStrictEqual(btns.map((b) => [b.custom_id, b.label]),
+      [['moddash:add', 'Leave a note'], ['moddash:view', 'View notes']], 'the two buttons, plainly labelled');
+    assert.deepStrictEqual(p.allowedMentions, { parse: [] }, 'the card never pings');
+    const whole = texts.join('\n');
+    assert.ok(!whole.includes(MEMBER_ONE.id) && !whole.includes(AUTHOR.id), 'no raw Discord ids as text');
+    // An unresolved name falls back to words, never the id.
+    const p2 = dash.dashboardPayload(stats, () => null);
+    assert.ok(contTexts(p2)[2].includes('A former member — 2 notes'));
+    ok('render: counts up top, names first, newest five with dates, two buttons, no ids, no pings');
+  }
+
+  // ---- 5. the hub jump target ---------------------------------------------------
+  {
+    resetWorld();
+    assert.strictEqual(dash.dashboardPostUrl(GUILD),
+      `https://discord.com/channels/${GUILD}/${MODLOG_ID}`, 'no stored post: the channel');
+    files.set(dash.STATE_FILE, { postId: '999999999999999999' });
+    assert.strictEqual(dash.dashboardPostUrl(GUILD),
+      `https://discord.com/channels/${GUILD}/${MODLOG_ID}/999999999999999999`, 'stored post: the post itself');
+    ok('hub link: channel until the dashboard stands, then the dashboard post');
+  }
+
+  // ---- 6. leave a note: button, picker, modal, filing ---------------------------
+  {
+    resetWorld();
+    const modLog = makeModLog();
+    const guild = makeGuild(modLog);
+    const client = fakeClientFor(modLog);
+
+    // Non-staff press: refused, nothing opens.
+    const bad = baseIx({ user: NONSTAFF, staff: false, guild, client });
+    bad.customId = 'moddash:add';
+    assert.strictEqual(await dash.handleDashboardButton(bad), true);
+    assert.ok(bad.replies[0].content.includes('staff'), 'non-staff press refused');
+
+    // Staff press: the native picker, ephemeral.
+    const press = baseIx({ user: AUTHOR, staff: true, guild, client });
+    press.customId = 'moddash:add';
+    assert.strictEqual(await dash.handleDashboardButton(press), true);
+    assert.strictEqual(press.replies.length, 1);
+    assert.strictEqual(press.replies[0].ephemeral, true, 'the picker is ephemeral');
+    const menu = contRows(press.replies[0])[0].components[0];
+    assert.strictEqual(menu.custom_id, 'moddash:pickadd');
+    assert.strictEqual(menu.type, 5, 'a native user select, never a typed id');
+
+    // The pick: the shared note:add modal opens for the picked person.
+    const pick = baseIx({ user: AUTHOR, staff: true, guild, client });
+    pick.customId = 'moddash:pickadd';
+    pick.values = [MEMBER_ONE.id];
+    assert.strictEqual(await dash.handleDashboardAddSelect(pick), true);
+    assert.ok(pick.modal, 'the modal opened');
+    assert.strictEqual(pick.modal.toJSON().custom_id, `note:add:${MEMBER_ONE.id}`, 'the shared add modal');
+    const pending = notes.takePendingAdd(AUTHOR.id, MEMBER_ONE.id);
+    assert.strictEqual(pending.door, 'dashboard', 'the pending add is stamped for this door (text only, no photo prompt)');
+    notes.setPendingAdd(AUTHOR.id, MEMBER_ONE.id, { door: 'dashboard', attachment: null });
+
+    // The submit: files through the notes module's own modal door.
+    const submit = baseIx({ user: AUTHOR, staff: true, guild, client });
+    submit.customId = `note:add:${MEMBER_ONE.id}`;
+    submit.fields = { getTextInputValue: (id) => (id === 'text' ? 'Dashboard note about caps' : '') };
+    assert.strictEqual(await notes.handleNoteModal(submit), true);
+    const stored = readNotes();
+    const list = notes.getNotes(stored, MEMBER_ONE.id);
+    assert.strictEqual(list.length, 1, 'the note stands in the store');
+    assert.strictEqual(list[0].authorId, AUTHOR.id, 'authored by the pressing staffer');
+    assert.strictEqual(list[0].authorTag, AUTHOR.tag);
+    assert.strictEqual(list[0].text, 'Dashboard note about caps');
+    assert.strictEqual(modLogPosts.length, 1, 'its copy post landed in Mod-And-Notes');
+    assert.strictEqual(list[0].postId, modLogPosts[0].id, 'the post id is kept on the note');
+    const confirm = submit.replies.map((r) => r.content || '').join(' ');
+    assert.ok(confirm.includes(`Note #${list[0].id} saved`), 'the staffer gets the save line');
+    assert.ok(!confirm.includes('post it as your next message'), 'no photo prompt on this door');
+    ok('leave a note: picker → shared modal → filed through addNote with the staffer as author, copy posted');
+  }
+
+  // ---- 7. view notes: button, picker, the /note view shape ----------------------
+  {
+    resetWorld();
+    const modLog = makeModLog();
+    const guild = makeGuild(modLog);
+    const client = fakeClientFor(modLog);
+    const data = notes.emptyNotes();
+    notes.addNote(data, { userId: MEMBER_ONE.id, authorId: AUTHOR.id, authorTag: 'staffer', text: 'First note', at: NOW - DAY });
+    notes.addNote(data, { userId: MEMBER_ONE.id, authorId: AUTHOR.id, authorTag: 'staffer', text: 'Second note', at: NOW });
+    seedNotes(data);
+
+    const press = baseIx({ user: AUTHOR, staff: true, guild, client });
+    press.customId = 'moddash:view';
+    assert.strictEqual(await dash.handleDashboardButton(press), true);
+    const menu = contRows(press.replies[0])[0].components[0];
+    assert.strictEqual(menu.custom_id, 'moddash:pickview');
+    assert.strictEqual(menu.type, 5, 'the view picker is the native user select too');
+
+    const pick = baseIx({ user: AUTHOR, staff: true, guild, client });
+    pick.customId = 'moddash:pickview';
+    pick.values = [MEMBER_ONE.id];
+    assert.strictEqual(await dash.handleDashboardViewSelect(pick), true);
+    assert.strictEqual(pick.replies[0].ephemeral, true, 'the view is ephemeral');
+    const text = contTexts(pick.replies[0]).join('\n');
+    assert.ok(text.includes('Notes for memberone (2)'), 'the /note view shape, same words');
+    assert.ok(text.indexOf('Second note') < text.indexOf('First note'), 'newest first');
+
+    const empty = baseIx({ user: AUTHOR, staff: true, guild, client });
+    empty.customId = 'moddash:pickview';
+    empty.values = [MEMBER_TWO.id];
+    assert.strictEqual(await dash.handleDashboardViewSelect(empty), true);
+    assert.ok(empty.replies[0].content.includes('has no notes.'));
+    ok('view notes: picker → the standing notes in the /note view shape, ephemeral');
+  }
+
+  // ---- 8. the standing post: ensure, guide migration, refresh -------------------
+  {
+    resetWorld();
+    const modLog = makeModLog();
+    makeGuild(modLog);
+    const client = fakeClientFor(modLog);
+    // The legacy guide card and a note copy stand in the channel.
+    const guide = await modLog.send({ content: 'guide' });
+    guide.id = dash.LEGACY_GUIDE_POST_ID;
+    modLogMessages.set(guide.id, guide);
+    const copy = await modLog.send({ content: 'a note copy' });
+    modLogPosts = []; // only the dashboard's own posts count from here
+
+    assert.strictEqual(await dash.ensureModnotesDashboard(client), true);
+    assert.strictEqual(modLogPosts.length, 1, 'the dashboard posted once');
+    const dashMsg = modLogPosts[0];
+    assert.strictEqual(dashMsg.pinned, true, 'the dashboard stands pinned');
+    assert.strictEqual(dash.loadState().postId, dashMsg.id, 'the post id is stored');
+    assert.ok(modLogDeletes.includes(dash.LEGACY_GUIDE_POST_ID), 'the guide card came down');
+    assert.ok(!modLogDeletes.includes(copy.id), 'the note copy below was never touched');
+    assert.ok(contTexts(dashMsg.payload).join('\n').includes('Notes filed in the last 7 days: **0**'));
+
+    // Second ensure: edit in place, no new post.
+    assert.strictEqual(await dash.ensureModnotesDashboard(client), true);
+    assert.strictEqual(modLogPosts.length, 1, 'no duplicate dashboard');
+    assert.strictEqual(modLogEdits.filter((e) => e.id === dashMsg.id).length, 1, 'edited in place');
+
+    // Refresh: an unmoved card makes no edit; an add re-renders; a removal re-renders back.
+    dash._setLastSig(null);
+    assert.strictEqual(await dash.refreshDashboard(client), true);
+    const editsAfterSeed = modLogEdits.length;
+    assert.strictEqual(await dash.refreshDashboard(client), true);
+    assert.strictEqual(modLogEdits.length, editsAfterSeed, 'signature guard: an unmoved card is not edited again');
+
+    const data = notes.emptyNotes();
+    const note = notes.addNote(data, {
+      userId: MEMBER_ONE.id, authorId: AUTHOR.id, authorTag: 'staffer', text: 'Fresh note', at: Date.now(),
+    });
+    seedNotes(data);
+    assert.strictEqual(await dash.refreshDashboard(client), true);
+    assert.strictEqual(modLogEdits.length, editsAfterSeed + 1, 'the add re-rendered the card');
+    assert.ok(contTexts(modLogEdits[modLogEdits.length - 1].payload).join('\n')
+      .includes('Notes filed in the last 7 days: **1**'), 'the count moved');
+
+    const after = readNotes();
+    notes.removeNote(after, MEMBER_ONE.id, note.id);
+    seedNotes(after);
+    const editsBeforeRemove = modLogEdits.length;
+    assert.strictEqual(await dash.refreshDashboard(client), true);
+    assert.strictEqual(modLogEdits.length, editsBeforeRemove + 1, 'the removal re-rendered the card');
+    assert.ok(contTexts(modLogEdits[modLogEdits.length - 1].payload).join('\n')
+      .includes('Notes filed in the last 7 days: **0**'), 'the count moved back');
+    ok('standing post: posted pinned once, guide down, copies untouched, refresh fires on add and remove only when moved');
+  }
+
+  console.log(`\n${passed} groups passed`);
+}
+
+runTests().catch((e) => { console.error(e); process.exit(1); });

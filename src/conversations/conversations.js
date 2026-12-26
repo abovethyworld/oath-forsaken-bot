@@ -1472,6 +1472,7 @@ module.exports = {
   SIGNED,
   REUSED,
   TEXT,
+  KIND_LABEL,
   STORE_FILE,
   LOG_FILE,
   AUTO_ARCHIVE_MINUTES,
