@@ -111,6 +111,16 @@ test('staff-side thread mirror: the staff picture at size 2; the DM mirror carri
   assert.strictEqual(sectionsOf(dm).length, 0, 'no corner picture on the member-side card (Dec 26, 2026 ruling)');
 });
 
+test('staff DM with a reply-as author name: the card heads with the named author, still no corner picture', () => {
+  const dm = modmail.buildStaffDmPayload({
+    guildName: 'Oath Forsaken', text: 'a named reply', attachments: [],
+    authorName: 'Fake Staffer · Oath Forsaken Staff',
+  });
+  assert.strictEqual(partsOf(dm)[0], '**Fake Staffer · Oath Forsaken Staff**', 'the name the conversation setting carries, framed with the shared name');
+  assert.strictEqual(partsOf(dm)[1], 'a named reply');
+  assert.strictEqual(sectionsOf(dm).length, 0, 'a named card carries no corner picture either (Dec 26, 2026 ruling)');
+});
+
 test('mirror with an image attachment: the picture stands in the gallery, its link leaves the words', () => {
   const img = { url: 'https://cdn.example/pic.png', contentType: 'image/png' };
   const p = modmail.buildUserRelayPayload({

@@ -143,6 +143,8 @@ const TEXT = {
   startAlreadyOpen: (name, threadId) => `**${name}** already has an open conversation: <#${threadId}>`,
   notesClosed: 'This conversation is closed. Use /note or Staff Controls to see their notes.',
   closeInFlight: 'This conversation is already being closed.',
+  replyAsClosed: 'This conversation is closed, so there is no reply name to switch.',
+  replyAsSet: (authorName) => `Your replies in this conversation now land as ${authorName}.`,
 };
 
 const KINDS = ['report', 'inquiry', 'claim'];
@@ -238,7 +240,10 @@ async function ensureStaffInThread(guild, thread, creatorId) {
 // =====================================================================
 // STORE: data/conversations.json = { conversations: { [threadId]:
 //   { threadId, userId, door: 'panel'|'dm'|'staff', kind, openedAt,
-//     openedBy, staffLinePending } } }
+//     openedBy, staffLinePending, replyAs? } } }
+// replyAs is the show-my-name setting (Dec 26, 2026): absent or
+// null is the shared staff name; { staffId, name } names that one
+// staff member's replies in this conversation only.
 // One record per conversation, keyed by thread. Loaded with the safe
 // loader: a corrupt file is quarantined (moved aside, never read as
 // empty and overwritten) and Bot Health is told.
@@ -460,10 +465,36 @@ function buildOpeningPing({ kind } = {}) {
   };
 }
 
-function headerRow(threadId) {
+// =====================================================================
+// REPLY-AS: the show-my-name choice (owner ruling, Dec 26, 2026).
+// The setting lives on the conversation record (rec.replyAs =
+// { staffId, name } or null), never on the person: a new record is
+// created without it, so every conversation starts anonymous, and
+// one thread's setting cannot reach another. The header button
+// always shows the current setting, so the state is never a guess.
+// =====================================================================
+function replyAsLabel(rec) {
+  const ra = rec && rec.replyAs;
+  return ra && ra.name ? `Replying as: ${ra.name}` : 'Replying as: Staff';
+}
+
+// The member-side author name for one staff reply: the full named
+// author when the conversation's setting names THIS replier, else
+// null (the caller falls back to the shared staff name). A reply
+// from any other staff member is never named by someone else's tap.
+function dmAuthorFor(rec, staffId) {
+  const ra = rec && rec.replyAs;
+  if (ra && ra.name && staffId && String(ra.staffId) === String(staffId)) {
+    return `${ra.name} · ${mm().TEXT.dmAuthor}`;
+  }
+  return null;
+}
+
+function headerRow(threadId, rec) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`conv:close:${threadId}`).setLabel('Close').setStyle(ButtonStyle.Danger),
     new ButtonBuilder().setCustomId(`conv:notes:${threadId}`).setLabel('Notes').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`conv:replyas:${threadId}`).setLabel(replyAsLabel(rec)).setStyle(ButtonStyle.Secondary),
   );
 }
 
@@ -643,7 +674,7 @@ async function openInner(client, user, { door, kind, openedBy, guild }) {
     standingFailed,
     history,
     showLastClose: true,
-  }, [headerRow(rec.threadId)]);
+  }, [headerRow(rec.threadId, rec)]);
   try {
     await thread.send({ ...header, allowedMentions: { parse: [] } });
   } catch (err) {
@@ -860,16 +891,20 @@ function splitStaffOnlyLines(content) {
 // THREAD SIDE: staff lines relay out; the member's own lines in the
 // thread are kept in the transcript; nothing else.
 // =====================================================================
-async function relayToMember(client, rec, text, { guild, attachments } = {}) {
+async function relayToMember(client, rec, text, { guild, attachments, authorId } = {}) {
   const m = mm();
   const user = await client.users.fetch(rec.userId);
   // A staff-opened conversation's first staff message carries the
   // signed staff-opened line as the frame's first text (the new
   // style forbids a content field beside its flag).
+  // The author name: the shared staff name, unless the
+  // conversation's reply-as setting names this replier.
+  const authorName = dmAuthorFor(rec, authorId);
   const card = m.buildStaffDmPayload({
     guildName: guild ? guild.name : undefined,
     text,
     attachments,
+    ...(authorName ? { authorName } : {}),
   }, rec.staffLinePending ? { leadText: SIGNED.staffOpened } : {});
   const files = (attachments || []).map((a) => a && a.url).filter(Boolean);
   const payload = { ...card, files, allowedMentions: { parse: [] } };
@@ -966,7 +1001,7 @@ async function handleThreadMessage(message) {
       return;
     }
     try {
-      await relayToMember(message.client, live, visible, { guild: message.guild, attachments });
+      await relayToMember(message.client, live, visible, { guild: message.guild, attachments, authorId: message.author.id });
     } catch (err) {
       // Closed DMs, a blocked bot, or a member who has left and
       // shares no server with the bot: say so IN the thread.
@@ -1168,6 +1203,74 @@ async function showNotes(interaction, threadId) {
   await interaction.reply({ ...notes.notesPayload(tag, list), ephemeral: true, allowedMentions: { parse: [] } });
 }
 
+// =====================================================================
+// REPLY-AS TAP (staff only, on the thread header). One tap switches
+// the conversation's setting: off becomes on for the tapper, on for
+// the tapper becomes off, on for someone else becomes on for the
+// tapper. The header is rebuilt through its own builder with the
+// new row, so the button label shows the new setting at once; the
+// tapper also gets a short ephemeral note naming the state they
+// just set. The setting is saved before the header moves: a failed
+// header update never loses the switch, and the note still lands.
+// =====================================================================
+async function toggleReplyAs(interaction, threadId) {
+  const client = interaction.client;
+  noteClient(client);
+  if (!recordForThread(loadStore(client), threadId)) {
+    await interaction.reply({ content: TEXT.replyAsClosed, ephemeral: true }).catch(() => {});
+    return;
+  }
+  const staffId = String(interaction.user.id);
+  const name = (interaction.member && interaction.member.displayName) || interaction.user.username;
+  let saved = null;
+  await mutate(() => {
+    const st = loadStore(client);
+    const live = recordForThread(st, threadId);
+    if (!live) return;
+    if (live.replyAs && String(live.replyAs.staffId) === staffId) live.replyAs = null;
+    else live.replyAs = { staffId, name };
+    saveStore(st);
+    saved = live;
+  });
+  if (!saved) {
+    await interaction.reply({ content: TEXT.replyAsClosed, ephemeral: true }).catch(() => {});
+    return;
+  }
+  try {
+    const user = await client.users.fetch(saved.userId).catch(() => null);
+    let standing = null;
+    let standingFailed = false;
+    const guild = guildOf(client);
+    if (guild) {
+      try {
+        standing = (require('../store').getMembership(guild.id) || {})[saved.userId] || null;
+      } catch (err) {
+        standingFailed = true;
+        console.error(`${TAG} reply-as standing lookup failed for ${saved.userId}:`, err.message);
+      }
+    }
+    let history = null;
+    try { history = historyFor(saved.userId); } catch { history = null; }
+    const header = mm().buildHeaderPayload({
+      user: {
+        id: saved.userId,
+        username: user ? user.username : saved.userId,
+        avatarUrl: user ? avatarOf(user) : undefined,
+      },
+      standing,
+      standingFailed,
+      history,
+      showLastClose: true,
+    }, [headerRow(threadId, saved)]);
+    await interaction.update({ ...header, allowedMentions: { parse: [] } });
+  } catch (err) {
+    console.error(`${TAG} reply-as header update failed for ${threadId}:`, err.message);
+    await interaction.deferUpdate().catch(() => {});
+  }
+  const author = dmAuthorFor(saved, staffId) || mm().TEXT.dmAuthor;
+  await interaction.followUp({ content: TEXT.replyAsSet(author), ephemeral: true }).catch(() => {});
+}
+
 async function handleConversationButton(interaction) {
   const [, action, threadId] = String(interaction.customId || '').split(':');
   if (!canUse(interaction)) {
@@ -1177,6 +1280,7 @@ async function handleConversationButton(interaction) {
   if (!threadId) return;
   if (action === 'close') return closeFromButton(interaction, threadId);
   if (action === 'notes') return showNotes(interaction, threadId);
+  if (action === 'replyas') return toggleReplyAs(interaction, threadId);
 }
 
 // =====================================================================
@@ -1307,6 +1411,9 @@ module.exports = {
   handleDm,
   handleThreadMessage,
   handleConversationButton,
+  replyAsLabel,
+  dmAuthorFor,
+  headerRow,
   handleStartSelect,
   handleStartModal,
   closeFromButton,

@@ -265,7 +265,14 @@ converter in modmail.js; a picture beside a mirror's words (the
 member's avatar, the staff member's avatar, the server icon) stands
 as the Section thumbnail at Medium Responsive (size 2), and the two
 standing panels convert a pre-style post once (replaced, record
-repointed, pin carried) and edit in place after.
+repointed, pin carried) and edit in place after. The thread header
+also carries the Replying as button (Dec 26, 2026): the setting
+lives on the conversation record (`replyAs`), starts on Staff for
+every new conversation, and names one staff member's replies to the
+member ("Name · Oath Forsaken Staff") only in that conversation and
+only for that member of staff; the header label always shows the
+current setting, and the thread mirror and the transcript keep the
+true author either way.
 
 ### 8. Leavers and restores
 Files: `src/leavers/leaver-cleanup.js`, `src/leavers/departed.js`, `src/leavers/standing-reconcile.js`,

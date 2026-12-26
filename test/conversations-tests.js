@@ -426,7 +426,8 @@ test('panel door: private staff-only thread under Contact Staff, staff roles onl
   assert.strictEqual(partsOf(ping)[1], '## ⚠️ Report');
   assert.ok(isHeader(t.sent[1]), 'then the header');
   const ids = rowsOf(t.sent[1])[0].components.map((b) => b.custom_id);
-  assert.deepStrictEqual(ids, [`conv:close:${t.id}`, `conv:notes:${t.id}`], 'Close and Notes, keyed to the thread');
+  assert.deepStrictEqual(ids, [`conv:close:${t.id}`, `conv:notes:${t.id}`, `conv:replyas:${t.id}`], 'Close, Notes and Replying as, keyed to the thread');
+  assert.strictEqual(rowsOf(t.sent[1])[0].components[2].label, 'Replying as: Staff', 'a new conversation starts anonymous (Dec 26, 2026 ruling)');
   assert.strictEqual(m.sent.length, 1, 'the panel door sends the member one DM');
   assert.ok(partsOf(m.sent[0]).includes(SIGNED_LITERAL.openedDm), 'the signed opening DM, word for word');
   assert.deepStrictEqual(m.sent[0].allowedMentions, { parse: [] });

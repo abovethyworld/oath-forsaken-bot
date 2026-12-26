@@ -370,15 +370,19 @@ function makeRelayEmbed({ color, authorName, authorIcon, footerText, text, attac
   return embed;
 }
 
-// The DM a user receives: anonymous by construction - the author is
-// the server, and this builder never receives a staff identity.
-// The author carries no icon: on the card the author icon stands as
-// the corner picture, and the owner ruled the member-side cards
-// carry no picture (Dec 26, 2026).
-function buildStaffDmEmbed({ guildName, text, attachments } = {}) {
+// The DM a user receives. Anonymous by default: the author is the
+// shared staff name, and no caller passes a staff identity unless
+// the conversation's own reply-as setting names the replier (owner
+// ruling, Dec 26, 2026: the setting lives on the conversation, and
+// the name it carries is the whole of what may arrive here, already
+// framed as "Name · Oath Forsaken Staff" by the engine's
+// dmAuthorFor). The author carries no icon: on the card the author
+// icon stands as the corner picture, and the owner ruled the
+// member-side cards carry no picture (Dec 26, 2026).
+function buildStaffDmEmbed({ guildName, text, attachments, authorName } = {}) {
   return makeRelayEmbed({
     color: STAFF_COLOR,
-    authorName: TEXT.dmAuthor,
+    authorName: authorName || TEXT.dmAuthor,
     footerText: guildName || undefined,
     text,
     attachments,
