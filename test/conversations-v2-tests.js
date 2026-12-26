@@ -101,15 +101,14 @@ test('member-side mirror: the member picture beside the words at size 2, words a
   assert.strictEqual(sec.accessory.size, 2, 'Medium Responsive');
 });
 
-test('staff-side thread mirror: the staff picture at size 2; the DM mirror carries the server icon at size 2', () => {
+test('staff-side thread mirror: the staff picture at size 2; the DM mirror carries no picture', () => {
   const thread = modmail.buildStaffThreadPayload({ staffName: 'staffer', staffAvatar: AV1, text: 'on it', attachments: [] });
   assert.strictEqual(partsOf(thread)[0], '**staffer**');
   assert.strictEqual(sectionsOf(thread)[0].accessory.media.url, AV1);
   assert.strictEqual(sectionsOf(thread)[0].accessory.size, 2);
-  const dm = modmail.buildStaffDmPayload({ guildName: 'Oath Forsaken', guildIcon: AV, text: 'a reply', attachments: [] });
+  const dm = modmail.buildStaffDmPayload({ guildName: 'Oath Forsaken', text: 'a reply', attachments: [] });
   assert.strictEqual(partsOf(dm)[0], '**Oath Forsaken Staff**', 'anonymous in the DM, as today');
-  assert.strictEqual(sectionsOf(dm)[0].accessory.media.url, AV);
-  assert.strictEqual(sectionsOf(dm)[0].accessory.size, 2);
+  assert.strictEqual(sectionsOf(dm).length, 0, 'no corner picture on the member-side card (Dec 26, 2026 ruling)');
 });
 
 test('mirror with an image attachment: the picture stands in the gallery, its link leaves the words', () => {
@@ -183,7 +182,7 @@ test('kind card rides the opening ping in the new style, signed words, ping line
 
 test('the staff-opened line rides inside the DM card, never as a content field beside the flag', () => {
   const p = modmail.buildStaffDmPayload(
-    { guildName: 'Oath Forsaken', guildIcon: AV, text: 'first words', attachments: [] },
+    { guildName: 'Oath Forsaken', text: 'first words', attachments: [] },
     { leadText: conversations.SIGNED.staffOpened },
   );
   assert.strictEqual(p.content, undefined);
@@ -191,13 +190,13 @@ test('the staff-opened line rides inside the DM card, never as a content field b
   assert.strictEqual(partsOf(p)[1], '**Oath Forsaken Staff**');
 });
 
-test('opening DMs: signed line word for word, server name as the heading, icon at size 2', () => {
-  const p = modmail.buildOpenedDmPayload({ guildName: 'Oath Forsaken', guildIcon: AV });
+test('opening DMs: signed line word for word, server name as the heading, no corner picture', () => {
+  const p = modmail.buildOpenedDmPayload({ guildName: 'Oath Forsaken' });
   assert.ok(partsOf(p).includes(conversations.SIGNED.openedDm));
-  assert.strictEqual(sectionsOf(p)[0].accessory.size, 2);
+  assert.strictEqual(sectionsOf(p).length, 0, 'no corner picture on the member-side card (Dec 26, 2026 ruling)');
   const q = conversations.buildOpenedDmPayload({ name: 'Oath Forsaken', iconURL: () => AV });
   assert.ok(partsOf(q).includes(conversations.SIGNED.openedDm));
-  assert.strictEqual(sectionsOf(q)[0].accessory.media.url, AV);
+  assert.strictEqual(sectionsOf(q).length, 0, 'no corner picture on the member-side card (Dec 26, 2026 ruling)');
 });
 
 test('close and Mod-Log posts: closing line, log title and facts as labelled lines', () => {

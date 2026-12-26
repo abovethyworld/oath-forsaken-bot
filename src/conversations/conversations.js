@@ -470,7 +470,10 @@ function headerRow(threadId) {
 function buildOpenedDm(guild) {
   return new EmbedBuilder()
     .setColor(mm().STAFF_COLOR)
-    .setAuthor({ name: (guild && guild.name) || 'Oath Forsaken', iconURL: (guild && typeof guild.iconURL === 'function' ? guild.iconURL() : undefined) || undefined })
+    // No author icon: on the card it stands as the corner picture,
+    // and member-side cards carry no picture (owner ruling,
+    // Dec 26, 2026).
+    .setAuthor({ name: (guild && guild.name) || 'Oath Forsaken' })
     .setDescription(SIGNED.openedDm)
     .setFooter({ text: (guild && guild.name) || 'Oath Forsaken' })
     .setTimestamp(new Date());
@@ -865,7 +868,6 @@ async function relayToMember(client, rec, text, { guild, attachments } = {}) {
   // style forbids a content field beside its flag).
   const card = m.buildStaffDmPayload({
     guildName: guild ? guild.name : undefined,
-    guildIcon: guild && typeof guild.iconURL === 'function' ? guild.iconURL() : undefined,
     text,
     attachments,
   }, rec.staffLinePending ? { leadText: SIGNED.staffOpened } : {});

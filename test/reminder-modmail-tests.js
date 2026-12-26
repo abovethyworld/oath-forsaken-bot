@@ -238,11 +238,11 @@ check('conversationForThread finds the owner of a thread', () => {
 });
 
 // ---- presentation rework (Dec 10, 2026) --------------------------------------
-check('staff DM embed: red, server author, typed words only, no staff identity', () => {
-  const e = buildStaffDmEmbed({ guildName: 'Oath Forsaken', guildIcon: 'https://x/i.png', text: 'hello there' }).toJSON();
+check('staff DM embed: red, server author, typed words only, no staff identity, no author icon', () => {
+  const e = buildStaffDmEmbed({ guildName: 'Oath Forsaken', text: 'hello there' }).toJSON();
   assert.strictEqual(e.color, STAFF_COLOR);
   assert.strictEqual(e.author.name, 'Oath Forsaken Staff');
-  assert.strictEqual(e.author.icon_url, 'https://x/i.png');
+  assert.strictEqual(e.author.icon_url, undefined);
   assert.strictEqual(e.description, 'hello there');
   assert.strictEqual(e.footer.text, 'Oath Forsaken');
   assert.ok(e.timestamp);
@@ -500,11 +500,11 @@ check('modmail log channel is the real Mod-Log, never the channels.modLog trap',
   assert.notStrictEqual(modmailLogChannelId(), config.channels.modLog);
 });
 
-check('opened DM embed: server author, the one approved system text, staff colour', () => {
-  const e = buildOpenedDmEmbed({ guildName: 'Oath Forsaken', guildIcon: 'https://x/i.png' }).toJSON();
+check('opened DM embed: server author, the one approved system text, staff colour, no author icon', () => {
+  const e = buildOpenedDmEmbed({ guildName: 'Oath Forsaken' }).toJSON();
   assert.strictEqual(e.color, STAFF_COLOR);
   assert.strictEqual(e.author.name, 'Oath Forsaken');
-  assert.strictEqual(e.author.icon_url, 'https://x/i.png');
+  assert.strictEqual(e.author.icon_url, undefined);
   assert.strictEqual(e.description, TEXT.openedDmBody);
 });
 

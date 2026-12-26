@@ -372,11 +372,13 @@ function makeRelayEmbed({ color, authorName, authorIcon, footerText, text, attac
 
 // The DM a user receives: anonymous by construction - the author is
 // the server, and this builder never receives a staff identity.
-function buildStaffDmEmbed({ guildName, guildIcon, text, attachments } = {}) {
+// The author carries no icon: on the card the author icon stands as
+// the corner picture, and the owner ruled the member-side cards
+// carry no picture (Dec 26, 2026).
+function buildStaffDmEmbed({ guildName, text, attachments } = {}) {
   return makeRelayEmbed({
     color: STAFF_COLOR,
     authorName: TEXT.dmAuthor,
-    authorIcon: guildIcon,
     footerText: guildName || undefined,
     text,
     attachments,
@@ -457,11 +459,13 @@ function buildTranscript({ username, userId, entries, openedAt, closedAt, closed
 
 // The opening DM a user gets when THEY open the conversation by
 // DMing the bot (the one approved system-written user message).
-// Author is the server, like every user-side modmail embed.
-function buildOpenedDmEmbed({ guildName, guildIcon } = {}) {
+// Author is the server, like every user-side modmail embed, and
+// carries no icon, so the card shows no corner picture (owner
+// ruling, Dec 26, 2026).
+function buildOpenedDmEmbed({ guildName } = {}) {
   return new EmbedBuilder()
     .setColor(STAFF_COLOR)
-    .setAuthor({ name: guildName || 'Oath Forsaken', iconURL: guildIcon || undefined })
+    .setAuthor({ name: guildName || 'Oath Forsaken' })
     .setDescription(TEXT.openedDmBody)
     .setFooter({ text: guildName || 'Oath Forsaken' })
     .setTimestamp(new Date());
@@ -1013,7 +1017,6 @@ async function openConversationInner(client, user, openedBy, opts = {}) {
       await user.send({
         ...buildOpenedDmPayload({
           guildName: guild ? guild.name : undefined,
-          guildIcon: guild && typeof guild.iconURL === 'function' ? guild.iconURL() : undefined,
         }),
         allowedMentions: { parse: [] },
       });
@@ -1032,7 +1035,6 @@ async function relayToUser(client, userId, text, { guild, attachments } = {}) {
   const user = await client.users.fetch(userId);
   const payload = buildStaffDmPayload({
     guildName: guild ? guild.name : undefined,
-    guildIcon: guild && typeof guild.iconURL === 'function' ? guild.iconURL() : undefined,
     text,
     attachments,
   });
