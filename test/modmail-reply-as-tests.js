@@ -5,7 +5,11 @@
 // replier. The guards under test: a new conversation always starts
 // on Staff; the button label always shows the current setting; one
 // thread's setting never reaches another; the staff-side mirror and
-// transcript keep the true author either way.
+// transcript keep the true author either way. Later the same day
+// the named card's shape settled further: the named author is the
+// replier's own name, bare (no shared name after it), with the
+// replier's own profile picture in the card's corner slot; the
+// anonymous card keeps the shared name and no picture.
 // Run with: node test/modmail-reply-as-tests.js
 // Stubs only: every store is held in memory, Discord is faked, the
 // harness is the conversations-tests.js fake world. Fake names only.
@@ -252,7 +256,7 @@ function staffMember(id = '100000000000000001') {
 function plainMember(id) {
   return { id, roles: { cache: new Collection() }, permissions: { has: () => false } };
 }
-const STAFFER = { id: '100000000000000001', username: 'staffer-fake', displayAvatarURL: () => null };
+const STAFFER = { id: '100000000000000001', username: 'staffer-fake', displayAvatarURL: () => 'https://cdn.example/staffer-fake.png' };
 
 function dm(world, user, content, extra = {}) {
   return { author: user, client: world.client, channel: { type: ChannelType.DM, isThread: () => false }, attachments: new Map(), content, guild: null, member: null, ...extra };
@@ -320,7 +324,7 @@ const test = (name, fn) => queue.push(async () => {
 // ─── Reply-as tap factory: buttonTap plus the header update ─────
 // The toggle answers with interaction.update (the rebuilt header)
 // and an ephemeral followUp naming the new state.
-const STAFFER2 = { id: '100000000000000002', username: 'second-fake', displayAvatarURL: () => null };
+const STAFFER2 = { id: '100000000000000002', username: 'second-fake', displayAvatarURL: () => 'https://cdn.example/second-fake.png' };
 function replyAsTap(world, thread, { user = STAFFER, displayName = 'Fake Staffer', staff = true } = {}) {
   const calls = { reply: [], followUp: [], update: [], deferUpdate: 0 };
   return {
@@ -334,6 +338,14 @@ function replyAsTap(world, thread, { user = STAFFER, displayName = 'Fake Staffer
 }
 const replyAsButton = (p) => rowsOf(p)[0].components.find((b) => b.custom_id.startsWith('conv:replyas:'));
 const dmHeads = (u) => u.sent.filter((p) => p.components).map((p) => partsOf(p)[0]);
+// The corner picture of the member's latest DM card: the section's
+// thumbnail URL, or null when the card carries no picture.
+const dmThumb = (u) => {
+  const p = u.sent.filter((x) => x.components).at(-1);
+  if (!p) return null;
+  const sec = contJson(p).components.find((c) => c.type === 9);
+  return sec && sec.accessory && sec.accessory.media ? sec.accessory.media.url : null;
+};
 
 // ════════════════════════════════════════════════════════════════
 // 1. Pure helpers: the label and the member-side author
@@ -344,7 +356,7 @@ test('pure: the label reads Staff until a record names someone; the author names
   assert.strictEqual(conversations.replyAsLabel({ replyAs: null }), 'Replying as: Staff');
   const rec = { replyAs: { staffId: '100000000000000001', name: 'Fake Staffer' } };
   assert.strictEqual(conversations.replyAsLabel(rec), 'Replying as: Fake Staffer');
-  assert.strictEqual(conversations.dmAuthorFor(rec, '100000000000000001'), 'Fake Staffer · Oath Forsaken Staff');
+  assert.strictEqual(conversations.dmAuthorFor(rec, '100000000000000001'), 'Fake Staffer', 'the bare name, no shared name after it');
   assert.strictEqual(conversations.dmAuthorFor(rec, '100000000000000002'), null, 'another staff member is never named by the setting');
   assert.strictEqual(conversations.dmAuthorFor({}, '100000000000000001'), null);
   assert.strictEqual(conversations.dmAuthorFor(null, '100000000000000001'), null);
@@ -370,21 +382,24 @@ test('flow: anonymous first, named after the tap, only for the tapper, off on th
 
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'first answer'));
   assert.strictEqual(dmHeads(m).at(-1), '**Oath Forsaken Staff**', 'anonymous before any tap');
+  assert.strictEqual(dmThumb(m), null, 'the anonymous card carries no picture');
 
   const tap = replyAsTap(w, t);
   await conversations.handleConversationButton(tap);
   assert.deepStrictEqual(convStore()[t.id].replyAs, { staffId: STAFFER.id, name: 'Fake Staffer' }, 'the setting lives on the conversation record');
   assert.strictEqual(tap.calls.update.length, 1, 'the header is updated in the tap');
   assert.strictEqual(replyAsButton(tap.calls.update[0]).label, 'Replying as: Fake Staffer', 'the button shows the new setting at once');
-  assert.deepStrictEqual(tap.calls.followUp, [{ content: 'Your replies in this conversation now land as Fake Staffer · Oath Forsaken Staff.', ephemeral: true }]);
+  assert.deepStrictEqual(tap.calls.followUp, [{ content: 'Your replies in this conversation now land as Fake Staffer.', ephemeral: true }]);
 
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'second answer'));
-  assert.strictEqual(dmHeads(m).at(-1), '**Fake Staffer · Oath Forsaken Staff**', 'the tapper lands named');
+  assert.strictEqual(dmHeads(m).at(-1), '**Fake Staffer**', 'the tapper lands named, the bare name alone');
+  assert.strictEqual(dmThumb(m), 'https://cdn.example/staffer-fake.png', 'the named card carries the replier own picture');
   const mirror = t.sent.filter((p) => p.components && partsOf(p)[0] === '**staffer-fake**').at(-1);
   assert.ok(mirror, 'the thread mirror still carries the true author, named setting or not');
 
   await conversations.handleMessage(threadMsg(w, t, STAFFER2, staffMember(STAFFER2.id), 'from the second staffer'));
   assert.strictEqual(dmHeads(m).at(-1), '**Oath Forsaken Staff**', 'a reply from anyone else stays anonymous');
+  assert.strictEqual(dmThumb(m), null, 'and carries no picture');
 
   const tap2 = replyAsTap(w, t);
   await conversations.handleConversationButton(tap2);
@@ -392,6 +407,7 @@ test('flow: anonymous first, named after the tap, only for the tapper, off on th
   assert.strictEqual(replyAsButton(tap2.calls.update[0]).label, 'Replying as: Staff');
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'third answer'));
   assert.strictEqual(dmHeads(m).at(-1), '**Oath Forsaken Staff**', 'anonymous again once off');
+  assert.strictEqual(dmThumb(m), null, 'and the picture is gone with the name');
 });
 
 test('takeover: a second staff member tapping takes the setting over; the first staffer is anonymous again', async () => {
@@ -406,8 +422,10 @@ test('takeover: a second staff member tapping takes the setting over; the first 
   assert.strictEqual(replyAsButton(take.calls.update[0]).label, 'Replying as: Second Fake');
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'from the first staffer'));
   assert.strictEqual(dmHeads(m).at(-1), '**Oath Forsaken Staff**');
+  assert.strictEqual(dmThumb(m), null);
   await conversations.handleMessage(threadMsg(w, t, STAFFER2, staffMember(STAFFER2.id), 'from the second staffer'));
-  assert.strictEqual(dmHeads(m).at(-1), '**Second Fake · Oath Forsaken Staff**');
+  assert.strictEqual(dmHeads(m).at(-1), '**Second Fake**');
+  assert.strictEqual(dmThumb(m), 'https://cdn.example/second-fake.png', 'the takeover name carries the second staffer picture');
 });
 
 test('reset: the next conversation starts on Staff, and another open conversation is untouched', async () => {

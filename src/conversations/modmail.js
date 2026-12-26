@@ -371,18 +371,24 @@ function makeRelayEmbed({ color, authorName, authorIcon, footerText, text, attac
 }
 
 // The DM a user receives. Anonymous by default: the author is the
-// shared staff name, and no caller passes a staff identity unless
-// the conversation's own reply-as setting names the replier (owner
-// ruling, Dec 26, 2026: the setting lives on the conversation, and
-// the name it carries is the whole of what may arrive here, already
-// framed as "Name · Oath Forsaken Staff" by the engine's
-// dmAuthorFor). The author carries no icon: on the card the author
-// icon stands as the corner picture, and the owner ruled the
-// member-side cards carry no picture (Dec 26, 2026).
-function buildStaffDmEmbed({ guildName, text, attachments, authorName } = {}) {
+// shared staff name and the card carries no picture (owner ruling,
+// Dec 26, 2026: member-side cards carry no picture). A caller
+// passes a staff identity only when the conversation's own
+// reply-as setting names the replier (the engine's dmAuthorFor):
+// then the author is the replier's own name, bare, with no
+// shared-name framing after it, and the author icon is the
+// replier's own profile picture, which the card builder stands
+// in the corner picture slot (owner ruling, Dec 26, 2026: a
+// named reply should look like the staff member talking, their
+// little profile picture on the message, and the shared staff
+// name comes off when it is them). The corner slot is the one
+// the server icon was removed from the same day; the anonymous
+// card still carries no picture.
+function buildStaffDmEmbed({ guildName, text, attachments, authorName, authorIcon } = {}) {
   return makeRelayEmbed({
     color: STAFF_COLOR,
     authorName: authorName || TEXT.dmAuthor,
+    authorIcon: authorIcon || undefined,
     footerText: guildName || undefined,
     text,
     attachments,

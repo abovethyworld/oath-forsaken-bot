@@ -111,14 +111,18 @@ test('staff-side thread mirror: the staff picture at size 2; the DM mirror carri
   assert.strictEqual(sectionsOf(dm).length, 0, 'no corner picture on the member-side card (Dec 26, 2026 ruling)');
 });
 
-test('staff DM with a reply-as author name: the card heads with the named author, still no corner picture', () => {
+test('staff DM with a reply-as author: the card heads with the bare name and the replier picture in the corner slot', () => {
   const dm = modmail.buildStaffDmPayload({
     guildName: 'Oath Forsaken', text: 'a named reply', attachments: [],
-    authorName: 'Fake Staffer · Oath Forsaken Staff',
+    authorName: 'Fake Staffer', authorIcon: AV1,
   });
-  assert.strictEqual(partsOf(dm)[0], '**Fake Staffer · Oath Forsaken Staff**', 'the name the conversation setting carries, framed with the shared name');
+  assert.strictEqual(partsOf(dm)[0], '**Fake Staffer**', 'the bare name, no shared-name framing after it');
   assert.strictEqual(partsOf(dm)[1], 'a named reply');
-  assert.strictEqual(sectionsOf(dm).length, 0, 'a named card carries no corner picture either (Dec 26, 2026 ruling)');
+  const sec = sectionsOf(dm)[0];
+  assert.ok(sec, 'a named card carries a picture section');
+  assert.strictEqual(sec.accessory.type, 11, 'a thumbnail accessory');
+  assert.strictEqual(sec.accessory.media.url, AV1, 'the replier own picture in the corner slot');
+  assert.strictEqual(sec.accessory.size, 2, 'Medium Responsive');
 });
 
 test('mirror with an image attachment: the picture stands in the gallery, its link leaves the words', () => {

@@ -535,14 +535,16 @@ function replyAsLabel(rec) {
   return ra && ra.name ? `Replying as: ${ra.name}` : 'Replying as: Staff';
 }
 
-// The member-side author name for one staff reply: the full named
-// author when the conversation's setting names THIS replier, else
-// null (the caller falls back to the shared staff name). A reply
-// from any other staff member is never named by someone else's tap.
+// The member-side author name for one staff reply: the replier's
+// own name, bare, when the conversation's setting names THIS
+// replier, else null (the caller falls back to the shared staff
+// name). The shared name never rides after a person's own name
+// (owner ruling, Dec 26, 2026). A reply from any other staff
+// member is never named by someone else's tap.
 function dmAuthorFor(rec, staffId) {
   const ra = rec && rec.replyAs;
   if (ra && ra.name && staffId && String(ra.staffId) === String(staffId)) {
-    return `${ra.name} · ${mm().TEXT.dmAuthor}`;
+    return ra.name;
   }
   return null;
 }
@@ -951,20 +953,35 @@ function splitStaffOnlyLines(content) {
 // THREAD SIDE: staff lines relay out; the member's own lines in the
 // thread are kept in the transcript; nothing else.
 // =====================================================================
-async function relayToMember(client, rec, text, { guild, attachments, authorId } = {}) {
+async function relayToMember(client, rec, text, { guild, attachments, authorId, authorAvatar } = {}) {
   const m = mm();
   const user = await client.users.fetch(rec.userId);
   // A staff-opened conversation's first staff message carries the
   // signed staff-opened line as the frame's first text (the new
   // style forbids a content field beside its flag).
   // The author name: the shared staff name, unless the
-  // conversation's reply-as setting names this replier.
+  // conversation's reply-as setting names this replier. A named
+  // reply also carries the replier's own profile picture (owner
+  // ruling, Dec 26, 2026): the avatar the caller read off the
+  // message, or the author's own display avatar fetched here;
+  // a missing picture never costs the reply, the name still
+  // lands bare.
   const authorName = dmAuthorFor(rec, authorId);
+  let authorIcon;
+  if (authorName) {
+    authorIcon = authorAvatar || undefined;
+    if (!authorIcon && authorId) {
+      const author = await client.users.fetch(authorId).catch(() => null);
+      if (author && typeof author.displayAvatarURL === 'function') {
+        authorIcon = author.displayAvatarURL() || undefined;
+      }
+    }
+  }
   const card = m.buildStaffDmPayload({
     guildName: guild ? guild.name : undefined,
     text,
     attachments,
-    ...(authorName ? { authorName } : {}),
+    ...(authorName ? { authorName, ...(authorIcon ? { authorIcon } : {}) } : {}),
   }, rec.staffLinePending ? { leadText: SIGNED.staffOpened } : {});
   const files = (attachments || []).map((a) => a && a.url).filter(Boolean);
   const payload = { ...card, files, allowedMentions: { parse: [] } };
@@ -1061,7 +1078,13 @@ async function handleThreadMessage(message) {
       return;
     }
     try {
-      await relayToMember(message.client, live, visible, { guild: message.guild, attachments, authorId: message.author.id });
+      await relayToMember(message.client, live, visible, {
+        guild: message.guild,
+        attachments,
+        authorId: message.author.id,
+        authorAvatar: typeof message.author.displayAvatarURL === 'function'
+          ? message.author.displayAvatarURL() : undefined,
+      });
     } catch (err) {
       // Closed DMs, a blocked bot, or a member who has left and
       // shares no server with the bot: say so IN the thread.

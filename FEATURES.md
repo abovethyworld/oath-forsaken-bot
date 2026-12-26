@@ -281,8 +281,10 @@ repointed, pin carried) and edit in place after. The thread header
 also carries the Replying as button (Dec 26, 2026): the setting
 lives on the conversation record (`replyAs`), starts on Staff for
 every new conversation, and names one staff member's replies to the
-member ("Name · Oath Forsaken Staff") only in that conversation and
-only for that member of staff; the header label always shows the
+member with that member's own name, bare, and their own profile
+picture in the card's corner slot, only in that conversation and
+only for that member of staff; anonymous replies keep the shared
+staff name and no picture. The header label always shows the
 current setting, and the thread mirror and the transcript keep the
 true author either way.
 
