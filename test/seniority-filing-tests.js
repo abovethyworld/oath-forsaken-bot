@@ -1,5 +1,6 @@
 // Seniority CC filing tests for the Dec 22, 2026 rulings: staff get
-// no CC entry (Discord rank only), rank filings are quiet (no ping),
+// no ladder CC entry (Dec 26, 2026: their filing is the staff rank
+// hold instead), rank filings are quiet (no ping),
 // an open title removal absorbs the rank-up, a live winner title
 // skips the entry, and a mass promotion posts ONE story message.
 // Harness follows test/mustfix-dec12-tests.js.
@@ -28,6 +29,7 @@ const senMembership = {};
 let senAssigned = {};
 let senMembers = new Collection();
 const ccCalls = [];
+const holdCalls = [];
 let retargetResult = false;
 let liveTitle = false;
 const generalSends = [];
@@ -45,6 +47,10 @@ stubModule('../src/store', {
 stubModule('../src/cc-checklist', {
   addEntry: async (...args) => { ccCalls.push(args); },
   updateOpenEntryRank: async () => retargetResult,
+  reconcileStaffHolds: async (guild, targets) => {
+    holdCalls.push(targets);
+    return { filed: [], retargeted: [], closedLadder: [], released: [], confirmed: [] };
+  },
   load: () => ({ entries: [] }),
 });
 stubModule('../src/competitions/champions', { hasLiveTitle: () => liveTitle });
@@ -78,7 +84,7 @@ function senClient() {
   return { guilds: { cache: new Collection([[GID, guild]]) } };
 }
 function senSetup(entries) {
-  ccCalls.length = 0; generalSends.length = 0; retargetResult = false; liveTitle = false;
+  ccCalls.length = 0; holdCalls.length = 0; generalSends.length = 0; retargetResult = false; liveTitle = false;
   for (const k of Object.keys(monthsById)) delete monthsById[k];
   senAssigned = {};
   for (const k of Object.keys(senMembership)) delete senMembership[k];
@@ -99,12 +105,19 @@ test('rank-up files a quiet CC entry (ping: false)', async () => {
   assert.deepStrictEqual(opts, { ping: false });
 });
 
-test('staff rank-up swaps the Discord role but files no CC entry', async () => {
+test('staff rank-up swaps the Discord role and files the hold, never a ladder entry', async () => {
+  // Dec 26, 2026 supersedes the Dec 22, 2026 line this test used
+  // to assert (staff got no CC entry at all): a staff holder's
+  // filing is now the staff rank hold at their staff rank.
   const m = senMember('u-staff', [INITIATE, STAFF_ROLE]);
+  m.roles.cache.set(STAFF_ROLE, { id: STAFF_ROLE, name: 'Lord of Chaos' });
   senSetup([['u-staff', m]]);
   await seniority.syncSeniority(senClient());
   assert.ok(m.roles.cache.has(ACOLYTE), 'Discord role still swapped');
-  assert.strictEqual(ccCalls.length, 0, 'no CC entry for staff');
+  assert.strictEqual(ccCalls.length, 0, 'no ladder CC entry for staff');
+  const hold = holdCalls.flat().find((t) => t && t.userId === 'u-staff');
+  assert.ok(hold, 'the hold reconcile ran for the staff holder');
+  assert.strictEqual(hold.staffRank, 'Lord of Chaos');
 });
 
 test('an open title removal absorbs the rank-up (retarget, no new entry)', async () => {

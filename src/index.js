@@ -862,6 +862,13 @@ client.on(Events.GuildMemberUpdate, (oldMember, newMember) => {
   // records up behind the move (src/staff/role-watch.js).
   const { onMemberUpdate: onRoleWatchUpdate } = require('./staff/role-watch');
   onRoleWatchUpdate(client, oldMember, newMember).catch((e) => console.error('[role-watch] update failed:', e.message));
+  // Seniority trigger (Dec 26, 2026): a watched role landing or
+  // leaving (staff roles, Member, Guest) runs the seniority pass
+  // for that one person right away - the staff rank hold and the
+  // ladder treatment follow the roles in seconds, and the daily
+  // pass stays as the backstop (src/ranks/seniority.js).
+  const { onSeniorityRoleChange } = require('./ranks/seniority');
+  onSeniorityRoleChange(client, oldMember, newMember).catch((e) => console.error('[seniority] role-change trigger failed:', e.message));
   // Standing watch: the hand changes role watch cannot settle on
   // its own (a standing role with no matching record) are tracked
   // in Bot Health with the actor named and a one-tap record

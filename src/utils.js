@@ -61,6 +61,33 @@ function isStaff(interactionOrMember) {
   );
 }
 
+// The staff rank a member holds, by name (Dec 26, 2026): the
+// name of the highest staff role on them, priority in the order
+// config.roles.staff lists them, read off the live role. This is
+// the rank the clan chat holds them at while they hold the role
+// (the CC checklist's staff rank hold keys off it). Null when
+// they hold no staff role: an Administrator-only holder passes
+// isStaff but has no staff rank name, so no hold can be named
+// for them. Never throws.
+function staffRankOf(interactionOrMember) {
+  try {
+    const member = (interactionOrMember && interactionOrMember.member) || interactionOrMember;
+    if (!member || !member.roles || !member.roles.cache
+      || typeof member.roles.cache.has !== 'function'
+      || typeof member.roles.cache.get !== 'function') return null;
+    const staffIds = (config.roles && config.roles.staff) || [];
+    for (const id of staffIds) {
+      if (!member.roles.cache.has(id)) continue;
+      const role = member.roles.cache.get(id);
+      const name = role && typeof role.name === 'string' ? role.name.trim() : '';
+      if (name) return name;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // Owner only: the role config.roles.owner and nothing else. No
 // Administrator bypass (isStaff has one on purpose; this does not).
 function isOwner(interactionOrMember) {
@@ -470,6 +497,7 @@ module.exports = {
   DAY_MS,
   MONTH_MS,
   isStaff,
+  staffRankOf,
   isOwner,
   getRoleById,
   getPingRole,

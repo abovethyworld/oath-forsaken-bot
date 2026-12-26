@@ -26,7 +26,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
-const { safeFetch, safeFetchResult, ZAMORAK_RED, isStaff, needChannel } = require('./utils');
+const { safeFetch, safeFetchResult, ZAMORAK_RED, isStaff, staffRankOf, needChannel } = require('./utils');
 const { atomicWrite } = require('./store');
 const { isActionable, buildGoneIndex } = require('./actionable');
 const staffCard = require('./staff/staff-card');
@@ -271,6 +271,10 @@ function load() {
   for (const e of data.entries || []) {
     if (!e.id) e.id = entryId(e);
   }
+  // The staff rank hold records (Dec 26, 2026): { userId: { rank,
+  // confirmedAt } }, riding in this store because the checklist
+  // module is their only writer.
+  if (!data.staffHolds || typeof data.staffHolds !== 'object' || Array.isArray(data.staffHolds)) data.staffHolds = {};
   return data;
 }
 
@@ -818,6 +822,22 @@ async function addEntry(guild, userId, oldRank, newRank, filed, opts = {}) {
     ? filed.name.replace(/[*`]/g, '').trim()
     : '';
   const filedRsn = filed && typeof filed.rsn === 'string' ? filed.rsn.trim() : '';
+  // Staff rank hold (Dec 26, 2026): a ladder filing for someone
+  // holding a staff role never lands as a ladder entry - their
+  // clan chat rank is their staff rank, so the filing becomes
+  // the hold instead. This is the choke point: seniority,
+  // recruit, tickets, role-watch and the leaver restore all file
+  // through here. Title work is not a ladder filing and passes
+  // through untouched (a title grant's newRank is the title; a
+  // title removal carries a winner-kind oldRank).
+  if (res.state === 'ok' && res.member && LADDER_RANK_NAMES.has(newRank)
+    && !WINNER_KIND_RANKS.includes(normalizedOld)) {
+    const staffRank = staffRankOf(res.member);
+    if (staffRank) {
+      await reconcileStaffHolds(guild, [{ userId, staffRank, oldRank: normalizedOld }]);
+      return;
+    }
+  }
   const data = load();
   // Don't add duplicates
   if (data.entries.some(e => e.userId === userId && e.newRank === newRank)) return;
@@ -1135,6 +1155,151 @@ async function updateOpenEntryRank(guild, userId, rsns, toRank) {
   return true;
 }
 
+// ---- Staff rank hold (Dec 26, 2026) ----------------------------------
+// While a person holds a staff role, their clan chat rank IS
+// their staff rank, on their main account and every linked alt.
+// The checklist carries that as one standing entry per person,
+// flagged staffHold, targeting the staff rank; the entry renders
+// the person's full live link list like any other entry, so the
+// one entry is the whole job for every account they have. The
+// hold record in this store (data.staffHolds) is the memory:
+// { rank, confirmedAt } - confirmedAt is written only by the
+// Done tap on the hold entry itself (a CC Updater confirming
+// they set the rank in game), and a matching confirmed record
+// means the hold is satisfied and files nothing. Anything else
+// is drift and the entry comes back: the entry wiped (Clear All
+// records no confirmation), the staff rank changed under them,
+// or the record lost. Ladder entries never stand for a staff
+// holder: the reconcile closes any that slipped in, sparing
+// title grants and title removals, which are separate work.
+// Filings are quiet, like seniority's (Dec 22, 2026).
+const LADDER_RANK_NAMES = new Set(Object.keys(RANK_ROLE_IDS).map((n) => n.split(' ')[0]));
+
+function isLadderGrant(e) {
+  return !!e && !e.staffHold && !isTitleRemoval(e) && LADDER_RANK_NAMES.has(e.newRank);
+}
+
+// Reconcile the staff treatment for a set of people. Each target
+// is { userId, staffRank, oldRank }: staffRank is the rank the
+// person should hold (null when they hold no staff role, which
+// releases the hold), oldRank is the ladder rank to show as the
+// hold entry's starting point when one files. Guards and name
+// resolution run BEFORE the one load -> mutate -> save stretch
+// (the N4 rule), and a target whose guard fails (positive
+// evidence of a departure) is left entirely to the leaver flows.
+// Returns a summary of what moved, for the caller's log line.
+async function reconcileStaffHolds(guild, targets) {
+  const summary = { filed: [], retargeted: [], closedLadder: [], released: [], confirmed: [] };
+  const list = (Array.isArray(targets) ? targets : []).filter((t) => t && t.userId);
+  if (!list.length) return summary;
+  const guardOk = new Map();
+  const nameById = new Map();
+  for (const t of list) {
+    if (!t.staffRank) continue;
+    guardOk.set(t.userId, await guardAllows(guild, { userId: t.userId }, t.staffRank));
+    if (!guardOk.get(t.userId)) continue;
+    const res = await resolveMember(guild, t.userId);
+    if (res.state === 'ok') {
+      const dn = displayNameOf(res.member);
+      if (dn) nameById.set(t.userId, dn);
+    }
+  }
+  const data = load();
+  const removed = [];
+  let changed = false;
+  for (const t of list) {
+    const theirs = () => (data.entries || []).filter((e) => e.userId === t.userId);
+    const holdEntry = theirs().find((e) => e.staffHold);
+    if (!t.staffRank) {
+      // No staff role any more: the hold comes off, entry and
+      // record alike. Ladder treatment is the caller's business
+      // again from the next pass.
+      if (holdEntry) {
+        removed.push(holdEntry);
+        data.entries = data.entries.filter((e) => e !== holdEntry);
+        changed = true;
+        summary.released.push(t.userId);
+      }
+      if (data.staffHolds[t.userId]) {
+        delete data.staffHolds[t.userId];
+        changed = true;
+        if (!holdEntry) summary.released.push(t.userId);
+      }
+      continue;
+    }
+    if (!guardOk.get(t.userId)) continue;
+    // Ladder entries never stand for a staff holder.
+    for (const e of theirs()) {
+      if (e !== holdEntry && isLadderGrant(e)) {
+        removed.push(e);
+        data.entries = data.entries.filter((x) => x !== e);
+        changed = true;
+        summary.closedLadder.push(t.userId);
+      }
+    }
+    const rec = data.staffHolds[t.userId];
+    if (holdEntry) {
+      if (holdEntry.newRank !== t.staffRank) {
+        // The staff rank changed under them: retarget the hold.
+        // The stale ping names the old target, so it goes, the
+        // same as a title retarget (deep-check F4 pattern).
+        if (holdEntry.pingMsgId) {
+          removed.push({ pingMsgId: holdEntry.pingMsgId, batchMsgId: holdEntry.batchMsgId });
+          delete holdEntry.pingMsgId;
+        }
+        holdEntry.newRank = t.staffRank;
+        changed = true;
+        summary.retargeted.push(t.userId);
+      }
+      if (!rec || rec.rank !== t.staffRank || rec.confirmedAt) {
+        data.staffHolds[t.userId] = { rank: t.staffRank, confirmedAt: null };
+        changed = true;
+      }
+    } else if (rec && rec.rank === t.staffRank && rec.confirmedAt) {
+      summary.confirmed.push(t.userId); // the hold is satisfied; nothing files
+    } else {
+      const at = Math.floor(Date.now() / 1000);
+      const entry = {
+        id: `${t.userId}:${t.staffRank}:${at}`,
+        userId: t.userId,
+        oldRank: t.oldRank || 'None',
+        newRank: t.staffRank,
+        at,
+        held: false,
+        staffHold: true,
+      };
+      const nm = nameById.get(t.userId);
+      if (nm) entry.name = nm;
+      data.entries.push(entry);
+      data.staffHolds[t.userId] = { rank: t.staffRank, confirmedAt: null };
+      changed = true;
+      summary.filed.push(t.userId);
+    }
+  }
+  if (changed) {
+    save(data);
+    await refreshChecklist(guild);
+    await deleteEntryPings(guild, removed);
+    await cleanupBatchPosts(guild, removed, data.entries);
+  }
+  return summary;
+}
+
+// The confirmation write for a Done tap on a hold entry, and its
+// mirror for an Undo of that clear: the record is the only thing
+// that tells the next reconcile the rank was actually set.
+// Synchronous load -> mutate -> save, no await inside (N4).
+function recordStaffHoldConfirmation(entry, confirmed) {
+  if (!entry || !entry.staffHold || !entry.userId) return;
+  const data = load();
+  if (confirmed) {
+    data.staffHolds[entry.userId] = { rank: entry.newRank, confirmedAt: Math.floor(Date.now() / 1000) };
+  } else if (data.staffHolds[entry.userId]) {
+    data.staffHolds[entry.userId] = { rank: entry.newRank, confirmedAt: null };
+  }
+  save(data);
+}
+
 // Checklist sweep for the Wise Old Man roster (Dec 22, 2026:
 // anyone removed from Wise Old Man is not on the CC checklist). Closes
 // every open entry whose owner is off the group list: userId entries
@@ -1326,6 +1491,10 @@ async function handleCcButton(interaction) {
     if (!data.entries.some((e) => e.id === stash.entry.id)) {
       data.entries.splice(Math.min(stash.index, data.entries.length), 0, stash.entry);
       save(data);
+      // Undoing a hold entry's clear reopens its record as
+      // unconfirmed (Dec 26, 2026), so the entry and the record
+      // agree again.
+      recordStaffHoldConfirmation(stash.entry, false);
       await refreshChecklist(interaction.guild);
       // The original ping was deleted on clear; post a fresh one and
       // link it so a later clear cleans it up the same way.
@@ -1380,6 +1549,11 @@ async function handleCcButton(interaction) {
     const totalPages = Math.ceil(data.entries.length / PER_PAGE);
     if (data.page >= totalPages && data.page > 0) data.page = Math.max(0, totalPages - 1);
     save(data);
+    // A Done tap on a staff hold entry is the confirmation the
+    // hold was waiting for (Dec 26, 2026): the record says the
+    // rank is set, so the reconcile files nothing for them until
+    // the record drifts. Any other entry writes nothing here.
+    recordStaffHoldConfirmation(removed, true);
     await refreshChecklist(interaction.guild);
     // Delete the ping message for this entry
     if (removed.pingMsgId) {
@@ -1415,4 +1589,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, listTextOf, buildCard, buildButtons, buildEmbed, buildPayload, buildHowToPayload, isHowToMessage, HOWTO_TITLE, HOWTO_COLOR, HOWTO_DESCRIPTION };
+module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, reconcileStaffHolds, isLadderGrant, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, listTextOf, buildCard, buildButtons, buildEmbed, buildPayload, buildHowToPayload, isHowToMessage, HOWTO_TITLE, HOWTO_COLOR, HOWTO_DESCRIPTION };

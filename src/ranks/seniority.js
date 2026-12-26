@@ -27,9 +27,9 @@ const path = require('path');
 const { PermissionFlagsBits, SlashCommandBuilder } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
-const { addEntry: addCcEntry, updateOpenEntryRank } = require('../cc-checklist');
+const { addEntry: addCcEntry, updateOpenEntryRank, reconcileStaffHolds } = require('../cc-checklist');
 const { getMembers } = require('../guild-cache');
-const { MONTH_MS, buildPromotionWelcome, isStaff, bottomRankEntry, heldRankShortOf, heldRankOf, rankShortName } = require('../utils');
+const { MONTH_MS, buildPromotionWelcome, isStaff, staffRankOf, bottomRankEntry, heldRankShortOf, heldRankOf, rankShortName } = require('../utils');
 const membership = require('../membership');
 const tenure = require('./tenure');
 
@@ -202,6 +202,51 @@ async function postPromotionDigest(guild, groups, isRecordedMemberFn) {
   } catch (err) {
     console.error('Promotion digest failed:', err.message);
   }
+}
+
+// CC checklist filing for a rank change. One home for the rule,
+// shared by the daily sync and the role-change pass below (it
+// lived inside syncSeniority until Dec 26, 2026, when the
+// per-person pass needed the same door; the behaviour is the
+// Dec 22, 2026 rulings with the Dec 26, 2026 staff ruling folded
+// in):
+// - A staff holder's clan chat rank is their staff rank: the
+//   filing becomes the staff rank hold (one standing checklist
+//   entry at the staff rank, main and alts), and no ladder entry
+//   ever files for them. (Dec 22, 2026 had staff skipped with no
+//   entry at all; Dec 26, 2026 supersedes that line.)
+// - An Administrator-only holder has no staff rank name, so
+//   they keep the Dec 22, 2026 treatment: no CC entry.
+// - An open title removal absorbs the rank-up: the removal is
+//   retargeted to the new rank instead of a second entry filing.
+// - A live winner title files nothing: the title-off removal
+//   names the new rank when the title comes off.
+// - Anything that does file waits on the panel quietly, no ping.
+const rsnsOf = (id) => {
+  try {
+    const links = membership.loadLinks();
+    const e = links && links[id];
+    return e ? membership.entryRsns(e) : [];
+  } catch { return []; }
+};
+
+async function fileCcEntry(guild, member, oldRankName, newRankName) {
+  const staffRank = staffRankOf(member);
+  if (staffRank) {
+    await reconcileStaffHolds(guild, [{ userId: member.id, staffRank, oldRank: oldRankName }])
+      .catch((e) => { console.error('[seniority.js] Non-fatal error:', e.message); });
+    return;
+  }
+  if (isStaff(member)) return;
+  const rsns = rsnsOf(member.id);
+  const retargeted = await updateOpenEntryRank(guild, member.id, rsns, newRankName)
+    .catch((e) => { console.error('[seniority.js] Non-fatal error:', e.message); return false; });
+  if (retargeted) return;
+  let live = false;
+  try { live = require('../competitions/champions').hasLiveTitle(member.id, rsns, Date.now()); } catch { live = false; }
+  if (live) return;
+  await addCcEntry(guild, member.id, oldRankName, newRankName, undefined, { ping: false })
+    .catch((e) => console.error('[seniority.js] Non-fatal error:', e.message));
 }
 
 // Highest tier the member qualifies for (handles gaps between brackets).
@@ -429,35 +474,6 @@ async function syncSeniority(client, { dryRun = false } = {}) {
       } catch { return false; }
     };
 
-    // CC checklist filing for a rank change (Dec 22, 2026 rulings):
-    // - Staff and the owner never get a CC entry; their rank is
-    //   Discord-only, since they hold their staff rank in game.
-    // - An open title removal absorbs the rank-up: the removal is
-    //   retargeted to the new rank instead of a second entry filing.
-    // - A live winner title files nothing: the title-off removal
-    //   names the new rank when the title comes off.
-    // - Anything that does file waits on the panel quietly, no ping.
-    const rsnsOf = (id) => {
-      try {
-        const membership = require('../membership');
-        const links = membership.loadLinks();
-        const e = links && links[id];
-        return e ? membership.entryRsns(e) : [];
-      } catch { return []; }
-    };
-    const fileCcEntry = async (member, oldRankName, newRankName) => {
-      if (isStaff(member)) return;
-      const rsns = rsnsOf(member.id);
-      const retargeted = await updateOpenEntryRank(guild, member.id, rsns, newRankName)
-        .catch((e) => { console.error('[seniority.js] Non-fatal error:', e.message); return false; });
-      if (retargeted) return;
-      let live = false;
-      try { live = require('../competitions/champions').hasLiveTitle(member.id, rsns, now); } catch { live = false; }
-      if (live) return;
-      await addCcEntry(guild, member.id, oldRankName, newRankName, undefined, { ping: false })
-        .catch((e) => console.error('[seniority.js] Non-fatal error:', e.message));
-    };
-
     // Second pass: stories + CC checklist entries, paced. The check
     // posts ONE message for everyone it promotes (Dec 22, 2026): a
     // lone promotion keeps the single story; two or more go out as
@@ -481,7 +497,7 @@ async function syncSeniority(client, { dryRun = false } = {}) {
     }
     for (const group of storyGroups.values()) {
       for (const ru of group) {
-        await fileCcEntry(ru.member, ru.oldRankName, ru.newRankName);
+        await fileCcEntry(guild, ru.member, ru.oldRankName, ru.newRankName);
         await new Promise((r) => setTimeout(r, 2000));
       }
     }
@@ -493,8 +509,33 @@ async function syncSeniority(client, { dryRun = false } = {}) {
         console.log(`[seniority] first-rank entry skipped for ${member.id}: no longer a recorded member in good standing`);
         continue;
       }
-      await fileCcEntry(member, 'None', newRankName);
+      await fileCcEntry(guild, member, 'None', newRankName);
       await new Promise((r) => setTimeout(r, 2000));
+    }
+
+    // Staff rank hold sweep (Dec 26, 2026): the filing path above
+    // only meets staff on a rank change, but the hold must stand
+    // for every staff holder, rank change or not - a hold wiped
+    // from the panel, a staff rank changed by hand, a hold left
+    // behind by someone who stopped being staff. One reconcile
+    // over every recorded member settles all of it; the checklist
+    // module only acts where a hold, a record, or a staff role
+    // actually stands. A failure here never fails the sync.
+    if (!dryRun) {
+      try {
+        const targets = [];
+        for (const m of members.values()) {
+          if (m.user.bot || !isRecordedMember(m.id)) continue;
+          targets.push({ userId: m.id, staffRank: staffRankOf(m), oldRank: heldRankShortOf(m) || undefined });
+        }
+        if (targets.length) {
+          const s = await reconcileStaffHolds(guild, targets);
+          const moved = [...(s.filed || []), ...(s.retargeted || []), ...(s.released || [])];
+          if (moved.length) console.log(`[seniority] staff rank holds reconciled: ${moved.length} change(s)`);
+        }
+      } catch (e) {
+        console.error('[seniority] staff hold sweep failed:', e.message);
+      }
     }
 
     if (updatedCount && !dryRun) console.log(`Seniority sync: updated ${updatedCount} member(s).`);
@@ -502,6 +543,169 @@ async function syncSeniority(client, { dryRun = false } = {}) {
   } catch (err) {
     console.error('Seniority sync failed:', err.message);
     return changes;
+  }
+}
+
+// ---- The per-person pass and the role-change trigger (Dec 26, 2026) --
+// The daily sync above stays exactly as it is, as the backstop.
+// This is the same set of decisions run for ONE person the
+// moment a watched role changes on them, so a promotion or a
+// staff change takes effect in seconds instead of up to a day:
+// the staff rank hold is reconciled first (it follows the roles
+// the person holds right now, staff or not), then the ladder
+// treatment runs for a recorded member with the sync's own rules
+// (add-first swap with rollback, the assigned mark, the
+// staff-removal respect). Two things stay with the daily pass on
+// purpose: rank-up stories (a hand role change is not a story
+// event, and the daily pass tells it once for everyone) and the
+// website publish (a whole-roster read the daily pass owns).
+async function syncMemberSeniority(client, member) {
+  try {
+    if (!member || !member.guild || (member.user && member.user.bot)) return false;
+    const guild = member.guild;
+    const staffRank = staffRankOf(member);
+    await reconcileStaffHolds(guild, [{ userId: member.id, staffRank, oldRank: heldRankShortOf(member) || undefined }])
+      .catch((e) => console.error('[seniority] staff hold reconcile failed:', e.message));
+    const rec = store.getMembership(guild.id)[member.id];
+    if (!rec || rec.standing !== 'member') return true;
+    if (store.getSeniorityHolds(guild.id).has(member.id)) return true;
+    const canary = process.env.AUDIT_CANARY_USER_ID;
+    if (canary && member.id === canary) return true;
+    const ranks = config.seniorityRanks || [];
+    const now = Date.now();
+    let months = tenure.accruedMs(tenure.getRecord(member.id), now) / MONTH_MS;
+    if (months < 0) months = 0;
+    const want = rankForMonths(months);
+    if (!want) return true;
+    const ladderIds = [...ranks].sort((a, b) => a.minMonths - b.minMonths).map((r) => r.roleId);
+    const rankOrder = new Map(ladderIds.map((id, i) => [id, i]));
+    let heldId = null;
+    for (const id of ladderIds) {
+      if (member.roles.cache.has(id)) heldId = id;
+    }
+    if (heldId !== null) {
+      const heldNow = ranks.find((r) => r.roleId === heldId);
+      try {
+        store.markSeniorityAssigned(guild.id, { [member.id]: heldNow ? heldNow.name.split(' ')[0] : 'Unknown' });
+      } catch (e) { console.error('[seniority] assigned-record write failed:', e.message); }
+      if (rankOrder.get(heldId) >= rankOrder.get(want.roleId)) return true;
+    } else if (store.getSeniorityAssigned(guild.id)[member.id]) {
+      // Ranked before, holding nothing now: staff removed it.
+      // The pass never re-assigns over a manual removal.
+      return true;
+    }
+    const has = member.roles.cache.has(want.roleId);
+    const heldRank = heldId ? ranks.find((r) => r.roleId === heldId) : null;
+    const oldRankName = heldRank ? heldRank.name.split(' ')[0] : 'None';
+    const newRankName = want.name.split(' ')[0];
+    // The swap adds before it removes, and a failed remove rolls
+    // the add back - the same shape as the sync (Dec 12, 2026),
+    // so a failed attempt leaves the member exactly as they were
+    // and the next pass retries from their real state.
+    let roleOk = true;
+    if (!has) {
+      roleOk = await member.roles.add(want.roleId, 'Seniority pass (role change)').then(() => true)
+        .catch((e) => { console.error('[seniority.js] Non-fatal error:', e.message); return false; });
+    }
+    if (roleOk) {
+      const remove = ranks.map((r) => r.roleId).filter((id) => id !== want.roleId);
+      if (remove.length) {
+        roleOk = await member.roles.remove(remove, 'Seniority pass (role change)').then(() => true)
+          .catch((e) => { console.error('[seniority.js] Non-fatal error:', e.message); return false; });
+        if (!roleOk && !has) {
+          await member.roles.remove(want.roleId, 'Seniority pass rollback')
+            .catch((e) => console.error('[seniority.js] Non-fatal error:', e.message));
+        }
+      }
+    }
+    if (!roleOk) {
+      try {
+        if (client && client.user) {
+          await require('../bot-health').alertHealth(client, 'seniority-role-fail',
+            `Seniority pass could not change roles for <@${member.id}> (${newRankName}). Nothing was marked or filed for them; the next pass retries.`.slice(0, 500));
+        }
+      } catch { /* alerting must never reach the pass */ }
+      return false;
+    }
+    try {
+      store.markSeniorityAssigned(guild.id, { [member.id]: newRankName });
+    } catch (e) { console.error('[seniority] assigned-record write failed:', e.message); }
+    await fileCcEntry(guild, member, oldRankName, newRankName);
+    console.log(`[seniority] role-change pass: ${member.id} ${oldRankName} -> ${newRankName}`);
+    return true;
+  } catch (err) {
+    console.error('[seniority] per-member pass failed:', err.message);
+    return false;
+  }
+}
+
+// The watched set: the roles whose landing or leaving changes
+// what the pass owes a person - the staff roles, the Member
+// role, the Guest role. Seniority ladder roles are NOT watched:
+// the pass itself changes those, so watching them would loop
+// the trigger on its own work. Link landings need no watch: a
+// hold entry renders the person's live link list, so a new alt
+// is covered by the standing entry the moment it lands.
+function watchedRoleIds() {
+  const roles = config.roles || {};
+  return new Set([...(roles.staff || []), roles.member, roles.guest].filter(Boolean));
+}
+
+function watchedRoleChanged(oldMember, newMember) {
+  const watched = watchedRoleIds();
+  if (!watched.size) return false;
+  const oldCache = (oldMember && oldMember.roles && oldMember.roles.cache) || new Map();
+  const newCache = (newMember && newMember.roles && newMember.roles.cache) || new Map();
+  for (const id of watched) {
+    const was = typeof oldCache.has === 'function' ? oldCache.has(id) : false;
+    const is = typeof newCache.has === 'function' ? newCache.has(id) : false;
+    if (was !== is) return true;
+  }
+  return false;
+}
+
+// Burst control, the role-watch shape: a per-person settle (a
+// hand edit often lands as several role events in a row) folds a
+// burst into one run; a watched change landing while a run is
+// settling or running earns exactly one follow-up run, never a
+// storm.
+const TRIGGER_SETTLE_MS = 5000;
+const triggerPending = new Map(); // userId -> { again, timer }
+
+async function onSeniorityRoleChange(client, oldMember, newMember, opts = {}) {
+  try {
+    if (!client || !newMember || !newMember.id) return false;
+    if (newMember.user && newMember.user.bot) return false;
+    if (!watchedRoleChanged(oldMember, newMember)) return false;
+    const settleMs = typeof opts.settleMs === 'number' ? opts.settleMs : TRIGGER_SETTLE_MS;
+    const existing = triggerPending.get(newMember.id);
+    if (existing) { existing.again = true; return true; }
+    const state = { again: false, timer: null };
+    triggerPending.set(newMember.id, state);
+    const launch = () => {
+      state.timer = setTimeout(async () => {
+        try {
+          const guild = newMember.guild;
+          const fresh = (guild && guild.members && guild.members.cache && typeof guild.members.cache.get === 'function'
+            && guild.members.cache.get(newMember.id)) || newMember;
+          await syncMemberSeniority(client, fresh);
+        } catch (e) {
+          console.error('[seniority] role-change pass failed:', e.message);
+        }
+        if (state.again) {
+          state.again = false;
+          launch();
+        } else {
+          triggerPending.delete(newMember.id);
+        }
+      }, settleMs);
+      if (state.timer && typeof state.timer.unref === 'function') state.timer.unref();
+    };
+    launch();
+    return true;
+  } catch (err) {
+    console.error('[seniority] role-change trigger failed:', err.message);
+    return false;
   }
 }
 
@@ -613,4 +817,4 @@ async function seedOnApproval(guild, target, type) {
 // sync's skip logic are untouched.
 const commands = [];
 
-module.exports = { commands, syncSeniority, seedMembership, seedOnApproval, rankForMonths, RANK_ANNOUNCEMENTS, postRankUpStory, postPromotionDigest, holdsText, holdResultText, setHold, isHeld };
+module.exports = { commands, syncSeniority, syncMemberSeniority, onSeniorityRoleChange, watchedRoleChanged, seedMembership, seedOnApproval, rankForMonths, RANK_ANNOUNCEMENTS, postRankUpStory, postPromotionDigest, holdsText, holdResultText, setHold, isHeld };

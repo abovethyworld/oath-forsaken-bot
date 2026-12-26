@@ -211,8 +211,16 @@ inside the frame). The clock
 group list, seeded from the recorded membership date. The daily sync
 advances Discord rank roles, publishes `seniority.json` (the site and
 the title-off targets read it), posts promotion stories, and files
-the CC grant - never for staff, never on hold
+the CC grant - never as a ladder entry for staff, never on hold
 (`seniority-holds.json`), never while a winner title is live.
+A staff holder's filing is the staff rank hold instead
+(`src/cc-checklist.js` reconcileStaffHolds): one standing checklist
+entry at their staff rank, covering their main account and every
+linked alt, held until a Done tap on the entry confirms the rank
+was set in game, and released when the staff role goes. A
+role-change trigger in `src/ranks/seniority.js` runs the same pass
+for one person the moment a staff, Member, or Guest role lands on
+or leaves them; the daily sync stays as the backstop.
 Ascendant, the top rank, is hand-picked: no bot path, on purpose.
 
 ### 6. Competitions
