@@ -34,6 +34,15 @@ function standingsOf(comp) {
     name: (p.player && (p.player.displayName || p.player.username)) || 'Someone',
     username: String((p.player && p.player.username) || '').toLowerCase(),
     gained: Math.max(0, Number(p.progress && p.progress.gained) || 0),
+    // Skill comps (SOTW) also carry the XP window and the level
+    // window on each participation. Additive only: boss comps hold
+    // no levels block, so these read null there and no existing
+    // field, value, or slide changes.
+    startXp: p.progress && typeof p.progress.start === 'number' ? p.progress.start : null,
+    endXp: p.progress && typeof p.progress.end === 'number' ? p.progress.end : null,
+    startLevel: p.levels && typeof p.levels.start === 'number' ? p.levels.start : null,
+    endLevel: p.levels && typeof p.levels.end === 'number' ? p.levels.end : null,
+    levelsGained: p.levels && typeof p.levels.gained === 'number' ? p.levels.gained : null,
   }));
   rows.sort((a, b) => b.gained - a.gained || a.name.localeCompare(b.name));
   for (const row of rows) {

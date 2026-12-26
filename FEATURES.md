@@ -227,7 +227,9 @@ steps tick from live proof, the week's owner is pinged only about missing
 steps, a staff Claim tap moves the ping, Friday verifies the comp went
 live, and the card flips to a winners stage at week's end), `src/competitions/wrapped-recap.js` (the recap deck),
 `src/competitions/comp-reader.js` (the comp-history reader and comp model both
-wrapped modules share).
+wrapped modules share), `src/competitions/sotw-wrapped-demo.js` (the SOTW
+Wrapped demo deck: the Slayer Skill of the Week, WOM competition 170822, in
+the wrapped slide shape through the same renderer).
 Comps are created by hand on Wise Old Man; the bot has no WOM write
 access. *Note on `src/competitions/wrapped-demo.js`: it started as a one-week
 demo, but it is LIVE, not dormant. The live recap
