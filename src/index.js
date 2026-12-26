@@ -53,6 +53,7 @@ const { refreshCompRoster } = require('./competitions/comp-roster');
 const { mergeSiteLinkRequests } = require('./website/link-requests');
 const { handleStaffLinkSelect, handleStaffLinkModal } = require('./staff/staff-link');
 const { handleNoteModal, handleNoteRemoveSelect, handleNoteMemberSelect, handleBanSelect } = require('./staff/notes');
+const { handleAutomodAlertMessage, armAutomodNotes } = require('./staff/automod-notes');
 const { handleWebsiteControlsSelect } = require('./staff/website-controls');
 const { refreshChecklist } = require('./cc-checklist');
 const { refresh: refreshStaffControlsPanel } = require('./staff/staff-controls');
@@ -518,6 +519,9 @@ client.once(Events.ClientReady, async (c) => {
   // (a standing change, a departure's 'left' mark) re-renders the
   // panel at once through the store's change listener.
   armPanelRefresh(client);
+  // AutoMod → notes sync: stamp the first-arm watermark so only
+  // alerts from this boot on can ever file (automod-notes.js).
+  armAutomodNotes();
   // Staff Hub: the change refresh is armed alongside the panel's -
   // every write to a store the hub displays re-renders the hub at
   // once through the store's change door (staff-hub's
@@ -734,6 +738,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
 // routing below never sees them.
 client.on(Events.MessageCreate, async (message) => {
   await handleBoostMessage(message);
+});
+
+// AutoMod → notes sync: an AutoMod block alert in aMod-Log files
+// a staff note on the member (automod-notes.js). The module
+// ignores everything that is not an AutoMod block alert.
+client.on(Events.MessageCreate, async (message) => {
+  await handleAutomodAlertMessage(message);
 });
 
 // RSN Lookup thread: staff type a name, the bot answers (rsn-lookup.js).

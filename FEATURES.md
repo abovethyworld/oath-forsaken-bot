@@ -446,6 +446,17 @@ step, remove picker and outcome) all carry Components V2 containers in
 the house red frame with their words, buttons, and gates unchanged; the
 Member 360 card no longer prints the raw Discord ID as text beside the
 mention.
+AutoMod notes sync (`src/staff/automod-notes.js`): the watcher reads
+Discord AutoMod's own alerts in aMod-Log (`config.channels.automodLog`)
+and files a staff note for every blocked message through the notes
+module's system door (`fileSystemNote` in `src/staff/notes.js`), authored
+"AutoMod", naming the rule and the date — never the matched words, which
+stay on the alert post for staff who need them. Flags file nothing (a
+flag is a borderline word that may be innocent; it stays a live alert),
+staff members are never noted by this door, and each alert files at
+most once: the module's state file (`data/automod-notes.json`) holds
+the first-arm watermark and the handled alert ids, so the channel's
+standing backlog and gateway redeliveries never re-file.
 
 ### 12. Community extras
 Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,

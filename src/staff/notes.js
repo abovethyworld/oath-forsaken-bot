@@ -313,13 +313,24 @@ function stepPayload(text, rows) {
   return { flags: MessageFlags.IsComponentsV2, components: [container] };
 }
 
-async function targetTag(interaction, userId) {
-  const member = interaction.guild && interaction.guild.members
-    ? interaction.guild.members.cache.get(userId)
+async function targetTagForGuild(guild, userId, client) {
+  const member = guild && guild.members
+    ? guild.members.cache.get(userId)
     : null;
   if (member) return member.user.tag;
-  const user = await interaction.client.users.fetch(userId).catch(() => null);
+  const fetcher = client || (guild && guild.client);
+  const user = fetcher && fetcher.users
+    ? await fetcher.users.fetch(userId).catch(() => null)
+    : null;
   return user ? user.tag : userId;
+}
+
+async function targetTag(interaction, userId) {
+  return targetTagForGuild(
+    interaction && interaction.guild,
+    userId,
+    interaction && interaction.client,
+  );
 }
 
 async function postToModLog(interaction, payload) {
@@ -569,6 +580,48 @@ async function removeNoteEverywhere(interaction, userId, noteId) {
     content: `Note #${removed.id} for ${tag} removed by ${interaction.user.tag}.`,
   });
   return removed;
+}
+
+// The system door onto the same store (Dec 26, 2026): a note filed
+// by the bot itself, with no staffer and no interaction — the
+// AutoMod sync (src/staff/automod-notes.js) files one for every
+// blocked message. The save path is the same as every other door:
+// the record lands in the store first, its copy posts to
+// Mod-And-Notes with mentions off, and the post's ID is kept on
+// the note so a removal takes the post down with it. The author
+// is a label, not a person, so the note reads as a system record;
+// nothing reaches the member, exactly like a staff-written note.
+// Returns the saved note, or null when the filing was refused.
+async function fileSystemNote({ guild, userId, authorTag, text }) {
+  if (!guild || !ID_RE.test(String(userId || ''))) return null;
+  const clean = String(text || '').trim();
+  if (!clean) return null;
+  const data = loadNotes();
+  const note = addNote(data, {
+    userId,
+    authorId: null,
+    authorTag: authorTag || 'System',
+    text: clean,
+    at: Date.now(),
+    attachmentName: null,
+  });
+  saveNotes(data);
+  const channel = await fetchModLogChannel(guild);
+  if (channel) {
+    const tag = await targetTagForGuild(guild, userId);
+    const posted = await channel.send({
+      ...notePostPayload(tag, userId, note),
+      allowedMentions: { parse: [] },
+    }).catch((e) => {
+      console.error('[notes] system note post failed:', e.message);
+      return null;
+    });
+    if (posted && posted.id) {
+      const fresh = loadNotes();
+      if (setNotePostId(fresh, userId, note.id, posted.id)) saveNotes(fresh);
+    }
+  }
+  return note;
 }
 
 // ─── Handlers ───────────────────────────────────────────────────────
@@ -1029,6 +1082,8 @@ module.exports = {
   fetchBanList,
   openNotesPicker,
   handleNoteButton,
+  fileSystemNote,
+  targetTagForGuild,
   // For tests.
   NOTES_FILE,
   emptyNotes,
