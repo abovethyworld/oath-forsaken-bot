@@ -1,7 +1,7 @@
 'use strict';
 
-// Case cards (Dec 24, 2026, leaver tracking design B): one card
-// per leaving in the leaver thread, listing every leg of the
+// Case cards (Dec 24, 2026, leaver tracking design B): one case
+// record per leaving, holding every leg of the
 // leaving with its state - Proven (with the proof and the time),
 // Waiting (with the owner of the next step), or Stuck (past the
 // leg's age limit). The CC Rank Checklist entry and the WOM Sync
@@ -29,21 +29,24 @@
 //
 // Proofs are historical: once a leg reads Proven it stays
 // Proven, with its first proof and time. The card store
-// (data/case-cards.json) is the record; the Discord message is a
-// render of it, edited in place when the render changes.
+// (data/case-cards.json) is the record, and the record is the
+// only surface: renderCard and renderStaffCard render it, and
+// nothing posts either render anywhere.
 //
-// The thread post is a working surface, not the record (Dec 25,
-// 2026 fix, after the Surface 7 conversion reposted seven
-// settled cards into the thread): a card stands in the
-// thread only while the case has work left on it. A settled card
-// (every leaving leg Proven, or the case already closed, with no
-// unproven return leg) has its post taken down at the next card
-// pass and is never posted again by any path - refresh,
-// restore-on-missing, conversion, boot reconcile, walker. The
-// record stays in the store and the case still archives to its
-// tombstone on the day-7 sweep, which reads the record, not the
-// post. A return reopens the card: the Returned section's open
-// legs make the card stand again until they prove.
+// No case card posts to any staff thread (Dec 25, 2026 ruling,
+// after a new card landed in the CC Rank Checklist thread): the
+// legs are the bot's own bookkeeping - the group read, the
+// website export, the card walk are all bot jobs, and no staff
+// member can work them from a thread. Earlier builds posted the
+// card into the checklist thread, and the Dec 25, 2026 Surface 7
+// fix only kept settled cards down; the ruling ends posting
+// altogether. syncCardMessage's only Discord job now is taking
+// down a post left standing from before the ruling, wherever it
+// stands. The case still closes on the record: the day-7 sweep
+// archives a case only when every leg reads Proven, and the
+// tombstone is written from the record. A leg that goes Stuck
+// still posts its one no-ping Bot Health entry per spell through
+// noteStuckLegs, naming the leg and its owner.
 const fs = require('fs');
 const path = require('path');
 const {
@@ -624,7 +627,7 @@ async function noteStuckLegs(client, userId, card, now) {
       const label = LEG_LABELS[key] || RETURN_LEG_LABELS[key] || key;
       const name = (card.who && card.who.name) || `user ${userId}`;
       const text = `Leaver case: ${name}'s ${label} leg is stuck (${Math.floor(legAgeMs(leg, now) / DAY_MS)} days): `
-        + `${leg.note || 'waiting'}. Owner: ${leg.owner || 'unknown'}. The case card in the leaver thread carries the state.`;
+        + `${leg.note || 'waiting'}. Owner: ${leg.owner || 'unknown'}. The case record carries the state.`;
       let sent = false;
       try {
         sent = await require('../bot-health').alertHealth(client, `case-leg-${userId}-${key}`, text);
@@ -676,8 +679,8 @@ function titleOf(card) {
 
 // The full record render: every leg with its proof. This is
 // what the case record carries and what comes out when someone
-// asks for the proofs. The staff thread does NOT get this render
-// (Dec 23, 2026 ruling): the thread gets renderStaffCard below.
+// asks for the proofs. Nothing posts this render anywhere; the
+// short form is renderStaffCard below.
 function renderCard(card) {
   const now = Date.now();
   const who = card.who || {};
@@ -713,15 +716,16 @@ function renderCard(card) {
   return lines.join('\n').slice(0, 1990);
 }
 
-// The staff-thread render (Dec 23, 2026 ruling, on the first
+// The short record render (Dec 23, 2026 ruling, on the first
 // live cards): short, in the house card style. The person's name
 // comes first and biggest; a raw user id never appears (a case
 // whose recorded name is only the id placeholder falls back to
-// the RSN). The card shows only the legs still open, each with
+// the RSN). The render shows only the legs still open, each with
 // its owner named, in plain words. When every leg is proven the
-// card collapses to one closing line - the full proof lines stay
-// in the case record (renderCard) and come out when asked for,
-// they do not stack in the staff thread.
+// render collapses to one closing line - the full proof lines
+// stay in the case record (renderCard) and come out when asked
+// for. Nothing posts this render anywhere (Dec 25, 2026
+// ruling): it renders the record, for the record.
 function staffNameOf(card) {
   const who = card.who || {};
   const name = who.name && !/^user \d+$/.test(who.name) ? who.name : null;
@@ -774,40 +778,19 @@ function renderStaffCard(card) {
 }
 
 // ---- Discord side ---------------------------------------------------------------
-// The card message lives in the thread leaver cases already post
-// to (the checklist thread: case posts and restore offers land
-// there today), so a leaving's card sits with its case post and
-// no new surface is created. The thread id is remembered in the
-// card store. Every Discord step is guarded: the store is the
-// record, and a failed post or edit retries on the next refresh.
+// No case card posts anywhere (Dec 25, 2026 ruling): the record
+// in the card store is the surface, and syncCardMessage below is
+// the only Discord step left - it takes down a post left standing
+// from before the ruling, wherever that post stands. The renders
+// above stay as renders of the record; nothing sends them.
 
-async function ensureThread(client, cards) {
-  try {
-    if (!client) return null;
-    const { needChannel } = require('../utils');
-    const threadId = (cards._thread && cards._thread.threadId)
-      || (config.ccChecklist && config.ccChecklist.threadId);
-    if (!threadId) return null;
-    const thread = await needChannel(client, threadId, 'case-card thread');
-    if (thread && !cards._thread) {
-      cards._thread = { threadId };
-      saveCards(cards);
-    }
-    return thread || null;
-  } catch (e) {
-    console.error(`${TAG} thread ensure failed:`, e.message);
-    return null;
-  }
-}
-
-// The card post in the new card style (Dec 24, 2026, Surface 7
-// of the card-style run): one red container holding the staff
-// card's words as text. This surface has no card picture, no
-// buttons, and no embed form: the words are the surface, so the
-// card form and the fallback are the same payload. The name line
-// stands as the container's heading, so the person's name reads
-// first and biggest; every word under it is renderStaffCard's,
-// unchanged.
+// The short render in the new card style (Dec 24, 2026,
+// Surface 7 of the card-style run): one red container holding
+// the staff card's words as text. The name line stands as the
+// container's heading, so the person's name reads first and
+// biggest; every word under it is renderStaffCard's, unchanged.
+// Kept as a render of the record; nothing sends it (Dec 25,
+// 2026 ruling - case cards post nowhere).
 function staffCardText(card) {
   const text = renderStaffCard(card);
   const nl = text.indexOf('\n');
@@ -827,105 +810,50 @@ function buildStaffPayload(card) {
   };
 }
 
-// The words a standing card message carries, whichever style it
-// stands in: the container's text for a new-style post, the plain
-// content for a pre-style one. Null when neither can be read.
-function messageTextOf(msg) {
-  if (!msg) return null;
-  if (typeof msg.content === 'string' && msg.content) return msg.content;
-  try {
-    const asJson = (x) => (x && typeof x.toJSON === 'function' ? x.toJSON() : x);
-    const json = asJson(msg);
-    for (const rawPart of (json && json.components) || []) {
-      const part = asJson(rawPart);
-      const subs = part && Array.isArray(part.components) ? part.components : [];
-      for (const rawSub of subs) {
-        const sub = asJson(rawSub);
-        if (sub && typeof sub.content === 'string') return sub.content;
-      }
-    }
-  } catch { /* unreadable shape: the caller treats it as changed */ }
-  return null;
-}
-
 async function syncCardMessage(client, cards, userId, deps = {}) {
   try {
     if (!client || deps.noDiscord) return;
     const card = cards[String(userId)];
-    if (!card) return;
-    const thread = await ensureThread(client, cards);
-    if (!thread) return;
-    if (isSettledCard(card)) {
-      // Settled cards never stand in the working thread (Dec 25,
-      // 2026 fix): a standing post comes down here, the record's
-      // pointer clears, and no path through this door posts the
-      // card again - not the refresh, not the restore-on-missing
-      // repost below, not the conversion. The record itself is
-      // untouched: the store keeps the legs and proofs, and the
-      // day-7 archive still writes the tombstone from it. A
-      // transient fetch error keeps the pointer and retries on
-      // the next pass; a proven-gone post just clears it.
-      if (!card.messageId) return;
-      if (!thread.messages || typeof thread.messages.fetch !== 'function') return;
-      const res = await safeFetchResult(thread.messages.fetch(card.messageId), 'case-card settled message');
-      if (res.error && !res.gone) return;
-      if (res.value) {
-        try {
-          await res.value.delete();
-        } catch (e) {
-          console.error(`${TAG} settled card take-down failed for ${userId}:`, e.message);
-          return;
-        }
+    if (!card || !card.messageId) return;
+    // No case card posts anywhere (Dec 25, 2026 ruling): the
+    // record is the surface. This door's only Discord job is
+    // taking down a post left standing from before the ruling,
+    // wherever it stands - the thread the record says the post
+    // went to, or the store's remembered thread, or the CC Rank
+    // Checklist thread every pre-fix post went to. A transient
+    // fetch error keeps the pointer and retries on the next
+    // pass; a proven-gone post (or a gone thread) just clears
+    // it. The record itself is untouched either way: the legs
+    // and proofs stay in the store, and the day-7 archive still
+    // writes its tombstone from the record.
+    const postThreadId = card.messageThreadId
+      || (cards._thread && cards._thread.threadId)
+      || (config.ccChecklist && config.ccChecklist.threadId);
+    if (!postThreadId || !client.channels || typeof client.channels.fetch !== 'function') return;
+    let postThread = null;
+    try {
+      postThread = await client.channels.fetch(postThreadId);
+    } catch (e) {
+      if (e && (e.code === 10003 || e.code === 10008)) {
+        card.messageId = null;
+        card.messageThreadId = null;
+        saveCards(cards);
       }
-      card.messageId = null;
-      saveCards(cards);
       return;
     }
-    const text = staffCardText(card);
-    const payload = buildStaffPayload(card);
-    if (card.messageId) {
-      // The card already has a message (and is not settled: the
-      // settled branch above has already taken those down). A
-      // transient fetch error still skips the pass and posts
-      // nothing - a duplicate card in the thread is worse than a
-      // render that waits for the next refresh, and the store
-      // stays the record. A post that reads gone (10008) is
-      // reposted once below and the record repointed: a card
-      // whose post is gone is a card staff cannot see, and one
-      // repost per proven-gone read never stacks a duplicate.
-      if (!thread.messages || typeof thread.messages.fetch !== 'function') return;
-      const res = await safeFetchResult(thread.messages.fetch(card.messageId), 'case-card message');
-      if (res.error && !res.gone) return;
-      if (res.value) {
-        const msg = res.value;
-        const flagsReadable = msg.flags && typeof msg.flags.has === 'function';
-        if (flagsReadable && !msg.flags.has(MessageFlags.IsComponentsV2)) {
-          // Conversion: a pre-style post cannot take the new
-          // style by edit, so it is deleted once and the fresh
-          // post below takes its place (and its pin, when it
-          // carries one). A failed delete posts nothing: the
-          // next refresh retries rather than duplicating the card.
-          const pinned = !!msg.pinned;
-          try {
-            await msg.delete();
-          } catch (e) {
-            console.error(`${TAG} pre-style card delete failed for ${userId}:`, e.message);
-            return;
-          }
-          const sent = await thread.send(payload);
-          card.messageId = sent.id;
-          saveCards(cards);
-          if (pinned && typeof sent.pin === 'function') {
-            await sent.pin().catch((e) => console.error(`${TAG} card pin carry failed for ${userId}:`, e.message));
-          }
-          return;
-        }
-        if (messageTextOf(msg) !== text) await msg.edit(payload);
+    if (!postThread || !postThread.messages || typeof postThread.messages.fetch !== 'function') return;
+    const res = await safeFetchResult(postThread.messages.fetch(card.messageId), 'case-card message');
+    if (res.error && !res.gone) return;
+    if (res.value) {
+      try {
+        await res.value.delete();
+      } catch (e) {
+        console.error(`${TAG} card take-down failed for ${userId}:`, e.message);
         return;
       }
     }
-    const sent = await thread.send(payload);
-    card.messageId = sent.id;
+    card.messageId = null;
+    card.messageThreadId = null;
     saveCards(cards);
   } catch (e) {
     console.error(`${TAG} message sync failed for ${userId}:`, e.message);
@@ -940,5 +868,5 @@ module.exports = {
   openCard, refreshCase, refreshAllCards, ensureCardsForOpenCases,
   markReturned, markClosed, legGate, cardLegProofs,
   renderCard, renderStaffCard, staffNameOf, syncCardMessage,
-  staffCardText, buildStaffPayload, messageTextOf,
+  staffCardText, buildStaffPayload,
 };

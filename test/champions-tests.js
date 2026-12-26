@@ -134,7 +134,7 @@ const latestEntry = () => ({
   perMetric: { a: [{ rsn: 'Foo', gained: 9 }], b: [{ rsn: 'Bar', gained: 2 }, { rsn: 'Nobody', gained: 1 }] },
 });
 
-test('role sync grants set, removes outsider, reports unmatched, is idempotent', withConfig(async () => {
+test('role sync grants set, removes outsider, posts nothing anywhere, is idempotent', withConfig(async () => {
   const { members, client, deps, sent } = setup(['3'], ['1', '2', '3', '4']);
   const rec = [latestEntry(), { id: 0, title: 'Old SOTW', endsAt: '2025-01-01T00:00:00Z', winners: [{ rsn: 'Baz', gained: 1 }] }];
   await syncWinnerRoles(client, rec, deps);
@@ -142,11 +142,12 @@ test('role sync grants set, removes outsider, reports unmatched, is idempotent',
   assert.deepStrictEqual(members.get('2').calls, ['add']);
   assert.deepStrictEqual(members.get('3').calls, ['remove']);
   assert.deepStrictEqual(members.get('4').calls, []);
-  assert.strictEqual(sent.length, 1);
-  assert.ok(sent[0].content.includes('<@1>') && sent[0].content.includes('<@3>') && sent[0].content.includes('Nobody'));
-  assert.ok(sent[0].content.includes('Launch: SOTW'));
+  // Dec 25, 2026 ruling: the role sync posts no staff notice -
+  // grants, removals, and unmatched winners (Nobody here) are
+  // record-keeping, not checklist work.
+  assert.strictEqual(sent.length, 0, 'no notice posts for grants, removals, or unmatched winners');
   await syncWinnerRoles(client, rec, deps);
-  assert.strictEqual(sent.length, 1, 'second run posts nothing');
+  assert.strictEqual(sent.length, 0, 'second run posts nothing either');
   assert.strictEqual(members.get('1').calls.length, 1, 'second run changes nothing');
 }));
 
@@ -159,10 +160,9 @@ test('role sync no-ops when membership already matches', withConfig(async () => 
   assert.ok([...members.values()].every((m) => m.calls.length === 0));
 }));
 
-test('role sync never throws (no client, thread failure)', withConfig(async () => {
+test('role sync never throws (no client)', withConfig(async () => {
   await syncWinnerRoles(null, [], {});
   const { client, deps } = setup([], ['1']);
-  deps.getThread = async () => { throw new Error('boom'); };
   await syncWinnerRoles(client, [latestEntry()], deps);
 }));
 
@@ -276,7 +276,7 @@ test('window keep: older winner keeps the role after a newer comp (other winners
   assert.deepStrictEqual(members.get('1').calls, []);
 }));
 
-test('lapse: removed at endsAt+42d with a notice, kept 1ms before', withConfig(async () => {
+test('lapse: removed at endsAt+42d, kept 1ms before, and no post either way', withConfig(async () => {
   const { members, client, deps, sent } = setup(['1'], ['1']);
   const rec = [mk(1, END, ['Foo'])];
   await syncWinnerRoles(client, rec, { ...deps, now: END + 42 * D - 1 });
@@ -284,16 +284,16 @@ test('lapse: removed at endsAt+42d with a notice, kept 1ms before', withConfig(a
   assert.strictEqual(sent.length, 0);
   await syncWinnerRoles(client, rec, { ...deps, now: END + 42 * D });
   assert.ok(!roleOf(members, '1'));
-  assert.strictEqual(sent.length, 1, 'a lapse-only sweep still posts');
-  assert.ok(sent[0].content.includes('<@1>') && sent[0].content.includes('6 weeks ended') && sent[0].content.includes('Week 1 SOTW'));
+  assert.strictEqual(sent.length, 0, 'a lapse-only sweep posts nothing (Dec 25, 2026 ruling)');
   await syncWinnerRoles(client, rec, { ...deps, now: END + 43 * D });
-  assert.strictEqual(sent.length, 1, 'idempotent');
+  assert.strictEqual(sent.length, 0, 'idempotent');
 }));
 
-test('grant notice names the comp and the lapse date', withConfig(async () => {
-  const { client, deps, sent } = setup([], ['1']);
+test('a grant inside the window posts nothing either', withConfig(async () => {
+  const { members, client, deps, sent } = setup([], ['1']);
   await syncWinnerRoles(client, [mk(1, END, ['Foo'])], { ...deps, now: END + D });
-  assert.ok(sent[0].content.includes('Week 1 SOTW') && sent[0].content.includes('6 weeks') && sent[0].content.includes('2027-01-19'));
+  assert.ok(roleOf(members, '1'), 'the role is granted');
+  assert.strictEqual(sent.length, 0, 'no grant notice posts (Dec 25, 2026 ruling)');
 }));
 
 test('refresh: two wins by one person expire with the LATER win', withConfig(async () => {
@@ -490,7 +490,7 @@ test('RSN linked later: no second title entry, role granted next sweep, title-of
   assert.strictEqual(b.log.length, 0, 'no duplicate title entry');
   await syncWinnerRoles(client, [e], linked);
   assert.ok(roleOf(members, '9'));
-  assert.ok(sent[0].content.includes('<@9>'));
+  assert.strictEqual(sent.length, 0, 'the grant posts no notice (Dec 25, 2026 ruling)');
   await champions.fileTitleOffs(client, [e], { ...linked, now: END + 14 * D });
   assert.deepStrictEqual(b.log[0].map((x) => [x.userId, x.n]), [['9', 'Remove']]);
   assert.deepStrictEqual(e.ccTitleOff, ['9']);
@@ -614,15 +614,15 @@ test('departed RSN winner: no title-off entry at +14d', withConfig(async () => {
 }));
 
 test('role sync never chases a departed winner for their RSN link', withConfig(async () => {
-  const { client, deps, sent } = setup([], ['2']); // Foo (1) linked but not in the server; Ghost unlinked
+  const { members, client, deps, sent } = setup([], ['2']); // Foo (1) linked but not in the server; Ghost unlinked
   const e = mk(1, END, ['Foo', 'Ghost', 'Bar']);
   const gone = { userIds: new Set(['1']), rsns: new Set(['ghost']) };
   await syncWinnerRoles(client, [e], { ...deps, gone, now: END + D });
-  assert.strictEqual(sent.length, 1, 'the grant to Bar still posts');
-  assert.ok(sent[0].content.includes('<@2>'), sent[0].content);
-  assert.ok(!sent[0].content.includes('chase the RSN link'), sent[0].content);
-  assert.ok(!sent[0].content.includes('Ghost'), sent[0].content);
-  assert.ok(!sent[0].content.includes('not in the server'), sent[0].content);
+  assert.ok(roleOf(members, '2'), 'the grant to Bar still lands');
+  // No notice posts at all since Dec 25, 2026, so no chase line
+  // can name the departed winner either; the departed gate on the
+  // title filings keeps its own pins above.
+  assert.strictEqual(sent.length, 0, 'no notice posts, so nothing chases anyone');
 }));
 
 (async () => {

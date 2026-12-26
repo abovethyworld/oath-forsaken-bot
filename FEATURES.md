@@ -266,18 +266,24 @@ or a removal opens a case with a full snapshot; the link parks inside the
 case; rejoining restores standing, link, roles, and rank eligibility, and
 the return lands on the same case card as a Returned section. Jobs:
 leaver-close (6h), leaver-reconcile (daily), case-cards (12h). Standing
-Watch entries and case cards post in Discord's new card style
-(Components V2, Dec 24, 2026): each post is a house-red container
-carrying its words as text (the Standing Watch title and the case
-card's name line as the heading), the Standing Watch Record and
-Dismiss buttons inside the frame; a pre-style post is replaced once
-at its next refresh, and an open case card whose post reads gone is
-reposted once and repointed. A settled case card (every leg proven,
-or the case closed, with no unproven return leg) never stands in
-the thread: its post comes down at the next card pass and no path
-reposts it - the record stays in the card store and the tombstone,
-and a return reopens the card while its return legs are unproven
-(Dec 25, 2026 fix).
+Watch entries post in Discord's new card style (Components V2,
+Dec 24, 2026): each post is a house-red container carrying its
+words as text (the Standing Watch title as the heading), the
+Standing Watch Record and Dismiss buttons inside the frame; a
+pre-style post is replaced once at its next refresh. Case cards
+post nowhere (Dec 25, 2026 ruling): the record in the card store
+is the surface - the legs are the bot's own bookkeeping, and no
+staff thread carries the card. A card post left standing from
+before the ruling comes down at the next card pass, wherever it
+stands, and no path posts one again; the case still closes on
+the record and archives to its tombstone on the day-7 sweep. A
+leg that goes Stuck posts its one no-ping Bot Health entry per
+spell, naming the leg and its owner. The restore offers post in
+the Leaver cases thread under the staff hub (config `leavers`:
+found by name or created once) - an offer stands in a staff
+thread because a person takes its Restore tap - never the CC
+Rank Checklist thread, which holds only the checklist panel and
+its alert posts (Dec 25, 2026 thread fix).
 
 ### 9. WOM Sync (drift watch)
 Files: `src/wom-sync/wom-sync-alerts.js`, `src/wom-sync/rename-watch.js`
@@ -347,13 +353,16 @@ the new card style the same way: the checklist card picture in a
 red container, the checklist words as container text when the card
 service is down, and the same named Done/Hold, paging, and Clear
 All buttons under a divider; a pre-style post is replaced once at
-the first refresh. The checklist post and the "How to Use the CC
-Checklist" post land as a pair: any pass that creates or replaces
-the checklist post posts the how-to (its words frozen) immediately
-after it in the same pass, the panel record tracks both ids
-(messageId and howToMessageId), a replace pass takes the old pair
-down first so the thread never stacks a second how-to, and a pass
-that only edits the standing post leaves the how-to untouched.
+the first refresh. The checklist post stands alone: the "How to
+Use the CC Checklist" post that landed under it as a pair from
+Dec 24, 2026 was retired the next night (standing information
+with no staff action on it does not stand in a working thread),
+and every refresh takes a standing how-to down - the tracked id
+or any copy recognised by its frozen words - and clears the
+record's howToMessageId; no pass posts one again. The winner
+role sync in `src/competitions/champions.js` posts nothing
+either: its grants and removals are the bot's own record-keeping
+and live in the comp records, not in the checklist thread.
 The Quiet Roster post (`src/staff/quiet-roster.js`) stands in the
 new card style the same way: the roster card picture in a red
 container, the roster words as container text when the card

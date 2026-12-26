@@ -626,23 +626,25 @@ async function reconcileEntryResolution(guild) {
   }
 }
 
-// ---- The how-to pair (Dec 24, 2026) -----------------------------------
-// The checklist post and the "How to Use the CC Checklist" post land
-// as a pair (owner's ruling, Dec 24, 2026: the two need to be sent
-// at the same time, or the thread gets the annoying timestamp break
-// between them). Any pass that creates or replaces the checklist post posts
-// the how-to in the same pass, immediately after it; a pass that
-// only edits the standing checklist post leaves the how-to
-// untouched. The pair moves as one unit: the panel record tracks
-// both ids (messageId and howToMessageId, kept the way the store's
-// other keys are kept), a replace pass takes the old pair down
-// before the new pair lands, and the thread never stacks a second
-// how-to copy.
+// ---- The how-to (Dec 24, 2026 pair; removed Dec 25, 2026) --------------
+// The checklist post and the "How to Use the CC Checklist" post
+// landed as a pair from Dec 24, 2026 (the two sent at the same
+// time, the how-to immediately after the checklist, the panel
+// record tracking both ids). The owner reversed that the next
+// night: the how-to is standing information with no staff action
+// on it, the CC Updaters who run the flow know it, and a working
+// thread holds work - so the how-to comes out and the checklist
+// post stands alone. Every refresh now takes a standing how-to
+// down (the tracked id, and any copy the thread scan recognises
+// by its words) and clears the record's howToMessageId; no pass
+// posts one again.
 //
-// THE HOW-TO'S WORDS ARE FROZEN: the title, body, and colour below
-// are the standing card's, read from the live post (1585850275405758588,
-// the plain embed copy standing under the converted checklist post
-// 1585838724632154323 in the checklist thread). Do not rewrite a word.
+// THE HOW-TO'S WORDS ARE FROZEN: the title, body, and colour
+// below are the standing card's, read from the live post
+// (1585850275405758588, the plain embed copy that stood under the
+// converted checklist post 1585838724632154323 in the checklist
+// thread). They stay as the recognition shape the take-down scan
+// matches on. Do not rewrite a word.
 const HOWTO_TITLE = '⛧ How to Use the CC Checklist ⛧';
 const HOWTO_COLOR = 0x6B080E;
 // The ping line names the CC Updater role through the config
@@ -650,6 +652,9 @@ const HOWTO_COLOR = 0x6B080E;
 // words are the frozen words, byte for byte.
 const HOWTO_DESCRIPTION = `When someone ranks up in Discord, they get added here automatically.\n\n**What to do:**\n⛧ Update their rank in the in-game clan chat\n⛧ Press the ✅ button with their number\n\n**Buttons:**\n✅ - Done, you updated them in-game\n⏸️ - Hold, skip this one for now\n◀️ ▶️ - Flip through pages\n🗑️ Clear All - Wipe the whole list (asks first)\n\n**Pings:**\n<@&${CC_UPDATER_ROLE_ID}> gets pinged when someone is added. The ping deletes itself when you press ✅.`;
 
+// The payload builder stays as the record of the frozen words
+// (the take-down scan recognises a standing copy by them);
+// nothing posts it any more (Dec 25, 2026 ruling).
 function buildHowToPayload() {
   const embed = new EmbedBuilder()
     .setTitle(HOWTO_TITLE)
@@ -681,8 +686,7 @@ function fetchedMessages(coll) {
 
 // Best-effort scan of the thread's recent posts for how-to copies.
 // A failed scan reads as no copies found: the tracked id is still
-// taken down by the replace pass, and a scan failure never blocks or
-// duplicates the pair.
+// taken down, and a scan failure never blocks the refresh.
 async function findHowToMessages(channel) {
   try {
     const coll = await channel.messages.fetch({ limit: 50 });
@@ -692,22 +696,29 @@ async function findHowToMessages(channel) {
   }
 }
 
-// The message standing immediately after the checklist post, for the
-// adoption check: the oldest message newer than the checklist post.
-// Null when nothing can be told (no accessor, a failed fetch, or no
-// newer message) - adoption then simply waits for a later pass.
-async function messageAfter(channel, messageId) {
+// Take every standing how-to out of the thread (Dec 25, 2026
+// ruling): the tracked id from the panel record and any copy the
+// content scan recognises, tracked or not. The record's
+// howToMessageId clears, so the field reads null from here on.
+// Best-effort by design: a failed delete is logged and the next
+// refresh retries; the take-down never blocks the panel pass.
+async function removeHowToPosts(channel) {
   try {
-    const coll = await channel.messages.fetch({ after: messageId, limit: 5 });
-    let best = null;
-    for (const m of fetchedMessages(coll)) {
-      if (!m || !m.id) continue;
-      if (BigInt(m.id) <= BigInt(messageId)) continue;
-      if (!best || BigInt(m.id) < BigInt(best.id)) best = m;
+    const data = load();
+    const ids = new Set();
+    if (data.howToMessageId) ids.add(String(data.howToMessageId));
+    for (const m of await findHowToMessages(channel)) ids.add(String(m.id));
+    for (const id of ids) {
+      if (data.messageId && id === String(data.messageId)) continue;
+      const old = await safeFetch(channel.messages.fetch(id), 'cc-checklist how-to take-down');
+      if (old) await old.delete().catch((e) => console.error('[cc-checklist] how-to delete failed:', e.message));
     }
-    return best;
-  } catch {
-    return null;
+    if (data.howToMessageId) {
+      const fresh = load();
+      if (fresh.howToMessageId) { fresh.howToMessageId = null; save(fresh); }
+    }
+  } catch (err) {
+    console.error('[cc-checklist] how-to take-down failed:', err.message);
   }
 }
 
@@ -717,9 +728,14 @@ async function messageAfter(channel, messageId) {
 // every skipped refresh report as OK (Dec 15, 2026, review B17).
 async function refreshChecklist(guild) {
   await reconcileEntryResolution(guild);
-  const data = load();
   const channel = await getChecklistThread(guild);
   if (!channel) return false;
+  // The how-to comes out of the working thread (Dec 25, 2026
+  // ruling): every refresh takes any standing copy down first,
+  // so the panel pass below always works in a thread that holds
+  // only checklist work.
+  await removeHowToPosts(channel);
+  const data = load();
 
   // Clamp the saved page into range so a stale page value cannot render a blank panel
   const totalPages = Math.ceil(data.entries.length / PER_PAGE);
@@ -755,58 +771,19 @@ async function refreshChecklist(guild) {
           }
         } else {
           await res.value.edit(payload).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
-          // Adoption (Dec 24, 2026): a refresh that does not replace
-          // the post leaves the pair untouched - the one exception is
-          // recording a standing pair the record does not track yet.
-          // When the record holds no how-to id and the post standing
-          // immediately under the checklist is the how-to, its id is
-          // recorded, so the pair the thread already holds is adopted
-          // rather than duplicated by a later replace pass.
-          if (!data.howToMessageId) {
-            const next = await messageAfter(channel, data.messageId);
-            if (next && isHowToMessage(next)) {
-              const fresh = load();
-              if (!fresh.howToMessageId && fresh.messageId === data.messageId) {
-                fresh.howToMessageId = next.id;
-                save(fresh);
-              }
-            }
-          }
           return true;
         }
       }
     }
-    // The pair lands together (Dec 24, 2026): this pass creates or
-    // replaces the checklist post - a first post, the recovery for a
-    // hand-deleted post, or the replacement for a pre-style post just
-    // deleted above - so the old how-to comes down first and the new
-    // how-to goes up immediately after the new checklist post. The
-    // take-down covers the tracked how-to id and any how-to copy the
-    // thread scan finds (an untracked standing copy included), so no
-    // replace pass ever stacks a second how-to. A how-to deleted by
-    // hand is restored here, on the next replace pass, the same way.
-    const oldHowToIds = new Set();
-    if (data.howToMessageId) oldHowToIds.add(String(data.howToMessageId));
-    for (const m of await findHowToMessages(channel)) oldHowToIds.add(String(m.id));
-    for (const id of oldHowToIds) {
-      if (data.messageId && id === String(data.messageId)) continue;
-      const old = await safeFetch(channel.messages.fetch(id), 'cc-checklist how-to take-down');
-      if (old) await old.delete().catch((e) => console.error('[cc-checklist] old how-to delete failed:', e.message));
-    }
-    // No existing message (or the pre-style post was just deleted), post a new pair
+    // No existing message (or the pre-style post was just
+    // deleted): the checklist post lands alone (Dec 25, 2026 -
+    // the how-to pair is retired; removeHowToPosts above already
+    // took any standing how-to down, and no new one posts).
     const msg = await channel.send(payload);
-    let howToMsg = null;
-    try {
-      howToMsg = await channel.send(buildHowToPayload());
-    } catch (err) {
-      // The checklist post stands; the record keeps no how-to id, so
-      // a later replace pass lands the pair again.
-      console.error('[cc-checklist] how-to post failed:', err.message);
-    }
     // Reload before saving so entry changes made during the send are not clobbered
     const fresh = load();
     fresh.messageId = msg.id;
-    fresh.howToMessageId = howToMsg ? howToMsg.id : null;
+    fresh.howToMessageId = null;
     save(fresh);
     if (pinNew && typeof msg.pin === 'function') {
       await msg.pin().catch((e) => console.error('[cc-checklist] pin failed:', e.message));

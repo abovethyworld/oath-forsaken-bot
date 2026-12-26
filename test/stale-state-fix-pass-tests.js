@@ -45,6 +45,17 @@ const thread = {
   send: async (m) => { sends.push(m); return { id: `m${sends.length}`, edit: async () => {}, delete: async () => {} }; },
   messages: { fetch: async () => { const e = new Error('Unknown Message'); e.code = 10008; throw e; } },
 };
+// The leaver thread door (Dec 25, 2026) finds its thread by
+// name under its parent instead of borrowing the checklist
+// thread id: in this fake world the one thread is its own
+// parent, and its thread list holds itself under the leaver
+// thread's name, so the door resolves to the same fake thread
+// every other surface uses.
+thread.name = 'Leaver cases';
+thread.threads = {
+  fetchActive: async () => ({ threads: new Map([[thread.id, thread]]) }),
+  fetchArchived: async () => ({ threads: new Map() }),
+};
 const womPath = require.resolve('../src/cards/wom');
 require.cache[womPath] = {
   id: womPath, filename: womPath, loaded: true,

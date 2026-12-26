@@ -283,22 +283,6 @@ function matchWinners(entry, owners, norm) {
   return { matched, unmatched };
 }
 
-// Staff notice in the CC Rank Checklist thread (never Staff-Chat, never a
-// public announcement). Failure to reach the thread logs and carries on.
-async function postStaffNotice(client, content, deps) {
-  try {
-    const thread = deps && deps.getThread
-      ? await deps.getThread()
-      : await require('../utils').needChannel(client, config.ccChecklist && config.ccChecklist.threadId, 'cc-checklist thread');
-    if (!thread) { console.log(`Champions: staff notice not posted (thread unavailable): ${content}`); return false; }
-    await thread.send({ content, allowedMentions: { parse: [] } });
-    return true;
-  } catch (err) {
-    console.error('Champions: staff notice failed:', err.message);
-    return false;
-  }
-}
-
 const ROLE_DAYS = 42; // winner role window, from the comp's end
 const TITLE_DAYS = 14; // clan chat title window, from the comp's end
 
@@ -313,8 +297,6 @@ function endMs(entry) {
   return Number.isFinite(t) ? t : null;
 }
 
-const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
-
 // Recorded entries of one kind that carry winners and a readable end.
 function entriesOfKind(recorded, wk) {
   return recorded.filter((c) => c && wk.re.test(c.title || '') && (c.perMetric || (c.winners && c.winners[0])) && endMs(c) != null);
@@ -328,15 +310,21 @@ function entriesOfKind(recorded, wk) {
 // someone with several wins stays in until their LATEST win lapses. Grants
 // to desired holders lacking the role, removes from holders not desired
 // (window lapsed, or never a recorded winner), and acts only on
-// differences, so a repeat run with the same data changes and posts
-// nothing. One plain staff notice per kind goes to the checklist thread
-// when roles were granted or removed (lapse removals included) or a winner
-// RSN has no linked account (that last one once per RSN per comp, kept on
-// the entry as unmatchedNotified). A winner with no link simply waits: the
-// holders are derived fresh each sweep, so the grant happens once the link
-// exists and the window is still open. Time comes from deps.now (default
-// Date.now()). Needs the client; without it, or without config, this skips
-// quietly. Never throws. `deps` is a test seam.
+// differences, so a repeat run with the same data changes
+// nothing. The sync posts nothing anywhere (Dec 25, 2026 ruling:
+// it used to post one plain record notice per kind to the CC Rank
+// Checklist thread - grants, lapse removals, and winners with no
+// linked account. The notice was a record with no staff action on
+// it, duplicating the checklist entries the title filings carry,
+// and a working thread holds work. Role changes log to the
+// console; the grant record lives in the comp records and the
+// winner's own records; an unlinked winner's in-game title still
+// files as an RSN checklist entry through fileTitleSets.) A
+// winner with no link simply waits: the holders are derived
+// fresh each sweep, so the grant happens once the link exists
+// and the window is still open. Time comes from deps.now
+// (default Date.now()). Needs the client; without it, or without
+// config, this skips quietly. Never throws. `deps` is a test seam.
 async function syncWinnerRoles(client, recorded, deps = {}) {
   try {
     if (!client || !Array.isArray(config.winnerRoles) || !config.winnerRoles.length) return;
@@ -349,33 +337,20 @@ async function syncWinnerRoles(client, recorded, deps = {}) {
     if (!owners) { await linksGuardTrip(client, 'winner role sync'); return; }
     const norm = normOf(deps);
     const now = nowOf(deps);
-    const gone = goneIndex(deps);
-    const save = deps.save || (() => atomicWrite(CHAMPIONS_FILE, recorded));
     for (const wk of winnerKinds()) {
       const role = wk.roleId && guild.roles.cache.get(wk.roleId);
       if (!role) continue;
       const entries = entriesOfKind(recorded, wk);
       if (!entries.length) continue;
-      const wins = new Map(); // userId -> [{ entry, end }] over every recorded win
       const open = new Map(); // userId -> latest open-window win
-      const unmatchedByEntry = new Map(); // entry -> RSNs to report
       for (const entry of entries) {
         const end = endMs(entry);
         const isOpen = now >= end && now < end + ROLE_DAYS * DAY_MS;
-        const { matched, unmatched } = matchWinners(entry, owners, norm);
-        for (const userId of matched.keys()) {
-          if (!wins.has(userId)) wins.set(userId, []);
-          wins.get(userId).push({ entry, end });
-          if (isOpen && (!open.has(userId) || end > open.get(userId).end)) open.set(userId, { entry, end });
-        }
         if (!isOpen) continue;
-        // Departed gate: a winner who has left is never chased for
-        // their RSN link - there is nobody to link (Dec 9, 2026).
-        const list = [...unmatched].filter((r) => !goneRsn(gone, norm, r));
-        for (const [userId, rsn] of matched) {
-          if (!members.has(userId) && !goneUser(gone, userId)) list.push(`${rsn} (linked, not in the server)`);
+        const { matched } = matchWinners(entry, owners, norm);
+        for (const userId of matched.keys()) {
+          if (!open.has(userId) || end > open.get(userId).end) open.set(userId, { entry, end });
         }
-        if (list.length) unmatchedByEntry.set(entry, list);
       }
       const given = [];
       const removed = [];
@@ -392,31 +367,9 @@ async function syncWinnerRoles(client, recorded, deps = {}) {
           console.error(`Champions: winner role change failed for ${m.id}:`, err.message);
         }
       }
-      const fresh = []; // [entry, [rsns]]
-      for (const [entry, list] of unmatchedByEntry) {
-        const seen = new Set(entry.unmatchedNotified || []);
-        const add = list.filter((u) => !seen.has(u));
-        if (add.length) fresh.push([entry, add]);
-      }
-      if (!given.length && !removed.length && !fresh.length) continue;
-      const lines = [`${role.name} update.`];
-      for (const id of given) {
-        const w = open.get(id);
-        lines.push(`Given to <@${id}> for "${w.entry.title}". Held for 6 weeks, until ${isoDay(w.end + ROLE_DAYS * DAY_MS)}.`);
-      }
-      for (const id of removed) {
-        const last = (wins.get(id) || []).sort((a, b) => b.end - a.end)[0];
-        lines.push(last
-          ? `Removed from <@${id}>: the 6 weeks ended (last win: "${last.entry.title}", ${isoDay(last.end + ROLE_DAYS * DAY_MS)}).`
-          : `Removed from <@${id}>: not a recorded winner.`);
-      }
-      for (const [entry, add] of fresh) {
-        lines.push(`No linked Discord account for: ${add.join(', ')} ("${entry.title}"). Please chase the RSN link.`);
-      }
-      if (await postStaffNotice(client, lines.join('\n'), deps) && fresh.length) {
-        for (const [entry, add] of fresh) entry.unmatchedNotified = [...(entry.unmatchedNotified || []), ...add];
-        try { save(); } catch (err) { console.error('Champions: could not save notice state:', err.message); }
-      }
+      // No staff notice posts for any of this (Dec 25, 2026
+      // ruling, see the header): the changes above are the bot's
+      // own record-keeping, logged line by line as they land.
     }
   } catch (err) {
     console.error('Champions: winner roles skipped:', err.message);

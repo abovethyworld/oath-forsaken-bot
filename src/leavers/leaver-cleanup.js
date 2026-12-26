@@ -49,12 +49,12 @@
 // was finished when the person left (owner ruling, Dec 21, 2026).
 const fs = require('fs');
 const path = require('path');
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, AuditLogEvent } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, AuditLogEvent, ChannelType } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
 const events = require('../events');
 const { atomicWrite } = require('../store');
-const { safeFetch, isStaff, needChannel, DAY_MS } = require('../utils');
+const { safeFetch, isStaff, needChannel, deleteThreadNotification, DAY_MS } = require('../utils');
 const { loadLinks } = require('../membership');
 const { addEntry: addCcEntry, removeEntriesForUser } = require('../cc-checklist');
 const { recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('./departed');
@@ -200,16 +200,65 @@ function restoreRow(userId) {
   );
 }
 
-async function postToChecklist(client, payload) {
-  const threadId = config.ccChecklist && config.ccChecklist.threadId;
-  if (!threadId || !client) return false;
-  const channel = await needChannel(client, threadId, 'leaver-cleanup checklist thread');
-  if (!channel || typeof channel.send !== 'function') return false;
+// The restore offers post in the Leaver cases thread (Dec 25,
+// 2026 ruling): the CC Rank Checklist thread is for rank updates
+// only, and an offer is part of the case, not the checklist. An
+// offer stands in a staff thread because a person takes its
+// Restore tap - the case cards themselves post nowhere, their
+// record is the surface. The thread is found by name under the
+// staff hub or created once (the house find-or-create shape, as
+// the reminder panel's threads use); nothing remembers its id,
+// the name is the address.
+async function ensureLeaverThread(client) {
   try {
-    await channel.send({ allowedMentions: { parse: [] }, ...payload });
+    if (!client) return null;
+    const threadId = config.leavers && config.leavers.threadParentChannelId;
+    if (!threadId) return null;
+    const parent = await needChannel(client, threadId, 'leaver thread parent');
+    if (!parent || !parent.threads) return null;
+    const name = (config.leavers && config.leavers.threadName) || 'Leaver cases';
+    let found = null;
+    try {
+      const active = await parent.threads.fetchActive();
+      found = [...active.threads.values()].find((t) => t.name === name) || null;
+    } catch { /* fall through to archived */ }
+    if (!found) {
+      try {
+        const archived = await parent.threads.fetchArchived({ limit: 100 });
+        found = [...archived.threads.values()].find((t) => t.name === name) || null;
+      } catch { /* fall through to create */ }
+    }
+    if (!found) {
+      try {
+        found = await parent.threads.create({
+          name,
+          autoArchiveDuration: 10080,
+          type: ChannelType.PublicThread,
+          reason: 'Leaver restore offers',
+        });
+        await deleteThreadNotification(parent, found).catch(() => {});
+      } catch (e) {
+        console.error(`${TAG} could not create the leaver thread:`, e.message);
+        return null;
+      }
+    }
+    if (found && found.archived) { try { await found.setArchived(false); } catch { /* the next pass retries */ } }
+    return found || null;
+  } catch (e) {
+    console.error(`${TAG} leaver thread ensure failed:`, e.message);
+    return null;
+  }
+}
+
+async function postToLeaverThread(client, payload) {
+  if (!client) return false;
+  const thread = await ensureLeaverThread(client);
+  if (!thread || typeof thread.send !== 'function') return false;
+  try {
+    await thread.send({ allowedMentions: { parse: [] }, ...payload });
     return true;
   } catch (err) {
-    console.error(`${TAG} checklist post failed:`, err.message);
+    console.error(`${TAG} leaver thread post failed:`, err.message);
     return false;
   }
 }
@@ -397,9 +446,10 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
     // A server leave announces itself with the checklist entry
     // alone (Dec 9, 2026 ruling - it mirrors a join entry). Only a
     // panel removal posts the paragraph + Restore button: that
-    // removal is a staff call and its undo stays a staff tap.
+    // removal is a staff call and its undo stays a staff tap. The
+    // offer posts in the Leaver cases thread (Dec 25, 2026).
     if (via === 'panel') {
-      const posted = await postToChecklist(client, { content: TEXT.openedPanel(name, rsns), components: [restoreRow(userId)] });
+      const posted = await postToLeaverThread(client, { content: TEXT.openedPanel(name, rsns), components: [restoreRow(userId)] });
       // That post IS this case's restore offer (fix pass, N2): stamp
       // it, so the startup reconcile never re-posts the offer.
       if (posted) stampOfferPosted(userId);
@@ -539,7 +589,7 @@ async function onMemberRejoin(client, member) {
     // A real rejoin is an event, not a boot: the offer posts for it
     // (once per rejoin), and the stamp then keeps the startup
     // reconcile from re-posting the same offer on later boots (N2).
-    const posted = await postToChecklist(client, {
+    const posted = await postToLeaverThread(client, {
       content: TEXT.rejoin(theCase.name || displayNameOf(member, member.id), theCase.rsns),
       components: [restoreRow(member.id)],
     });
@@ -894,7 +944,7 @@ async function reconcileMembership(client, guild, opts = {}) {
     const staffGated = c.openedBy === 'panel' || staffGatedKind(c.leaveKind);
     if (staffGated) {
       if (opts.offerPanel && !c.offerPostedAt) {
-        const posted = await postToChecklist(client, {
+        const posted = await postToLeaverThread(client, {
           content: TEXT.rejoin(c.name || displayNameOf(member, userId), c.rsns),
           components: [restoreRow(userId)],
         });

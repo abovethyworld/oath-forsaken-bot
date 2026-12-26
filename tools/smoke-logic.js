@@ -1442,6 +1442,15 @@ function sec(name) {
       send: async (opts) => { sentCl.push(opts); return { id: `cleanup-fake-${sentCl.length}` }; },
       messages: { fetch: async () => null },
     };
+    // The restore offers resolve their Leaver cases thread by
+    // name under the staff hub parent (Dec 25, 2026); this fake
+    // is every channel in the stub world, so it carries the
+    // parent's thread facade too, naming itself as that thread.
+    fakeThreadCl.name = 'Leaver cases';
+    fakeThreadCl.threads = {
+      fetchActive: async () => ({ threads: new Map([['cleanup-fake-thread', fakeThreadCl]]) }),
+      fetchArchived: async () => ({ threads: new Map() }),
+    };
     const leaverRolesCl = new Collection([[IRONCL, { id: IRONCL }], [INITIATECL, { id: INITIATECL }]]);
     const fakeLeaverCl = {
       id: UCL.leaver, displayName: 'Leaver', user: { username: 'leaver', bot: false },
