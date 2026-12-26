@@ -104,6 +104,7 @@ const {
   ChannelType,
   ContainerBuilder,
   EmbedBuilder,
+  FileBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
   MessageFlags,
@@ -1043,14 +1044,30 @@ async function relayToUser(client, userId, text, { guild, attachments } = {}) {
 // engine. A failed first send is tried once more with a plain line in
 // place of the embed, so a problem with the embed can never cost the
 // transcript (Dec 21, 2026). Throws when both sends fail.
+// The card is a Components V2 container, and Discord drops a
+// top-level file the card never references (Dec 26, 2026: the
+// Mod-Log close post said "Full transcript attached." and carried
+// no file, on every close since the card conversion). The file
+// therefore also rides inside the card as a File component
+// pointing at the upload, the same attachment:// pattern the
+// picture cards use for their galleries, so the one post carries
+// the card and the transcript together.
 async function sendTranscript(channel, { buildPayload, buildFile, username, userId }) {
+  let file = null;
+  const theFile = () => { if (!file) file = buildFile(); return file; };
   try {
-    await channel.send({ ...buildPayload(), files: [buildFile()], allowedMentions: { parse: [] } });
+    const payload = buildPayload();
+    const upload = theFile();
+    const container = payload && Array.isArray(payload.components) ? payload.components[0] : null;
+    if (container && typeof container.addFileComponents === 'function' && upload && upload.name) {
+      container.addFileComponents(new FileBuilder().setURL(`attachment://${upload.name}`));
+    }
+    await channel.send({ ...payload, files: [upload], allowedMentions: { parse: [] } });
   } catch (err) {
     console.error(`${TAG} transcript post failed for ${userId}, trying once more without the embed:`, err.message);
     await channel.send({
       content: `${TEXT.closedLogTitle}\n${username} (${userId}). Full transcript attached.`,
-      files: [buildFile()],
+      files: [theFile()],
       allowedMentions: { parse: [] },
     });
   }
