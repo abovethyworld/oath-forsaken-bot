@@ -1151,6 +1151,23 @@ function decisionLogPayload({ decision, type, label, userId, decidedByTag }) {
   return { content: `<@&${roleId}> ${text}`, allowedMentions: { users: [userId], roles: [roleId] } };
 }
 
+// The server nickname an approval sets, from the applicant's own
+// answers: "Nickname [First RSN]", capped at Discord's 32 chars
+// with the bracket kept whole. Owner rule (Dec 26, 2026): when the
+// chosen name is just the RSN (case aside), the nickname is the
+// RSN alone, spelled as the RSN answer gives it, no brackets.
+// Returns null when either answer is missing or blank.
+function approvalNickname(nicknameAnswer, rsnAnswer) {
+  const nick = String(nicknameAnswer || '').trim();
+  const firstRsn = String(rsnAnswer || '').split(/[,/]/)[0].trim();
+  if (!nick || !firstRsn) return null;
+  if (nick.toLowerCase() === firstRsn.toLowerCase()) return firstRsn;
+  const rsnPart = ` [${firstRsn}]`;
+  return nick.length + rsnPart.length > 32
+    ? nick.slice(0, 32 - rsnPart.length).trimEnd() + rsnPart
+    : nick + rsnPart;
+}
+
 async function handleDecision(interaction) {
   // customId: apply:approve:<userId>:<type>:<bracket> or apply:deny:<userId>:<type>:<bracket>
   const [, decision, userId, type, bracket] = interaction.customId.split(':');
@@ -1260,15 +1277,12 @@ async function handleDecision(interaction) {
     } catch (e) {
       console.error('[recruit.js] Membership record failed:', e.message);
     }
-    // Auto-nickname: "Nickname [RSN]" (all 3 application types)
+    // Auto-nickname: "Nickname [RSN]" (all 3 application types).
+    // Owner rule (Dec 26, 2026): when the chosen name is just the
+    // RSN, the nickname is the RSN alone, no brackets.
     if (appAnswers && appAnswers.nickname && appAnswers.rsn) {
-      const nick = String(appAnswers.nickname).trim();
-      const firstRsn = String(appAnswers.rsn).split(/[,/]/)[0].trim();
-      if (nick && firstRsn) {
-        const rsnPart = ` [${firstRsn}]`;
-        const newNick = nick.length + rsnPart.length > 32
-          ? nick.slice(0, 32 - rsnPart.length).trimEnd() + rsnPart
-          : nick + rsnPart;
+      const newNick = approvalNickname(appAnswers.nickname, appAnswers.rsn);
+      if (newNick) {
         await target.setNickname(newNick, 'Auto-nickname on approval').catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
       }
     }
@@ -1550,6 +1564,7 @@ module.exports = {
   stampStarterCard,
   repostApplicationPanel,
   buildApplyStatsEmbed,
+  approvalNickname,
   buildApplyStatsPayload,
   handleApplicantLeave,
   recoverIncompleteDecisions,
