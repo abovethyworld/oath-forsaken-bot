@@ -314,7 +314,14 @@ The panel re-renders when membership changes: the store fires its
 membership-change listener on every membership write, the panel
 answers with a debounced refresh sweep, and a server departure
 pokes the same refresh, so a removal leaves the panel at once
-instead of on the next cycle.
+instead of on the next cycle. Grouped ping posts clear as their
+people are handled (Dec 25, 2026): each post the sweep sends is
+recorded in the panel state, and every sweep reconciles the
+recorded posts against the live rows and contacted records - a
+person handled at or past the stage or mark a post announced (or
+no longer standing in the group it announced) comes off the post,
+a post left naming nobody is deleted, and standing posts sent
+before the record existed are adopted by the same reconcile.
 
 ### 11. Staff surfaces
 Panels: Staff Controls (`src/staff/staff-controls.js`, panel record

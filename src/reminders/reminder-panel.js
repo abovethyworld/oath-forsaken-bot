@@ -115,6 +115,29 @@
 // numbered "Mark contacted N" labels are gone from the cards and
 // the grouped pings alike: one button shape for the whole module.
 //
+// Ping post clearing (Dec 25, 2026, owner report "Does not delete
+// message when I remove one off"): a grouped ping post is a
+// worklist for one announcement, and it now lives only as long as
+// someone on it still needs the owner. Every grouped ping the
+// sweep sends is recorded in the state file (`pings`: the message
+// id, its thread, and per person the kind, the stage or mark the
+// post announced, the quiet spell for a gone-quiet entry, the
+// exact line the post prints for them, and their button name).
+// Each sweep then reconciles the recorded posts against the live
+// rows and the contacted records: a person comes off a post when
+// they stand handled at or past the level the post announced, or
+// when they no longer stand in the group the post announced (off
+// the list, or a gone-quiet spell that has moved on). A post
+// whose people are all off is deleted; a post with people left
+// is edited down to those people, lines and buttons alike. Posts
+// sent before this record existed are adopted by the same
+// reconcile: a scan of each panel thread reads any bot post in
+// the grouped-ping shape that is not yet recorded and takes it
+// into the record, so the clearing covers the standing posts too,
+// not just future ones. A fetch that fails without proving the
+// post gone keeps the record and retries next sweep; only a
+// proven-gone post drops out of the record.
+//
 // Presentation (Dec 10, 2026 spruce; Dec 11, 2026 restyle to the
 // CC Updater standard; Dec 15, 2026 rebuilt to the checklist's
 // exact shape, owner order "Make it like cc updater"): the panel is
@@ -696,6 +719,226 @@ function buildPingMessage(pings, lead, nameFor) {
   return `${TEXT.pingLead(lead)} ${items.join(' • ')}`;
 }
 
+// ---- Grouped ping posts: the clearing record ------------------------------
+// A grouped ping post (the stage ping in the Reminders thread, the
+// gone-quiet ping in the Gone Quiet thread) is recorded when the
+// sweep sends it: { id, thread: 'reminders' | 'gq', people:
+// [{ kind, userId, stage, spell, text, name }] }, where `stage` is
+// the stage the post announced for that person (their gone-quiet
+// mark for a 'gq' entry), `spell` is a gone-quiet entry's quiet
+// spell at send time (null for stage entries), `text` is the exact
+// line the post prints for them, and `name` their button label.
+// The reconcile below keeps each post naming only the people who
+// still need the owner for that announcement.
+
+// The most ping posts the record holds. Crossings are rare (a
+// person pings once per stage or spell mark), so the cap is a
+// safety valve, not a working limit; the adoption scan re-finds a
+// post the record dropped while it still stands in its thread.
+const MAX_TRACKED_PING_POSTS = 100;
+
+function trackPingPost(state, record) {
+  if (!record || !record.id || !Array.isArray(record.people) || !record.people.length) return;
+  state.pings = [...(Array.isArray(state.pings) ? state.pings : []), record]
+    .slice(-MAX_TRACKED_PING_POSTS);
+}
+
+// Whether one person named on a ping post is done with that post:
+// handled at or past the level the post announced for them, or no
+// longer standing in the group the post announced. `rows` are the
+// UNFILTERED rows from loadRows; `contacted` the contacted store.
+// A gone-quiet entry is handled only by a record for the spell the
+// post announced (the same scope newGoneQuietPings applies); a row
+// still listed under a newer spell means the announced spell is
+// over, and the new spell's crossings get their own posts. Pure.
+function pingPersonResolved(person, rows, contacted) {
+  if (!person || !rows) return true;
+  if (person.kind === 'gq') {
+    const row = (rows.goneQuiet || []).find((r) => r.userId === person.userId);
+    if (!row) return true;
+    if (person.spell && row.spell !== person.spell) return true;
+    const rec = contacted && typeof contacted === 'object' ? contacted[contactKey('gq', person.userId)] : null;
+    return !!(rec && Number.isFinite(rec.stage) && rec.stage >= person.stage
+      && (!person.spell || rec.spell === person.spell));
+  }
+  const list = person.kind === 'na' ? rows.notApplied : rows.guests;
+  const row = (list || []).find((r) => r.userId === person.userId);
+  if (!row) return true;
+  return contactedStage(contacted, contactKey(person.kind, person.userId)) >= person.stage;
+}
+
+// The people a ping post still names after a reconcile: the ones
+// not done with it. Pure.
+function remainingPingPeople(record, rows, contacted) {
+  return ((record && record.people) || []).filter((p) => !pingPersonResolved(p, rows, contacted));
+}
+
+// A ping post's content rebuilt from the people who remain on it:
+// the same lead and the same per-person lines the sweep sent,
+// minus the people who came off. Pure.
+function buildPingPostContent(record, people, lead) {
+  if (!record || !lead || !people || !people.length) return null;
+  const items = people.map((p) => p.text);
+  return record.thread === 'gq'
+    ? `${TEXT.goneQuietPingLead(lead)} ${items.join(' • ')}`
+    : `${TEXT.pingLead(lead)} ${items.join(' • ')}`;
+}
+
+// Read one standing message back into a ping record, or null when
+// the message is not a grouped ping post. The caller passes plain
+// data ({ id, thread, content, buttons: [{ customId, label }] })
+// plus the ids the parse needs: the post must be addressed to the
+// owner with the grouped lead for its thread, carry one Mark
+// contacted button per person, and print exactly one line per
+// button in button order, each line ending in the level it
+// announced ("(not applied, day 7)", "(Member, 30 days quiet)").
+// A gone-quiet entry's spell is left null here: the reconcile
+// fills it from the person's current row or contacted record, the
+// only places the spell still stands. Pure.
+function parsePingPost(msg, { botId, owner }) {
+  if (!msg || !msg.id || !owner) return null;
+  const content = typeof msg.content === 'string' ? msg.content : '';
+  const lead = `<@${owner}> `;
+  if (!content.startsWith(lead)) return null;
+  const rest = content.slice(lead.length);
+  let thread = null;
+  let body = null;
+  if (msg.thread === 'gq' && rest.startsWith('Gone quiet: ')) {
+    thread = 'gq';
+    body = rest.slice('Gone quiet: '.length);
+  } else if (msg.thread === 'reminders' && rest.startsWith('New reminders: ')) {
+    thread = 'reminders';
+    body = rest.slice('New reminders: '.length);
+  } else {
+    return null;
+  }
+  const buttons = (msg.buttons || []).filter((b) => b && typeof b.customId === 'string');
+  const items = body.split(' • ');
+  if (!buttons.length || items.length !== buttons.length) return null;
+  const people = [];
+  for (let i = 0; i < buttons.length; i += 1) {
+    const m = /^remind:contact:(na|guest|gq):(\d+)$/.exec(buttons[i].customId);
+    if (!m) return null;
+    const kind = m[1];
+    if (thread === 'gq' ? kind !== 'gq' : kind === 'gq') return null;
+    const text = items[i];
+    const stageMatch = kind === 'gq'
+      ? /, (\d+) days quiet\)$/.exec(text)
+      : /, day (\d+)\)$/.exec(text);
+    if (!stageMatch) return null;
+    people.push({
+      kind,
+      userId: m[2],
+      stage: Number(stageMatch[1]),
+      spell: null,
+      text,
+      name: typeof buttons[i].label === 'string' && buttons[i].label ? buttons[i].label : null,
+    });
+  }
+  return { id: msg.id, thread, people };
+}
+
+// Bring the recorded ping posts up to date with the live rows and
+// the contacted records, and adopt any standing grouped ping the
+// record does not hold yet (posts sent before the record existed,
+// or lost from it). A post whose people are all done with it is
+// deleted; a post with people left is edited down to them, lines
+// and buttons alike. A fetch that fails without proving the post
+// gone keeps its record untouched and retries next sweep - the
+// Dec 12, 2026 rule from the panel class fix. Runs inside the
+// sweep, so a Mark contacted tap (which ends in a sweep) clears
+// the tap's own post in the same pass. Mutates state.pings.
+async function reconcilePingPosts({ state, rows, thread, gqThread }) {
+  const owner = ownerId();
+  const botId = thread && thread.client && thread.client.user ? thread.client.user.id : null;
+  const threads = { reminders: thread || null, gq: gqThread || null };
+  state.pings = Array.isArray(state.pings) ? state.pings : [];
+
+  // Adoption: scan each panel thread for a grouped ping post the
+  // record does not hold. The card posts never parse (their
+  // content is empty), and the two card ids are excluded by id as
+  // well, so only true ping posts are taken in.
+  if (owner && botId) {
+    const tracked = new Set(state.pings.map((r) => r.id));
+    for (const [name, th] of Object.entries(threads)) {
+      if (!th) continue;
+      let recent = null;
+      try {
+        recent = await th.messages.fetch({ limit: 25 });
+      } catch (err) {
+        console.warn(`${TAG} ping post scan failed in the ${name} thread:`, err.message);
+        continue;
+      }
+      for (const msg of recent.values()) {
+        if (!msg || msg.author?.id !== botId) continue;
+        if (tracked.has(msg.id) || msg.id === state.messageId || msg.id === state.messageIdGq) continue;
+        const buttons = [];
+        for (const row of msg.components || []) {
+          for (const c of row.components || []) {
+            if (c.customId) buttons.push({ customId: c.customId, label: c.label || null });
+          }
+        }
+        const record = parsePingPost(
+          { id: msg.id, thread: name, content: msg.content || '', buttons },
+          { botId, owner },
+        );
+        if (!record) continue;
+        // A gone-quiet entry's spell: the person's current row
+        // when they still stand in the spell the post announced,
+        // else their contacted record's spell, else null (the
+        // resolved check then leans on the record alone).
+        for (const person of record.people) {
+          if (person.kind !== 'gq') continue;
+          const row = (rows.goneQuiet || []).find((r) => r.userId === person.userId);
+          const rec = state.contacted && state.contacted[contactKey('gq', person.userId)];
+          person.spell = (row && row.spell) || (rec && rec.spell) || null;
+        }
+        trackPingPost(state, record);
+        tracked.add(record.id);
+      }
+    }
+  }
+
+  const target = pingTarget();
+  const kept = [];
+  for (const record of state.pings) {
+    const th = threads[record.thread];
+    if (!th) { kept.push(record); continue; }
+    const remaining = remainingPingPeople(record, rows, state.contacted);
+    if (remaining.length === record.people.length) { kept.push(record); continue; }
+    const res = await safeFetchResult(th.messages.fetch(record.id), 'reminder ping post');
+    if (res.error && !res.gone) {
+      // Transient fetch failure: keep the record as it stands.
+      kept.push(record);
+      continue;
+    }
+    if (!res.value) continue; // proven gone: the record drops with it
+    if (!remaining.length) {
+      try {
+        await res.value.delete();
+      } catch (err) {
+        console.error(`${TAG} ping post delete failed:`, err.message);
+        kept.push(record);
+      }
+      continue;
+    }
+    const content = target ? buildPingPostContent(record, remaining, target.lead) : null;
+    if (!content) { kept.push(record); continue; }
+    try {
+      await res.value.edit({
+        content,
+        components: buildContactRows(remaining.map((p) => ({ kind: p.kind, userId: p.userId, name: p.name }))),
+        allowedMentions: target.allowedMentions,
+      });
+      kept.push({ ...record, people: remaining });
+    } catch (err) {
+      console.error(`${TAG} ping post edit failed:`, err.message);
+      kept.push(record);
+    }
+  }
+  state.pings = kept;
+}
+
 // ---- State --------------------------------------------------------------
 function loadState() {
   // B20 policy (Dec 16, 2026, security hunt B-6): a corrupt state
@@ -722,12 +965,16 @@ function loadState() {
       pinged: raw.pinged && typeof raw.pinged === 'object' ? raw.pinged : {},
       contacted: raw.contacted && typeof raw.contacted === 'object' ? raw.contacted : {},
       goneQuiet: raw.goneQuiet && typeof raw.goneQuiet === 'object' ? raw.goneQuiet : {},
+      // The grouped ping posts the sweep has sent and not yet
+      // cleared (Dec 25, 2026, the ping post clearing): one record
+      // per post, { id, thread, people } - see the header note.
+      pings: Array.isArray(raw.pings) ? raw.pings : [],
     };
   }
   return {
     threadId: null, threadIdGq: null, messageId: null, sig: null, page: 0,
     messageIdGq: null, sigGq: null, pageGq: 0,
-    pinged: {}, contacted: {}, goneQuiet: {},
+    pinged: {}, contacted: {}, goneQuiet: {}, pings: [],
   };
 }
 
@@ -745,6 +992,7 @@ function saveState(state) {
     pinged: state.pinged || {},
     contacted: state.contacted || {},
     goneQuiet: state.goneQuiet || {},
+    pings: Array.isArray(state.pings) ? state.pings : [],
   });
 }
 
@@ -1163,13 +1411,14 @@ async function sweepReminders(client) {
     // the live member is only the fallback for a row without one.
     const rowById = new Map();
     for (const r of [...rows.notApplied, ...rows.guests]) rowById.set(r.userId, r);
-    const content = buildPingMessage(pings, target.lead, (id) => {
+    const pingNameFor = (id) => {
       const row = rowById.get(id);
       if (row && row.name) return row.name;
       if (row && row.rsn) return row.rsn;
       const member = members.get(id);
       return member ? (member.displayName || member.user.username) : id;
-    });
+    };
+    const content = buildPingMessage(pings, target.lead, pingNameFor);
     const seen = new Set();
     const people = [];
     // The ping's buttons are named like the cards' buttons: the
@@ -1180,7 +1429,24 @@ async function sweepReminders(client) {
       people.push({ kind: ping.kind, userId: ping.userId, name: buttonNameOf(rowById.get(ping.userId)) });
     }
     try {
-      await thread.send({ content, components: buildContactRows(people), allowedMentions: target.allowedMentions });
+      const sent = await thread.send({ content, components: buildContactRows(people), allowedMentions: target.allowedMentions });
+      // Record the post so the reconcile can clear each person
+      // from it as they are handled (Dec 25, 2026): the exact line
+      // the post prints for each person, rebuilt from the same
+      // name source the post itself was built with.
+      const labelOf = new Map(people.map((p) => [`${p.kind}:${p.userId}`, p.name]));
+      trackPingPost(state, {
+        id: sent.id,
+        thread: 'reminders',
+        people: pings.map((ping) => ({
+          kind: ping.kind,
+          userId: ping.userId,
+          stage: ping.stage,
+          spell: null,
+          text: TEXT.pingItem(pingNameFor(ping.userId), ping.kind, ping.stage),
+          name: labelOf.get(`${ping.kind}:${ping.userId}`) || null,
+        })),
+      });
       for (const ping of pings) {
         const done = new Set(Array.isArray(state.pinged[ping.key]) ? state.pinged[ping.key] : []);
         // The ping names only the highest stage crossed, but it
@@ -1203,20 +1469,37 @@ async function sweepReminders(client) {
   let gqSettled = !gqPings.length;
   if (gqPings.length && gqThread) {
     const gqRowById = new Map(rows.goneQuiet.map((r) => [r.userId, r]));
-    const content = buildGoneQuietPingMessage(gqPings, target.lead, (id) => {
+    const gqNameFor = (id) => {
       const row = gqRowById.get(id);
       if (row && row.name) return row.name;
       if (row && row.rsn) return row.rsn;
       const member = members.get(id);
       return member ? (member.displayName || member.user.username) : id;
-    });
+    };
+    const content = buildGoneQuietPingMessage(gqPings, target.lead, gqNameFor);
     // One named button per person pinged - the same per-person
     // buttons the grouped stage ping above carries (Dec 24, 2026).
     const gqPeople = gqPings.map((p) => ({ kind: 'gq', userId: p.userId, name: buttonNameOf(gqRowById.get(p.userId)) }));
     try {
       // The gone-quiet ping posts in the Gone Quiet thread, with
       // the card it belongs to (Dec 24, 2026, the thread move).
-      await gqThread.send({ content, components: buildContactRows(gqPeople), allowedMentions: target.allowedMentions });
+      const sent = await gqThread.send({ content, components: buildContactRows(gqPeople), allowedMentions: target.allowedMentions });
+      // Record the post for the reconcile, same as the stage ping:
+      // the mark and spell it announced per person, and the exact
+      // line it prints for them.
+      const labelOf = new Map(gqPeople.map((p) => [p.userId, p.name]));
+      trackPingPost(state, {
+        id: sent.id,
+        thread: 'gq',
+        people: gqPings.map((p) => ({
+          kind: 'gq',
+          userId: p.userId,
+          stage: p.mark,
+          spell: (gqRowById.get(p.userId) || {}).spell || null,
+          text: TEXT.goneQuietPingItem(gqNameFor(p.userId), p.standing, p.mark),
+          name: labelOf.get(p.userId) || null,
+        })),
+      });
       gqSettled = true;
     } catch (err) {
       console.error(`${TAG} gone-quiet ping failed:`, err.message);
@@ -1226,6 +1509,17 @@ async function sweepReminders(client) {
 
   state.pinged = prunePinged(rows, state.pinged);
   state.contacted = pruneContacted(rows, state.contacted);
+
+  // Ping post clearing (Dec 25, 2026): bring the recorded grouped
+  // ping posts up to date with the rows and contacted records just
+  // settled - a person handled at the level a post announced comes
+  // off it, and a post left naming nobody is deleted. A reconcile
+  // failure never breaks the sweep; the next sweep retries.
+  try {
+    await reconcilePingPosts({ state, rows, thread, gqThread });
+  } catch (err) {
+    console.error(`${TAG} ping post reconcile failed:`, err.message);
+  }
 
   // The split (Dec 24, 2026): each card refreshes from its own
   // view, under its own message id, signature and page.
@@ -1403,6 +1697,11 @@ module.exports = {
   pingTarget,
   contactButtonId,
   buildContactRows,
+  pingPersonResolved,
+  remainingPingPeople,
+  buildPingPostContent,
+  parsePingPost,
+  reconcilePingPosts,
   trackedPeople,
   PER_PAGE,
   panelPage,
