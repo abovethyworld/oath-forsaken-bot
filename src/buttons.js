@@ -32,6 +32,7 @@ const { handleWrappedButton } = require('./competitions/wrapped-demo');
 const { handleRecapButton } = require('./competitions/wrapped-recap');
 const { handleMember360Button } = require('./staff/member-360');
 const { handleCompHubButton } = require('./competitions/comp-hub');
+const { handleCompCardButton } = require('./competitions/comp-card');
 const { handleCharacterButton } = require('./character/character');
 const config = require('./config');
 
@@ -86,6 +87,7 @@ async function routeButton(interaction) {
   // /comp card's Refresh (comphub:refresh:<callerId>): re-reads and
   // edits the card in place; anyone may tap it.
   if (kind === 'comphub') return handleCompHubButton(interaction);
+  if (kind === 'compcard') return handleCompCardButton(interaction);
   if (kind === 'apply') return handleApplyButton(interaction);
   if (kind === 'cc') return handleCcButton(interaction);
   if (kind === 'womsync') return handleWomSyncButton(interaction);

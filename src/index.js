@@ -535,13 +535,15 @@ client.once(Events.ClientReady, async (c) => {
     if (!ok) throw new Error('reminder sweep skipped: panel thread or member list unavailable');
   }, 'Reminder panel sweep failed'), 3600 * 1000);
 
-  // Comp-cycle staff reminders (Dec 16, 2026: moved off the Muse
-  // cron onto the bot). Checks every 30 minutes; the module itself
-  // gates on the Tuesday/Friday morning window in ET and dedupes by
-  // comp start date, so idle checks record nothing and post nothing.
-  setInterval(() => run('comp-reminders', async () => {
-    await require('./competitions/comp-reminders').runCompReminders(client);
-  }, 'Comp reminder check failed'), 30 * 60 * 1000);
+  // Comp Card (Dec 26, 2026): one live card per comp in the staff
+  // hub walks the comp week — steps tick from live proof, the owner
+  // is pinged only about missing steps, Friday verifies the comp
+  // went live, and the card flips to a winners stage at week's end.
+  // It replaces the loose comp-reminder posts; the module gates its
+  // own stages by ET day, so idle checks record nothing.
+  setInterval(() => run('comp-card', async () => {
+    await require('./competitions/comp-card').runCompCard(client);
+  }, 'Comp card check failed'), 30 * 60 * 1000);
 
   // B36b: stale-job watchdog. Hourly, alert Bot Health for any job whose
   // lastOk is older than twice its period (a loop that silently died).
@@ -560,7 +562,7 @@ client.once(Events.ClientReady, async (c) => {
     'wom-sync-sweep': DAY_MS,
     'reminder-panel': HOUR_MS,
     'role-watch-sweep': DAY_MS,
-    'comp-reminders': 30 * 60 * 1000,
+    'comp-card': 30 * 60 * 1000,
   };
   const watchdog = setInterval(() => {
     const stale = jobs.staleJobs(jobStatus.readStatus(), PERIODS);

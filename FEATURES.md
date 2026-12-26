@@ -220,8 +220,12 @@ Files: `src/competitions/competitions.js` (standings every 3h to the site and /c
 `src/competitions/champions.js` (hourly: ended comps archived to `champions.json` and
 `comp-results.json`, winner roles, title entries, the title-off pass,
 the off-group checklist sweep), `src/competitions/comp-hub.js` (/comp: the reply stands in the new card style, the drawn card in the frame's gallery or the exact words as container text when the card service is down), `src/competitions/comp-roster.js`
-(the name list staff build comps from), `src/competitions/comp-reminders.js` (Tuesday
-and Friday comp-week posts), `src/competitions/wrapped-recap.js` (the recap deck),
+(the name list staff build comps from), `src/competitions/comp-reminders.js` (the
+calendar home for comp weeks; its Tuesday and Friday posts are retired),
+`src/competitions/comp-card.js` (one live card per comp in the staff hub:
+steps tick from live proof, the week's owner is pinged only about missing
+steps, a staff Claim tap moves the ping, Friday verifies the comp went
+live, and the card flips to a winners stage at week's end), `src/competitions/wrapped-recap.js` (the recap deck),
 `src/competitions/comp-reader.js` (the comp-history reader and comp model both
 wrapped modules share).
 Comps are created by hand on Wise Old Man; the bot has no WOM write

@@ -8,6 +8,12 @@
 // agenda reads (via event-calendar.fetchEvents); the fixed 42-day
 // cycle (anchor Friday Dec 11, 2026; offsets 0/21/28) is the fallback
 // when the calendar shows no comp in the window or cannot be read.
+//
+// Dec 26, 2026: the posting job is retired. The Comp Card
+// (src/competitions/comp-card.js) replaces these loose posts as the
+// working surface for a comp week. This module stays as the calendar
+// home: comp-card reads compEvents, nyParts, and addDaysYmd from
+// _internals below, and duePosts stays covered by its tests.
 const path = require('node:path');
 const config = require('../config');
 const store = require('../store');
@@ -165,5 +171,5 @@ async function runCompReminders(client, now = new Date()) {
 
 module.exports = {
   runCompReminders,
-  _internals: { duePosts, compEvents, fallbackComp, staffText, startText, nyParts, etTimeLabel, STATE_FILE },
+  _internals: { duePosts, compEvents, fallbackComp, staffText, startText, nyParts, addDaysYmd, etTimeLabel, STATE_FILE },
 };
