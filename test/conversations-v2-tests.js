@@ -175,19 +175,28 @@ test('header failure shapes: Lookup failed and Log unavailable survive the conve
   assert.ok(parts.some((x) => x === '**Past modmails**\nLog unavailable'));
 });
 
-test('kind card rides the opening ping in the new style, signed words, ping line as the first text', () => {
-  const p = conversations.buildOpeningPing({ kind: 'claim' });
-  assert.strictEqual(p.flags, MessageFlags.IsComponentsV2);
-  assert.strictEqual(p.embeds, undefined);
-  assert.strictEqual(p.content, undefined, 'no content field rides beside the flag (Discord rejects the pair)');
-  const parts = partsOf(p);
-  assert.ok(parts[0].includes('<@&'), 'the staff-role ping line stands first');
-  assert.strictEqual(parts[1], `## ${conversations.SIGNED.cards.claim.title}`);
-  assert.strictEqual(parts[2], conversations.SIGNED.cards.claim.description);
-  assert.ok(Array.isArray(p.allowedMentions.roles) && p.allowedMentions.roles.length > 0, 'the roles still ping');
-  const empty = conversations.buildOpeningPing({});
-  assert.strictEqual(empty.components, undefined, 'no kind, no card');
-  assert.ok(typeof empty.content === 'string', 'no card: the ping stays a plain content post, as today');
+test('kind card rides the opening ping in the new style, signed words, owner ping line as the first text, no role pinged', () => {
+  const cfg = require('../src/config');
+  const prev = cfg.modmail ? cfg.modmail.ownerUserId : undefined;
+  if (cfg.modmail) cfg.modmail.ownerUserId = '100000000000000001';
+  try {
+    const p = conversations.buildOpeningPing({ kind: 'claim' });
+    assert.strictEqual(p.flags, MessageFlags.IsComponentsV2);
+    assert.strictEqual(p.embeds, undefined);
+    assert.strictEqual(p.content, undefined, 'no content field rides beside the flag (Discord rejects the pair)');
+    const parts = partsOf(p);
+    assert.strictEqual(parts[0], '<@100000000000000001>', 'the owner ping line stands first');
+    assert.ok(!parts.join(' ').includes('<@&'), 'no staff role is named in the ping');
+    assert.strictEqual(parts[1], `## ${conversations.SIGNED.cards.claim.title}`);
+    assert.strictEqual(parts[2], conversations.SIGNED.cards.claim.description);
+    assert.deepStrictEqual(p.allowedMentions, { users: ['100000000000000001'], roles: [] }, 'the owner pings, no role does');
+    const empty = conversations.buildOpeningPing({});
+    assert.strictEqual(empty.components, undefined, 'no kind, no card');
+    assert.strictEqual(empty.content, '<@100000000000000001>', 'no card: the owner ping stays a plain content post');
+    assert.deepStrictEqual(empty.allowedMentions, { users: ['100000000000000001'], roles: [] });
+  } finally {
+    if (cfg.modmail) { if (prev === undefined) delete cfg.modmail.ownerUserId; else cfg.modmail.ownerUserId = prev; }
+  }
 });
 
 test('the staff-opened line rides inside the DM card, never as a content field beside the flag', () => {

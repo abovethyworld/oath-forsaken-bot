@@ -295,8 +295,10 @@ function buttonTap(world, customId, channel, { staff = true, user = STAFFER } = 
 const convStore = () => (mem.get('conversations.json') || { conversations: {} }).conversations;
 const convLog = (uid) => ((mem.get('conversations-log.json') || {})[uid]) || [];
 const keyIs = (k) => alerts.find((a) => a.key === k);
-// The opening ping is the one post whose allowedMentions lists roles
-// (Dec 20, 2026 ruling: staff roles only, never the member).
+// The opening ping is the one post that mentions anyone at all
+// (Dec 26, 2026 ruling: the owner only, never the member, never a
+// role). Its allowedMentions still carries a roles list (empty),
+// which is how the helper spots it.
 const isPing = (p) => !!(p && p.allowedMentions && Array.isArray(p.allowedMentions.roles));
 const isHeader = (p) => partsOf(p).includes(`## ${modmail.TEXT.headerTitle}`);
 const relayDescs = (t) => t.sent.filter((p) => p.components && !isHeader(p) && !isPing(p) && partsOf(p).length > 1 && partsOf(p)[0].startsWith('**')).map((p) => partsOf(p)[1]);
@@ -403,7 +405,7 @@ test('signed wording: the built payloads carry the signed strings (panel, cards,
 // ════════════════════════════════════════════════════════════════
 // 2. Doors, one conversation per member
 // ════════════════════════════════════════════════════════════════
-test('panel door: private staff-only thread under Contact Staff, staff roles only in the ping, Doorman never, card carries the kind; member gets the signed opening DM', async () => {
+test('panel door: private staff-only thread under Contact Staff, the owner only in the ping, no role pinged, Doorman never, card carries the kind; member gets the signed opening DM', async () => {
   const m = makeUser('300000000000000001', 'fake-ana');
   const w = makeWorld({ users: [m] });
   const i = panelTap(w, m, 'report');
@@ -418,10 +420,11 @@ test('panel door: private staff-only thread under Contact Staff, staff roles onl
   assert.ok(!t.memberSet.has(m.id), 'the member is NOT added to the thread (Dec 20, 2026 ruling)');
   const ping = t.sent[0];
   assert.ok(isPing(ping), 'the first post is the ping');
-  assert.strictEqual(partsOf(ping)[0], STAFF_ROLES.map((r) => `<@&${r}>`).join(' '), 'the ping line stands as the frame\'s first text');
+  assert.strictEqual(partsOf(ping)[0], `<@${config.modmail.ownerUserId}>`, 'the owner ping line stands as the frame\'s first text');
+  assert.ok(!partsOf(ping).join(' ').includes('<@&'), 'no role is named in the ping');
   assert.strictEqual(ping.content, undefined, 'no content field rides beside the new-style flag');
   assert.ok(!partsOf(ping).join(' ').includes(m.id), 'the member is never named in the ping');
-  assert.deepStrictEqual(ping.allowedMentions, { users: [], roles: STAFF_ROLES }, 'exactly the staff roles');
+  assert.deepStrictEqual(ping.allowedMentions, { users: [String(config.modmail.ownerUserId)], roles: [] }, 'the owner only, no roles');
   assert.ok(!partsOf(ping).join(' ').includes(DOORMAN) || STAFF_ROLES.includes(DOORMAN), 'Doorman is never pinged');
   assert.strictEqual(partsOf(ping)[1], '## ⚠️ Report');
   assert.ok(isHeader(t.sent[1]), 'then the header');
@@ -513,19 +516,19 @@ test('forwarded DM: the original lands in the thread as a true forward; a refuse
   assert.deepStrictEqual(dmForwardedTo, ['dmchan1'], 'the staff forward landed in the member DM channel');
 });
 
-test('opening ping with no staff roles configured: still opens, pings nobody (never the member), Bot Health told', async () => {
+test('opening ping with no owner configured: still opens, pings nobody (never the member), Bot Health told', async () => {
   const m = makeUser('300000000000000006', 'fake-fay');
   const w = makeWorld({ users: [m] });
-  const saved = config.roles.staff;
-  config.roles.staff = [];
+  const saved = config.modmail.ownerUserId;
+  config.modmail.ownerUserId = '';
   try {
     await tickets.handleTicketButton(panelTap(w, m, 'inquiry'));
-  } finally { config.roles.staff = saved; }
+  } finally { config.modmail.ownerUserId = saved; }
   const t = w.threads.get('thread1');
   assert.ok(t, 'the conversation opened');
-  assert.strictEqual(t.sent[0].content, undefined, 'no content field: no role to name, and the member is never named');
+  assert.strictEqual(t.sent[0].content, undefined, 'no content field: nobody to name, and the member is never named');
   assert.strictEqual(partsOf(t.sent[0])[0], '## 💬 Inquiry', 'the card still posts');
-  assert.deepStrictEqual(t.sent[0].allowedMentions, { users: [], roles: [] });
+  assert.deepStrictEqual(t.sent[0].allowedMentions, { parse: [] });
   assert.ok(!t.memberSet.has(m.id), 'the member is not added');
   assert.ok(keyIs('conversations-ping-config-missing'), 'Bot Health alerted');
 });
@@ -594,7 +597,7 @@ test('modmail property, every door: the member is never added, never pinged; the
     const pings = t.sent.filter(isPing);
     assert.strictEqual(pings.length, 1, 'one opening ping');
     assert.ok(!partsOf(pings[0]).join(' ').includes(u.id), 'the ping never names the member');
-    assert.deepStrictEqual(pings[0].allowedMentions, { users: [], roles: STAFF_ROLES }, 'staff roles only');
+    assert.deepStrictEqual(pings[0].allowedMentions, { users: [String(config.modmail.ownerUserId)], roles: [] }, 'the owner only');
     // Staff talk in the thread: a reply, then a // note.
     await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'an answer for you'));
     await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), '// secret staff note'));
@@ -1118,7 +1121,7 @@ test('staff-opened: the member gets nothing until the first staff message, which
   await conversations.handleStartModal(modal);
   const t = w.threads.get('thread1');
   assert.ok(t && t.parentId === CONTACT_ID, 'thread under Contact Staff');
-  assert.ok(isPing(t.sent[0]) && t.sent[0].content === STAFF_ROLES.map((r) => `<@&${r}>`).join(' '), 'same ping rule: staff roles only');
+  assert.ok(isPing(t.sent[0]) && t.sent[0].content === `<@${config.modmail.ownerUserId}>`, 'same ping rule: the owner only');
   assert.ok(!t.sent[0].content.includes(m.id) && !t.memberSet.has(m.id), 'the member is neither named nor added');
   assert.ok(isHeader(t.sent[1]));
   assert.strictEqual(m.sent.length, 0, 'nothing sent to the member yet');

@@ -16,7 +16,12 @@
 // - "On open, the thread pings the member and the staff roles.
 //   Doorman is NOT pinged on conversations: Doorman is for joining
 //   applications only." The member half of that ping is superseded
-//   by the Dec 20, 2026 ruling below.
+//   by the Dec 20, 2026 ruling below, and the staff-role half by
+//   the Dec 26, 2026 ruling below it.
+// - Dec 26, 2026: "stop pinging staff if you don't need to." The
+//   opening ping names the owner alone. Staff holders are added
+//   to the thread and see the conversation there; the staff hub
+//   Modmail row counts what is waiting.
 // - Dec 20, 2026 (on session 2's Finding 1): "That's not a mod
 //   mail then that's a ticket." The thread is staff only on every
 //   door: the member is never added to it and never pinged in it.
@@ -437,31 +442,37 @@ function buildKindCard(kind) {
   return new EmbedBuilder().setTitle(card.title).setDescription(card.description).setColor(color);
 }
 
-// The opening post: every staff role, and nobody else. The member is
+// The opening post: the owner, and nobody else. The member is
 // never pinged (Dec 20, 2026 ruling: the thread is staff only),
-// Doorman is never pinged (ruling 3) and nothing from the
-// applications flow is read. The member is named in the header, not
-// mentioned here.
+// Doorman is never pinged (ruling 3), and since Dec 26, 2026 the
+// staff roles are not pinged either: the owner's word that day
+// ("stop pinging staff if you don't need to") narrowed the
+// Dec 19, 2026 staff-role opening ping to the owner alone, the
+// same single target as the WOM Sync and reminder pings. Staff
+// holders are added to the thread and see the conversation
+// there; the staff hub Modmail row counts what is waiting.
+// Nothing from the applications flow is read. The member is
+// named in the header, not mentioned here.
 function buildOpeningPing({ kind } = {}) {
-  const roles = staffRoleIds();
-  const content = roles.map((r) => `<@&${r}>`).join(' ');
+  const owner = ownerUserId();
+  const content = owner ? `<@${owner}>` : '';
   const card = buildKindCard(kind);
   // The kind card rides in the new style; its words still come from
   // buildKindCard through the one converter in modmail.js. The new
   // style forbids a message content field beside its flag, so when
-  // a card rides, the staff-role ping line stands as the frame's
-  // first text (the mentions still ping: allowedMentions names the
-  // roles). With no card (a DM or staff door), the ping stays the
+  // a card rides, the owner ping line stands as the frame's first
+  // text (the mention still pings: allowedMentions names the
+  // owner). With no card (a DM or staff door), the ping stays the
   // plain content post it has always been.
   if (card) {
     return {
       ...mm().embedToCardPayload(card, { leadText: content || null }),
-      allowedMentions: { users: [], roles },
+      allowedMentions: owner ? { users: [owner], roles: [] } : { parse: [] },
     };
   }
   return {
     content,
-    allowedMentions: { users: [], roles },
+    allowedMentions: owner ? { users: [owner], roles: [] } : { parse: [] },
   };
 }
 
@@ -639,13 +650,13 @@ async function openInner(client, user, { door, kind, openedBy, guild }) {
   }
 
   // 1) The opening ping (the thread's first post). No owner check
-  // around it: a missing staff-role config still opens, and says so.
-  if (!staffRoleIds().length) {
-    await alertHealth(client, 'conversations-ping-config-missing', `Conversations: config.roles.staff is empty, so the opening ping for <@${user.id}> (user ${user.id}) named no staff role. The conversation is open.`).catch(() => {});
+  // around it: a missing owner config still opens, and says so.
+  if (!ownerUserId()) {
+    await alertHealth(client, 'conversations-ping-config-missing', `Conversations: no modmail owner is configured, so the opening ping for <@${user.id}> (user ${user.id}) named nobody. The conversation is open.`).catch(() => {});
   }
   const ping = buildOpeningPing({ kind: rec.kind });
-  // Nothing to post (no staff roles and no card, a DM or staff door):
-  // the config-missing alert above already says so.
+  // Nothing to post (no owner configured and no card, a DM or staff
+  // door): the config-missing alert above already says so.
   if (ping.content || ping.components) {
     await thread.send(ping).catch(async (err) => {
       console.error(`${TAG} opening ping failed for ${user.id}:`, err.message);

@@ -5,13 +5,15 @@
 // name for it). The thread is private, so the opening ping only
 // notifies thread members: at creation every holder of the five
 // staff roles (config.roles.staff) is added as a member first, then
-// the opening ping names the member and every staff role.
+// the opening ping names the owner alone (Dec 26, 2026 ruling: no
+// staff role is pinged on a conversation open).
 // Run with: node test/tickets-thread-add-tests.js
 // Stubs only: in-memory ticket rows and conversation store, fake
 // thread/guild/interaction, Bot Health recorded. No Discord, no
 // data/ writes.
 const assert = require('node:assert');
 process.env.MODMAIL_THREAD_ADD_EXCLUDED_USER_IDS = '100000000000000003,100000000000000004'; // synthetic fixture exclusions (real ids live in env, Dec 23, 2026)
+process.env.MODMAIL_OWNER_USER_ID = '100000000000000001'; // synthetic fixture owner (real id lives in env, Dec 23, 2026)
 
 // In-memory ticket records in place of the real store's ticket rows.
 const ticketRecords = new Map();
@@ -177,7 +179,7 @@ const staffAdds = () => adds().filter((id) => id !== 'creator1');
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
-test('creation: holders of all five staff roles are added, the member never (Dec 20, 2026 ruling); the opening ping posts after the adds and names every staff role, never the member', async () => {
+test('creation: holders of all five staff roles are added, the member never (Dec 20, 2026 ruling); the opening ping posts after the adds and names the owner alone, never the member, never a role', async () => {
   reset();
   const roleMembers = new Map([
     [STAFF[0], new Map([['owner1', {}]])],
@@ -195,8 +197,9 @@ test('creation: holders of all five staff roles are added, the member never (Dec
   assert.ok(welcomeIdx > events.lastIndexOf('add:nick1'), 'the opening ping posts after every add');
   assert.strictEqual(sentPayloads.indexOf(pings()[0]), 0, 'the ping is the thread\'s first post');
   assert.strictEqual(pings().length, 1, 'one ping');
-  for (const r of STAFF) assert.ok(pingText(pings()[0]).includes(`<@&${r}>`), `the ping names staff role ${r}`);
-  assert.deepStrictEqual(pings()[0].allowedMentions, { users: [], roles: STAFF.map(String) });
+  assert.ok(pingText(pings()[0]).includes(`<@${config.modmail.ownerUserId}>`), 'the ping names the owner');
+  for (const r of STAFF) assert.ok(!pingText(pings()[0]).includes(`<@&${r}>`), `the ping names no staff role (${r})`);
+  assert.deepStrictEqual(pings()[0].allowedMentions, { users: [String(config.modmail.ownerUserId)], roles: [] });
   assert.ok(!pingText(pings()[0]).includes('creator1'), 'the member is never named in the ping');
   assert.ok(!pingText(pings()[0]).includes(`<@&${config.tickets.applyPingRoleId}>`), 'Doorman is never pinged on a conversation');
   assert.strictEqual(convRecord('thread1').userId, 'creator1', 'conversation recorded, keyed by the thread');

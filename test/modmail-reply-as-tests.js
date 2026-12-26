@@ -295,8 +295,10 @@ function buttonTap(world, customId, channel, { staff = true, user = STAFFER } = 
 const convStore = () => (mem.get('conversations.json') || { conversations: {} }).conversations;
 const convLog = (uid) => ((mem.get('conversations-log.json') || {})[uid]) || [];
 const keyIs = (k) => alerts.find((a) => a.key === k);
-// The opening ping is the one post whose allowedMentions lists roles
-// (Dec 20, 2026 ruling: staff roles only, never the member).
+// The opening ping is the one post that mentions anyone at all
+// (Dec 26, 2026 ruling: the owner only, never the member, never a
+// role). Its allowedMentions still carries a roles list (empty),
+// which is how the helper spots it.
 const isPing = (p) => !!(p && p.allowedMentions && Array.isArray(p.allowedMentions.roles));
 const isHeader = (p) => partsOf(p).includes(`## ${modmail.TEXT.headerTitle}`);
 const relayDescs = (t) => t.sent.filter((p) => p.components && !isHeader(p) && !isPing(p) && partsOf(p).length > 1 && partsOf(p)[0].startsWith('**')).map((p) => partsOf(p)[1]);
