@@ -3,17 +3,18 @@
 // (src/conversations/conversations.js), which holds the ONE thread-add copy
 // (ensureStaffInThread; tickets.ensureStaffInTicketThread is a thin
 // name for it). The thread is private, so the opening ping only
-// notifies thread members: at creation every holder of the five
+// notifies thread members: at creation every holder of the four
 // staff roles (config.roles.staff) is added as a member first, then
-// the opening ping names the owner alone (Dec 26, 2026 ruling: no
-// staff role is pinged on a conversation open).
+// the opening ping names every staff role but the no-ping list
+// (Ritualist, Dec 26, 2026), never the member. An open whose
+// member is the test account names nobody instead (Dec 26, 2026
+// ruling: staff are pinged for legit mod mails).
 // Run with: node test/tickets-thread-add-tests.js
 // Stubs only: in-memory ticket rows and conversation store, fake
 // thread/guild/interaction, Bot Health recorded. No Discord, no
 // data/ writes.
 const assert = require('node:assert');
 process.env.MODMAIL_THREAD_ADD_EXCLUDED_USER_IDS = '100000000000000003,100000000000000004'; // synthetic fixture exclusions (real ids live in env, Dec 23, 2026)
-process.env.MODMAIL_OWNER_USER_ID = '100000000000000001'; // synthetic fixture owner (real id lives in env, Dec 23, 2026)
 
 // In-memory ticket records in place of the real store's ticket rows.
 const ticketRecords = new Map();
@@ -56,7 +57,12 @@ const convRecord = (threadId) => {
   const st = memFiles.get(conversations.STORE_FILE);
   return st && st.conversations ? st.conversations[threadId] || null : null;
 };
-const STAFF = config.roles.staff; // [Lord of Chaos, Warmonger, Ritualist, Inquisitor, Chaos Machinist]
+const STAFF = config.roles.staff; // [Lord of Chaos, Warmonger, Ritualist, Inquisitor]
+// The roles the opening ping may name: the staff list minus the
+// no-ping list (Dec 26, 2026: Ritualist stays on the staff list
+// but no ping names it).
+const NO_PING = (config.roles.staffNoPing || []).map(String);
+const PING_ROLES = STAFF.map(String).filter((r) => !NO_PING.includes(r));
 const PANEL_ID = config.tickets.panelChannelId;
 
 // Ordered event log so tests can prove adds land BEFORE the welcome send.
@@ -179,27 +185,27 @@ const staffAdds = () => adds().filter((id) => id !== 'creator1');
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
-test('creation: holders of all five staff roles are added, the member never (Dec 20, 2026 ruling); the opening ping posts after the adds and names the owner alone, never the member, never a role', async () => {
+test('creation: holders of all four staff roles are added, the member never (Dec 20, 2026 ruling); the opening ping posts after the adds and names every staff role but the no-ping list, never the member', async () => {
   reset();
   const roleMembers = new Map([
     [STAFF[0], new Map([['owner1', {}]])],
     [STAFF[1], new Map()],
     [STAFF[2], new Map([['ritual1', {}]])],
     [STAFF[3], new Map([['louie1', {}], ['kyle1', {}]])],
-    [STAFF[4], new Map([['nick1', {}]])],
   ]);
   const guild = makeGuild({ roleMembers });
   await tickets.handleTicketButton(makeInteraction(guild));
-  assert.deepStrictEqual(adds(), ['owner1', 'ritual1', 'louie1', 'kyle1', 'nick1']);
+  assert.deepStrictEqual(adds(), ['owner1', 'ritual1', 'louie1', 'kyle1']);
+  assert.ok(threadMemberIds.has('ritual1'), 'a no-ping role holder (Ritualist) is still added to the thread: only the ping changed');
   assert.ok(!threadMemberIds.has('creator1'), 'the member is never added to the thread');
   assert.strictEqual(memberFetchCalls, 0, 'role caches were complete: no full member fetch');
   const welcomeIdx = events.indexOf('send:welcome');
-  assert.ok(welcomeIdx > events.lastIndexOf('add:nick1'), 'the opening ping posts after every add');
+  assert.ok(welcomeIdx > events.lastIndexOf('add:kyle1'), 'the opening ping posts after every add');
   assert.strictEqual(sentPayloads.indexOf(pings()[0]), 0, 'the ping is the thread\'s first post');
   assert.strictEqual(pings().length, 1, 'one ping');
-  assert.ok(pingText(pings()[0]).includes(`<@${config.modmail.ownerUserId}>`), 'the ping names the owner');
-  for (const r of STAFF) assert.ok(!pingText(pings()[0]).includes(`<@&${r}>`), `the ping names no staff role (${r})`);
-  assert.deepStrictEqual(pings()[0].allowedMentions, { users: [String(config.modmail.ownerUserId)], roles: [] });
+  for (const r of PING_ROLES) assert.ok(pingText(pings()[0]).includes(`<@&${r}>`), `the ping names staff role ${r}`);
+  for (const r of NO_PING) assert.ok(!pingText(pings()[0]).includes(`<@&${r}>`), `the ping never names a no-ping role (${r})`);
+  assert.deepStrictEqual(pings()[0].allowedMentions, { users: [], roles: PING_ROLES });
   assert.ok(!pingText(pings()[0]).includes('creator1'), 'the member is never named in the ping');
   assert.ok(!pingText(pings()[0]).includes(`<@&${config.tickets.applyPingRoleId}>`), 'Doorman is never pinged on a conversation');
   assert.strictEqual(convRecord('thread1').userId, 'creator1', 'conversation recorded, keyed by the thread');
@@ -226,9 +232,8 @@ test('dedup: a holder of two staff roles is added once; a staff holder who opens
   const roleMembers = new Map([
     [STAFF[0], new Map([['owner1', {}]])],
     [STAFF[1], new Map()],
-    [STAFF[2], new Map()],
+    [STAFF[2], new Map([['dual1', {}]])],
     [STAFF[3], new Map([['dual1', {}]])],
-    [STAFF[4], new Map([['dual1', {}]])],
   ]);
   const guild = makeGuild({ roleMembers });
   // Creator is owner1, a staff role holder: as the member of this
@@ -246,7 +251,6 @@ test('a failed staff add never breaks ticket creation', async () => {
     [STAFF[1], new Map()],
     [STAFF[2], new Map()],
     [STAFF[3], new Map([['louie1', {}], ['kyle1', {}]])],
-    [STAFF[4], new Map()],
   ]);
   const guild = makeGuild({ roleMembers });
   const orig = console.error; console.error = () => {};
@@ -299,7 +303,7 @@ test('ensure is a no-op and never throws on missing pieces', async () => {
   assert.deepStrictEqual(adds(), []);
 });
 
-test('exclusion: both excluded accounts are skipped even as Chaos Machinist holders; a non-excluded Chaos Machinist holder is still added', async () => {
+test('exclusion: both excluded accounts are skipped even as Ritualist holders; a non-excluded Ritualist holder is still added', async () => {
   reset();
   const EXCL_A = '100000000000000003';
   const EXCL_B = '100000000000000004';
@@ -308,14 +312,13 @@ test('exclusion: both excluded accounts are skipped even as Chaos Machinist hold
   const roleMembers = new Map([
     [STAFF[0], new Map([['owner1', {}]])],
     [STAFF[1], new Map()],
-    [STAFF[2], new Map()],
+    // Ritualist: both excluded accounts plus another holder.
+    [STAFF[2], new Map([[EXCL_A, {}], [EXCL_B, {}], ['ritOther1', {}]])],
     [STAFF[3], new Map([['louie1', {}]])],
-    // Chaos Machinist: both excluded accounts plus another holder.
-    [STAFF[4], new Map([[EXCL_A, {}], [EXCL_B, {}], ['cmOther1', {}]])],
   ]);
   const guild = makeGuild({ roleMembers });
   await tickets.handleTicketButton(makeInteraction(guild));
-  assert.deepStrictEqual(adds(), ['owner1', 'louie1', 'cmOther1'], 'non-excluded holders added, excluded accounts skipped, the member never');
+  assert.deepStrictEqual(adds(), ['owner1', 'ritOther1', 'louie1'], 'non-excluded holders added, excluded accounts skipped, the member never');
   assert.ok(!threadMemberIds.has(EXCL_A) && !threadMemberIds.has(EXCL_B), 'neither excluded account is a thread member');
   assert.strictEqual(pings().length, 1, 'opening ping still posted');
   assert.strictEqual(convRecord('thread1').userId, 'creator1', 'conversation still recorded');

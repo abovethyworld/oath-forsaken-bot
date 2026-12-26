@@ -1,6 +1,6 @@
 // Tests for the modmail staff notification fix (src/conversations/modmail.js
 // ensureStaffInModmailThread + the Doorman opening ping, Dec 11,
-// 2026): at thread creation every holder of the five staff roles
+// 2026): at thread creation every holder of the four staff roles
 // (config.roles.staff) is added as a thread member, and the opening
 // ping on a user cold-DM pings the Doorman role
 // (config.tickets.applyPingRoleId) alongside the owner, so staff are
@@ -23,7 +23,7 @@ require.cache[utilsPath].exports = {
 
 const modmail = require('../src/conversations/modmail');
 const config = require('../src/config');
-const STAFF = config.roles.staff; // [Lord of Chaos, Warmonger, Ritualist, Inquisitor, Chaos Machinist]
+const STAFF = config.roles.staff; // [Lord of Chaos, Warmonger, Ritualist, Inquisitor]
 const DOORMAN = config.tickets.applyPingRoleId;
 const OWNER = config.modmail.ownerUserId;
 const PARENT_ID = config.modmail.parentChannelId;
@@ -150,23 +150,22 @@ test('openedPing text: owner + Doorman role when a role is configured, owner onl
   assert.strictEqual(modmail.doormanRoleId(), DOORMAN);
 });
 
-test('user cold-DM open: holders of all five staff roles are added before the opening ping; ping carries owner + Doorman', async () => {
+test('user cold-DM open: holders of all four staff roles are added before the opening ping; ping carries owner + Doorman', async () => {
   const user = reset();
   const roleMembers = new Map([
     [STAFF[0], new Map([['owner1', {}]])],
     [STAFF[1], new Map()],
     [STAFF[2], new Map([['ritual1', {}]])],
     [STAFF[3], new Map([['louie1', {}], ['kyle1', {}]])],
-    [STAFF[4], new Map([['nick1', {}]])],
   ]);
   const { client } = makeClient({ roleMembers });
   const { thread: t, fresh } = await modmail.openConversation(client, user, 'user');
   assert.strictEqual(t, thread);
   assert.strictEqual(fresh, true);
-  assert.deepStrictEqual(adds(), ['owner1', 'ritual1', 'louie1', 'kyle1', 'nick1']);
+  assert.deepStrictEqual(adds(), ['owner1', 'ritual1', 'louie1', 'kyle1']);
   assert.strictEqual(fallbackFetchCalls, 0, 'role caches were complete: no full member fetch');
   const pingIdx = events.indexOf('send:ping');
-  assert.ok(pingIdx > events.lastIndexOf('add:nick1'), 'opening ping posts after every add');
+  assert.ok(pingIdx > events.lastIndexOf('add:kyle1'), 'opening ping posts after every add');
   const ping = pingPayload();
   assert.ok(ping.content.includes(`<@${OWNER}>`), 'ping keeps the owner user mention');
   assert.ok(ping.content.includes(`<@&${DOORMAN}>`), 'ping adds the Doorman role mention');
@@ -191,9 +190,8 @@ test('dedup: a holder of two staff roles is added once; a holder already in the 
   const roleMembers = new Map([
     [STAFF[0], new Map([['owner1', {}]])],
     [STAFF[1], new Map()],
-    [STAFF[2], new Map()],
+    [STAFF[2], new Map([['dual1', {}]])],
     [STAFF[3], new Map([['dual1', {}]])],
-    [STAFF[4], new Map([['dual1', {}]])],
   ]);
   const { client } = makeClient({ roleMembers });
   await modmail.openConversation(client, user, 'user');
@@ -223,7 +221,6 @@ test('a failed staff add never breaks the open', async () => {
     [STAFF[1], new Map()],
     [STAFF[2], new Map()],
     [STAFF[3], new Map([['louie1', {}], ['kyle1', {}]])],
-    [STAFF[4], new Map()],
   ]);
   const { client } = makeClient({ roleMembers });
   const orig = console.error; console.error = () => {};
@@ -258,12 +255,12 @@ test('excluded accounts (owner ruling, Dec 11, 2026) are never added, even holdi
   const [exclA, exclB] = [...modmail.THREAD_ADD_EXCLUDED_USER_IDS];
   assert.ok(exclA && exclB, 'exclusion set holds both accounts');
   const roleMembers = new Map(STAFF.map((r) => [r, new Map()]));
-  // Both excluded accounts hold Chaos Machinist alongside a keeper.
-  roleMembers.set(STAFF[4], new Map([[exclA, {}], [exclB, {}], ['cm-keeper', {}]]));
+  // Both excluded accounts hold Ritualist alongside a keeper.
+  roleMembers.set(STAFF[2], new Map([[exclA, {}], [exclB, {}], ['rit-keeper', {}]]));
   roleMembers.set(STAFF[3], new Map([['louie1', {}]]));
   const { client } = makeClient({ roleMembers });
   await modmail.openConversation(client, user, 'user');
-  assert.deepStrictEqual(adds(), ['louie1', 'cm-keeper']);
+  assert.deepStrictEqual(adds(), ['rit-keeper', 'louie1']);
   assert.ok(!threadMemberIds.has(exclA) && !threadMemberIds.has(exclB));
 });
 

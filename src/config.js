@@ -86,6 +86,16 @@ if (!Array.isArray(rl.staff) || rl.staff.length === 0) problems.push('config.rol
 for (const rid of rl.staff || []) {
   if (looksPlaceholder(rid)) problems.push('config.roles.staff has an unset role');
 }
+// staffNoPing (Dec 26, 2026): staff roles no ping may name. Optional;
+// when present it must be a list of real role ids, each one on the
+// staff list (a no-ping entry that is not staff is a config mistake).
+if (rl.staffNoPing !== undefined) {
+  if (!Array.isArray(rl.staffNoPing)) problems.push('config.roles.staffNoPing must be a list');
+  for (const rid of rl.staffNoPing || []) {
+    if (looksPlaceholder(rid)) problems.push('config.roles.staffNoPing has an unset role');
+    else if (!(rl.staff || []).map(String).includes(String(rid))) problems.push('config.roles.staffNoPing names a role that is not on the staff list');
+  }
+}
 const cal = config.calendar || {};
 for (const [name, id] of Object.entries({
   eventsChannelId: cal.eventsChannelId,

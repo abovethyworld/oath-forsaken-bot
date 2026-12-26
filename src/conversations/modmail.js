@@ -204,8 +204,8 @@ function doormanRoleId() {
 // in MODMAIL_THREAD_ADD_EXCLUDED_USER_IDS (env, surfaced as
 // config.modmail.threadAddExcludedUserIds) are never added to a
 // modmail thread by the staff auto-add below, even while they hold
-// a staff role. The excluded person keeps the Chaos Machinist
-// role; this governs only the thread adds, applied by user ID so
+// a staff role. The excluded person keeps their staff standing;
+// this governs only the thread adds, applied by user ID so
 // it holds for both of their accounts.
 // One list, held in the conversation engine (merge session 2): this
 // is the same Set object, not a second read of the config.

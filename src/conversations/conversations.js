@@ -16,12 +16,22 @@
 // - "On open, the thread pings the member and the staff roles.
 //   Doorman is NOT pinged on conversations: Doorman is for joining
 //   applications only." The member half of that ping is superseded
-//   by the Dec 20, 2026 ruling below, and the staff-role half by
-//   the Dec 26, 2026 ruling below it.
-// - Dec 26, 2026: "stop pinging staff if you don't need to." The
-//   opening ping names the owner alone. Staff holders are added
-//   to the thread and see the conversation there; the staff hub
-//   Modmail row counts what is waiting.
+//   by the Dec 20, 2026 ruling below.
+// - Dec 26, 2026: "stop pinging staff if you don't need to" first
+//   narrowed the opening ping to the owner alone; corrected the
+//   same day: "I need staff pinged for legit mod mails." The
+//   settled shape: a real member's open pings the staff roles, as
+//   it always did. An open whose member is the test account (the
+//   permission-audit canary) pings nobody: staff holders are
+//   still added to its threads and see the conversation there,
+//   it just makes no noise.
+// - Dec 26, 2026: "Lets take ritualist off all pings but the
+//   event stuff." Ritualist sits on config.roles.staffNoPing:
+//   no ping names it, the event and competition announcement
+//   paths keep their own pings as they are, and the role stays
+//   on the staff list, so the staff check and the rank hold
+//   still count it. The same day the Chaos Machinist role was
+//   deleted in Discord and its ID came off the staff list.
 // - Dec 20, 2026 (on session 2's Finding 1): "That's not a mod
 //   mail then that's a ticket." The thread is staff only on every
 //   door: the member is never added to it and never pinged in it.
@@ -165,8 +175,31 @@ function logChannelId() {
 function staffRoleIds() {
   return (config.roles && Array.isArray(config.roles.staff)) ? config.roles.staff.filter(Boolean).map(String) : [];
 }
+// The staff roles the opening ping may name: the staff list minus
+// config.roles.staffNoPing (owner ruling, Dec 26, 2026: Ritualist
+// comes off every ping but the event announcements). The no-ping
+// roles stay on the staff list itself, so the staff check, the
+// thread adds, and the rank hold still see them; only the ping
+// list is filtered.
+function openingPingRoleIds() {
+  const excluded = new Set(
+    (config.roles && Array.isArray(config.roles.staffNoPing)) ? config.roles.staffNoPing.filter(Boolean).map(String) : [],
+  );
+  return staffRoleIds().filter((r) => !excluded.has(String(r)));
+}
 function ownerUserId() {
   return (config.modmail && config.modmail.ownerUserId) || null;
+}
+// The test account: the permission-audit canary. Its user ID lives
+// in the AUDIT_CANARY_USER_ID env var, never in the repo (the same
+// read src/ranks/seniority.js makes). Unset means no test account
+// is configured and every open counts as a real one.
+function testAccountId() {
+  return process.env.AUDIT_CANARY_USER_ID ? String(process.env.AUDIT_CANARY_USER_ID) : null;
+}
+function isTestAccount(userId) {
+  const t = testAccountId();
+  return Boolean(t) && userId != null && String(userId) === t;
 }
 
 function canUse(interactionOrMember) {
@@ -442,37 +475,50 @@ function buildKindCard(kind) {
   return new EmbedBuilder().setTitle(card.title).setDescription(card.description).setColor(color);
 }
 
-// The opening post: the owner, and nobody else. The member is
-// never pinged (Dec 20, 2026 ruling: the thread is staff only),
-// Doorman is never pinged (ruling 3), and since Dec 26, 2026 the
-// staff roles are not pinged either: the owner's word that day
-// ("stop pinging staff if you don't need to") narrowed the
-// Dec 19, 2026 staff-role opening ping to the owner alone, the
-// same single target as the WOM Sync and reminder pings. Staff
-// holders are added to the thread and see the conversation
-// there; the staff hub Modmail row counts what is waiting.
-// Nothing from the applications flow is read. The member is
-// named in the header, not mentioned here.
-function buildOpeningPing({ kind } = {}) {
-  const owner = ownerUserId();
-  const content = owner ? `<@${owner}>` : '';
+// The opening post: every staff role the ping may name, and
+// nobody else. The member is never pinged (Dec 20, 2026 ruling:
+// the thread is staff only), Doorman is never pinged (ruling 3)
+// and nothing from the applications flow is read. The member is
+// named in the header, not mentioned here. Ritualist is not
+// named: it sits on the no-ping list (Dec 26, 2026), though it
+// stays on the staff list and its holders are still added to
+// the thread.
+// One exception (Dec 26, 2026: "I need staff pinged for legit mod
+// mails"): a conversation whose member is the test account (the
+// permission-audit canary) is a test pass, not a legit mod mail,
+// and its opening post pings nobody, no roles and no owner. The
+// kind card still posts on a panel open; it just carries no ping
+// line. Staff holders are still added to the thread either way,
+// so the conversation shows there; it just makes no noise.
+function buildOpeningPing({ kind, userId } = {}) {
   const card = buildKindCard(kind);
+  if (isTestAccount(userId)) {
+    if (card) {
+      return {
+        ...mm().embedToCardPayload(card, { leadText: null }),
+        allowedMentions: { parse: [] },
+      };
+    }
+    return { content: '', allowedMentions: { parse: [] } };
+  }
+  const roles = openingPingRoleIds();
+  const content = roles.map((r) => `<@&${r}>`).join(' ');
   // The kind card rides in the new style; its words still come from
   // buildKindCard through the one converter in modmail.js. The new
   // style forbids a message content field beside its flag, so when
-  // a card rides, the owner ping line stands as the frame's first
-  // text (the mention still pings: allowedMentions names the
-  // owner). With no card (a DM or staff door), the ping stays the
+  // a card rides, the staff-role ping line stands as the frame's
+  // first text (the mentions still ping: allowedMentions names the
+  // roles). With no card (a DM or staff door), the ping stays the
   // plain content post it has always been.
   if (card) {
     return {
       ...mm().embedToCardPayload(card, { leadText: content || null }),
-      allowedMentions: owner ? { users: [owner], roles: [] } : { parse: [] },
+      allowedMentions: { users: [], roles },
     };
   }
   return {
     content,
-    allowedMentions: owner ? { users: [owner], roles: [] } : { parse: [] },
+    allowedMentions: { users: [], roles },
   };
 }
 
@@ -649,14 +695,17 @@ async function openInner(client, user, { door, kind, openedBy, guild }) {
     return { openFailed: true };
   }
 
-  // 1) The opening ping (the thread's first post). No owner check
-  // around it: a missing owner config still opens, and says so.
-  if (!ownerUserId()) {
-    await alertHealth(client, 'conversations-ping-config-missing', `Conversations: no modmail owner is configured, so the opening ping for <@${user.id}> (user ${user.id}) named nobody. The conversation is open.`).catch(() => {});
+  // 1) The opening ping (the thread's first post). No staff-role
+  // check around it: a missing staff-role config still opens, and
+  // says so. A test-account open names nobody by design (Dec 26,
+  // 2026), so it never raises this alert.
+  if (!isTestAccount(user.id) && !openingPingRoleIds().length) {
+    await alertHealth(client, 'conversations-ping-config-missing', `Conversations: no staff role is available for the opening ping for <@${user.id}> (user ${user.id}), so it named no staff role. The conversation is open.`).catch(() => {});
   }
-  const ping = buildOpeningPing({ kind: rec.kind });
-  // Nothing to post (no owner configured and no card, a DM or staff
-  // door): the config-missing alert above already says so.
+  const ping = buildOpeningPing({ kind: rec.kind, userId: user.id });
+  // Nothing to post (a test-account open, or no staff roles, and
+  // no card, a DM or staff door): the design or the config-missing
+  // alert above already covers it.
   if (ping.content || ping.components) {
     await thread.send(ping).catch(async (err) => {
       console.error(`${TAG} opening ping failed for ${user.id}:`, err.message);

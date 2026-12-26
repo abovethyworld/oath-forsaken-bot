@@ -175,27 +175,47 @@ test('header failure shapes: Lookup failed and Log unavailable survive the conve
   assert.ok(parts.some((x) => x === '**Past modmails**\nLog unavailable'));
 });
 
-test('kind card rides the opening ping in the new style, signed words, owner ping line as the first text, no role pinged', () => {
-  const cfg = require('../src/config');
-  const prev = cfg.modmail ? cfg.modmail.ownerUserId : undefined;
-  if (cfg.modmail) cfg.modmail.ownerUserId = '100000000000000001';
+test('kind card rides the opening ping in the new style, signed words, ping line as the first text', () => {
+  const p = conversations.buildOpeningPing({ kind: 'claim' });
+  assert.strictEqual(p.flags, MessageFlags.IsComponentsV2);
+  assert.strictEqual(p.embeds, undefined);
+  assert.strictEqual(p.content, undefined, 'no content field rides beside the flag (Discord rejects the pair)');
+  const parts = partsOf(p);
+  assert.ok(parts[0].includes('<@&'), 'the staff-role ping line stands first');
+  assert.strictEqual(parts[1], `## ${conversations.SIGNED.cards.claim.title}`);
+  assert.strictEqual(parts[2], conversations.SIGNED.cards.claim.description);
+  assert.ok(Array.isArray(p.allowedMentions.roles) && p.allowedMentions.roles.length > 0, 'the roles still ping');
+  const cfgRoles = require('../src/config').roles;
+  for (const r of (cfgRoles.staffNoPing || [])) {
+    assert.ok(cfgRoles.staff.map(String).includes(String(r)), 'the no-ping role stays on the staff list');
+    assert.ok(!p.allowedMentions.roles.map(String).includes(String(r)), 'the ping never names a no-ping role (Ritualist, Dec 26, 2026)');
+    assert.ok(!parts.join(' ').includes(`<@&${r}>`), 'no no-ping role stands in the ping line');
+  }
+  const empty = conversations.buildOpeningPing({});
+  assert.strictEqual(empty.components, undefined, 'no kind, no card');
+  assert.ok(typeof empty.content === 'string', 'no card: the ping stays a plain content post, as today');
+});
+
+test('opening ping for the test account names nobody, in either shape (Dec 26, 2026)', () => {
+  const TEST_ID = '100000000000000099';
+  const prev = process.env.AUDIT_CANARY_USER_ID;
+  process.env.AUDIT_CANARY_USER_ID = TEST_ID;
   try {
-    const p = conversations.buildOpeningPing({ kind: 'claim' });
+    const p = conversations.buildOpeningPing({ kind: 'claim', userId: TEST_ID });
     assert.strictEqual(p.flags, MessageFlags.IsComponentsV2);
-    assert.strictEqual(p.embeds, undefined);
-    assert.strictEqual(p.content, undefined, 'no content field rides beside the flag (Discord rejects the pair)');
+    assert.strictEqual(p.content, undefined, 'no content field rides beside the flag');
     const parts = partsOf(p);
-    assert.strictEqual(parts[0], '<@100000000000000001>', 'the owner ping line stands first');
-    assert.ok(!parts.join(' ').includes('<@&'), 'no staff role is named in the ping');
-    assert.strictEqual(parts[1], `## ${conversations.SIGNED.cards.claim.title}`);
-    assert.strictEqual(parts[2], conversations.SIGNED.cards.claim.description);
-    assert.deepStrictEqual(p.allowedMentions, { users: ['100000000000000001'], roles: [] }, 'the owner pings, no role does');
-    const empty = conversations.buildOpeningPing({});
+    assert.ok(!parts.join(' ').includes('<@'), 'no mention of any kind in the card shape');
+    assert.strictEqual(parts[0], `## ${conversations.SIGNED.cards.claim.title}`, 'the card title stands first: no ping line rides above it');
+    assert.deepStrictEqual(p.allowedMentions, { parse: [] }, 'nobody pings: no roles, no owner');
+    const empty = conversations.buildOpeningPing({ userId: TEST_ID });
     assert.strictEqual(empty.components, undefined, 'no kind, no card');
-    assert.strictEqual(empty.content, '<@100000000000000001>', 'no card: the owner ping stays a plain content post');
-    assert.deepStrictEqual(empty.allowedMentions, { users: ['100000000000000001'], roles: [] });
+    assert.strictEqual(empty.content, '', 'no card: nothing to post at all');
+    assert.deepStrictEqual(empty.allowedMentions, { parse: [] });
+    const other = conversations.buildOpeningPing({ userId: '100000000000000001' });
+    assert.ok(other.content.includes('<@&'), 'any other opener still pings the staff roles');
   } finally {
-    if (cfg.modmail) { if (prev === undefined) delete cfg.modmail.ownerUserId; else cfg.modmail.ownerUserId = prev; }
+    if (prev === undefined) delete process.env.AUDIT_CANARY_USER_ID; else process.env.AUDIT_CANARY_USER_ID = prev;
   }
 });
 
