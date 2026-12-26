@@ -296,7 +296,12 @@ picture in the card's corner slot, only in that conversation and
 only for that member of staff; anonymous replies keep the shared
 staff name and no picture. The header label always shows the
 current setting, and the thread mirror and the transcript keep the
-true author either way.
+true author either way. The Modmail panel carries the waiting
+count and an Open modmails link beside Start modmail (Dec 26,
+2026): the count is the Needs Attention queue math's own Modmail
+row, the link lands on the oldest waiting conversation (the jump
+the Staff Hub's Modmail button used to make), and a store-change
+refresh off the same door the hub uses keeps both current.
 
 ### 8. Leavers and restores
 Files: `src/leavers/leaver-cleanup.js`, `src/leavers/departed.js`, `src/leavers/standing-reconcile.js`,
@@ -388,7 +393,10 @@ math in `src/staff/needs-attention.js`). The hub post stands in
 Discord's new card style (Components V2): the card picture in a
 red container, all six queue links out front (Applications, CC
 Checklist, Reminders, Gone Quiet on the first row; WOM Sync and
-Modmail on the second row beside Refresh). The Staff Controls and
+Modmail on the second row beside Refresh). The Modmail link lands
+on the Modmail channel itself (Dec 26, 2026); the queue jump
+lives on the Modmail panel's Open modmails button instead, and
+the hub's Modmail count beside the link is unchanged. The Staff Controls and
 Owner Controls panel posts stand in the new card style too: the
 same card picture in a red container, the same words as container
 text when the card service is down, and the same buttons under a

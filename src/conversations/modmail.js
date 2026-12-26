@@ -122,7 +122,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config');
-const { atomicWrite, loadJsonSafe, loadJsonPlain, storeExists } = require('../store');
+const { atomicWrite, loadJsonSafe, loadJsonPlain, storeExists, addStoreChangeListener } = require('../store');
 const { alertHealth } = require('../bot-health');
 const { isStaff, deleteThreadNotification, clampDesc, labelForTextInput } = require('../utils');
 // The one thread-add copy and the signed member-facing wording live
@@ -152,6 +152,10 @@ const TEXT = {
   panelHow: '⛧ Type in the thread and it goes to their DMs.\n\n⛧ Their replies come back to the same thread.\n\n⛧ Lines starting with // stay in the thread.',
   panelFooter: 'Messages are anonymous to the member.',
   startButton: 'Start modmail',
+  openButton: 'Open modmails',
+  waitingNone: 'No conversations waiting.',
+  waitingCount: (n) => (n === 1 ? '1 conversation waiting.' : `${n} conversations waiting.`),
+  waitingUnavailable: 'The waiting count is unavailable right now.',
   closeButton: 'Close',
   modalTitle: 'Start modmail',
   pickBody: 'Pick a member below. You can add a first message, then the thread opens under Contact Staff.',
@@ -1257,23 +1261,78 @@ async function replaceWithStaffEmbed(message) {
 // as blank-line-separated ⛧ lines. The colour stays the house
 // blood red: it is the modmail identity colour and matches the
 // member-side DM embeds.
-function panelPayload() {
+//
+// The links change (Dec 26, 2026, owner order): with a queue row
+// the panel also carries the waiting count under the body and an
+// Open modmails link button beside Start modmail, landing where
+// the Staff Hub's Modmail button landed before the change (the
+// oldest waiting conversation's thread; see queueRowFromStores).
+// The standing words are untouched. Called with no row, the
+// payload is the shape it has always been.
+function waitingLineFor(queue) {
+  if (!queue || !queue.available) return TEXT.waitingUnavailable;
+  if (!queue.count) return TEXT.waitingNone;
+  return TEXT.waitingCount(queue.count);
+}
+
+function panelPayload(queue) {
   const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${TEXT.panelTitle}`));
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(TEXT.panelBody));
+  if (queue) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(waitingLineFor(queue)));
+  }
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${TEXT.panelHowTitle}**\n${TEXT.panelHow}`));
   container.addSeparatorComponents(new SeparatorBuilder());
-  container.addActionRowComponents(new ActionRowBuilder().addComponents(
+  const buttons = [
     new ButtonBuilder().setCustomId('modmail:start').setLabel(TEXT.startButton).setStyle(ButtonStyle.Primary),
-  ));
+  ];
+  if (queue) {
+    buttons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(TEXT.openButton)
+      .setURL(queue.url || `https://discord.com/channels/${config.guildId}`));
+  }
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(...buttons));
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${TEXT.panelFooter}`));
   return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
 }
 
+// ---- Panel queue ------------------------------------------------------------
+// The panel's waiting count and its Open modmails destination are
+// the Needs Attention queue math's own Modmail row (the same row
+// the Staff Hub counts from): every open conversation across this
+// module's store and the conversation engine's store, and the
+// oldest waiting conversation's thread as the jump target (the
+// Contact Staff channel when none is waiting). Read through that
+// door, never recounted here, so the panel and the hub can never
+// disagree. A failed read hands back null and the panel renders
+// its unavailable line rather than a wrong zero (the hub's rule,
+// Dec 21, 2026: an unreadable queue is not an empty one).
+function queueRowFromStores(stores, guildId) {
+  const na = require('../staff/needs-attention');
+  const rows = na.computeCounts(stores, { guildId: guildId || config.guildId, now: Date.now(), nameFor: () => null });
+  const row = (rows || []).find((r) => r.key === 'modmail');
+  if (!row) return null;
+  return { available: !!row.available, count: row.count, url: row.url || null };
+}
+
+function modmailQueueRow() {
+  try {
+    const na = require('../staff/needs-attention');
+    return queueRowFromStores(na.readStores(na.FILES), config.guildId);
+  } catch (err) {
+    console.error(`${TAG} panel queue read failed:`, err.message);
+    return null;
+  }
+}
+
 // Boot entry: post the start panel in the Modmail channel; when it already
 // exists, EDIT it so a presentation change actually lands on the
-// live panel instead of only on a future repost.
-async function ensureModmailPanel(client) {
+// live panel instead of only on a future repost. The queue row
+// (waiting count + Open modmails target) rides along: a caller
+// that already computed it (the change refresh below) passes it
+// in; anyone else gets it read fresh here. A failed read renders
+// the unavailable line, never a wrong zero.
+async function ensureModmailPanel(client, queue) {
   const parent = await findParent(client);
   if (!parent) {
     // With the Mod-And-Notes fallback gone (class 18), a missing
@@ -1285,18 +1344,19 @@ async function ensureModmailPanel(client) {
     }
     return false;
   }
+  const q = queue === undefined ? (modmailQueueRow() || { available: false, count: null, url: null }) : queue;
   const state = loadState();
   if (state.panelMessageId) {
     try {
       const existing = await parent.messages.fetch(state.panelMessageId);
       if (isCardStyle(existing)) {
-        await existing.edit(panelPayload());
+        await existing.edit(panelPayload(q));
         return true;
       }
       // A pre-style panel cannot take the new style by edit (Surface
       // 12): the new post goes up, the record repoints, a pin
       // carries, and only then is the old post deleted.
-      const sent = await parent.send(panelPayload());
+      const sent = await parent.send(panelPayload(q));
       await mutateModmail(async () => {
         const fresh = loadState();
         fresh.panelMessageId = sent.id;
@@ -1316,7 +1376,7 @@ async function ensureModmailPanel(client) {
       }
     }
   }
-  const msg = await parent.send(panelPayload());
+  const msg = await parent.send(panelPayload(q));
   // Persist the new panel id through the mutation queue with a
   // fresh load (Dec 15, 2026, B11): saving the copy loaded at the
   // top could overwrite a conversation opened or closed meanwhile,
@@ -1328,6 +1388,60 @@ async function ensureModmailPanel(client) {
     saveState(fresh);
   });
   return true;
+}
+
+// ---- Panel refresh ----------------------------------------------------------
+// Kept current the way the Staff Hub's counts are kept current
+// (Dec 26, 2026): the hub re-renders off the store's change door,
+// and the panel does the same. Every write to this module's store
+// or the conversation engine's store pokes a debounced re-render;
+// a render whose count and jump target match the last one makes
+// no Discord edit, so a burst of writes lands as one edit and a
+// write that moves neither (a relay, a reply-as flip) lands as
+// none. The count and the target move only on an open or a close,
+// both of which write one of the two stores, so no timer backstop
+// is needed behind the door. index.js arms it once at startup
+// with the live client, beside the hub's own arm.
+const PANEL_REFRESH_DEBOUNCE_MS = 1500;
+let panelClient = null;
+let panelTimer = null;
+let lastPanelSig = null;
+
+function panelQueueSig(queue) {
+  if (!queue) return 'none';
+  return JSON.stringify([queue.available ? 1 : 0, queue.count, queue.url || null]);
+}
+
+async function refreshModmailPanel(client) {
+  try {
+    const queue = modmailQueueRow() || { available: false, count: null, url: null };
+    const sig = panelQueueSig(queue);
+    if (lastPanelSig !== null && sig === lastPanelSig) return true;
+    const ok = await ensureModmailPanel(client, queue);
+    if (ok) lastPanelSig = sig;
+    return ok;
+  } catch (err) {
+    console.error(`${TAG} panel refresh failed:`, err.message);
+    return false;
+  }
+}
+
+function pokeModmailPanelRefresh() {
+  if (!panelClient) return;
+  if (panelTimer) clearTimeout(panelTimer);
+  panelTimer = setTimeout(() => {
+    panelTimer = null;
+    refreshModmailPanel(panelClient).catch(() => {});
+  }, PANEL_REFRESH_DEBOUNCE_MS);
+  if (typeof panelTimer.unref === 'function') panelTimer.unref();
+}
+
+function armModmailPanelRefresh(client) {
+  if (!client || panelClient === client) return;
+  panelClient = client;
+  addStoreChangeListener((name) => {
+    if (name === 'modmail' || name === 'conversations') pokeModmailPanelRefresh();
+  });
 }
 
 // ---- Interactions -----------------------------------------------------------
@@ -1823,6 +1937,11 @@ module.exports = {
   ensureStaffInModmailThread,
   ensureModmailPanel,
   panelPayload,
+  waitingLineFor,
+  queueRowFromStores,
+  modmailQueueRow,
+  refreshModmailPanel,
+  armModmailPanelRefresh,
   pickerPayload,
   buildStartedCard,
   handleModmailButton,

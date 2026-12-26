@@ -170,16 +170,36 @@ function buildModel({ queueRows, now }) {
 // front row already carried, and the two less-used queues sit
 // together on the second row, where the menu pair already sat
 // together, with Refresh at the end of that row as the one
-// control. Every link lands where its button lands today.
-// Nothing else (dashboard only, see the header).
+// control. Every link lands where its button lands today,
+// except Modmail: its link lands on the Modmail channel itself
+// (Dec 26, 2026, see modmailChannelUrl below). Nothing else
+// (dashboard only, see the header).
 const QUEUE_ORDER = ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail'];
 const FRONT_ROW_COUNT = 4;
 
+// The Modmail exception (Dec 26, 2026, owner order): the hub's
+// Modmail link lands on the Modmail channel itself, where the
+// panel stands. The queue destination the row still carries
+// (the oldest waiting conversation's thread) moved to the
+// panel's own Open modmails button, so the queue stays one tap
+// past the channel and the hub's count beside the link is
+// unchanged. Every other row keeps the destination its queue
+// math gives it.
+function modmailChannelUrl(guildId) {
+  const channelId = config.modmail && config.modmail.parentChannelId;
+  return channelId
+    ? `https://discord.com/channels/${guildId}/${channelId}`
+    : `https://discord.com/channels/${guildId}`;
+}
+
 function linkButtonFor(row, guildId) {
+  const url = row.key === 'modmail'
+    ? modmailChannelUrl(guildId)
+    : (row.url || `https://discord.com/channels/${guildId}`);
   return new ButtonBuilder()
     .setStyle(ButtonStyle.Link)
     .setLabel(row.button)
-    .setURL(row.url || `https://discord.com/channels/${guildId}`);
+    .setURL(url);
 }
 
 // The two rows that stand on the post: the everyday queue links,
@@ -475,6 +495,7 @@ module.exports = {
   REFRESH_MS,
   TEXT,
   QUEUE_ORDER,
+  modmailChannelUrl,
   toneForAge,
   buildModel,
   buttonRowsFor,

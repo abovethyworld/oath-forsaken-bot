@@ -530,6 +530,11 @@ client.once(Events.ClientReady, async (c) => {
   // refresh within a minute); the 30-minute job above stays as
   // the backstop behind both.
   require('./staff/staff-hub').armHubRefresh(client);
+  // Modmail panel: the same change door keeps the panel's waiting
+  // count and Open modmails link current - every write to the
+  // modmail or conversations store re-renders the panel at once
+  // (modmail's armModmailPanelRefresh).
+  require('./conversations/modmail').armModmailPanelRefresh(client);
   // A skipped sweep (panel thread unreachable, member list
   // unavailable) returns false without throwing; turn that into a
   // recorded failure so job status never claims a success that did

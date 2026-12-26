@@ -135,8 +135,9 @@ async function runTests() {
     const secondLinks = rows[1].components.filter((c) => c.type === 2 && c.style === 5);
     assert.deepStrictEqual(secondLinks.map((l) => l.label), ['WOM Sync', 'Modmail'],
       'the two less-used queues sit together on the second row');
-    assert.deepStrictEqual(secondLinks.map((l) => l.url), ['https://x/3', 'https://x/4'],
-      'the second-row links keep the destinations the menu list carried');
+    assert.deepStrictEqual(secondLinks.map((l) => l.url),
+      ['https://x/3', `https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`],
+      'WOM Sync keeps its destination; the Modmail link lands on the Modmail channel itself (Dec 26, 2026)');
     const controls = rows.flatMap((r) => r.components).filter((c) => c.type === 2 && c.style !== 5);
     assert.deepStrictEqual(controls.map((c) => c.custom_id), ['hub:refresh'],
       'Refresh is the only working button on the post');
