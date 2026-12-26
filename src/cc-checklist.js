@@ -271,11 +271,17 @@ function load() {
   for (const e of data.entries || []) {
     if (!e.id) e.id = entryId(e);
   }
-  // The staff rank hold records (Dec 26, 2026): { userId: { rank,
-  // confirmedAt } }, riding in this store because the checklist
-  // module is their only writer.
-  if (!data.staffHolds || typeof data.staffHolds !== 'object' || Array.isArray(data.staffHolds)) data.staffHolds = {};
   return data;
+}
+
+// The staff rank hold records (Dec 26, 2026): { userId: { rank,
+// confirmedAt } }, riding in this store because the checklist
+// module is their only writer. load() returns the stored shape
+// untouched (the sqlite contract tests deep-compare it), so the
+// hold writers ensure the field exists on their own copy.
+function ensureStaffHolds(data) {
+  if (!data.staffHolds || typeof data.staffHolds !== 'object' || Array.isArray(data.staffHolds)) data.staffHolds = {};
+  return data.staffHolds;
 }
 
 // Read-only snapshot of the checklist store for queue consumers
@@ -1205,6 +1211,7 @@ async function reconcileStaffHolds(guild, targets) {
     }
   }
   const data = load();
+  ensureStaffHolds(data);
   const removed = [];
   let changed = false;
   for (const t of list) {
@@ -1292,6 +1299,7 @@ async function reconcileStaffHolds(guild, targets) {
 function recordStaffHoldConfirmation(entry, confirmed) {
   if (!entry || !entry.staffHold || !entry.userId) return;
   const data = load();
+  ensureStaffHolds(data);
   if (confirmed) {
     data.staffHolds[entry.userId] = { rank: entry.newRank, confirmedAt: Math.floor(Date.now() / 1000) };
   } else if (data.staffHolds[entry.userId]) {
