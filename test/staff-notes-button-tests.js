@@ -320,13 +320,13 @@ async function runTests() {
 
     const pick = removePick({ user: AUTHOR, staff: true }, MEMBER_USER.id, 1);
     pick.guild = guild;
+    const postsBefore = modLogPosts.length;
     await notes.handleNoteRemoveSelect(pick);
     assert.match(contText(pick.updates[0]), /Removed note #1 for memberone#0003\./);
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
     assert.deepStrictEqual(modLogDeletes, ['post1'], 'the channel post came down with the note');
-    const audit = modLogPosts[modLogPosts.length - 1];
-    assert.match(audit.content, /Note #1 for memberone#0003 removed by staffer#0001/);
-    ok('remove: the button flow removes through the shared menu, post and audit included');
+    assert.strictEqual(modLogPosts.length, postsBefore, 'a removal posts nothing to the log channel');
+    ok('remove: the button flow removes through the shared menu, post down, nothing new posted');
   }
 
   console.log(`\nstaff-notes-button-tests: ${passed} groups passed`);

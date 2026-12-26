@@ -555,9 +555,11 @@ function buildNoteModal(userId, tag) {
     ));
 }
 
-// The removal itself: drop the note from the store, take its
+// The removal itself: drop the note from the store and take its
 // Mod-And-Notes post down with it (best effort — a post deleted by
-// hand never blocks the removal), and leave the one-line audit post.
+// hand never blocks the removal). A removal posts nothing anywhere
+// (the owner's ruling, Dec 26, 2026): the store and /note view carry
+// the truth, so the channel stays free of record-only notices.
 // Returns the removed note, or null when there is no such note.
 async function removeNoteEverywhere(interaction, userId, noteId) {
   const data = loadNotes();
@@ -575,10 +577,6 @@ async function removeNoteEverywhere(interaction, userId, noteId) {
       if (msg) await msg.delete().catch(() => {});
     }
   }
-  const tag = await targetTag(interaction, userId);
-  await postToModLog(interaction, {
-    content: `Note #${removed.id} for ${tag} removed by ${interaction.user.tag}.`,
-  });
   return removed;
 }
 

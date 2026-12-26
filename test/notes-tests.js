@@ -282,7 +282,7 @@ async function runTests() {
     ok('view: staff see the note history, answered ephemerally');
   }
 
-  // ── Remove: note and its channel post come down, audit line ──────
+  // ── Remove: note and its channel post come down, nothing posts ──
   {
     const guild = makeGuild();
     const ix = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id });
@@ -292,19 +292,19 @@ async function runTests() {
     assert.strictEqual(menu.custom_id, `note:rm:${MEMBER_USER.id}`, 'remove answers with the note picker');
     const pick = makeRemovePick({ user: AUTHOR, staff: true, targetId: MEMBER_USER.id, noteId: 1 });
     pick.guild = guild;
+    const postsBefore = modLogPosts.length;
     await notes.handleNoteRemoveSelect(pick);
     assert.match(contText(pick.updates[0]), /Removed note #1/);
     assert.deepStrictEqual(modLogDeletes, ['post1'], 'removing the note deletes its channel post');
-    const audit = modLogPosts[modLogPosts.length - 1];
-    assert.match(audit.content, /Note #1 for memberone#0003 removed by staffer#0001/);
-    assert.deepStrictEqual(audit.allowedMentions, { parse: [] }, 'the audit line pings nobody');
+    assert.strictEqual(modLogPosts.length, postsBefore, 'a removal posts nothing to the log channel');
+    assert.ok(!modLogPosts.some((p) => /removed by/.test(String(p.content || ''))), 'no removal notice stands in the log');
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
 
     const again = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id });
     again.guild = guild;
     await notes.noteCommand(again);
     assert.match(again.replies[0].content, /has no notes/);
-    ok('remove: takes the note and its channel post down, leaves an audit line');
+    ok('remove: takes the note and its channel post down, posts nothing');
   }
 
   // ── The channel post is a copy, never the storage ────────────────
