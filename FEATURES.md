@@ -221,6 +221,18 @@ was set in game, and released when the staff role goes. A
 role-change trigger in `src/ranks/seniority.js` runs the same pass
 for one person the moment a staff, Member, or Guest role lands on
 or leaves them; the daily sync stays as the backstop.
+The staff bundle (`src/staff/staff-bundle.js`) rides that trigger:
+holding any role on the one staff list (config.roles.staff) keeps
+Doorman and CC Updater on the person, granted in the same pass the
+staff role lands, and both come off in the pass where the last
+staff role leaves. A hand removal of either role while the person
+stays staff is recorded as their choice in
+`data/staff-bundle.json`, and the bundle never re-grants that role
+while they stay staff; leaving staff clears the record, so a
+return grants both fresh. The bundle roles stay outside the
+trigger's watched set, so the bundle's own grants and removals
+can never loop it, and a failed grant or removal reports to Bot
+Health with no pings.
 Ascendant, the top rank, is hand-picked: no bot path, on purpose.
 
 ### 6. Competitions

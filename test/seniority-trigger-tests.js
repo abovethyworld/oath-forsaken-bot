@@ -154,6 +154,29 @@ test('trigger: a staff role landing runs the pass for that person', async () => 
   assert.ok(holdCalls.some((t) => t[0].staffRank === 'Inquisitor'), 'the pass reconciled the hold');
 });
 
+test('trigger: a staff landing also grants the staff bundle roles', async () => {
+  const before = mkMember('u-bundle', [ACOLYTE]);
+  const after = mkMember('u-bundle', [ACOLYTE, INQUISITOR]);
+  const client = setup([after], { 'u-bundle': 'Acolyte' });
+  const fired = await seniority.onSeniorityRoleChange(client, before, after, { settleMs: 0 });
+  assert.strictEqual(fired, true);
+  await sleep(60);
+  assert.ok(after.roles.cache.has(config.tickets.applyPingRoleId), 'Doorman granted with the staff role');
+  assert.ok(after.roles.cache.has(config.ccChecklist.ccUpdaterRoleId), 'CC Updater granted with the staff role');
+});
+
+test('trigger: a bundle-role-only change does not fire (the bundle cannot loop the pass)', async () => {
+  const doorman = config.tickets.applyPingRoleId;
+  const before = mkMember('u-bundle', [ACOLYTE, INQUISITOR, doorman]);
+  const after = mkMember('u-bundle', [ACOLYTE, INQUISITOR]);
+  const client = setup([after], { 'u-bundle': 'Acolyte' });
+  const fired = await seniority.onSeniorityRoleChange(client, before, after, { settleMs: 0 });
+  assert.strictEqual(fired, false);
+  await sleep(60);
+  assert.strictEqual(holdCalls.length, 0, 'no seniority pass ran');
+  assert.ok(!after.roles.cache.has(doorman), 'the hand removal stood: no re-grant');
+});
+
 test('trigger: a ladder-role-only change does not fire (no loop on the pass itself)', async () => {
   const before = mkMember('u-reg', [INITIATE]);
   const after = mkMember('u-reg', [INITIATE, ACOLYTE]);

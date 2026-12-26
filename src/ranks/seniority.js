@@ -28,6 +28,7 @@ const { PermissionFlagsBits, SlashCommandBuilder } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
 const { addEntry: addCcEntry, updateOpenEntryRank, reconcileStaffHolds } = require('../cc-checklist');
+const { reconcileStaffBundle, observeStaffBundleChange } = require('../staff/staff-bundle');
 const { getMembers } = require('../guild-cache');
 const { MONTH_MS, buildPromotionWelcome, isStaff, staffRankOf, bottomRankEntry, heldRankShortOf, heldRankOf, rankShortName } = require('../utils');
 const membership = require('../membership');
@@ -559,13 +560,21 @@ async function syncSeniority(client, { dryRun = false } = {}) {
 // purpose: rank-up stories (a hand role change is not a story
 // event, and the daily pass tells it once for everyone) and the
 // website publish (a whole-roster read the daily pass owns).
-async function syncMemberSeniority(client, member) {
+async function syncMemberSeniority(client, member, opts = {}) {
   try {
     if (!member || !member.guild || (member.user && member.user.bot)) return false;
     const guild = member.guild;
     const staffRank = staffRankOf(member);
     await reconcileStaffHolds(guild, [{ userId: member.id, staffRank, oldRank: heldRankShortOf(member) || undefined }])
       .catch((e) => console.error('[seniority] staff hold reconcile failed:', e.message));
+    // The staff bundle rides the same pass (Dec 26, 2026): the
+    // bundle module reads the person's live roles and the old
+    // side of the change, grants or clears Doorman and CC Updater
+    // behind the staff roles, and records hand removals as the
+    // person's choice. Its roles are outside the watched set
+    // below, so its own work can never re-fire this trigger.
+    await reconcileStaffBundle(client, member, { oldMember: opts.oldMember || null })
+      .catch((e) => console.error('[seniority] staff bundle reconcile failed:', e.message));
     const rec = store.getMembership(guild.id)[member.id];
     if (!rec || rec.standing !== 'member') return true;
     if (store.getSeniorityHolds(guild.id).has(member.id)) return true;
@@ -643,7 +652,9 @@ async function syncMemberSeniority(client, member) {
 // what the pass owes a person - the staff roles, the Member
 // role, the Guest role. Seniority ladder roles are NOT watched:
 // the pass itself changes those, so watching them would loop
-// the trigger on its own work. Link landings need no watch: a
+// the trigger on its own work. The staff bundle roles (Doorman,
+// CC Updater) are NOT watched either, for the same reason: the
+// bundle grants and removes them inside this pass. Link landings need no watch: a
 // hold entry renders the person's live link list, so a new alt
 // is covered by the standing entry the moment it lands.
 function watchedRoleIds() {
@@ -676,6 +687,11 @@ async function onSeniorityRoleChange(client, oldMember, newMember, opts = {}) {
   try {
     if (!client || !newMember || !newMember.id) return false;
     if (newMember.user && newMember.user.bot) return false;
+    // The bundle observer rides the same event (Dec 26, 2026): a
+    // hand removal of Doorman or CC Updater while the person stays
+    // staff is recorded as their choice. The bundle roles stay
+    // outside the watched set, so this can never loop the pass.
+    try { observeStaffBundleChange(oldMember, newMember); } catch (e) { console.error('[seniority] staff bundle observe failed:', e.message); }
     if (!watchedRoleChanged(oldMember, newMember)) return false;
     const settleMs = typeof opts.settleMs === 'number' ? opts.settleMs : TRIGGER_SETTLE_MS;
     const existing = triggerPending.get(newMember.id);
@@ -688,7 +704,7 @@ async function onSeniorityRoleChange(client, oldMember, newMember, opts = {}) {
           const guild = newMember.guild;
           const fresh = (guild && guild.members && guild.members.cache && typeof guild.members.cache.get === 'function'
             && guild.members.cache.get(newMember.id)) || newMember;
-          await syncMemberSeniority(client, fresh);
+          await syncMemberSeniority(client, fresh, { oldMember });
         } catch (e) {
           console.error('[seniority] role-change pass failed:', e.message);
         }
