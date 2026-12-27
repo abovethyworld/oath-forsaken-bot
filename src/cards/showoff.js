@@ -308,13 +308,50 @@ function kcCardBody(rsn, entry, st, clog, luck, pets) {
   };
 }
 
-// Clan standings for one skill (or overall) by XP, from the same
-// merged cache population the KC ranks use.
+// The member claims the skill standings count over (Dec 27, 2026
+// ruling: Friends unranked, members counted against members
+// only). The claims are the RSNs linked to a record with 'member'
+// standing, read through the same doors the WOM standings read:
+// the store's membership records, membership's link read, and
+// membership's entryRsns, folded through membership's normName.
+// wom.js carries this count as its own exported skillStandings
+// door; this module's copy reads the same doors until that branch
+// lands, when the local copy drops for the export (the one-line
+// repoint named in the Dec 27, 2026 follow-up report). Returns
+// null when the records cannot be read at all: the standings
+// then read as no ranks rather than falling back to the whole
+// cache population the ruling removed.
+function skillStandsKeys() {
+  try {
+    const membership = require('../membership');
+    const links = membership.loadLinks();
+    const recs = require('../store').getMembership(config.guildId) || {};
+    const out = new Set();
+    for (const [userId, rec] of Object.entries(recs)) {
+      if (!rec || rec.standing !== 'member') continue;
+      for (const rsn of membership.entryRsns(links[userId])) {
+        const key = membership.normName(rsn);
+        if (key) out.add(key);
+      }
+    }
+    return out;
+  } catch { return null; }
+}
+
+// Clan standings for one skill (or overall) by XP, members only:
+// counted over the member claims (see skillStandsKeys), so a
+// member's rank counts members alone. A Friend or a searched
+// stranger stands in the merged cache with their own numbers but
+// never in these rows, so their skills cards carry their XP and
+// no clan rank.
 function skillStandings(skillKey) {
+  const members = skillStandsKeys();
+  if (!members) return [];
   const dataKey = skillKey === 'runecraft' ? 'runecrafting' : skillKey;
   const rows = [];
   try {
     for (const [name, entry] of Object.entries(mergedPlayers())) {
+      if (!members.has(require('../membership').normName(name))) continue;
       const st = entry && entry.stats;
       if (!st || st.notFound || !st.skills) continue;
       const sk = st.skills[dataKey];
@@ -6634,4 +6671,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, v2TextFields, v2PictureFields, profileTextPayload, CARD_DOWN_FOOTER, HOUSE_RED, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, rankBandFacts, rankBandForRsn, bandedSitePayload, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, hubMsg, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, rankedNames, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, v2TextFields, v2PictureFields, profileTextPayload, CARD_DOWN_FOOTER, HOUSE_RED, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, skillStandings, skillRank, rankBandFacts, rankBandForRsn, bandedSitePayload, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, hubMsg, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, rankedNames, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
