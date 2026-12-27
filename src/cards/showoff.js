@@ -2518,7 +2518,7 @@ async function handleProfileCommand(message, args) {
 // One card, five boards (Overall / PvM / Skills / Clogs / Gains), wearing
 // the compare card's menu: tab buttons plus a picker per tab, view
 // controls open to everyone.
-// Ranked set = the website population (see rankedNames). Numbers come
+// Ranked set = the member claims (see rankedNames). Numbers come
 // straight from the caches (WOM / RuneProfile); a member appears on a
 // board only when they have a number for it (no invented zeros), and KC
 // is whatever WOM returns, so WOM's own ranking cutoffs apply.
@@ -2580,13 +2580,16 @@ function lbVariantInfo(entry) {
   return info && info.labels.length === entry.cols.length ? info : null;
 }
 
-// The ranked set mirrors the website's allowed set: the WOM group
-// file, the extra names in data/lb-extras.json (members and verified
-// friends who are not in the group file), and the friends file. The
-// extras live in the data folder, not in code, so the repo itself
-// carries no account names. It deliberately does NOT read
-// ladder-data.json: that file only holds players the cache has
-// complete records for, which runs smaller than the roster.
+// The extras reader: the hand-kept names in data/lb-extras.json
+// (members and verified friends who are not in the group file),
+// plus the derived leg, the RSNs linked to records with recorded
+// standing. The extras live in the data folder, not in code, so
+// the repo itself carries no account names. It deliberately does
+// NOT read ladder-data.json: that file only holds players the
+// cache has complete records for, which runs smaller than the
+// roster. Which legs a population takes is the caller's rule:
+// cardTrackedNames and rankedNames both read the derived member
+// leg only (handFile off); see their own notes.
 function lbExtras(dataDir, { handFile = true } = {}) {
   const out = { members: [], friends: [] };
   // Stage 5: through the store's snapshot read (STORE_BACKEND
@@ -2609,6 +2612,27 @@ function lbExtras(dataDir, { handFile = true } = {}) {
   }
   return out;
 }
+// The ranked set (Dec 27, 2026: the owner's members-only ruling,
+// "Friends unranked, members counted against members only"). The
+// set is the member claims: the RSNs linked to a record with
+// 'member' standing, read through lbExtras with the hand file
+// off - the same sources cardTrackedNames reads. Every board the
+// cards build counts over this set, so a member's rank counts
+// members only, and a Friend stands outside it: their own card
+// keeps their numbers and carries no rank from this pool, the
+// same way it carries no seniority line. The legs that used to
+// widen the set are out, each for a stated reason:
+// - The friends file and the lb-extras friends: out by the
+//   ruling itself.
+// - The WOM group list: hand-kept on the WOM site, it holds
+//   Friends and departed names alongside members, and a group
+//   name with no member claim behind it has no standing in the
+//   bot's records (the claim rule cardTrackedNames runs). A
+//   member's name the group carries is already in through their
+//   link, so the group leg added nothing but unclaimed names.
+// - The lb-extras hand file's member names: a hand list, not a
+//   live record; the card promise already treats it as no claim.
+// Guests were never in this set and stay out.
 async function rankedNames() {
   const names = [];
   const seen = new Set();
@@ -2618,16 +2642,8 @@ async function rankedNames() {
     if (n && !seen.has(key)) { seen.add(key); names.push(n); }
   };
   const dataDir = path.join(__dirname, '..', '..', 'data');
-  // The group list is read through its door (src/wom-group.js);
-  // the friends list follows STORE_BACKEND through the store's
-  // snapshot read.
-  const groupNames = require('../wom-group').loadGroupNames();
-  if (Array.isArray(groupNames)) for (const rsn of groupNames) push(rsn);
-  const extras = lbExtras(dataDir);
+  const extras = lbExtras(dataDir, { handFile: false });
   for (const n of extras.members) push(n);
-  for (const n of extras.friends) push(n);
-  const friends = require('../website/friends').loadFriends();
-  if (Array.isArray(friends)) for (const e of friends) push(e.rsn);
   return names;
 }
 
@@ -2655,12 +2671,14 @@ async function rankedNames() {
 //   whether or not the site exporter built the guest a card
 //   through its own group leg; the card promise follows claims,
 //   not the site's wider roster.
-// - rankedNames() still counts the lb-extras hand file, which is
-//   a leaderboard extra the site has never read: a name whose
-//   only claim is that hand file gets no card built, so /profile
-//   must not promise one with the "isn't ready yet" answer.
-//   Leaderboards keep the wider set; only the card promise
-//   narrows.
+// - The lb-extras hand file is a leaderboard extra the site has
+//   never read: a name whose only claim is that hand file gets
+//   no card built, so /profile must not promise one with the
+//   "isn't ready yet" answer. Since the Dec 27, 2026 members-only
+//   ruling the ranked set reads the same claims this set does,
+//   so the hand file is out of the boards too; the two sets now
+//   differ only by the friends file, which is a claim here and
+//   is out of the ranked set by that ruling.
 //
 // A returner lands at their new standing and the set follows on
 // its own: back as a member, the member leg takes their names;
@@ -6616,4 +6634,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, v2TextFields, v2PictureFields, profileTextPayload, CARD_DOWN_FOOTER, HOUSE_RED, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, rankBandFacts, rankBandForRsn, bandedSitePayload, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, hubMsg, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, v2TextFields, v2PictureFields, profileTextPayload, CARD_DOWN_FOOTER, HOUSE_RED, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, rankBandFacts, rankBandForRsn, bandedSitePayload, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, hubMsg, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, rankedNames, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };

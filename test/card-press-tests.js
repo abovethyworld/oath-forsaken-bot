@@ -72,11 +72,26 @@ Object.assign(rsnLinks, {
 Object.assign(icons, { getItemIcon: async () => null });
 const store = require('../src/store');
 store.atomicWrite = () => {};
+// The ranked pool is the member claims since the Dec 27, 2026
+// members-only ruling, so this world records one standing member
+// per player, each claiming their own name. Before the ruling the
+// boards ran on the group list alone and these two files could
+// stay unreadable; now the claims are the boards' only source.
+const guildId = require('../src/config').guildId;
+const memberLinks = {};
+const memberRecs = {};
+NAMES.forEach((rsn, i) => {
+  const uid = `900${i}`;
+  memberLinks[uid] = { rsns: [rsn], active: rsn };
+  memberRecs[uid] = { standing: 'member', at: 1, via: 'test' };
+});
 const realRead = fs.readFileSync;
 fs.readFileSync = (file, ...rest) => {
   const f = String(file);
   if (f.endsWith('wom-group.json')) return JSON.stringify(NAMES.map((rsn) => ({ rsn })));
-  if (/(lb-extras|friends|cold-seeds|membership|rsn-links)\.json$/.test(f)) { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; }
+  if (f.endsWith('membership.json')) return JSON.stringify({ [guildId]: memberRecs });
+  if (f.endsWith('rsn-links.json')) return JSON.stringify(memberLinks);
+  if (/(lb-extras|friends|cold-seeds)\.json$/.test(f)) { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; }
   return realRead(file, ...rest);
 };
 const PNG = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13]);
