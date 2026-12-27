@@ -712,7 +712,11 @@ names the contract and its proof, proof pictures land through the relay and run 
 check on their own, staff words and the grant or reject land as DM messages), and the claim
 card in the thread listing each open claim with its own Check Proof, Grant Winnings and
 Reject buttons; claim state stays in the bounty store, one record per claim, engine claims
-keyed apart from their thread and carrying via/threadId. Claims opened before the switch
+keyed apart from their thread and carrying via/threadId. No grant step fails in silence
+(Dec 27, 2026): a step that does not land (the board stamp, the win line, the winners log
+entry, the title strip, the grant word, the old road's thread note or close) writes a log
+line and a Bot Health entry that pings nobody, and the grant's closing word to staff names
+the step instead of reading as a clean grant. Claims opened before the switch
 are keyed by their proof thread's id and finish on the old road: the proof thread's first
 post (the same card style, the four review buttons inside the frame) and its buttons stay
 live for them), suggestions

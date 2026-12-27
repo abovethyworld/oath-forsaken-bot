@@ -1044,6 +1044,28 @@ async function handleGrant(interaction, key) {
     const isFirstWinner = bounty.winnerIds.length === 0;
     const cap = bountyCap(bounty);
 
+    // No step of a grant fails in silence (Dec 27, 2026, the owner's
+    // "Fix it" on the stamp weakness the engine read-back named).
+    // A step that does not land writes a log line and a Bot Health
+    // entry that pings nobody, and the grant's closing word to staff
+    // names what did not land instead of reading as a clean grant.
+    // The stamp step failed this way on the build night's proofs:
+    // its catch swallowed the error whole, so an interrupted stamp
+    // left no trace and the grant read complete when it was not.
+    const stepFailures = [];
+    const noteStepFailure = async (step, alertKey, err) => {
+      if (!stepFailures.includes(step)) stepFailures.push(step);
+      const detail = err && err.message ? err.message : 'the step did not land';
+      console.error(`Bounty grant: ${step} failed for "${bounty.target}":`, detail);
+      await require('../bot-health')
+        .alertHealth(
+          interaction.client,
+          alertKey,
+          `Bounty grant: ${step} failed for **${bounty.target}** (winner <@${claim.claimerId}>). The grant itself stands; this step did not land and needs a hand. (${detail})`
+        )
+        .catch(() => {});
+    };
+
     // The title changes hands on the first winner only. Later winners
     // inside the cap count as winners but do not strip the title.
     let retained = false;
@@ -1060,7 +1082,9 @@ async function handleGrant(interaction, key) {
       }
       const prevHolders = [...role.members.values()].filter((m) => m.id !== claim.claimerId);
       for (const m of prevHolders) {
-        await m.roles.remove(role).catch((err) => console.warn('Bounty strip failed:', err.message));
+        await m.roles
+          .remove(role)
+          .catch((err) => noteStepFailure('the title strip', `bounty-grant-strip:${claim.bountyId}`, err));
       }
     }
 
@@ -1087,7 +1111,7 @@ async function handleGrant(interaction, key) {
       });
       atomicWrite(winnersFile, log);
     } catch (err) {
-      console.warn('Bounty winners log failed:', err.message);
+      await noteStepFailure('the winners log entry', `bounty-grant-winners-log:${claim.bountyId}`, err);
     }
     bounty.winnerIds.push(claim.claimerId);
     if (!bounty.winnerId) bounty.winnerId = claim.claimerId;
@@ -1105,18 +1129,31 @@ async function handleGrant(interaction, key) {
       try {
         const chan = await guild.channels.fetch(bounty.channelId).catch(() => null);
         const msg = chan ? await chan.messages.fetch(claim.bountyId).catch(() => null) : null;
-        if (msg) {
+        if (!msg) {
+          // The board post could not be fetched, so its closed,
+          // stamped form never lands: on record, never silent.
+          await noteStepFailure(
+            'the board stamp',
+            `bounty-grant-stamp:${claim.bountyId}`,
+            new Error('the board post could not be fetched')
+          );
+        } else {
           const names = bounty.winnerIds.map((id) => `<@${id}>`).join(', ');
           const stamp = `Claimed by ${winner.displayName}${winnersNow > 1 ? ` and ${winnersNow - 1} more` : ''}`;
-          await boardPosterEdit(msg, bounty, state, {
+          let stampErr = null;
+          const stamped = await boardPosterEdit(msg, bounty, state, {
             statusText: stamp,
             close: true,
-          }).catch(() => false);
+          }).catch((err) => { stampErr = err; return false; });
+          if (!stamped) {
+            await noteStepFailure('the board stamp', `bounty-grant-stamp:${claim.bountyId}`, stampErr);
+          }
           if (chan && chan.isTextBased()) {
             // The winners are named in the post; a test account
             // among them is named without a ping (Dec 26, 2026):
             // its mention stays in the words but out of
             // allowedMentions, so it notifies nobody.
+            let winErr = null;
             await chan
               .send({
                 content:
@@ -1125,11 +1162,14 @@ async function handleGrant(interaction, key) {
                     : `🩸 Contract complete. **${bounty.target}** goes to ${names}. A new contract will be nailed to the board soon.`,
                 allowedMentions: { users: bounty.winnerIds.map(String).filter((id) => !conversations().isTestAccount(id)) },
               })
-              .catch(() => {});
+              .catch((err) => { winErr = err; });
+            if (winErr) {
+              await noteStepFailure('the win line', `bounty-grant-win-line:${claim.bountyId}`, winErr);
+            }
           }
         }
       } catch (err) {
-        console.warn('Bounty close edit failed:', err.message);
+        await noteStepFailure('the board stamp', `bounty-grant-stamp:${claim.bountyId}`, err);
       }
     }
     saveState(state);
@@ -1153,7 +1193,14 @@ async function handleGrant(interaction, key) {
           ? `👑 Bounty Confirmed! You take the final winner slot on this contract.`
           : `👑 Bounty Confirmed! You are a winner on this contract. ${cap - winnersNow} slot${cap - winnersNow === 1 ? '' : 's'} left. The title stays with the first winner.`;
       }
-      await dmClaimer(interaction.client, claim.claimerId, note);
+      const grantDmOk = await dmClaimer(interaction.client, claim.claimerId, note);
+      if (!grantDmOk) {
+        await noteStepFailure(
+          'the grant DM',
+          `bounty-grant-dm:${claim.claimerId}`,
+          new Error('the DM did not deliver; the member may have DMs closed')
+        );
+      }
       syncThreads.add(threadId);
     } else if (thread && thread.isThread()) {
       let note;
@@ -1169,15 +1216,29 @@ async function handleGrant(interaction, key) {
       }
       // A test account's grant note names it without a ping
       // (Dec 26, 2026); a real winner's note pings as it always has.
+      let noteErr = null;
       await thread
         .send(conversations().isTestAccount(winner.id) ? { content: note, allowedMentions: { parse: [] } } : note)
-        .catch(() => {});
+        .catch((err) => { noteErr = err; });
+      if (noteErr) {
+        await noteStepFailure('the thread note', `bounty-grant-note:${threadId}`, noteErr);
+      }
       if (closesContract) {
-        await thread.setLocked(true).catch(() => {});
-        await thread.setArchived(true).catch(() => {});
+        let closeErr = null;
+        await thread.setLocked(true).catch((err) => { closeErr = closeErr || err; });
+        await thread.setArchived(true).catch((err) => { closeErr = closeErr || err; });
+        if (closeErr) {
+          await noteStepFailure('the thread close', `bounty-grant-thread-close:${threadId}`, closeErr);
+        }
       }
     }
-    await interaction.editReply({ content: `Granted to ${winner.displayName}.` }).catch(() => {});
+    await interaction.editReply({
+      content: stepFailures.length
+        ? stepFailures.length === 1
+          ? `Granted to ${winner.displayName}, but ${stepFailures[0]} did not land. The failure is on record in Bot Health.`
+          : `Granted to ${winner.displayName}, but these steps did not land: ${stepFailures.join(', ')}. Each failure is on record in Bot Health.`
+        : `Granted to ${winner.displayName}.`,
+    }).catch(() => {});
   });
   for (const t of syncThreads) {
     await syncClaimCard(interaction.client, t).catch(() => {});

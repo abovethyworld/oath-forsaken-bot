@@ -563,6 +563,51 @@ async function main() {
     delete process.env.AUDIT_CANARY_USER_ID;
   }
 
+  // ── No grant step fails in silence (Dec 27, 2026): a stamp
+  // that throws, and a board post that cannot be fetched, both
+  // land on record (a Bot Health entry) and the grant's closing
+  // word to staff names the step instead of reading as a clean
+  // grant. The grant itself still stands.
+  assert.strictEqual(alerts.filter((a) => a.key.startsWith('bounty-grant-')).length, 0, 'no grant-step alerts fired on the happy paths above');
+  const B6 = '300000000000000006';
+  seedBounty(B6, 'Stamp Fault Target', 'Skilling', 'Stamp drop');
+  const faultClaimTap = makeInteraction({ user: users.get(MEMBER_ID), member, customId: `bounty:claim:${B6}` });
+  await bounty.handleBountyButton(faultClaimTap);
+  const faultKey = Object.entries(bountyState().claims).find(([, c]) => c.bountyId === B6)[0];
+  boardPosts.get(B6).edit = async () => { throw new Error('simulated stamp failure'); };
+  const faultAsk = makeInteraction({ user: users.get(STAFF_ID), member: staffMember, customId: `bounty:grant:${faultKey}`, channel: thread });
+  await bounty.handleBountyButton(faultAsk);
+  const faultConfirm = makeInteraction({ user: users.get(STAFF_ID), member: staffMember, customId: `bounty:grantconfirm:${faultKey}`, channel: thread });
+  await bounty.handleBountyButton(faultConfirm);
+  assert.strictEqual(bountyState().claims[faultKey].status, 'granted', 'the grant itself stands when the stamp fails');
+  assert.ok(member._held.has(skillingRole.id), 'the title still moved when the stamp failed');
+  const stampAlert = alerts.find((a) => a.key === `bounty-grant-stamp:${B6}`);
+  assert.ok(stampAlert, 'the failed stamp raised a Bot Health entry');
+  assert.ok(stampAlert.text.includes('Stamp Fault Target'), 'the stamp alert names the contract');
+  assert.ok(stampAlert.text.includes('simulated stamp failure'), 'the stamp alert carries the error');
+  const faultReply = faultConfirm.edits.at(-1).content;
+  assert.ok(faultReply.includes('Granted to claimer'), 'the closing word still names the grant');
+  assert.ok(faultReply.includes('the board stamp did not land'), 'the closing word names the failed stamp instead of reading clean');
+  assert.ok(faultReply.includes('Bot Health'), 'the closing word points at the record');
+  assert.ok(boardSent.some((p) => String((p && p.content) || '').includes('Stamp Fault Target')), 'the win line still posted when the stamp failed');
+  assert.ok(mem.get('bounty-winners.json').some((w) => w.target === 'Stamp Fault Target'), 'the winners log still gained the win');
+
+  const B7 = '300000000000000007';
+  seedBounty(B7, 'Missing Post Target', 'PvM', 'Missing drop');
+  const missingClaimTap = makeInteraction({ user: users.get(MEMBER_ID), member, customId: `bounty:claim:${B7}` });
+  await bounty.handleBountyButton(missingClaimTap);
+  const missingKey = Object.entries(bountyState().claims).find(([, c]) => c.bountyId === B7)[0];
+  boardPosts.delete(B7);
+  const missingAsk = makeInteraction({ user: users.get(STAFF_ID), member: staffMember, customId: `bounty:grant:${missingKey}`, channel: thread });
+  await bounty.handleBountyButton(missingAsk);
+  const missingConfirm = makeInteraction({ user: users.get(STAFF_ID), member: staffMember, customId: `bounty:grantconfirm:${missingKey}`, channel: thread });
+  await bounty.handleBountyButton(missingConfirm);
+  assert.strictEqual(bountyState().claims[missingKey].status, 'granted', 'the grant itself stands when the board post is missing');
+  const missingAlert = alerts.find((a) => a.key === `bounty-grant-stamp:${B7}`);
+  assert.ok(missingAlert, 'the unfetchable board post raised a Bot Health entry');
+  assert.ok(missingAlert.text.includes('could not be fetched'), 'the missing-post alert says what happened');
+  assert.ok(missingConfirm.edits.at(-1).content.includes('the board stamp did not land'), 'the closing word names the missing stamp');
+
   // ── The member gate and the duplicate gate still stand.
   const guestMember = makeMember('200000000000000009', 'guest', []);
   makeUser('200000000000000009', 'guest');
