@@ -489,7 +489,7 @@ async function runTests() {
     // card and the buttons must both stand in the one surface
     // order regardless.
     const rows = queueRows();
-    rows.push({ key: 'modnotes', name: 'Mod and Notes', button: 'Mod and Notes', available: true, standing: true, count: 8, oldestLabel: null, oldestAt: null, waited: null, url: 'https://x/7' });
+    rows.push({ key: 'modnotes', name: 'Mod and Notes', button: 'Mod and Notes', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'read or file a staff note', url: 'https://x/7' });
     rows.push({ key: 'rsn', name: 'RSN Lookup', button: 'RSN Lookup', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'type a name or an RSN', url: 'https://x/8' });
     rows.push({ key: 'controls', name: 'Staff Controls', button: 'Staff Controls', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'the jobs staff run most, one tap each', url: 'https://x/9' });
     const model = hub.buildModel({ queueRows: rows, now: NOW });
@@ -501,7 +501,8 @@ async function runTests() {
       ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'rsn', 'controls'],
       'the one ordered list of surfaces');
     const notesEntry = entries.find((e) => e.name === 'Mod and Notes');
-    assert.strictEqual(notesEntry.countText, '8 notes on file', 'the Mod and Notes row carries the notes-on-file count');
+    assert.deepStrictEqual(notesEntry, { name: 'Mod and Notes', countText: 'read or file a staff note', calm: true },
+      'the Mod and Notes row stands plain, no number on it');
     const rsnEntry = entries.find((e) => e.name === 'RSN Lookup');
     assert.deepStrictEqual(rsnEntry, { name: 'RSN Lookup', countText: 'type a name or an RSN', calm: true },
       'the RSN Lookup row carries no count, only its ready line');
@@ -522,7 +523,18 @@ async function runTests() {
     assert.strictEqual(secondRow[2].url, 'https://x/8', 'the RSN Lookup button lands where its row points');
     assert.strictEqual(secondRow[3].url, 'https://x/9', 'the Staff Controls button lands where its row points');
     assert.strictEqual(secondRow[4].custom_id, 'hub:refresh', 'Refresh still rides last');
-    ok('one list: card rows and buttons share the surface order, Mod and Notes row present with its count, RSN Lookup and Staff Controls last with no count');
+    ok('one list: card rows and buttons share the surface order, Mod and Notes, RSN Lookup and Staff Controls plain with no count');
+  }
+
+  // ---- 13e. the standing-count shape stays honest if a surface ever takes it --
+  {
+    const rows = queueRows();
+    rows.push({ key: 'modnotes', name: 'Mod and Notes', button: 'Mod and Notes', available: true, standing: true, count: 8, oldestLabel: null, oldestAt: null, waited: null, url: 'https://x/7' });
+    const model = hub.buildModel({ queueRows: rows, now: NOW });
+    const entry = model.sections[0].groups[0].entries.find((e) => e.name === 'Mod and Notes');
+    assert.strictEqual(entry.countText, '8 notes on file', 'a standing row still renders its count as a calm fact');
+    assert.strictEqual(model.verdict, hub.TEXT.verdict(13), 'a standing count never feeds the verdict total');
+    ok('standing shape: still renders a count calmly if a surface ever takes it');
   }
 
   // ---- 13b. the RSN Lookup row builder: the lookup module's own door ---------

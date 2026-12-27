@@ -118,10 +118,10 @@ async function runTests() {
     assert.deepStrictEqual([...hub.HUB_FEED_STORES].sort(), [
       'activity', 'application-stats', 'applications', 'cc-checklist',
       'conversations', 'join-dates', 'membership', 'modmail',
-      'modnotes-dashboard', 'reminder-panel', 'rsn-links', 'rsn-lookup', 'staff-controls-panel', 'staff-notes',
+      'modnotes-dashboard', 'reminder-panel', 'rsn-links', 'rsn-lookup', 'staff-controls-panel',
       'wom-sync-alerts',
     ]);
-    ok('feeding set: exactly the stores the hub reads, named once (modnotes-dashboard and rsn-lookup feed only their link destinations)');
+    ok('feeding set: exactly the stores the hub reads, named once (modnotes-dashboard, rsn-lookup and staff-controls-panel feed only their link destinations; the notes store no longer feeds the hub since its row went plain)');
   }
 
   // ---- 3. the armed refresh -------------------------------------------------------

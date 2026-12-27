@@ -97,6 +97,7 @@ const TEXT = {
   footer: 'Refreshes every 30 minutes, or tap Refresh.',
   refresh: 'Refresh',
   modnotes: 'Mod and Notes',
+  modnotesReady: 'read or file a staff note',
   rsn: 'RSN Lookup',
   rsnReady: 'type a name or an RSN',
   controls: 'Staff Controls',
@@ -154,10 +155,12 @@ function buildModel({ queueRows, now }) {
       continue;
     }
     if (row.standing) {
-      // A standing count, not a waiting queue: the Mod and Notes
-      // row carries the notes-on-file total the dashboard itself
-      // leads with. It never feeds the verdict total or START
-      // HERE - nothing is waiting on it.
+      // A standing count, not a waiting queue: the row carries
+      // its count as a calm fact. It never feeds the verdict
+      // total or START HERE - nothing is waiting on it. (No live
+      // row takes this shape since the Mod and Notes row went
+      // plain, Dec 26, 2026; the shape stays for any surface
+      // that is a count by nature.)
       queueEntries.push({
         name: row.name,
         countText: `${row.count} note${row.count === 1 ? '' : 's'} on file`,
@@ -268,9 +271,8 @@ function linkButtonFor(row, guildId) {
 // read from the dashboard module at render time: the dashboard
 // post itself once its id is stored (the dashboard's boot step
 // runs before the hub's), the channel until then. The surface
-// also carries a row on the card (the notes-on-file count, see
-// modnotesQueueRow below); only its button destination is
-// special.
+// also carries a plain row on the card (see modnotesQueueRow
+// below); only its button destination is special.
 function modnotesButton(guildId) {
   return new ButtonBuilder()
     .setStyle(ButtonStyle.Link)
@@ -402,9 +404,6 @@ const HUB_FEED_STORES = new Set([
   // The dashboard's own record: a reposted Mod-And-Notes
   // dashboard moves the hub's Mod and Notes link, nothing else.
   'modnotes-dashboard',
-  // The notes store itself: a note filed or removed moves the
-  // hub's Mod and Notes row (the notes-on-file count).
-  'staff-notes',
   // The RSN Lookup panel's own record: a recreated lookup
   // thread moves the hub's RSN Lookup link, nothing else (the
   // Mod and Notes dashboard shape).
@@ -434,21 +433,21 @@ function messageHasPicture(message) {
   return walk(message && message.components);
 }
 
-// The Mod and Notes row (Dec 26, 2026): not a waiting queue - a
-// standing count, read through the dashboard's own doors
-// (loadNotesData + computeDashboard), so the number is the
-// dashboard's own lead figure, the notes-on-file total its small
-// line leads with, and the two surfaces agree by construction.
-// An unreadable notes store makes the row unavailable, never a
-// wrong zero.
-function modnotesQueueRow(guildId, now) {
-  const base = { key: 'modnotes', name: TEXT.modnotes, button: TEXT.modnotes, standing: true, oldestAt: null, oldestLabel: null, waited: null };
-  try {
-    const stats = modnotesDashboard.computeDashboard(modnotesDashboard.loadNotesData(), now);
-    return { ...base, count: stats.total, available: true, url: modnotesDashboard.dashboardPostUrl(guildId) };
-  } catch {
-    return { ...base, count: null, available: false, url: null };
-  }
+// The Mod and Notes row (Dec 26, 2026): a plain row, no count.
+// It first stood as a standing count (the notes-on-file total,
+// read through the dashboard's doors), but a number on the hub
+// read like unchecked work, and the owner ruled it plain the
+// same night: "Drop the number, plain row like RSN Lookup". The
+// row now carries only its plain line; the dashboard in
+// Mod-And-Notes keeps its own figures untouched. The row reads
+// nothing but its jump destination, read through the dashboard
+// module's door at render time.
+function modnotesQueueRow(guildId) {
+  return {
+    key: 'modnotes', name: TEXT.modnotes, button: TEXT.modnotes, available: true,
+    count: null, oldestAt: null, oldestLabel: null, waited: null,
+    plainText: TEXT.modnotesReady, url: modnotesDashboard.dashboardPostUrl(guildId),
+  };
 }
 
 // The RSN Lookup row (Dec 26, 2026): not a queue either - the
@@ -481,15 +480,14 @@ function controlsQueueRow(guildId) {
 // The one read behind the post:
 // every queue's count, oldest wait and jump link, computed the
 // Needs Attention way from the live stores, plus the Mod and
-// Notes standing row and the RSN Lookup and Staff Controls
-// plain rows.
+// Notes, RSN Lookup and Staff Controls plain rows.
 async function computeQueueRows(client, { files = na.FILES, now = Date.now(), loadRows = null } = {}) {
   const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
   if (!guild) return null;
   const stores = na.readStores(files);
   stores.reminderRows = await na.loadReminderRows(client, loadRows);
   const rows = na.computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
-  rows.push(modnotesQueueRow(guild.id, now));
+  rows.push(modnotesQueueRow(guild.id));
   rows.push(rsnQueueRow(guild.id));
   rows.push(controlsQueueRow(guild.id));
   return rows;

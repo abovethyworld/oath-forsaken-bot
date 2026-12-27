@@ -588,8 +588,10 @@ function plainLineFor(row) {
   // A plain row (the hub's RSN Lookup row): no count at all,
   // only its ready line in the panel's own words.
   if (row.plainText) return { name: row.name, status: row.plainText };
-  // A standing count (the hub's Mod and Notes row): the
-  // notes-on-file total, in the dashboard's own words.
+  // A standing count, in the dashboard's own words. (No live
+  // row takes this shape since the hub's Mod and Notes row went
+  // plain, Dec 26, 2026; the shape stays for any surface that
+  // is a count by nature.)
   if (row.standing) return { name: row.name, status: `${row.count} note${row.count === 1 ? '' : 's'} on file` };
   if (!row.count) return { name: row.name, status: 'nothing waiting' };
   const oldest = row.oldestLabel ? TEXT.oldest(row.oldestLabel, row.waited) : null;

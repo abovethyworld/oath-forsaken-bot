@@ -586,7 +586,11 @@ thread until then, the parent channel as the fallback); the
 card's RSN Lookup and Staff Controls rows carry no count, only
 their plain lines ("type a name or an RSN"; the controls panel's
 lead, "the jobs staff run most, one tap each"), and never feed
-the verdict. Rows and buttons both build from the one ordered
+the verdict. The Mod and Notes row stands plain the same way
+("read or file a staff note"): it carried the notes-on-file
+total for one evening before the owner ruled the number off the
+hub; the dashboard keeps its own figures, and the hub no longer
+reads the notes store at all. Rows and buttons both build from the one ordered
 surface list in `staff-hub.js` (QUEUE_ORDER). Nine surfaces plus
 Refresh make ten buttons, so the two rows split five and five.
 
