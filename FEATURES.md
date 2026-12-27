@@ -501,11 +501,14 @@ Panels: Staff Controls (`src/staff/staff-controls.js`, panel record
 `staff-controls-panel`: bounty reload, RSN link,
 RSN lookup jump (a Link button to the lookup thread, restored
 Dec 27, 2026), calendar sync, notes, comp roster, force unlink,
-Member 360, transcript finder), Owner Controls (`src/staff/owner-controls.js`, panel
+Member 360, transcript finder; drawn and buttoned in three groups
+since the hub cards pass, Dec 27, 2026: Members, RSNs, Syncs),
+Owner Controls (`src/staff/owner-controls.js`, panel
 record `owner-controls-panel`, +
 `src/staff/website-controls.js`: seniority sync, bot status, permission check,
 apply stats, set standing, bounty, quiet roster, seniority hold,
-panel text, repost panels), Staff Hub (`src/staff/staff-hub.js`: one dashboard
+panel text, repost panels; three groups: Members and ranks,
+Checks, Panels and posts), Staff Hub (`src/staff/staff-hub.js`: one dashboard
 card reading every queue, including the Needs Attention math in
 `src/staff/needs-attention.js`, which is also the wiring home:
 the name lookup, the refresh chain, the Refresh button handler,
@@ -513,10 +516,12 @@ and the refreshed stamp live there once, and the hub and the
 retired panel each build their own from those doors (the hub
 wiring fold, Dec 27, 2026)). The hub post stands in
 Discord's new card style (Components V2): the card picture in a
-red container, the eight queue surfaces' links out front
-(Applications, CC Checklist, Reminders, Gone Quiet, WOM Sync on
-the first row; Modmail, Mod and Notes, Staff Controls on the
-second row beside Refresh). The Modmail link lands
+red container, the eight queue surfaces' links out front, three
+to a row and each labelled as its card row (Applications, CC Rank
+Checklist, Reminders; Gone Quiet, WOM Sync, Modmail; Mod and
+Notes, Staff Controls beside Refresh; the hub cards pass, Dec 27,
+2026). The row holding the longest wait carries the START HERE
+mark on the card itself; no separate box repeats it. The Modmail link lands
 on the Modmail channel itself (Dec 26, 2026); the queue jump
 lives on the Modmail panel's Open modmails button instead, and
 the hub's Modmail count beside the link is unchanged. Above the
@@ -684,10 +689,10 @@ below it. The tracked header id lives in the dashboard state
 (`headerPostId` in `data/modnotes-dashboard.json`), seeded from
 config's `modnotes.headerMessageId`. Every pin in the pass
 deletes its pin notice in the same pass.
-The Staff Hub's second row carries a Mod and Notes link button to
+The Staff Hub's last row carries a Mod and Notes link button to
 the dashboard post (its stored id read at render time, the
 channel as the fallback), sequenced after the dashboard's boot
-step; the hub's rows and counts are untouched by it. The second
+step; the hub's rows and counts are untouched by it. The last
 row also carries a Staff Controls link, last before Refresh,
 read through its own module's door (`panelPostUrl` on the
 controls module: the panel post once its ids are stored, the
@@ -703,7 +708,7 @@ total for one evening before the owner ruled the number off the
 hub; the dashboard keeps its own figures, and the hub no longer
 reads the notes store at all. Rows and buttons both build from the one ordered
 surface list in `staff-hub.js` (QUEUE_ORDER). Eight surfaces plus
-Refresh make nine buttons, so the two rows split five and four.
+Refresh make nine buttons, three rows of three.
 
 ### 12. Community extras
 Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,

@@ -71,20 +71,20 @@ test('Staff Controls card payload: picture in the gallery slot, divider, the nin
   assert.strictEqual(gallery.type, 12, 'first part is the media gallery');
   assert.strictEqual(gallery.items[0].media.url, 'attachment://staff-controls.png');
   assert.strictEqual(c.components[1].type, 14, 'a divider under the picture');
+  // Dec 27, 2026, the hub cards pass: grouped as the card is
+  // (Members, RSNs, Syncs), the same nine ids and labels.
   assert.deepStrictEqual(rowIds(c), [
-    ['sctl:pool', 'Reload bounties'], ['stafflink:open', 'Link an RSN'],
-    [undefined, 'RSN Lookup'],
-    ['sctl:calendar', 'Calendar sync'], ['sctl:notes', 'Notes'],
-    ['sctl:comproster', 'Comp roster'], ['sctl:forceunlink', 'Force unlink'],
-    ['m360:open', 'Member 360'], ['sctl:transcripts', 'Find a transcript'],
+    ['m360:open', 'Member 360'], ['sctl:notes', 'Notes'], ['sctl:transcripts', 'Find a transcript'],
+    [undefined, 'RSN Lookup'], ['stafflink:open', 'Link an RSN'], ['sctl:forceunlink', 'Force unlink'],
+    ['sctl:pool', 'Reload bounties'], ['sctl:calendar', 'Calendar sync'], ['sctl:comproster', 'Comp roster'],
   ]);
 });
 
 test('Staff Controls RSN Lookup button: a link to the lookup thread, the hub channel until one is recorded', () => {
-  const firstRow = (rows) => rows[0].toJSON().components;
+  const firstRow = (rows) => rows[1].toJSON().components; // the RSNs row
   // No lookup state recorded: the link lands on the channel the
   // lookup thread lives under (config.rsnLookup.parentChannelId).
-  let lookup = firstRow(staffControls.buildButtons())[2];
+  let lookup = firstRow(staffControls.buildButtons())[0];
   assert.strictEqual(lookup.style, 5, 'the lookup button is a link button');
   assert.strictEqual(lookup.label, 'RSN Lookup');
   assert.strictEqual(lookup.url, `https://discord.com/channels/${config.guildId}/${config.rsnLookup.parentChannelId}`, 'no recorded thread: the hub channel');
@@ -92,7 +92,7 @@ test('Staff Controls RSN Lookup button: a link to the lookup thread, the hub cha
   // A recorded thread: the link lands on the thread itself.
   stateFixtures['rsn-lookup.json'] = { threadId: 'LOOKUP1', messageId: 'LM1' };
   try {
-    lookup = firstRow(staffControls.buildButtons())[2];
+    lookup = firstRow(staffControls.buildButtons())[0];
     assert.strictEqual(lookup.url, `https://discord.com/channels/${config.guildId}/LOOKUP1`, 'the recorded lookup thread');
   } finally {
     delete stateFixtures['rsn-lookup.json'];
@@ -120,12 +120,28 @@ test('Owner Controls card payload: picture in the gallery slot, divider, the ten
   assert.strictEqual(gallery.type, 12, 'first part is the media gallery');
   assert.strictEqual(gallery.items[0].media.url, 'attachment://owner-controls.png');
   assert.strictEqual(c.components[1].type, 14, 'a divider under the picture');
+  // Dec 27, 2026, the hub cards pass: grouped as the card is
+  // (Members and ranks, Checks, Panels and posts), the same ten ids
+  // and labels.
   assert.deepStrictEqual(rowIds(c), [
-    ['octl:seniority', 'Sync seniority'], ['octl:status', 'Bot status'], ['octl:perms', 'Check permissions'],
-    ['octl:applystats', 'Apply stats'], ['webctl:open', 'Set standing'], ['octl:bounty', 'Bounty'],
-    ['octl:quiet', 'Quiet roster'], ['octl:panels', 'Repost panels'],
-    ['octl:hold', 'Seniority hold'], ['octl:paneltext', 'Panel text'],
+    ['webctl:open', 'Set standing'], ['octl:seniority', 'Sync seniority'], ['octl:hold', 'Seniority hold'], ['octl:quiet', 'Quiet roster'],
+    ['octl:status', 'Bot status'], ['octl:perms', 'Check permissions'], ['octl:applystats', 'Apply stats'],
+    ['octl:bounty', 'Bounty'], ['octl:paneltext', 'Panel text'], ['octl:panels', 'Repost panels'],
   ]);
+});
+
+test('Controls cards: the card rows stand in the same groups and order as the button rows', () => {
+  // Dec 27, 2026, the hub cards pass: one card section per group,
+  // its rows in the order of its button row; no group repeats the title.
+  const staffCard = require('../src/staff/staff-card');
+  for (const [mod, title] of [[staffControls, 'Staff Controls'], [ownerControls, 'Owner Controls']]) {
+    const card = staffCard.controlsCard({ title, verdict: '', sectionTitle: title, lines: mod.TEXT.lines, groups: mod.TEXT.groups });
+    const btnRows = mod.buildButtons().map((r) => r.toJSON().components.map((c) => c.label));
+    const cardRows = card.sections.map((sec) => sec.groups[0].entries.map((e) => e.name));
+    assert.deepStrictEqual(cardRows, btnRows, `${title}: each card group matches its button row`);
+    assert.strictEqual(card.verdict, '', `${title}: no verdict line`);
+    assert.strictEqual(mod.TEXT.lines.length, mod.TEXT.groups.reduce((n, g) => n + g.lines.length, 0), `${title}: every line in a group`);
+  }
 });
 
 test('Owner Controls text fallback: the intro and every job line stand as container text', () => {

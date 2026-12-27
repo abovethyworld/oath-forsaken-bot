@@ -179,7 +179,9 @@ function buildModel({ queueRows, now }) {
       // Controls): the surface holds no queue. One calm line in
       // the panel's own words; it never feeds the verdict total
       // or START HERE.
-      queueEntries.push({ name: row.name, countText: row.plainText, calm: true });
+      // plain marks it a door, not a queue: the card draws it
+      // without the all-clear tick (hub cards pass, Dec 27, 2026).
+      queueEntries.push({ name: row.name, countText: row.plainText, calm: true, plain: true });
       continue;
     }
     if (row.standing) {
@@ -202,12 +204,13 @@ function buildModel({ queueRows, now }) {
       continue;
     }
     anyWaiting = true;
-    queueEntries.push({
+    const entry = {
       name: row.name,
       countText: row.count === 1 ? '1 waiting' : `${row.count} waiting`,
       facts: row.oldestLabel ? `Oldest: ${row.oldestLabel}` : null,
       chip: row.waited ? { text: `waiting ${row.waited}`, tone: toneForAge(now - row.oldestAt) } : null,
-    });
+    };
+    queueEntries.push(entry);
     if (Number.isFinite(row.oldestAt) && row.waited) {
       const label = row.oldestLabel;
       let text;
@@ -219,7 +222,7 @@ function buildModel({ queueRows, now }) {
         : `A Modmail conversation has waited ${row.waited}. Longest wait on the card.`;
       else if (label) text = `${label}. Longest wait on the card.`;
       else text = `${row.name} has waited ${row.waited}. Longest wait on the card.`;
-      candidates.push({ age: now - row.oldestAt, text, chip: row.waited });
+      candidates.push({ age: now - row.oldestAt, text, chip: row.waited, entry });
     }
   }
 
@@ -227,6 +230,13 @@ function buildModel({ queueRows, now }) {
   const startHere = anyWaiting && candidates.length
     ? { text: candidates[0].text, chip: candidates[0].chip }
     : null;
+  // Each fact once on the card (hub cards pass, Dec 27, 2026): the
+  // START HERE box repeated the person and the wait its queue's row
+  // already carries. The row itself now takes the START HERE mark
+  // (lead), and the card draws no separate box when a row is
+  // marked. startHere stays on the model for the text fallback,
+  // which has no rows to mark.
+  if (startHere) candidates[0].entry.lead = true;
   return {
     // A queue that could not be read is not an empty one: never "all
     // clear" over a missing count (Dec 21, 2026).
@@ -265,8 +275,17 @@ function buildModel({ queueRows, now }) {
 // buttons, and a Discord row holds five, so the rows split
 // five and four: the front row takes the first five surfaces,
 // the rest sit on the second row with Refresh at its end.
+//
+// The hub cards pass (Dec 27, 2026, the owner's amendment: the
+// buttons are in scope) lays the set out three to a row, so the
+// rows mirror the card: the six queues fill the first two rows in
+// card order, and the last row carries the two doors (Mod and
+// Notes, Staff Controls) with Refresh at its end. Three to a row
+// also gives every label room on a phone. Each link reads exactly
+// as its row on the card ("CC Rank Checklist", not "CC
+// Checklist"). The doors and the destinations are unchanged.
 const QUEUE_ORDER = ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'controls'];
-const FRONT_ROW_COUNT = 5;
+const BUTTONS_PER_ROW = 3;
 
 // The Modmail exception (Dec 26, 2026, owner order): the hub's
 // Modmail link lands on the Modmail channel itself, where the
@@ -289,7 +308,7 @@ function linkButtonFor(row, guildId) {
     : (row.url || `https://discord.com/channels/${guildId}`);
   return new ButtonBuilder()
     .setStyle(ButtonStyle.Link)
-    .setLabel(row.button)
+    .setLabel(row.name || row.button)
     .setURL(url);
 }
 
@@ -308,8 +327,9 @@ function modnotesButton(guildId) {
     .setURL(modnotesDashboard.dashboardPostUrl(guildId));
 }
 
-// The two rows that stand on the post: the front surfaces, then
-// the remaining surfaces beside Refresh. Every button comes
+// The rows that stand on the post: every surface in QUEUE_ORDER,
+// then Refresh, three to a row (the queues, then the doors beside
+// Refresh). Every button comes
 // from the same QUEUE_ORDER list the card's rows build from;
 // the Mod and Notes button is the dashboard-door special case
 // (its destination is the dashboard post, read at render time).
@@ -319,16 +339,14 @@ function buttonRowsFor(model, guildId) {
     ? modnotesButton(guildId)
     : linkButtonFor(rows.find((row) => row.key === key), guildId));
   const present = QUEUE_ORDER.filter((key) => key === 'modnotes' || rows.some((row) => row.key === key));
-  const frontRow = new ActionRowBuilder()
-    .addComponents(...present.slice(0, FRONT_ROW_COUNT).map(buttonFor));
   const refreshBtn = new ButtonBuilder()
     .setCustomId('hub:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Primary);
-  const secondRow = new ActionRowBuilder()
-    .addComponents(
-      ...present.slice(FRONT_ROW_COUNT).map(buttonFor),
-      refreshBtn,
-    );
-  return [frontRow, secondRow];
+  const buttons = [...present.map(buttonFor), refreshBtn];
+  const out = [];
+  for (let i = 0; i < buttons.length; i += BUTTONS_PER_ROW) {
+    out.push(new ActionRowBuilder().addComponents(...buttons.slice(i, i + BUTTONS_PER_ROW)));
+  }
+  return out;
 }
 
 // The container both payloads share: the red frame, the lead

@@ -105,16 +105,37 @@ const HEADER_ART_NAME = 'Staff-Controls-Header-v1.png';
 // =====================================================================
 const TEXT = {
   title: '⛧ Staff Controls ⛧',
-  lines: [
-    'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
-    'Link an RSN - Links a RuneScape name to a member\'s Discord. Their active RSN stays the same.',
-    'RSN Lookup - Opens the lookup thread: type a name or an RSN there and the bot answers whose it is.',
-    'Calendar sync - Re-reads the clan Google Calendar and refreshes the Event Calendar post.',
-    'Notes - Add or read staff notes on a member.',
-    'Comp roster - Rebuilds the competition roster and sends the current files.',
-    'Force unlink - Clears an RSN link for a member.',
-    'Member 360 - One private card with everything on a member: standing, RSNs, rank, notes, modmails, status and activity.',
-    'Find a transcript - Look up a member\'s past Contact Staff conversations and read one here.',
+  // The rows in three groups (hub cards pass, Dec 27, 2026): the
+  // card draws each group under its label and the button rows
+  // under the card follow the same groups in the same order, one
+  // row per group. The rows and their words are unchanged; lines
+  // below is the same list, flat, in group order (the text
+  // fallback reads it).
+  groups: [
+    {
+      label: 'Members',
+      lines: [
+        'Member 360 - One private card with everything on a member: standing, RSNs, rank, notes, modmails, status and activity.',
+        'Notes - Add or read staff notes on a member.',
+        'Find a transcript - Look up a member\'s past Contact Staff conversations and read one here.',
+      ],
+    },
+    {
+      label: 'RSNs',
+      lines: [
+        'RSN Lookup - Opens the lookup thread: type a name or an RSN there and the bot answers whose it is.',
+        'Link an RSN - Links a RuneScape name to a member\'s Discord. Their active RSN stays the same.',
+        'Force unlink - Clears an RSN link for a member.',
+      ],
+    },
+    {
+      label: 'Syncs',
+      lines: [
+        'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
+        'Calendar sync - Re-reads the clan Google Calendar and refreshes the Event Calendar post.',
+        'Comp roster - Rebuilds the competition roster and sends the current files.',
+      ],
+    },
   ],
   buttons: {
     pool: 'Reload bounties',
@@ -132,6 +153,7 @@ const TEXT = {
   calendarDone: 'Calendar synced.',
   poolFailed: (err) => `Bounty pool sync failed: ${err || 'unknown error'}. The current pool is unchanged.`,
 };
+TEXT.lines = TEXT.groups.flatMap((g) => g.lines);
 
 // ---- State ------------------------------------------------------------
 function loadState() {
@@ -204,19 +226,27 @@ function buildButtons(guildId) {
   const lookupBtn = new ButtonBuilder()
     .setStyle(ButtonStyle.Link).setLabel(TEXT.buttons.lookup)
     .setURL(lookupUrl(guildId) || `https://discord.com/channels/${guildId || config.guildId}`);
+  // One button row per card group, in the card's order (hub cards
+  // pass, Dec 27, 2026). The style says what a tap does: grey looks
+  // something up, blue runs a job or opens a form that changes
+  // something, red is the one destructive job (Force unlink). Link
+  // an RSN was red before; it adds a link and removes nothing, so
+  // it takes blue. Every custom id and every door is unchanged.
   return [
     new ActionRowBuilder().addComponents(
-      btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Primary),
-      btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Danger),
-      lookupBtn,
-      btn('sctl:calendar', TEXT.buttons.calendar, ButtonStyle.Primary),
+      btn('m360:open', TEXT.buttons.member360, ButtonStyle.Secondary),
       btn('sctl:notes', TEXT.buttons.notes, ButtonStyle.Primary),
+      btn('sctl:transcripts', TEXT.buttons.transcripts, ButtonStyle.Secondary),
     ),
     new ActionRowBuilder().addComponents(
-      btn('sctl:comproster', TEXT.buttons.comproster, ButtonStyle.Primary),
+      lookupBtn,
+      btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Primary),
       btn('sctl:forceunlink', TEXT.buttons.forceunlink, ButtonStyle.Danger),
-      btn('m360:open', TEXT.buttons.member360, ButtonStyle.Primary),
-      btn('sctl:transcripts', TEXT.buttons.transcripts, ButtonStyle.Primary),
+    ),
+    new ActionRowBuilder().addComponents(
+      btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Primary),
+      btn('sctl:calendar', TEXT.buttons.calendar, ButtonStyle.Primary),
+      btn('sctl:comproster', TEXT.buttons.comproster, ButtonStyle.Primary),
     ),
   ];
 }
@@ -375,6 +405,7 @@ async function doRefresh(guild) {
       verdict: 'The jobs staff run most, one tap each.',
       sectionTitle: 'Staff Controls',
       lines: TEXT.lines,
+      groups: TEXT.groups,
     }));
     const payload = buildPayload(files, components);
     if (thread.isThread && thread.isThread() && thread.archived) {

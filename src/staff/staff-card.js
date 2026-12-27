@@ -264,14 +264,31 @@ function womCard(cases, page, perPage, sent, now, headings) {
 // Lines arrive as "Name - words" (staff) or "**Name** — words"
 // (owner). Both become one entry: the name carries the weight, the
 // words sit under it.
-function controlsCard({ title, verdict, sectionTitle, lines }) {
-  const entries = (lines || []).map((line) => {
-    let s = String(line || '').replace(/\*\*/g, '');
-    let cut = s.indexOf(' — ');
-    if (cut < 0) cut = s.indexOf(' - ');
-    if (cut < 0) return { name: s };
-    return { name: s.slice(0, cut).trim(), facts: s.slice(cut + 3).trim() };
-  });
+//
+// Grouped (hub cards pass, Dec 27, 2026): a panel may hand its
+// lines as groups ([{ label, lines }]) so the card draws them under
+// short labels a staffer can scan - the same rows, the same words,
+// in the same order as the button rows under the card. A plain
+// lines list still draws as one group. No section header: the
+// card's title already names it, and the name stands once.
+function controlsEntry(line) {
+  const s = String(line || '').replace(/\*\*/g, '');
+  let cut = s.indexOf(' — ');
+  if (cut < 0) cut = s.indexOf(' - ');
+  if (cut < 0) return { name: s };
+  return { name: s.slice(0, cut).trim(), facts: s.slice(cut + 3).trim() };
+}
+
+function controlsCard({ title, verdict, sectionTitle, lines, groups }) {
+  // Each group stands as its own section under the house header
+  // (caps over the red rule), its rows joined in one frame.
+  const sections = Array.isArray(groups) && groups.length
+    ? groups.map((g) => ({
+      title: g.label || '',
+      joined: true,
+      groups: [{ entries: (g.lines || []).map(controlsEntry) }],
+    }))
+    : [{ title: sectionTitle, groups: [{ entries: (lines || []).map(controlsEntry) }] }];
   // The picture carries no verdict line: "one tap each" and
   // "every reply is private" only explain the buttons, and staff
   // cards explain themselves by layout (cards-improve pass). The
@@ -279,7 +296,7 @@ function controlsCard({ title, verdict, sectionTitle, lines }) {
   return {
     title,
     verdict: '',
-    sections: [{ title: sectionTitle, groups: [{ entries }] }],
+    sections,
     refreshedText: `${title} panel`,
     footer: '',
   };

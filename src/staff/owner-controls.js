@@ -84,17 +84,38 @@ const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'owner-controls-pane
 const TEXT = {
   title: '⛧ Owner Controls ⛧',
   intro: 'One-tap owner jobs. Every reply is private.',
-  lines: [
-    '**Sync seniority** — Assign clan rank roles from join dates.',
-    '**Bot status** — Jobs, services, and data files at a glance.',
-    "**Check permissions** — Find channels new members can see but shouldn't.",
-    '**Apply stats** — Application decisions from the last 30 days.',
-    "**Set standing** — Set a member's standing by hand: member, guest, Friend of the Clan, or removed.",
-    '**Bounty** — Post and run clan bounties.',
-    '**Quiet roster** — Every Friend, Guest, and Member by how quiet they have been.',
-    "**Seniority hold** — Puts a hold on a member's seniority rank, or releases it.",
-    '**Panel text** — Change the wording on a panel or a guide page.',
-    '**Repost panels** — Refresh the CC Rank Checklist, Staff Controls, this panel, Applications, and Tickets, and check the Roles, Rules, and Ranks panels are in place.',
+  // The rows in three groups (hub cards pass, Dec 27, 2026): the
+  // card draws each group under its label and the button rows
+  // under the card follow the same groups in the same order, one
+  // row per group. The rows and their words are unchanged; lines
+  // below is the same list, flat, in group order (the text
+  // fallback reads it).
+  groups: [
+    {
+      label: 'Members and ranks',
+      lines: [
+        "**Set standing** — Set a member's standing by hand: member, guest, Friend of the Clan, or removed.",
+        '**Sync seniority** — Assign clan rank roles from join dates.',
+        "**Seniority hold** — Puts a hold on a member's seniority rank, or releases it.",
+        '**Quiet roster** — Every Friend, Guest, and Member by how quiet they have been.',
+      ],
+    },
+    {
+      label: 'Checks',
+      lines: [
+        '**Bot status** — Jobs, services, and data files at a glance.',
+        "**Check permissions** — Find channels new members can see but shouldn't.",
+        '**Apply stats** — Application decisions from the last 30 days.',
+      ],
+    },
+    {
+      label: 'Panels and posts',
+      lines: [
+        '**Bounty** — Post and run clan bounties.',
+        '**Panel text** — Change the wording on a panel or a guide page.',
+        '**Repost panels** — Refresh the CC Rank Checklist, Staff Controls, this panel, Applications, and Tickets, and check the Roles, Rules, and Ranks panels are in place.',
+      ],
+    },
   ],
   buttons: {
     seniority: 'Sync seniority',
@@ -135,6 +156,7 @@ const TEXT = {
   panelTextSavedGuide: 'Saved. The new wording shows on the next /help.',
   panelTextSavedPanel: 'Saved. Panels that repost pick it up on their next post. Rules, Ranks and Roles are hand-built - those show it after a manual repost.',
 };
+TEXT.lines = TEXT.groups.flatMap((g) => g.lines);
 
 // ---- State ------------------------------------------------------------
 function loadState() {
@@ -170,22 +192,29 @@ function buildEmbed() {
 function buildButtons() {
   const btn = (id, label, style) => new ButtonBuilder()
     .setCustomId(id).setLabel(label).setStyle(style);
+  // One button row per card group, in the card's order (hub cards
+  // pass, Dec 27, 2026; before, the rows split three, five and two
+  // and did not follow the card: Repost panels stood eighth on the
+  // buttons and tenth on the card). The style says what a tap does:
+  // grey only looks (status, permissions, stats, the quiet roster),
+  // blue runs a job or opens a form that changes something. Every
+  // custom id and every door is unchanged.
   return [
     new ActionRowBuilder().addComponents(
-      btn('octl:seniority', TEXT.buttons.seniority, ButtonStyle.Primary),
-      btn('octl:status', TEXT.buttons.status, ButtonStyle.Primary),
-      btn('octl:perms', TEXT.buttons.perms, ButtonStyle.Primary),
-    ),
-    new ActionRowBuilder().addComponents(
-      btn('octl:applystats', TEXT.buttons.applystats, ButtonStyle.Primary),
       btn('webctl:open', TEXT.buttons.standing, ButtonStyle.Primary),
-      btn('octl:bounty', TEXT.buttons.bounty, ButtonStyle.Primary),
-      btn('octl:quiet', TEXT.buttons.quiet, ButtonStyle.Primary),
-      btn('octl:panels', TEXT.buttons.panels, ButtonStyle.Secondary),
+      btn('octl:seniority', TEXT.buttons.seniority, ButtonStyle.Primary),
+      btn('octl:hold', TEXT.buttons.hold, ButtonStyle.Primary),
+      btn('octl:quiet', TEXT.buttons.quiet, ButtonStyle.Secondary),
     ),
     new ActionRowBuilder().addComponents(
-      btn('octl:hold', TEXT.buttons.hold, ButtonStyle.Primary),
+      btn('octl:status', TEXT.buttons.status, ButtonStyle.Secondary),
+      btn('octl:perms', TEXT.buttons.perms, ButtonStyle.Secondary),
+      btn('octl:applystats', TEXT.buttons.applystats, ButtonStyle.Secondary),
+    ),
+    new ActionRowBuilder().addComponents(
+      btn('octl:bounty', TEXT.buttons.bounty, ButtonStyle.Primary),
       btn('octl:paneltext', TEXT.buttons.paneltext, ButtonStyle.Primary),
+      btn('octl:panels', TEXT.buttons.panels, ButtonStyle.Primary),
     ),
   ];
 }
@@ -331,6 +360,7 @@ async function doRefresh(guild) {
       verdict: TEXT.intro,
       sectionTitle: 'Owner Controls',
       lines: TEXT.lines,
+      groups: TEXT.groups,
     }));
     const posted = await editOrPost(thread, state, buildPayload(files, components));
     return { ok: true, created: threadCreated || posted };

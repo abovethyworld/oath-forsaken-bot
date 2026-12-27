@@ -326,11 +326,13 @@ console.log('\nrun async tests...');
   });
 
   test('staff-controls: nine buttons in two rows (pool sync, Link an RSN, the RSN Lookup link button restored Dec 27, 2026, calendar sync, notes, then comp roster + force unlink added Dec 14, 2026 when their slash commands were removed, Member 360, and Find a transcript added Dec 21, 2026 with BOT-6); the owner jobs moved out, modmail has its own channel, bounty posting moved to Owner Controls Dec 11, 2026, calendar sync moved here the same day, the notes button tool added the same day (Staff Controls only)', () => {
+    // Dec 27, 2026, the hub cards pass: three rows of three, one row
+    // per card group (Members, RSNs, Syncs); the same nine ids.
     const rows = staffControls.buildButtons().map((r) => r.toJSON());
-    assert.strictEqual(rows.length, 2);
+    assert.strictEqual(rows.length, 3);
     const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
-    assert.deepStrictEqual(ids, ['sctl:pool', 'stafflink:open', undefined, 'sctl:calendar', 'sctl:notes', 'sctl:comproster', 'sctl:forceunlink', 'm360:open', 'sctl:transcripts']);
-    const lookup = rows[0].components[2];
+    assert.deepStrictEqual(ids, ['m360:open', 'sctl:notes', 'sctl:transcripts', undefined, 'stafflink:open', 'sctl:forceunlink', 'sctl:pool', 'sctl:calendar', 'sctl:comproster']);
+    const lookup = rows[1].components[0];
     assert.strictEqual(lookup.label, 'RSN Lookup');
     assert.strictEqual(lookup.style, 5, 'the RSN Lookup entry is a link button');
     assert.ok(lookup.url.includes('/channels/'), 'the link button jumps to a channel');
