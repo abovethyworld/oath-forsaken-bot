@@ -8,19 +8,30 @@ const config = require('../config');
 const { ZAMORAK_RED, deleteThreadNotification, safeFetchResult } = require('../utils');
 const store = require('../store');
 const { pinMessage } = require('../pin-door');
+const panelHeader = require('./panel-header');
 
 const PARENT_ID = (config.rsnLookup || {}).parentChannelId;
 const THREAD_NAME = 'RSN Lookup';
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'rsn-lookup.json');
 const MAX_LINES = 8;
 
+// The header picture that stands pinned above the panel (Dec 26,
+// 2026, the owner's header set): shipped as a repo asset and kept
+// standing by refreshPanel through the shared header door
+// (src/staff/panel-header.js). Its post id rides this module's own
+// state as headerPostId, beside messageId. No post stands yet, so
+// there is no config seed: the door posts from the art on its
+// first pass.
+const HEADER_ART_FILE = path.join(__dirname, '..', '..', 'assets', 'rsn-lookup', 'Rsn-Lookup-Header-v1.png');
+const HEADER_ART_NAME = 'Rsn-Lookup-Header-v1.png';
+
 function loadState() {
-  const d = store.loadJsonSafe(STATE_FILE, () => ({ threadId: null, messageId: null }), (x) => x && typeof x === 'object');
-  return { threadId: d.threadId || null, messageId: d.messageId || null };
+  const d = store.loadJsonSafe(STATE_FILE, () => ({ threadId: null, messageId: null, headerPostId: null }), (x) => x && typeof x === 'object');
+  return { threadId: d.threadId || null, messageId: d.messageId || null, headerPostId: d.headerPostId || null };
 }
 
 function saveState(state) {
-  store.atomicWrite(STATE_FILE, { threadId: state.threadId || null, messageId: state.messageId || null });
+  store.atomicWrite(STATE_FILE, { threadId: state.threadId || null, messageId: state.messageId || null, headerPostId: state.headerPostId || null });
 }
 
 // The Staff Hub's RSN Lookup jump reads its destination through
@@ -206,6 +217,28 @@ async function sendStanding(thread, state, payload, wasPinned) {
 }
 
 async function refreshPanel(thread, state) {
+  // The header post is ensured before the panel pass (the settled
+  // panels' order): adopted untouched when it stands, posted from
+  // the shipped art when it is missing, pinned either way. A
+  // transient header fetch ends the pass with nothing posted, so a
+  // rough pass never stacks a duplicate of either post. When the
+  // header had to be posted it lands below the standing panel, so
+  // the panel re-posts under it below; the same re-post is owed
+  // when the standing header is newer than the panel post.
+  const header = await panelHeader.ensurePanelHeader({
+    channel: thread,
+    botId: thread.client && thread.client.user && thread.client.user.id,
+    tag: 'rsn-lookup',
+    artFile: HEADER_ART_FILE,
+    artName: HEADER_ART_NAME,
+    headerPostId: state.headerPostId || null,
+    panelPostId: state.messageId || null,
+    recordHeaderPostId: (id) => { const f = loadState(); f.headerPostId = id; saveState(f); state.headerPostId = id; },
+  });
+  if (header.unknown) {
+    console.warn('[rsn-lookup] panel refresh skipped (header fetch failed, not Unknown Message).');
+    return;
+  }
   const payload = buildPanelPayload();
   let msg = null;
   if (state.messageId) {
@@ -221,7 +254,16 @@ async function refreshPanel(thread, state) {
     msg = res.value;
   }
   if (msg && isV2Message(msg)) {
-    await msg.edit(payload);
+    // The header ordering rule rides the same re-post as the
+    // one-time conversion below: a header posted this pass, or
+    // standing below the panel, puts the fresh panel under the
+    // header (and pins it, so the pair stands pinned in order).
+    if (!header.posted && !panelHeader.headerBelowPanel(header.msg, msg)) {
+      await msg.edit(payload);
+      return;
+    }
+    await msg.delete().catch(() => {});
+    await sendStanding(thread, state, payload, true);
     return;
   }
   if (msg) {
@@ -280,6 +322,7 @@ async function ensureLookupThread(client) {
       thread = found;
       state.threadId = thread.id;
       state.messageId = null;
+      state.headerPostId = null;
       saveState(state);
     }
     await refreshPanel(thread, state);

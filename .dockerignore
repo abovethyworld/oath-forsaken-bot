@@ -11,6 +11,7 @@ assets/*
 !assets/reminders/
 !assets/gone-quiet/
 !assets/wom-sync/
+!assets/rsn-lookup/
 deploy
 tools
 docs

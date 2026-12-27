@@ -581,6 +581,14 @@ step, remove picker and outcome) all carry Components V2 containers in
 the house red frame with their words, buttons, and gates unchanged; the
 Member 360 card no longer prints the raw Discord ID as text beside the
 mention.
+The RSN Lookup thread carries a header post of its own (the header
+set, Dec 26, 2026): the art ships as
+`assets/rsn-lookup/Rsn-Lookup-Header-v1.png` (1200x360, the house
+frame), the shared door in `src/staff/panel-header.js` keeps it
+pinned above the panel through the panel's own ensure door
+(`refreshPanel` in `src/staff/rsn-lookup.js`), and the tracked id
+rides the lookup state as `headerPostId`, beside `messageId`. The
+shared door's entry stands in this section, with the other headers.
 Note recall (Dec 26, 2026, `src/staff/notes.js`): a note stands in
 the store only — filing (any door, the AutoMod sync included) posts
 no copy to Mod-And-Notes, and a note's photo is kept on disk beside

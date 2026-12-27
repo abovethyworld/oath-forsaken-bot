@@ -35,7 +35,7 @@ const MEMBERS = new Map([
 ]);
 require.cache[gcPath] = { id: gcPath, filename: gcPath, loaded: true, exports: { getMembers: async () => MEMBERS } };
 
-const { findMatches, replyFor, handleLookupMessage, handleThreadUpdate, buildResultEmbed, lookupPostUrl } = require('../src/staff/rsn-lookup');
+const { findMatches, replyFor, handleLookupMessage, handleThreadUpdate, buildResultEmbed, lookupPostUrl, refreshPanel } = require('../src/staff/rsn-lookup');
 const botConfig = require('../src/config');
 const byId = {};
 for (const [id, m] of MEMBERS) byId[id] = { username: m.user.username, displayName: m.displayName };
@@ -197,6 +197,137 @@ test('lookupPostUrl: the panel post once its ids are stored, the thread before, 
   STATE = { threadId: null, messageId: null };
   assert.strictEqual(lookupPostUrl('G1'), `https://discord.com/channels/G1/${botConfig.rsnLookup.parentChannelId}`);
   STATE = { threadId: 'T1', messageId: null };
+});
+
+// ─── The header door on refreshPanel (Dec 26, 2026, the header
+// set): the shared door in src/staff/panel-header.js keeps a
+// header post pinned above the panel — posted from the shipped
+// art when none stands, adopted untouched when it does, and the
+// panel re-posts under it whenever the header had to post or
+// stands below the panel. A transient header fetch posts nothing
+// that pass. The fake thread's pin() answers the way Discord
+// does: the pin lands and a type-6 system post appears.
+function makeThread() {
+  const msgs = new Map();
+  const log = { sent: [], edited: [], deleted: [] };
+  let seq = 0;
+  let clock = 1000;
+  const mkMsg = (payload, over = {}) => {
+    const msg = {
+      id: over.id || `m${++seq}`,
+      type: 0,
+      author: { id: 'bot-1' },
+      pinned: !!over.pinned,
+      createdTimestamp: over.ts != null ? over.ts : clock++,
+      flags: { has: () => true },
+      payload,
+      pin: async () => {
+        msg.pinned = true;
+        const notice = {
+          id: `n-${msg.id}-${seq}`,
+          type: 6,
+          author: { id: 'bot-1' },
+          delete: async () => { msgs.delete(notice.id); },
+        };
+        msgs.set(notice.id, notice);
+      },
+      delete: async () => { log.deleted.push(msg.id); msgs.delete(msg.id); },
+      edit: async (p) => { log.edited.push(msg.id); msg.payload = p; },
+    };
+    msgs.set(msg.id, msg);
+    return msg;
+  };
+  const thread = {
+    id: 'T1',
+    client: { user: { id: 'bot-1' } },
+    _msgs: msgs,
+    _log: log,
+    _mkMsg: mkMsg,
+    _failOn: null,
+    messages: {
+      fetch: async (arg) => {
+        if (arg && typeof arg === 'object') {
+          const all = [...msgs.values()].reverse().slice(0, arg.limit || 50);
+          return new Map(all.map((m) => [m.id, m]));
+        }
+        if (thread._failOn && thread._failOn.id === arg) throw thread._failOn.err;
+        const m = msgs.get(arg);
+        if (!m) { const e = new Error('Unknown Message'); e.code = 10008; throw e; }
+        return m;
+      },
+    },
+    send: async (payload) => { const m = mkMsg(payload); log.sent.push(m); return m; },
+  };
+  return thread;
+}
+const stateFromStore = () => ({ threadId: STATE.threadId, messageId: STATE.messageId, headerPostId: STATE.headerPostId || null });
+
+test('header: none standing posts the header from the art, pins it, records its id, and the panel lands under it', async () => {
+  STATE = { threadId: 'T1', messageId: null, headerPostId: null };
+  const thread = makeThread();
+  await refreshPanel(thread, stateFromStore());
+  assert.strictEqual(thread._log.sent.length, 2);
+  const [header, panel] = thread._log.sent;
+  assert.ok(header.payload.files && header.payload.files.length === 1, 'the first send is the header art');
+  assert.strictEqual(STATE.headerPostId, header.id);
+  assert.strictEqual(header.pinned, true);
+  assert.strictEqual(STATE.messageId, panel.id);
+  assert.strictEqual(panel.pinned, true);
+  assert.ok(header.createdTimestamp < panel.createdTimestamp, 'the header stands above the panel');
+  assert.ok(![...thread._msgs.values()].some((m) => m.type === 6 && m.id.startsWith(`n-${header.id}`)), 'the header pin notice is deleted in the same pass');
+});
+
+test('header: a standing header is adopted untouched and the panel edits in place', async () => {
+  STATE = { threadId: 'T1', messageId: 'P1', headerPostId: 'H1' };
+  const thread = makeThread();
+  thread._mkMsg(null, { id: 'H1', ts: 10, pinned: true });
+  thread._mkMsg(null, { id: 'P1', ts: 20, pinned: true });
+  await refreshPanel(thread, stateFromStore());
+  assert.strictEqual(thread._log.sent.length, 0);
+  assert.deepStrictEqual(thread._log.edited, ['P1']);
+  assert.deepStrictEqual(thread._log.deleted, []);
+  assert.strictEqual(STATE.headerPostId, 'H1');
+});
+
+test('header: a tracked header proven gone (10008) is re-posted and the panel re-posts under it', async () => {
+  STATE = { threadId: 'T1', messageId: 'P1', headerPostId: 'GONE' };
+  const thread = makeThread();
+  thread._mkMsg(null, { id: 'P1', ts: 20, pinned: true });
+  await refreshPanel(thread, stateFromStore());
+  assert.strictEqual(thread._log.sent.length, 2);
+  const [header, panel] = thread._log.sent;
+  assert.strictEqual(STATE.headerPostId, header.id);
+  assert.deepStrictEqual(thread._log.deleted, ['P1']);
+  assert.strictEqual(STATE.messageId, panel.id);
+  assert.ok(header.createdTimestamp < panel.createdTimestamp, 'the fresh panel lands under the fresh header');
+});
+
+test('header: a transient header fetch error posts nothing that pass', async () => {
+  STATE = { threadId: 'T1', messageId: 'P1', headerPostId: 'H1' };
+  const thread = makeThread();
+  thread._mkMsg(null, { id: 'H1', ts: 10, pinned: true });
+  thread._mkMsg(null, { id: 'P1', ts: 20, pinned: true });
+  const err = new Error('socket hang up'); err.code = 500;
+  thread._failOn = { id: 'H1', err };
+  await refreshPanel(thread, stateFromStore());
+  assert.strictEqual(thread._log.sent.length, 0);
+  assert.strictEqual(thread._log.edited.length, 0);
+  assert.strictEqual(STATE.messageId, 'P1');
+  assert.strictEqual(STATE.headerPostId, 'H1');
+});
+
+test('header: a header standing below the panel puts the panel back under it', async () => {
+  STATE = { threadId: 'T1', messageId: 'P1', headerPostId: 'H1' };
+  const thread = makeThread();
+  thread._mkMsg(null, { id: 'P1', ts: 20, pinned: true });
+  const header = thread._mkMsg(null, { id: 'H1', ts: 30, pinned: true });
+  await refreshPanel(thread, stateFromStore());
+  assert.strictEqual(thread._log.sent.length, 1, 'only the panel re-posts; the header stands');
+  assert.deepStrictEqual(thread._log.deleted, ['P1']);
+  const panel = thread._log.sent[0];
+  assert.strictEqual(STATE.messageId, panel.id);
+  assert.ok(header.createdTimestamp < panel.createdTimestamp, 'the fresh panel lands under the header');
+  assert.strictEqual(STATE.headerPostId, 'H1');
 });
 
 (async () => {
