@@ -232,7 +232,7 @@ test('non-staff guild members are never added', async () => {
   assert.ok(!threadMemberIds.has('rando1'));
 });
 
-test('dedup: a holder of two staff roles is added once; a staff holder who opens a conversation is the member and is not added', async () => {
+test('dedup: a holder of two staff roles is added once; a staff holder who is the member of their own conversation is added like any staff (Dec 27, 2026)', async () => {
   reset();
   const roleMembers = new Map([
     [STAFF[0], new Map([['owner1', {}]])],
@@ -242,10 +242,11 @@ test('dedup: a holder of two staff roles is added once; a staff holder who opens
   ]);
   const guild = makeGuild({ roleMembers });
   // Creator is owner1, a staff role holder: as the member of this
-  // conversation he is skipped (the thread is staff only, the member's
-  // side is DMs).
+  // conversation he is added like any staff (Dec 27, 2026). Before
+  // this, the member skip caught staff holders too, and a staff
+  // member's conversation with themselves was useless.
   await tickets.handleTicketButton(makeInteraction(guild, 'owner1', 'owneruser'));
-  assert.deepStrictEqual(adds(), ['dual1'], 'each person added exactly once, the member never');
+  assert.deepStrictEqual(adds(), ['owner1', 'dual1'], 'each person added exactly once, the staff member included in their own thread');
 });
 
 test('a failed staff add never breaks ticket creation', async () => {

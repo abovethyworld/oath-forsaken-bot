@@ -1880,6 +1880,88 @@ test('bug pass: the plain-line copy of a very long staff message fits Discord', 
   assert.ok(sent[0].content.length <= 2000);
 });
 
+// ════════════════════════════════════════════════════════════════
+// Self-modmail (Dec 27, 2026): the Dec 20 member-never-added ruling
+// was written for members generally and caught staff members too, so
+// a staff member's conversation with themselves was useless. The
+// split is by role now, in both spots: the thread add and the
+// thread-message side. Plain members are untouched.
+// ════════════════════════════════════════════════════════════════
+// Populate the fake guild's staff role with the given holders, the
+// shape ensureStaffInThread reads (the role cache first).
+function staffRoleHolders(w, ids) {
+  w.guild.roles.cache.set(STAFF_ROLES[0], { id: STAFF_ROLES[0], members: new Map(ids.map((id) => [id, { id }])) });
+}
+
+test('self-modmail: a staff member who opens a conversation on themselves is added to their own thread; a plain member is not', async () => {
+  const s = makeUser('300000000000000201', 'fake-self');
+  const w = makeWorld({ users: [s] });
+  staffRoleHolders(w, [STAFFER.id, s.id]);
+  const r = await conversations.openConversation(w.client, s, { door: 'staff', openedBy: 'staff', guild: w.guild });
+  assert.ok(r.thread, 'the conversation opens');
+  assert.ok(r.thread.memberSet.has(s.id), 'the staff member is in their own thread');
+  assert.ok(r.thread.memberSet.has(STAFFER.id), 'the other staff holder is added too');
+
+  const p = makeUser('300000000000000202', 'fake-plain');
+  const w2 = makeWorld({ users: [p] });
+  staffRoleHolders(w2, [STAFFER.id]);
+  const r2 = await conversations.openConversation(w2.client, p, { door: 'dm', openedBy: 'dm', guild: w2.guild });
+  assert.ok(r2.thread, 'the plain conversation opens');
+  assert.ok(!r2.thread.memberSet.has(p.id), 'the plain member is never added (the Dec 20, 2026 ruling stands)');
+  assert.ok(r2.thread.memberSet.has(STAFFER.id), 'staff are added to the plain member\'s thread as before');
+});
+
+test('self-modmail: the staff member\'s thread post relays to their own DMs as a staff reply; their DM still arrives as the member line', async () => {
+  const s = makeUser('300000000000000203', 'fake-self2');
+  const w = makeWorld({ users: [s] });
+  staffRoleHolders(w, [STAFFER.id, s.id]);
+  const r = await conversations.openConversation(w.client, s, { door: 'staff', openedBy: 'staff', guild: w.guild });
+  const t = r.thread;
+  assert.strictEqual(s.sent.length, 0, 'nothing in the DMs before the first staff line');
+  await conversations.handleMessage(threadMsg(w, t, s, staffMember(s.id), 'a staff line to myself'));
+  assert.strictEqual(s.sent.length, 1, 'the thread post reached the DMs');
+  assert.strictEqual(partsOf(s.sent[0])[0], SIGNED.staffOpened, 'carried as a staff reply (the signed staff-opened line leads)');
+  assert.ok(partsOf(s.sent[0]).join(' ').includes('a staff line to myself'));
+  assert.deepStrictEqual(convLog(s.id).filter((e) => e.from === 'staff').map((e) => e.text), ['a staff line to myself']);
+  // The DM side does not change: a DM from the same person relays
+  // into the thread as the member's words.
+  await conversations.handleMessage(dm(w, s, 'my member answer'));
+  assert.ok(relayDescs(t).includes('my member answer'), 'the DM lands in the thread as a member line');
+  assert.deepStrictEqual(convLog(s.id).filter((e) => e.from === 'user').map((e) => e.text), ['my member answer']);
+  assert.strictEqual(s.sent.length, 1, 'the DM relay sends nothing back to the DMs');
+});
+
+test('self-modmail: a staff line naming the staff member in their own thread does not take them out; a plain member named in theirs still comes out', async () => {
+  const s = makeUser('300000000000000204', 'fake-self3');
+  const w = makeWorld({ users: [s] });
+  staffRoleHolders(w, [STAFFER.id, s.id]);
+  const r = await conversations.openConversation(w.client, s, { door: 'staff', openedBy: 'staff', guild: w.guild });
+  const t = r.thread;
+  const removed = [];
+  t.members.remove = async (id) => { removed.push(String(id)); t.memberSet.delete(String(id)); };
+  t.memberSet.add(s.id); // what Discord does with the mention
+  await conversations.handleMessage(Object.assign(
+    threadMsg(w, t, s, staffMember(s.id), `<@${s.id}> noting this here`),
+    { mentions: { users: new Map([[s.id, s]]), members: new Map([[s.id, staffMember(s.id)]]) } },
+  ));
+  assert.deepStrictEqual(removed, [], 'nobody is taken out of a self-conversation');
+  assert.ok(t.memberSet.has(s.id), 'the staff member stays in their own thread');
+
+  const p = makeUser('300000000000000205', 'fake-plain2');
+  const w2 = makeWorld({ users: [p] });
+  await conversations.handleMessage(dm(w2, p, 'hello'));
+  const t2 = w2.threads.get('thread1');
+  const removed2 = [];
+  t2.members.remove = async (id) => { removed2.push(String(id)); t2.memberSet.delete(String(id)); };
+  t2.memberSet.add(p.id); // what Discord does with the mention
+  await conversations.handleMessage(Object.assign(
+    threadMsg(w2, t2, STAFFER, staffMember(), `<@${p.id}> hi`),
+    { mentions: { users: new Map([[p.id, p]]) } },
+  ));
+  assert.deepStrictEqual(removed2, [p.id], 'the plain member is still taken straight back out');
+  assert.ok(!t2.memberSet.has(p.id));
+});
+
 test('alert sites (ruling 10): every alert site fired in this run with its options recorded, and none asks for an owner ping', async () => {
   // Make sure the sites only some tests reach have fired too.
   {
