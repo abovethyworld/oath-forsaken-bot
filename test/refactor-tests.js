@@ -314,14 +314,14 @@ console.log('\nrun async tests...');
   test('staff-controls: embed carries the title and a line per button', () => {
     const embed = staffControls.buildEmbed().toJSON();
     assert.strictEqual(embed.title, staffControls.TEXT.title);
-    for (const label of ['Reload bounties', 'Link an RSN', 'Calendar sync', 'Notes']) {
+    for (const label of ['Reload Bounties', 'Link An RSN', 'Calendar Sync', 'Notes']) {
       assert.ok(embed.description.includes(label), `embed mentions ${label}`);
     }
     // The Dec 11, 2026 dumb-message audit cut the Calendar sync line
     // as self-explanatory; the owner's later Dec 11, 2026 order - no
     // staff panel option without a description - superseded that
     // cut, so the line is back. The intro line stays cut.
-    assert.ok(embed.description.includes('Calendar sync - Re-reads the clan Google Calendar'), 'calendar line restored (description order, Dec 11, 2026)');
+    assert.ok(embed.description.includes('Calendar Sync - Re-reads the clan Google Calendar'), 'calendar line restored (description order, Dec 11, 2026)');
     assert.ok(!embed.description.includes('Only you can see'), 'intro line cut (audit, Dec 11, 2026)');
   });
 

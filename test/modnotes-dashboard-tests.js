@@ -296,7 +296,7 @@ async function runTests() {
     assert.ok(small.includes('AutoMod Blocks In The Last 7 Days: **1**'), 'the block count beside it');
     const btns = contRows(p)[0].components;
     assert.deepStrictEqual(btns.map((b) => [b.custom_id, b.label]),
-      [['moddash:view', 'View notes'], ['moddash:add', 'Leave a note']],
+      [['moddash:view', 'View Notes'], ['moddash:add', 'Leave A Note']],
       'View notes stands first: looking a person up is the main use');
     assert.deepStrictEqual(btns.map((b) => b.style), [2, 2], 'both buttons are grey (the owner\'s colour ruling, Dec 27, 2026)');
     assert.deepStrictEqual(p.allowedMentions, { parse: [] }, 'the card never pings');

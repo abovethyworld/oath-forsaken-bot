@@ -834,7 +834,7 @@ function sec(name) {
     // Danger, the exact label and customId, routed to this module.
     const SC = require(path.join(__dirname, '..', 'src', 'staff', 'staff-controls.js'));
     const panelJson = JSON.stringify(SC.buildButtons().map((r) => r.toJSON()));
-    ok('stafflink: Staff Controls button is labelled Link an RSN', panelJson.includes('"label":"Link an RSN"') && panelJson.includes('stafflink:open'), panelJson);
+    ok('stafflink: Staff Controls button is labelled Link An RSN', panelJson.includes('"label":"Link An RSN"') && panelJson.includes('stafflink:open'), panelJson);
     ok('stafflink: Staff Controls button is Danger', panelJson.includes('"style":4'), panelJson);
     ok('stafflink: button routed in buttons.js', buttonsSrc.includes("kind === 'stafflink'"));
     ok('stafflink: user select and modal routed in index.js',
@@ -1265,7 +1265,7 @@ function sec(name) {
     const OC = require(path.join(__dirname, '..', 'src', 'staff', 'owner-controls.js'));
     const wcPanelJson = JSON.stringify(OC.buildButtons().map((r) => r.toJSON()));
     ok('webctl: Owner Controls carries the Set standing button on webctl:open',
-      wcPanelJson.includes('"label":"Set standing"') && wcPanelJson.includes('webctl:open'), wcPanelJson);
+      wcPanelJson.includes('"label":"Set Standing"') && wcPanelJson.includes('webctl:open'), wcPanelJson);
     ok('webctl: user select routed in index.js', wcIndexSrc.includes("interaction.customId === 'webctl:member'"));
     ok('webctl: standing panel surface is gone',
       !('commands' in WC) && !('panelPayload' in WC) && !('panelHome' in WC) && !('refreshWebsiteControlsPanel' in WC)
@@ -1837,8 +1837,8 @@ function sec(name) {
     const SC = require(path.join(__dirname, '..', 'src', 'staff', 'staff-controls.js'));
     const scDesc = SC.buildEmbed().toJSON().description;
     ok('staff-help: its wording lives on the Staff Controls panel',
-      scDesc.includes('Force unlink - Clears an RSN link for a member.')
-        && scDesc.includes('Comp roster - Rebuilds the competition roster and sends the current files.')
+      scDesc.includes('Force Unlink - Clears an RSN link for a member.')
+        && scDesc.includes('Comp Roster - Rebuilds the competition roster and sends the current files.')
         && scDesc.includes('Notes - Add or read staff notes on a member.'),
       scDesc.slice(0, 120));
   }

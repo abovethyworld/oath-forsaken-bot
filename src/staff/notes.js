@@ -765,10 +765,10 @@ function noteCardData(note, subject) {
 function noteCardButtons(userId, note, shortName) {
   const who = String(shortName || 'them').trim() || 'them';
   return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`notecard:history:${userId}:${note.id}`).setLabel(`Notes for ${who}`.slice(0, 80)).setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`notecard:add:${userId}:${note.id}`).setLabel('Add a note').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`notecard:history:${userId}:${note.id}`).setLabel(`Notes For ${who}`.slice(0, 80)).setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`notecard:add:${userId}:${note.id}`).setLabel('Add A Note').setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId(`notecard:message:${userId}:${note.id}`).setLabel(`Message ${who}`.slice(0, 80)).setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId(`notecard:remove:${userId}:${note.id}`).setLabel('Remove note').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId(`notecard:remove:${userId}:${note.id}`).setLabel('Remove Note').setStyle(ButtonStyle.Danger),
     new ButtonBuilder().setCustomId(`notecard:close:${userId}:${note.id}`).setLabel('Close').setStyle(ButtonStyle.Secondary),
   );
 }
@@ -1158,7 +1158,7 @@ async function openNotesPicker(interaction) {
       .setMaxValues(1),
   );
   const banRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('note:banned').setLabel('Banned users').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('note:banned').setLabel('Banned Users').setStyle(ButtonStyle.Secondary),
   );
   await interaction.reply({
     ...stepPayload('Staff notes — pick the person:', [row, banRow]),
@@ -1171,9 +1171,9 @@ async function openNotesPicker(interaction) {
 // of the picker (all ephemeral).
 function buildActionRow(userId) {
   return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`note:act:add:${userId}`).setLabel('Add note').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId(`note:act:view:${userId}`).setLabel('View notes').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`note:act:remove:${userId}`).setLabel('Remove a note').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId(`note:act:add:${userId}`).setLabel('Add Note').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`note:act:view:${userId}`).setLabel('View Notes').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`note:act:remove:${userId}`).setLabel('Remove A Note').setStyle(ButtonStyle.Danger),
   );
 }
 

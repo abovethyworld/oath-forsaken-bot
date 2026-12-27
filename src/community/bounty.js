@@ -954,7 +954,7 @@ async function handleGrantAsk(interaction, key) {
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`bounty:grantconfirm:${key}`)
-      .setLabel('Yes, grant it')
+      .setLabel('Yes, Grant It')
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId(`bounty:grantcancel:${key}`)

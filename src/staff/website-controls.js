@@ -60,21 +60,21 @@ function standingPayload(guildId, targetId) {
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`webctl:set:member:${targetId}`)
-      .setLabel('Set as member')
+      .setLabel('Set As Member')
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId(`webctl:set:guest:${targetId}`)
-      .setLabel('Set as guest')
+      .setLabel('Set As Guest')
       .setStyle(ButtonStyle.Danger),
   );
   const row2 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`webctl:remove:${targetId}`)
-      .setLabel('Remove from clan')
+      .setLabel('Remove From Clan')
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId(`webctl:friend:${targetId}`)
-      .setLabel('Move to Friend')
+      .setLabel('Move To Friend')
       .setStyle(ButtonStyle.Danger),
   );
   return { content: line, components: [row, row2] };

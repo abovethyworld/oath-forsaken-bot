@@ -256,7 +256,7 @@ const TEXT = {
   goneQuietPingLead: (lead) => `${lead} Gone quiet:`,
   goneQuietPingItem: (name, standing, mark) => `${name} (${standing}, ${mark} days quiet)`,
   contactedNote: (at) => ` · contacted <t:${Math.floor(at / 1000)}:R>`,
-  contactButtonLabel: 'Mark contacted',
+  contactButtonLabel: 'Mark Contacted',
   ownerOnly: 'These reminder buttons are for the clan owner only.',
   marked: (name) => `Marked ${name} as contacted.`,
   gone: 'They are not on the reminders list anymore. Nothing was recorded.',

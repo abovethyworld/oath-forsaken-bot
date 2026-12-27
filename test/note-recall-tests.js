@@ -181,7 +181,7 @@ async function runTests() {
     const btns = row.toJSON().components;
     assert.strictEqual(btns.length, 5, 'exactly five buttons');
     assert.deepStrictEqual(btns.map((b) => b.label), [
-      'Notes for Member One', 'Add a note', 'Message Member One', 'Remove note', 'Close',
+      'Notes For Member One', 'Add A Note', 'Message Member One', 'Remove Note', 'Close',
     ]);
     assert.deepStrictEqual(btns.map((b) => b.custom_id), [
       `notecard:history:${MEMBER_USER.id}:7`,

@@ -25,7 +25,7 @@ async function handleWipeButton(interaction) {
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId('wipe:confirm')
-        .setLabel('Yes, wipe it')
+        .setLabel('Yes, Wipe It')
         .setStyle(ButtonStyle.Danger),
       new ButtonBuilder()
         .setCustomId('wipe:cancel')

@@ -479,7 +479,7 @@ function cardPayload(week) {
     : (week.alert && week.stage === 'setup' ? TEXT.alertTitle(week.short) : TEXT.title(week.short));
   const embed = new EmbedBuilder().setTitle(title).setColor(ZAMORAK_RED).setDescription(lines.join('\n'));
   const claim = new ButtonBuilder()
-    .setCustomId('compcard:claim').setLabel('Claim this week').setStyle(ButtonStyle.Primary)
+    .setCustomId('compcard:claim').setLabel('Claim This Week').setStyle(ButtonStyle.Primary)
     .setDisabled(week.stage !== 'setup');
   const refresh = new ButtonBuilder()
     .setCustomId('compcard:refresh').setLabel('Refresh').setStyle(ButtonStyle.Secondary);
