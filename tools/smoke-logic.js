@@ -1227,7 +1227,9 @@ function sec(name) {
     ok('refresh: age line reads one day', S.updatedAgoText(NOW - 86400000, NOW) === 'Updated 1 day ago');
     ok('refresh: age line is empty with no stamp', S.updatedAgoText(null, NOW) === null);
 
-    // The three cards carry the button and the age line.
+    // The kc and dry cards carry the button and the age line. The
+    // profile hub no longer does: its age line and rank progress
+    // moved into the card picture as the rank band (Dec 26, 2026).
     const kcP = await S.kcPayload('zulrah', PRIMARY, OWNER);
     const kcBtn = flat(kcP).find((c) => c.id.startsWith('refresh:kc:zulrah:'));
     ok('refresh: kc card carries the Refresh button', !!kcBtn, JSON.stringify(flat(kcP).map((c) => c.id)));
@@ -1240,7 +1242,9 @@ function sec(name) {
     const hubP = await S.hubPayload(PRIMARY, OWNER, {});
     ok('refresh: profile hub carries the Refresh button',
       flat(hubP).some((c) => c.id.startsWith('refresh:hub:')), JSON.stringify(flat(hubP).map((c) => c.id)));
-    ok('refresh: profile hub carries the Updated line', typeof hubP.content === 'string' && hubP.content.startsWith('Updated '), String(hubP.content));
+    ok('refresh: profile hub carries no Updated line or rank text over the picture',
+      hubP.content === undefined || (typeof hubP.content === 'string' && !hubP.content.startsWith('Updated ') && !hubP.content.includes('Rank progress')),
+      String(hubP.content));
   }
 
   sec('X. website controls');
