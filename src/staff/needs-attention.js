@@ -333,8 +333,16 @@ function countWom(state) {
 function countModmail(oldState, { nameFor }, engineState) {
   if (!isObj(oldState)) return null;
   if (engineState !== undefined && !isObj(engineState)) return null;
+  // The test account's conversations never count here either
+  // (owner ruling, Dec 26, 2026: "Leave the test account out of
+  // the counts"), through conversations' own door, read lazily
+  // like the other cross-module reads in this file. A failed read
+  // excludes nobody rather than failing the queue.
+  let isTestAccount = () => false;
+  try { isTestAccount = require('../conversations/conversations').isTestAccount; } catch { /* exclude nobody */ }
   const items = [];
   const push = (userId, conv) => {
+    if (isTestAccount(userId)) return;
     const who = cleanName(nameFor(userId));
     items.push({
       at: Number.isFinite(conv.openedAt) ? conv.openedAt : idTime(conv.threadId),

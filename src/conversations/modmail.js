@@ -1340,10 +1340,16 @@ function lastMemberMessageAt(entries, { threadId, openedAt }) {
   return best;
 }
 
+// The test account's lines never count (owner ruling, Dec 26,
+// 2026: "Leave the test account out of the counts"): the count
+// walks the log per member so the canary's entries can be left
+// out through conversations' own door, the same read the opening
+// ping path makes. Unset canary env means nobody is excluded.
 function countSystemLines(log, prefix, cutoff) {
   let n = 0;
-  for (const entries of Object.values(log || {})) {
+  for (const [userId, entries] of Object.entries(log || {})) {
     if (!Array.isArray(entries)) continue;
+    if (conversations.isTestAccount(userId)) continue;
     for (const e of entries) {
       if (e && e.from === 'system' && typeof e.text === 'string'
         && e.text.startsWith(prefix) && Number.isFinite(e.at) && e.at >= cutoff) n += 1;
@@ -1378,6 +1384,10 @@ function panelStatsFromRecords({ legacyState, engineState, legacyLog, engineLog,
   const legacyConvs = (legacyState && legacyState.conversations) || {};
   for (const [userId, conv] of Object.entries(legacyConvs)) {
     if (!conv || typeof conv !== 'object') continue;
+    // A test-account conversation standing open is a proof pass,
+    // not a member waiting: it never joins the list or its count
+    // (the same ruling as the week counts above).
+    if (conversations.isTestAccount(userId)) continue;
     push({
       userId,
       threadId: conv.threadId,
@@ -1389,6 +1399,7 @@ function panelStatsFromRecords({ legacyState, engineState, legacyLog, engineLog,
   const engineConvs = (engineState && engineState.conversations) || {};
   for (const [threadId, rec] of Object.entries(engineConvs)) {
     if (!rec || typeof rec !== 'object' || typeof rec.userId !== 'string') continue;
+    if (conversations.isTestAccount(rec.userId)) continue;
     push({
       userId: rec.userId,
       threadId: rec.threadId || threadId,

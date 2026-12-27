@@ -22,7 +22,11 @@
 //    (the link lands on the longest-waiting thread, the Contact
 //    Staff channel when none are waiting);
 //  - no stats (a failed read) renders the unavailable line,
-//    never a wrong zero, and the buttons still stand.
+//    never a wrong zero, and the buttons still stand;
+//  - the test account (the permission-audit canary) stands
+//    outside the waiting list and both week counts (owner
+//    ruling, Dec 26, 2026), through the same env door the
+//    opening ping path reads.
 // Run with: node test/modmail-dashboard-tests.js
 // Stubs only: fixture store and log objects, no Discord, no
 // data/ reads.
@@ -122,6 +126,48 @@ function statsOf(fx, now = NOW) {
   // inquiry (1d) = 2.
   assert.strictEqual(stats.closedWeek, 2, 'closed lines in the window across both logs');
   ok('counts: waiting from the open records, opened and closed from the logs\u2019 system lines');
+}
+
+// ---- 1b. the test account stands outside every count -------------------------
+// Owner ruling (Dec 26, 2026: "Leave the test account out of
+// the counts"): with AUDIT_CANARY_USER_ID naming the canary,
+// its standing-open conversation joins neither the waiting
+// list nor its count, and its opened/closed system lines in
+// both logs move neither week count. With the env unset the
+// same records count as real ones: the exclusion is the
+// canary door's, not a fixture's.
+{
+  const UC = '555555555555555555';
+  const fx = fixtures();
+  fx.engineState.conversations['900000000000000010'] = {
+    threadId: '900000000000000010', userId: UC, door: 'panel', kind: 'inquiry',
+    openedAt: NOW - DAY, openedBy: 'user',
+  };
+  fx.legacyLog[UC] = [
+    { at: NOW - DAY, from: 'system', text: 'Conversation opened (by user).' },
+    { at: NOW - HOUR, from: 'system', text: 'Conversation closed by staff.' },
+  ];
+  fx.engineLog[UC] = [
+    { at: NOW - DAY, from: 'system', text: 'Conversation opened (by user, inquiry).', threadId: '900000000000000010' },
+  ];
+  const saved = process.env.AUDIT_CANARY_USER_ID;
+  try {
+    process.env.AUDIT_CANARY_USER_ID = UC;
+    const stats = statsOf(fx);
+    assert.strictEqual(stats.waiting, 3, 'the canary\u2019s standing open record is not waiting');
+    assert.ok(!stats.list.some((w) => w.userId === UC), 'the canary is not in the waiting list');
+    assert.strictEqual(stats.openedWeek, 4, 'the canary\u2019s opened lines in both logs do not count');
+    assert.strictEqual(stats.closedWeek, 2, 'the canary\u2019s closed line does not count');
+    delete process.env.AUDIT_CANARY_USER_ID;
+    const all = statsOf(fx);
+    assert.strictEqual(all.waiting, 4, 'no canary configured: the same record counts as a real one');
+    assert.strictEqual(all.openedWeek, 6, 'no canary configured: its opened lines count too');
+    assert.strictEqual(all.closedWeek, 3, 'no canary configured: its closed line counts too');
+  } finally {
+    if (saved === undefined) delete process.env.AUDIT_CANARY_USER_ID;
+    else process.env.AUDIT_CANARY_USER_ID = saved;
+  }
+  ok('test account: outside the waiting list and both week counts; counts as real when unconfigured');
 }
 
 // ---- 2. the waiting list: order, lanes, waiting sources -----------------------

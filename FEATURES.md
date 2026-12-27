@@ -321,7 +321,13 @@ the standing How-it-works words small under the list, the
 week's opened and closed counts (from the "Conversation
 opened" / "Conversation closed" system lines in both transcript
 logs) as one small line in the picture's foot, and Start
-modmail beside Open modmails. Since the panel-look build
+modmail beside Open modmails. The test account (the
+permission-audit canary) stands outside every one of these
+counts and the waiting list itself (owner ruling, Dec 26,
+2026: "Leave the test account out of the counts"), through
+conversations' own `isTestAccount` door; Needs Attention's
+modmail count reads the same stores and leaves it out the
+same way, so the hub's Modmail row agrees. Since the panel-look build
 (Dec 26, 2026) the panel's words are drawn into a picture by
 the card service in the CC Rank Checklist's shape
 (`panelCardData` / `panelCardPayload`, the big number through

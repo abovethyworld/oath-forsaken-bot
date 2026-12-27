@@ -227,6 +227,31 @@ async function runTests() {
     ok('modmail queue: reads the engine store (data/conversations.json) and the old modmail store together; missing engine store is empty, corrupt is unavailable');
   }
 
+  // ---- 1c. the test account stands outside the modmail count ---------------
+  // Owner ruling (Dec 26, 2026: "Leave the test account out of
+  // the counts"): the hub's modmail queue reads the same two
+  // stores as the Modmail panel and leaves the canary out the
+  // same way, so the two surfaces agree.
+  {
+    const f = fixtures();
+    const T10 = idAt(NOW - 2 * DAY);
+    f.conversations = { conversations: { [T10]: { threadId: T10, userId: U3, door: 'panel', kind: 'report', openedAt: NOW - 2 * DAY } } };
+    const saved = process.env.AUDIT_CANARY_USER_ID;
+    try {
+      process.env.AUDIT_CANARY_USER_ID = U3;
+      const r = byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor }));
+      assert.strictEqual(r.modmail.count, 1, 'the canary\u2019s legacy and engine conversations do not count');
+      assert.strictEqual(r.modmail.oldestLabel, 'a modmail', 'only the unnamed legacy conversation remains');
+      delete process.env.AUDIT_CANARY_USER_ID;
+      const all = byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor }));
+      assert.strictEqual(all.modmail.count, 3, 'no canary configured: every open conversation counts');
+    } finally {
+      if (saved === undefined) delete process.env.AUDIT_CANARY_USER_ID;
+      else process.env.AUDIT_CANARY_USER_ID = saved;
+    }
+    ok('modmail queue: the test account stands outside the count, through the canary door');
+  }
+
   // ---- 2. named modmail + empty queues ------------------------------------
   {
     const f = fixtures();

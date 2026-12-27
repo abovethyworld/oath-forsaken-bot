@@ -1584,6 +1584,8 @@ module.exports = {
   AUTO_ARCHIVE_MINUTES,
   THREAD_ADD_EXCLUDED_USER_IDS,
   ensureStaffInThread,
+  isTestAccount,
+  testAccountId,
   loadStore,
   logLine,
   loadLog,
