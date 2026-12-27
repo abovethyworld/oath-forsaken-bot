@@ -14,10 +14,13 @@
 //  - a row's waiting time is since the member's last message in
 //    the log when the log proves one, since the open when it
 //    does not — the two sources are pinned separately below;
-//  - the render: counts at the top, the waiting list, the
-//    standing How-it-works words word for word, Start modmail
-//    and Open modmails (the link lands on the longest-waiting
-//    thread, the Contact Staff channel when none are waiting);
+//  - the render (the panel split, Dec 26, 2026): the waiting
+//    count leads as the big line, the waiting list under it
+//    (capped at five with a "+N more waiting" row), the standing
+//    How-it-works words word for word, the week's counts as one
+//    small line at the bottom, Start modmail and Open modmails
+//    (the link lands on the longest-waiting thread, the Contact
+//    Staff channel when none are waiting);
 //  - no stats (a failed read) renders the unavailable line,
 //    never a wrong zero, and the buttons still stand.
 // Run with: node test/modmail-dashboard-tests.js
@@ -168,14 +171,16 @@ function statsOf(fx, now = NOW) {
   const parts = partsOf(p);
   assert.strictEqual(parts[0], `## ${modmail.TEXT.panelTitle}`);
   assert.strictEqual(parts[1], modmail.TEXT.panelBody);
-  assert.strictEqual(parts[2], 'Waiting now: **3**\nOpened in the last 7 days: **4**\nClosed in the last 7 days: **2**',
-    'the three counts at the top');
+  assert.strictEqual(parts[2], modmail.TEXT.dashHeroLine(3),
+    'the waiting count leads, big');
   assert.strictEqual(parts[3],
     '**Waiting**\nThird Member · Staff-started · waiting 5 days\nSecond Member · Report · waiting 2 days\nBeloved · waiting 1 day',
     'the waiting list, name first, longest first');
   assert.strictEqual(parts[4], `**${modmail.TEXT.panelHowTitle}**\n${modmail.TEXT.panelHow}`,
     'the standing How-it-works words carry over word for word');
-  assert.strictEqual(parts[parts.length - 1], `-# ${modmail.TEXT.panelFooter}`);
+  assert.strictEqual(parts[parts.length - 1],
+    `-# ${modmail.TEXT.dashOpenedWeek(4)} · ${modmail.TEXT.dashClosedWeek(2)} · ${modmail.TEXT.panelFooter}`,
+    'the week counts shrink to one small line at the bottom');
   const btns = rowsOf(p)[0].components;
   assert.strictEqual(btns.length, 2, 'the two standing buttons');
   assert.strictEqual(btns[0].custom_id, 'modmail:start');
@@ -183,7 +188,7 @@ function statsOf(fx, now = NOW) {
   assert.strictEqual(btns[1].label, modmail.TEXT.openButton);
   assert.strictEqual(btns[1].url, stats.url, 'Open modmails lands where the stats point');
   assert.ok(!parts.join('\n').includes(U1), 'no raw user ids as text');
-  ok('render: counts, waiting list, standing words, both buttons, no ids');
+  ok('render: big waiting count, waiting list, standing words, week line at the bottom, both buttons, no ids');
 }
 
 // ---- 5. no stats: unavailable, never a wrong zero ----------------------------------
@@ -201,20 +206,20 @@ function statsOf(fx, now = NOW) {
   ok('unavailable: the plain line, no counts, buttons standing, signature honest');
 }
 
-// ---- 6. the picture data: the same words in the card shape ----------------------
+// ---- 6. the picture data: the split shape in the card shape ----------------------
 {
   const stats = statsOf(fixtures());
   const data = modmail.panelCardData(stats);
   assert.strictEqual(data.title, 'Modmail', 'the title drawn in the display font, ornaments off (no glyph)');
   assert.strictEqual(data.verdict, modmail.TEXT.panelBody, 'the intro line is the verdict');
-  assert.strictEqual(data.footer, modmail.TEXT.panelFooter, 'the anonymous line is the picture footer');
+  assert.deepStrictEqual(data.hero, { value: '3', label: 'Waiting now' },
+    'the waiting count is the hero: the big number with its label');
+  assert.strictEqual(data.footer,
+    `${modmail.TEXT.dashWeekShort(4, 2)} · ${modmail.TEXT.panelFooter}`,
+    'the week counts ride in the picture foot, one small line, the anonymous line beside them');
   assert.strictEqual(data.legend, true, 'waiting chips carry the legend');
-  const [counts, waiting, how] = data.sections;
-  assert.deepStrictEqual(counts.groups[0].entries, [
-    { name: 'Waiting now', countText: '3' },
-    { name: 'Opened in the last 7 days', countText: '4' },
-    { name: 'Closed in the last 7 days', countText: '2' },
-  ], 'the three counts, labels from the standing lines, numbers as count chips');
+  assert.strictEqual(data.sections.length, 2, 'two sections: the waiting list and how it works');
+  const [waiting, how] = data.sections;
   assert.strictEqual(waiting.title, modmail.TEXT.dashWaitingTitle);
   assert.deepStrictEqual(waiting.groups[0].entries.map((e) => [e.name, e.facts, e.chip.text]), [
     ['Third Member', 'Staff-started', 'waiting 5 days'],
@@ -232,15 +237,48 @@ function statsOf(fx, now = NOW) {
     legacyState: { conversations: {} }, engineState: { conversations: {} }, legacyLog: {}, engineLog: {},
   }));
   assert.strictEqual(empty.legend, false, 'no chips, no legend');
-  assert.strictEqual(empty.sections[1].calm, modmail.TEXT.waitingNone, 'the empty queue is the calm line');
+  assert.deepStrictEqual(empty.hero, { value: '0', label: 'Waiting now' }, 'an empty queue still leads with its zero');
+  assert.strictEqual(empty.sections[0].calm, modmail.TEXT.waitingNone, 'the empty queue is the calm line');
   const none = modmail.panelCardData(null);
-  assert.strictEqual(none.sections.length, 2, 'no counts section when the read failed');
+  assert.strictEqual(none.hero, undefined, 'no hero on a failed read');
+  assert.strictEqual(none.sections.length, 2, 'waiting plus how-it-works when the read failed');
   assert.strictEqual(none.sections[0].calm, modmail.TEXT.waitingUnavailable, 'unavailable, never a wrong zero');
-  ok('picture data: counts, waiting, how-it-works — the same words in the card shape');
+  assert.strictEqual(none.footer, modmail.TEXT.panelFooter, 'no invented week counts in the foot either');
+  ok('picture data: hero count, waiting list, how-it-works, week line in the foot');
 }
 
-// ---- 7. the picture payload: gallery over buttons, fallback to text --------------
-async function group7() {
+// ---- 7. the cap: five shown, the rest in one row ---------------------------------
+{
+  const engineState = { conversations: {} };
+  const names = {};
+  for (let i = 1; i <= 7; i += 1) {
+    const uid = `77777777777777777${i}`;
+    const tid = `90000000000000010${i}`;
+    names[uid] = `Waiter ${i}`;
+    engineState.conversations[tid] = {
+      threadId: tid, userId: uid, door: 'panel', kind: 'inquiry',
+      openedAt: NOW - i * DAY, openedBy: 'user',
+    };
+  }
+  const stats = modmail.panelStatsFromRecords({
+    legacyState: { conversations: {} }, engineState, legacyLog: {}, engineLog: {},
+    now: NOW, nameFor: (id) => names[id] || null, guildId: GUILD,
+  });
+  assert.strictEqual(stats.waiting, 7, 'all seven count toward the hero');
+  const { shown, more } = modmail.displayWaitingList(stats);
+  assert.strictEqual(shown.length, modmail.WAITING_LIST_CAP, 'the drawn list caps at the house page size');
+  assert.strictEqual(more, 2, 'the overflow is counted');
+  const data = modmail.panelCardData(stats);
+  const entries = data.sections[0].groups[0].entries;
+  assert.strictEqual(entries.length, 6, 'five rows plus the overflow row');
+  assert.strictEqual(entries[5].name, modmail.TEXT.dashMoreWaiting(2), 'the overflow row names the rest');
+  const parts = partsOf(modmail.panelPayload(stats));
+  assert.ok(parts[3].endsWith(modmail.TEXT.dashMoreWaiting(2)), 'the text render caps the same way');
+  ok('cap: five drawn, the rest in a "+N more waiting" row, the hero counts everyone');
+}
+
+// ---- 8. the picture payload: gallery over buttons, fallback to text --------------
+async function group8() {
   const stats = statsOf(fixtures());
   cardUp = true;
   const p = await modmail.panelCardPayload(stats);
@@ -262,6 +300,6 @@ async function group7() {
   ok('picture payload: gallery plus both buttons, no text lines; down falls back to the text render');
 }
 
-group7().then(() => {
+group8().then(() => {
   console.log(`\n${passed} groups passed`);
 }).catch((e) => { console.error(e); process.exit(1); });

@@ -306,24 +306,28 @@ picture in the card's corner slot, only in that conversation and
 only for that member of staff; anonymous replies keep the shared
 staff name and no picture. The header label always shows the
 current setting, and the thread mirror and the transcript keep the
-true author either way. The Modmail panel is a dashboard in the
-Mod-And-Notes dashboard's shape (Dec 26, 2026, replacing the
-links build's count line from earlier that day): counts at the
-top (waiting now, from the open records across both conversation
-stores — the same set Needs Attention counts; opened and closed
-in the last 7 days, from the "Conversation opened" / "Conversation
-closed" system lines in both transcript logs), the waiting list
-under them (name first, the lane the record carries, longest
-waiting first; a row's wait runs from the member's last logged
-message when the log proves one, else from the open), the
-standing How-it-works words, and Start modmail beside Open
-modmails. Since the panel-look build (Dec 26, 2026) the panel's
-words are drawn into a picture by the card service in the CC
-Rank Checklist's shape (`panelCardData` / `panelCardPayload`),
-the picture at the top of the card and the two buttons live
-under it; the text render stays as the card-service-down
-fallback, and a standing text-shape post is replaced by a fresh
-picture post (the shape recorded in `data/modmail-panel.json`).
+true author either way. The Modmail panel is the inbox,
+count-led (the panel split, Dec 26, 2026: it stopped sharing
+the Mod-And-Notes dashboard's body): the waiting count leads as
+the picture's big number (waiting now, from the open records
+across both conversation stores — the same set Needs Attention
+counts), the waiting list under it (name first, the lane the
+record carries, longest waiting first, capped at five with a
+"+N more waiting" row; a row's wait runs from the member's last
+logged message when the log proves one, else from the open),
+the standing How-it-works words small under the list, the
+week's opened and closed counts (from the "Conversation
+opened" / "Conversation closed" system lines in both transcript
+logs) as one small line in the picture's foot, and Start
+modmail beside Open modmails. Since the panel-look build
+(Dec 26, 2026) the panel's words are drawn into a picture by
+the card service in the CC Rank Checklist's shape
+(`panelCardData` / `panelCardPayload`, the big number through
+the renderer's hero), the picture at the top of the card and
+the two buttons live under it; the text render stays as the
+card-service-down fallback, and a standing text-shape post is
+replaced by a fresh picture post (the shape recorded in
+`data/modmail-panel.json`).
 (the link lands on the longest-waiting conversation's
 thread, the Contact Staff channel when none are waiting). A
 store-change refresh off the same door the hub uses — either
@@ -528,10 +532,15 @@ the first-arm watermark and the handled alert ids, so the channel's
 standing backlog and gateway redeliveries never re-file.
 Mod-And-Notes dashboard (`src/staff/modnotes-dashboard.js`): one
 standing card pinned in Mod-And-Notes (it replaced the
-what-lands-here guide card), carrying the week's note
-and AutoMod block counts, the people with the most notes standing,
-the five newest notes, and Leave a note / View notes buttons. Both
-buttons run the notes module's own flows (the native person picker,
+what-lands-here guide card). The panel split (Dec 26, 2026)
+made it the record, list-led where the Modmail panel is
+count-led: the five newest notes lead as rows (the person, the
+note's first words, who filed it, the date), the total note
+count and the week's note and AutoMod block counts ride as one
+small line in the picture's foot, the most-notes-standing
+section gave way (the per-person counts live in View notes),
+and View notes stands first in the button row, Leave a note
+beside it. Both buttons run the notes module's own flows (the native person picker,
 the shared `note:add` modal, the `/note view` payload) — text only
 on this door, photos stay on the doors that carry them — and the
 card reads the one notes store through the notes module's doors,

@@ -4852,7 +4852,10 @@ def _hub_entry(draw, x, y, w, e, lines, img=None):
 def render_staff_hub(data):
     """The one staff card. The bot computes every word and number;
     this only draws. Sections arrive in display order, entries
-    oldest first."""
+    oldest first. An optional hero ({value, label}) draws one big
+    number under the verdict, the count-led lead (the Modmail
+    panel's waiting count, Dec 26, 2026); payloads that do not set
+    it draw exactly as before."""
     sections = data.get("sections") or []
     cw = W - 2 * MARGIN
     # Optional sheet image stacked on top of the card (Dec 20,
@@ -4876,6 +4879,9 @@ def render_staff_hub(data):
     probe = base_canvas(height=10, panel=False)[1]
     # Layout pass: measure everything before fixing the height.
     top = 244 + off
+    hero = data.get("hero") if isinstance(data.get("hero"), dict) else None
+    if hero:
+        top += 132
     if data.get("startHere"):
         top += 88
     if data.get("legend", True):
@@ -4912,6 +4918,18 @@ def render_staff_hub(data):
     if data.get("verdict"):
         draw.text((MARGIN, 198 + off), str(data["verdict"]), font=_serif(27, True), fill=BONE)
     y = 244 + off
+    if hero:
+        # The lead number, drawn large in the display font: the
+        # count itself in bone, its label in red caps beside it.
+        value = str(hero.get("value") or "")
+        label = str(hero.get("label") or "")
+        f_val = _display(118)
+        draw.text((MARGIN, y - 4), value, font=f_val, fill=BONE)
+        if label:
+            vw = draw.textlength(value, font=f_val)
+            draw.text((MARGIN + vw + 30, y + 34), label.upper(),
+                      font=_sans(28, True), fill=RED_HI)
+        y += 132
     if data.get("startHere"):
         sh = data["startHere"]
         sh_text = str(sh.get("text") or "") if isinstance(sh, dict) else str(sh)

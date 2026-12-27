@@ -2,9 +2,19 @@
 // build the system"): one standing card pinned in Mod-And-Notes
 // (config.channels.modLog), replacing the plain what-lands-here
 // guide card that stood there. The card is a working surface, not
-// a notice: the week's counts at the top, the people with the
-// most notes standing, the five newest notes, and the two buttons
-// staff act through — Leave a note and View notes.
+// a notice: the five newest notes and the two buttons staff act
+// through — View notes and Leave a note.
+//
+// The panel split (Dec 26, 2026, later the same day, the owner's
+// order "Build both panels that way"): the dashboard stopped
+// sharing the Modmail panel's body. This card is the record,
+// list-led where the panel is count-led: the newest notes lead as
+// rows (the person, the note's first words, who filed it), the
+// total note count and the week's counts shrink to one small line
+// at the bottom, and the most-notes-standing section gave way —
+// the per-person standing counts live one tap away in View notes.
+// View notes stands first in the button row: looking a person up
+// is the card's main use.
 //
 // The panel-look build (Dec 26, 2026, later the same day): the
 // card now carries its words as a drawn picture at the top, the
@@ -110,12 +120,16 @@ const TEXT = {
   title: 'Mod and Notes',
   weekNotes: (n) => `Notes filed in the last 7 days: **${n}**`,
   weekBlocks: (n) => `AutoMod blocks in the last 7 days: **${n}**`,
-  topTitle: 'Most notes standing',
-  topLine: (name, n) => `${name} — ${n} note${n === 1 ? '' : 's'}`,
-  topEmpty: 'No notes on file yet.',
   newestTitle: 'Newest notes',
-  newestLine: (name, first, date) => `${name} · ${first} · ${date}`,
+  newestLine: (name, first, filer, date) => `${name} · ${first} · filed by ${filer} · ${date}`,
   newestEmpty: 'Nothing yet.',
+  // The small line at the bottom (the split): the total standing
+  // count, with the week's counts beside it. The text render keeps
+  // the full count lines; the picture's foot uses the short forms
+  // (one line of room).
+  totalLine: (n) => `${n} note${n === 1 ? '' : 's'} on file`,
+  filedWeekShort: (n) => `${n} filed this week`,
+  blocksWeekShort: (n) => `${n} AutoMod block${n === 1 ? '' : 's'} this week`,
   addButton: 'Leave a note',
   viewButton: 'View notes',
   addPick: 'Leave a note — pick the person:',
@@ -165,24 +179,29 @@ function loadNotesData() {
 }
 
 // ─── Counts and lists (pure) ────────────────────────────────────────
-// One pass over the store. weekNotes counts every note filed in
-// the window, weekBlocks only the AutoMod-authored ones (the notes
-// sync files every block as a note authored "AutoMod" through
-// fileSystemNote, so the block count is that split of the same
-// store — never a second record). top is the standing count per
-// person, most first, ties broken by whose newest note is newer,
-// then by id so the order never wobbles between renders. newest
-// is the five highest note ids across everyone: ids are global
-// and never reused, so id order is filing order.
+// One pass over the store. total is every note standing. weekNotes
+// counts every note filed in the window, weekBlocks only the
+// AutoMod-authored ones (the notes sync files every block as a note
+// authored "AutoMod" through fileSystemNote, so the block count is
+// that split of the same store — never a second record). top is
+// the standing count per person, most first, ties broken by whose
+// newest note is newer, then by id so the order never wobbles
+// between renders; the card stopped drawing it in the split (the
+// per-person counts live in View notes now), and the math stays
+// as the store's standing order. newest is the five highest note
+// ids across everyone: ids are global and never reused, so id
+// order is filing order.
 function computeDashboard(data, now) {
   const byUser = (data && data.byUser) || {};
   const cutoff = now - WEEK_MS;
   let weekNotes = 0;
   let weekBlocks = 0;
+  let total = 0;
   const people = [];
   const all = [];
   for (const [userId, list] of Object.entries(byUser)) {
     if (!Array.isArray(list) || list.length === 0) continue;
+    total += list.length;
     let newestId = 0;
     for (const n of list) {
       if (!n) continue;
@@ -201,6 +220,7 @@ function computeDashboard(data, now) {
   return {
     weekNotes,
     weekBlocks,
+    total,
     top: people.slice(0, 5).map(({ userId, count }) => ({ userId, count })),
     newest: all.slice(0, 5),
   };
@@ -231,18 +251,9 @@ function dashboardPayload(stats, nameFor) {
   };
   const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${TEXT.title}`));
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
-    `${TEXT.weekNotes(stats.weekNotes)}\n${TEXT.weekBlocks(stats.weekBlocks)}`,
-  ));
-  const topLines = stats.top.length
-    ? stats.top.map((p) => TEXT.topLine(name(p.userId), p.count))
-    : [TEXT.topEmpty];
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
-    `**${TEXT.topTitle}**\n${topLines.join('\n')}`,
-  ));
   const newestLines = stats.newest.length
     ? stats.newest.map(({ userId, note }) => TEXT.newestLine(
-      name(userId), firstWords(note.text), noteDate(note.at),
+      name(userId), firstWords(note.text), note.authorTag || 'unknown', noteDate(note.at),
     ))
     : [TEXT.newestEmpty];
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
@@ -250,67 +261,42 @@ function dashboardPayload(stats, nameFor) {
   ));
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(new ActionRowBuilder().addComponents(...dashboardButtons()));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+    `-# ${TEXT.totalLine(stats.total)} · ${TEXT.weekNotes(stats.weekNotes)} · ${TEXT.weekBlocks(stats.weekBlocks)}`,
+  ));
   return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
 }
 
 function dashboardButtons() {
   return [
-    new ButtonBuilder().setCustomId('moddash:add').setLabel(TEXT.addButton).setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('moddash:view').setLabel(TEXT.viewButton).setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('moddash:view').setLabel(TEXT.viewButton).setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('moddash:add').setLabel(TEXT.addButton).setStyle(ButtonStyle.Secondary),
   ];
 }
 
 // ─── The picture (the panel-look build) ─────────────────────────────
 // The same words in the card service's staff-panel shape, drawn
 // into a picture that stands at the top of the card with the two
-// buttons live under it — the CC Rank Checklist's build. The
-// counts keep their labels (the number rides as the entry's count
-// chip), the standing list keeps the person's name with their
-// count as the chip, and the newest list keeps name first with
-// the note's first words and date under it. dashboardPayload
-// above stays as the fallback for when the card service is down.
-
-// A count line's label, from the line itself so the words stay
-// single-sourced in TEXT: "Notes filed in the last 7 days: **2**"
-// -> "Notes filed in the last 7 days".
-function countLabel(lineFn) {
-  return lineFn(0).replace('**0**', '').trim().replace(/:$/, '');
-}
+// buttons live under it — the CC Rank Checklist's build. Since
+// the split the picture is list-led: the newest notes are the
+// body (the person as the entry's name, the note's first words
+// and who filed it under it), and the totals ride in the
+// picture's foot as one small line. dashboardPayload above stays
+// as the fallback for when the card service is down.
 
 function dashboardCardData(stats, nameFor) {
   const name = (userId) => {
     const n = typeof nameFor === 'function' ? nameFor(userId) : null;
     return n || 'A former member';
   };
-  const sections = [{
-    title: '',
-    groups: [{
-      entries: [
-        { name: countLabel(TEXT.weekNotes), countText: String(stats.weekNotes) },
-        { name: countLabel(TEXT.weekBlocks), countText: String(stats.weekBlocks) },
-      ],
-    }],
-  }];
-  if (stats.top.length) {
-    sections.push({
-      title: TEXT.topTitle,
-      groups: [{
-        entries: stats.top.map((p) => ({
-          name: name(p.userId),
-          countText: `${p.count} note${p.count === 1 ? '' : 's'}`,
-        })),
-      }],
-    });
-  } else {
-    sections.push({ title: TEXT.topTitle, calm: TEXT.topEmpty });
-  }
+  const sections = [];
   if (stats.newest.length) {
     sections.push({
       title: TEXT.newestTitle,
       groups: [{
         entries: stats.newest.map(({ userId, note }) => ({
           name: name(userId),
-          facts: `${firstWords(note.text)} · ${noteDate(note.at)}`,
+          facts: `${firstWords(note.text)} · filed by ${note.authorTag || 'unknown'} · ${noteDate(note.at)}`,
         })),
       }],
     });
@@ -322,7 +308,7 @@ function dashboardCardData(stats, nameFor) {
     legend: false,
     sections,
     refreshedText: 'Mod and Notes dashboard',
-    footer: '',
+    footer: `${TEXT.totalLine(stats.total)} · ${TEXT.filedWeekShort(stats.weekNotes)} · ${TEXT.blocksWeekShort(stats.weekBlocks)}`,
   };
 }
 
@@ -352,22 +338,22 @@ function messageHasPicture(message) {
 // whose signature matches the last render makes no Discord edit.
 function dashboardSig(stats, names) {
   return JSON.stringify({
+    t: stats.total,
     w: stats.weekNotes,
     b: stats.weekBlocks,
-    top: stats.top.map((p) => [p.userId, p.count, names.get(p.userId) || null]),
-    newest: stats.newest.map(({ userId, note }) => [note.id, userId, names.get(userId) || null]),
+    newest: stats.newest.map(({ userId, note }) => [
+      note.id, userId, names.get(userId) || null,
+      note.authorTag || null, firstWords(note.text),
+    ]),
   });
 }
 
 // Resolve the names the card needs: guild members by display
 // name, anyone else (a banned person, a departed member) by their
 // account tag through the client. Bounded by the card itself —
-// at most ten ids.
+// at most five ids (the newest rows).
 async function resolveNames(client, guild, stats) {
-  const ids = [...new Set([
-    ...stats.top.map((p) => p.userId),
-    ...stats.newest.map(({ userId }) => userId),
-  ])];
+  const ids = [...new Set(stats.newest.map(({ userId }) => userId))];
   const names = new Map();
   for (const userId of ids) {
     const member = guild && guild.members && guild.members.cache

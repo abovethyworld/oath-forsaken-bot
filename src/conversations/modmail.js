@@ -168,6 +168,15 @@ const TEXT = {
   dashWaitingLine: (name, lane, waited) => (lane
     ? `${name} · ${lane} · waiting ${waited}`
     : `${name} · waiting ${waited}`),
+  // The panel split (Dec 26, 2026, the owner's order "Build both
+  // panels that way"): the panel leads with the waiting count as
+  // the big number and the week's counts shrink to one small line
+  // at the bottom. The small line's short form (the picture's foot
+  // has room for one line); the text render keeps the full count
+  // lines in the same small line.
+  dashHeroLine: (n) => `# ${n} waiting now`,
+  dashWeekShort: (opened, closed) => `Opened this week: ${opened} · Closed this week: ${closed}`,
+  dashMoreWaiting: (n) => `+${n} more waiting`,
   staffStarted: 'Staff-started',
   closeButton: 'Close',
   modalTitle: 'Start modmail',
@@ -1463,16 +1472,27 @@ function panelButtons(stats) {
   ];
 }
 
+// The waiting list the panel draws: the house page size (the CC
+// checklist's five), longest first as the stats order them, with
+// the overflow counted so the render can add its "+N more
+// waiting" row. The full list still stands behind the Open
+// modmails door; the panel caps so the picture stays readable.
+const WAITING_LIST_CAP = 5;
+function displayWaitingList(stats) {
+  const list = (stats && stats.list) || [];
+  return { shown: list.slice(0, WAITING_LIST_CAP), more: Math.max(0, list.length - WAITING_LIST_CAP) };
+}
+
 function panelPayload(stats) {
   const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${TEXT.panelTitle}`));
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(TEXT.panelBody));
   if (stats) {
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
-      `${TEXT.dashWaitingNow(stats.waiting)}\n${TEXT.dashOpenedWeek(stats.openedWeek)}\n${TEXT.dashClosedWeek(stats.closedWeek)}`,
-    ));
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(TEXT.dashHeroLine(stats.waiting)));
     if (stats.list.length) {
-      const lines = stats.list.map((w) => TEXT.dashWaitingLine(w.name, w.lane, w.waited || 'under an hour'));
+      const { shown, more } = displayWaitingList(stats);
+      const lines = shown.map((w) => TEXT.dashWaitingLine(w.name, w.lane, w.waited || 'under an hour'));
+      if (more > 0) lines.push(TEXT.dashMoreWaiting(more));
       container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
         `**${TEXT.dashWaitingTitle}**\n${lines.join('\n')}`,
       ));
@@ -1485,7 +1505,10 @@ function panelPayload(stats) {
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${TEXT.panelHowTitle}**\n${TEXT.panelHow}`));
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(new ActionRowBuilder().addComponents(...panelButtons(stats)));
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${TEXT.panelFooter}`));
+  const foot = stats
+    ? `${TEXT.dashOpenedWeek(stats.openedWeek)} · ${TEXT.dashClosedWeek(stats.closedWeek)} · ${TEXT.panelFooter}`
+    : TEXT.panelFooter;
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${foot}`));
   return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
 }
 
@@ -1494,15 +1517,19 @@ function panelPayload(stats) {
 // CC Rank Checklist's shape: the picture stands at the top of the
 // card and the two live buttons sit under it. panelPayload above
 // stays as the words' fallback for when the card service is down,
-// so the panel never goes blank. The words are the same words:
-// the counts keep their labels (the number rides as the entry's
-// count chip, the checklist's treatment), the waiting list keeps
-// name first with the lane under it and the wait as its chip, and
-// the How it works lines stand as their own entries. Two marks do
-// not survive into the picture: the ⛧ ornaments, because none of
-// the card fonts carry that glyph (it would draw as a hollow box,
-// the checklist's check-mark lesson), so the title and the How
-// lines go in without them.
+// so the panel never goes blank. The words are the same words.
+// The panel split (Dec 26, 2026, later the same day) gave the
+// panel its own body, count-led where the Mod-And-Notes dashboard
+// is list-led: the waiting count leads as the picture's big
+// number (the hero), the waiting list under it (name first, the
+// lane under it, the wait as its chip, capped at the house page
+// size with a "+N more waiting" row), the How it works lines
+// small under the list, and the week's opened/closed counts as
+// one small line in the picture's foot. Two marks do not survive
+// into the picture: the ⛧ ornaments, because none of the card
+// fonts carry that glyph (it would draw as a hollow box, the
+// checklist's check-mark lesson), so the title and the How lines
+// go in without them.
 
 // A count line's label, from the line itself so the words stay
 // single-sourced in TEXT: "Waiting now: **3**" -> "Waiting now".
@@ -1514,30 +1541,18 @@ function panelCardData(stats) {
   const staffCard = require('../staff/staff-card');
   const sections = [];
   if (stats) {
-    sections.push({
-      title: '',
-      groups: [{
-        entries: [
-          { name: countLabel(TEXT.dashWaitingNow), countText: String(stats.waiting) },
-          { name: countLabel(TEXT.dashOpenedWeek), countText: String(stats.openedWeek) },
-          { name: countLabel(TEXT.dashClosedWeek), countText: String(stats.closedWeek) },
-        ],
-      }],
-    });
     if (stats.list.length) {
-      sections.push({
-        title: TEXT.dashWaitingTitle,
-        groups: [{
-          entries: stats.list.map((w) => ({
-            name: w.name,
-            facts: w.lane || undefined,
-            chip: {
-              text: `waiting ${w.waited || 'under an hour'}`,
-              tone: staffCard.toneForAge(Date.now() - w.waitingSince),
-            },
-          })),
-        }],
-      });
+      const { shown, more } = displayWaitingList(stats);
+      const entries = shown.map((w) => ({
+        name: w.name,
+        facts: w.lane || undefined,
+        chip: {
+          text: `waiting ${w.waited || 'under an hour'}`,
+          tone: staffCard.toneForAge(Date.now() - w.waitingSince),
+        },
+      }));
+      if (more > 0) entries.push({ name: TEXT.dashMoreWaiting(more) });
+      sections.push({ title: TEXT.dashWaitingTitle, groups: [{ entries }] });
     } else {
       sections.push({ title: TEXT.dashWaitingTitle, calm: TEXT.waitingNone });
     }
@@ -1554,10 +1569,17 @@ function panelCardData(stats) {
   return {
     title: TEXT.panelTitle.replace(/⛧/g, '').trim(),
     verdict: TEXT.panelBody,
+    // The split's lead: the waiting count drawn large (the card
+    // service's hero), so a staffer knows in two seconds whether
+    // someone sits unanswered. No hero on a failed read: the
+    // unavailable line stands instead, never a wrong zero.
+    hero: stats ? { value: String(stats.waiting), label: countLabel(TEXT.dashWaitingNow) } : undefined,
     legend: !!(stats && stats.list.length),
     sections,
     refreshedText: 'Modmail panel',
-    footer: TEXT.panelFooter,
+    footer: stats
+      ? `${TEXT.dashWeekShort(stats.openedWeek, stats.closedWeek)} · ${TEXT.panelFooter}`
+      : TEXT.panelFooter,
   };
 }
 
@@ -1828,7 +1850,19 @@ let lastPanelSig = null;
 
 function panelDashboardSig(stats) {
   if (!stats) return 'none';
-  return JSON.stringify(stats);
+  // The signature covers the drawn shape (the hero count, the
+  // week's small line, the capped list and its overflow count),
+  // so a change the picture would not show makes no edit, and a
+  // sixth waiter still moves it through the "+N more" row.
+  const { shown, more } = displayWaitingList(stats);
+  return JSON.stringify({
+    waiting: stats.waiting,
+    openedWeek: stats.openedWeek,
+    closedWeek: stats.closedWeek,
+    url: stats.url,
+    list: shown.map((w) => [w.name, w.lane, w.waited]),
+    more,
+  });
 }
 
 async function refreshModmailPanel(client) {
@@ -2384,6 +2418,8 @@ module.exports = {
   panelPayload,
   panelCardData,
   panelCardPayload,
+  displayWaitingList,
+  WAITING_LIST_CAP,
   loadPanelShape,
   panelStatsFromRecords,
   modmailDashboardStats,
