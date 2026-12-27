@@ -22,7 +22,7 @@
   },
   "modnotes": {
     "guideMessageId": "1586515065631285269",
-    "headerMessageId": "1586515062368116806"
+    "headerMessageId": "1586550314536796200"
   },
   "guildId": "1558390769746845718",
   "womGroupId": 26687,
@@ -745,7 +745,8 @@
   },
   "modmail": {
     "parentChannelId": "1580754304359211049",
-    "logChannelId": "1558881164452696105"
+    "logChannelId": "1558881164452696105",
+    "headerMessageId": "1586554654102261932"
   },
   "rsnLookup": {
     "parentChannelId": "1573498380510826567"

@@ -17,7 +17,13 @@
 //  - the standing post: the boot ensure posts it pinned, edits it
 //    in place after, takes the legacy guide card down, and the
 //    signature-guarded refresh re-renders on an add and on a
-//    removal while leaving an unmoved card alone.
+//    removal while leaving an unmoved card alone;
+//  - the header post (Dec 26, 2026, the owner's correction "You
+//    removed my headers"): a kept post above the dashboard —
+//    posted from the shipped art when missing (the dashboard
+//    re-posts under it), never deleted, order restored when it
+//    stands below the dashboard, and no pin notice left standing
+//    after any pin in the pass.
 // Run with: node test/modnotes-dashboard-tests.js
 // Stubs only: in-memory JSON store in place of the data files, fake
 // guild/channel/interactions. No Discord, no real data/ writes.
@@ -85,7 +91,8 @@ function fakeMember(user, staff, displayName) {
   };
 }
 
-let modLogPosts; let modLogMessages; let modLogEdits; let modLogPins; let modLogDeletes;
+const BOT_ID = '999999999999999999';
+let modLogPosts; let modLogMessages; let modLogEdits; let modLogPins; let modLogDeletes; let modLogClock;
 function makeModLog() {
   return {
     id: MODLOG_ID,
@@ -93,6 +100,9 @@ function makeModLog() {
     send: async (payload) => {
       const msg = {
         id: `post${modLogPosts.length + 1}`,
+        type: 0,
+        author: { id: BOT_ID },
+        createdTimestamp: ++modLogClock,
         payload,
         components: payload && payload.components ? payload.components.map((c) => c.toJSON()) : [],
         pinned: false,
@@ -102,7 +112,22 @@ function makeModLog() {
           msg.components = p && p.components ? p.components.map((c) => c.toJSON()) : [];
           return msg;
         },
-        pin: async () => { msg.pinned = true; modLogPins.push(msg.id); },
+        pin: async () => {
+          msg.pinned = true;
+          modLogPins.push(msg.id);
+          // Discord answers a pin with a system post in the channel;
+          // the fake stands one up the same way (type 6, authored by
+          // the pinning account) so the cleanup can be watched.
+          const notice = {
+            id: `notice-${msg.id}`,
+            type: 6,
+            author: { id: BOT_ID },
+            createdTimestamp: ++modLogClock,
+            pinned: false,
+            delete: async () => { modLogDeletes.push(notice.id); modLogMessages.delete(notice.id); },
+          };
+          modLogMessages.set(notice.id, notice);
+        },
         delete: async () => { modLogDeletes.push(msg.id); modLogMessages.delete(msg.id); },
       };
       modLogPosts.push(msg);
@@ -110,8 +135,13 @@ function makeModLog() {
       return msg;
     },
     messages: {
-      fetch: async (id) => {
-        const m = modLogMessages.get(id);
+      fetch: async (idOrOptions) => {
+        if (idOrOptions && typeof idOrOptions === 'object') {
+          const all = [...modLogMessages.values()];
+          const limit = idOrOptions.limit || all.length;
+          return new Map(all.slice(-limit).map((m) => [m.id, m]));
+        }
+        const m = modLogMessages.get(idOrOptions);
         if (!m) { const e = new Error('Unknown Message'); e.code = 10008; throw e; }
         return m;
       },
@@ -140,6 +170,7 @@ function makeGuild(modLog) {
 
 const USERS = { [BANNED.id]: BANNED };
 const fakeClientFor = (modLog) => ({
+  user: { id: BOT_ID },
   channels: { fetch: async (id) => (id === MODLOG_ID ? modLog : null) },
   users: { fetch: async (id) => USERS[id] || null },
   guilds: { cache: new Map() },
@@ -170,6 +201,7 @@ function resetWorld() {
   modLogEdits = [];
   modLogPins = [];
   modLogDeletes = [];
+  modLogClock = 0;
   notes.clearPendingAdds();
   dash._setLastSig(null);
 }
@@ -364,7 +396,7 @@ async function runTests() {
     ok('view notes: picker → the standing notes in the /note view shape, ephemeral');
   }
 
-  // ---- 8. the standing post: ensure, guide migration, refresh -------------------
+  // ---- 8. the standing posts: header + dashboard ensure, guide migration, refresh ---
   {
     resetWorld();
     const modLog = makeModLog();
@@ -378,17 +410,25 @@ async function runTests() {
     modLogPosts = []; // only the dashboard's own posts count from here
 
     assert.strictEqual(await dash.ensureModnotesDashboard(client), true);
-    assert.strictEqual(modLogPosts.length, 1, 'the dashboard posted once');
-    const dashMsg = modLogPosts[0];
+    assert.strictEqual(modLogPosts.length, 2, 'the header posted, then the dashboard under it');
+    const headerMsg = modLogPosts[0];
+    const dashMsg = modLogPosts[1];
+    assert.strictEqual(headerMsg.pinned, true, 'the header stands pinned');
+    assert.strictEqual(headerMsg.payload.files.length, 1, 'the header is the shipped art, one attachment');
+    assert.strictEqual(headerMsg.payload.files[0].name, 'Mod-And-Notes-Card-v13.png');
+    assert.ok(headerMsg.createdTimestamp < dashMsg.createdTimestamp, 'the header stands above the dashboard');
     assert.strictEqual(dashMsg.pinned, true, 'the dashboard stands pinned');
     assert.strictEqual(dash.loadState().postId, dashMsg.id, 'the post id is stored');
+    assert.strictEqual(dash.loadState().headerPostId, headerMsg.id, 'the header post id is stored');
     assert.ok(modLogDeletes.includes(dash.LEGACY_GUIDE_POST_ID), 'the guide card came down');
     assert.ok(!modLogDeletes.includes(copy.id), 'the note copy below was never touched');
+    assert.ok(![...modLogMessages.values()].some((m) => m.type === 6), 'no pin notice left standing');
     assert.ok(contTexts(dashMsg.payload).join('\n').includes('Notes filed in the last 7 days: **0**'));
 
-    // Second ensure: edit in place, no new post.
+    // Second ensure: both stand in order — the dashboard edits in
+    // place, no new post of either kind.
     assert.strictEqual(await dash.ensureModnotesDashboard(client), true);
-    assert.strictEqual(modLogPosts.length, 1, 'no duplicate dashboard');
+    assert.strictEqual(modLogPosts.length, 2, 'no duplicate dashboard, no duplicate header');
     assert.strictEqual(modLogEdits.filter((e) => e.id === dashMsg.id).length, 1, 'edited in place');
 
     // Refresh: an unmoved card makes no edit; an add re-renders; a removal re-renders back.
@@ -416,10 +456,10 @@ async function runTests() {
     assert.strictEqual(modLogEdits.length, editsBeforeRemove + 1, 'the removal re-rendered the card');
     assert.ok(contTexts(modLogEdits[modLogEdits.length - 1].payload).join('\n')
       .includes('Notes filed in the last 7 days: **0**'), 'the count moved back');
-    ok('standing post: posted pinned once, guide down, copies untouched, refresh fires on add and remove only when moved');
+    ok('standing posts: header posted above a pinned dashboard, guide down, copies untouched, refresh fires on add and remove only when moved');
   }
 
-  // ---- 9. the picture shape: data, conversion, header migration ------------------
+  // ---- 9. the picture shape: data, conversion, the header kept --------------------
   {
     resetWorld();
     const data = notes.emptyNotes();
@@ -450,8 +490,13 @@ async function runTests() {
       makeGuild(modLog);
       const client = fakeClientFor(modLog);
       seedNotes(notes.emptyNotes());
-      // The standing text-shape dashboard, pinned, and the header
-      // photo post above it.
+      // The header photo post standing above a pinned text-shape
+      // dashboard, both tracked in the state.
+      const header = await modLog.send(dash.headerPayload());
+      modLogMessages.delete(header.id);
+      header.id = 'header-standing';
+      modLogMessages.set(header.id, header);
+      header.pinned = true;
       const textPayload = dash.dashboardPayload(dash.computeDashboard(notes.emptyNotes(), NOW), () => null);
       const old = await modLog.send(textPayload);
       // A standing id the fake send counter can never reuse.
@@ -459,10 +504,7 @@ async function runTests() {
       old.id = 'textpost-standing';
       modLogMessages.set(old.id, old);
       old.pinned = true;
-      files.set(dash.STATE_FILE, { postId: old.id });
-      const header = await modLog.send({ content: 'header photo' });
-      header.id = dash.LEGACY_HEADER_POST_ID;
-      modLogMessages.set(header.id, header);
+      files.set(dash.STATE_FILE, { postId: old.id, headerPostId: header.id });
       const copy = await modLog.send({ content: 'a note copy' });
       modLogPosts = []; // only the conversion's own posts count from here
 
@@ -472,8 +514,10 @@ async function runTests() {
       assert.strictEqual(dashMsg.pinned, true, 'the new dashboard stands pinned');
       assert.strictEqual(dash.loadState().postId, dashMsg.id, 'the record repointed');
       assert.strictEqual(dash.loadState().picture, true, 'the shape is recorded');
+      assert.strictEqual(dash.loadState().headerPostId, header.id, 'the header record is untouched');
       assert.ok(modLogDeletes.includes(old.id), 'the text-shape post came down');
-      assert.ok(modLogDeletes.includes(dash.LEGACY_HEADER_POST_ID), 'the header photo post came down');
+      assert.ok(!modLogDeletes.includes(header.id), 'the header post was NOT deleted');
+      assert.ok(modLogMessages.has(header.id), 'the header still stands');
       assert.ok(!modLogDeletes.includes(copy.id), 'the note copy was never touched');
       const cont = dashMsg.payload.components[0].toJSON();
       assert.strictEqual(cont.components[0].type, 12, 'the picture stands at the top of the card');
@@ -491,7 +535,102 @@ async function runTests() {
     } finally {
       cardUp = false;
     }
-    ok('picture shape: fresh post converts the text card, header down, copies untouched, then edits in place');
+    ok('picture shape: fresh post converts the text card, header kept standing, copies untouched, then edits in place');
+  }
+
+  // ---- 10. the header ensure: missing header, standing dashboard ----------------
+  {
+    resetWorld();
+    const modLog = makeModLog();
+    makeGuild(modLog);
+    const client = fakeClientFor(modLog);
+    seedNotes(notes.emptyNotes());
+    // A standing dashboard, pinned, with no header anywhere (the
+    // tracked id resolves to the config seed, which this channel
+    // has never held).
+    const old = await modLog.send(dash.dashboardPayload(dash.computeDashboard(notes.emptyNotes(), NOW), () => null));
+    modLogMessages.delete(old.id);
+    old.id = 'dash-standing';
+    modLogMessages.set(old.id, old);
+    old.pinned = true;
+    files.set(dash.STATE_FILE, { postId: old.id });
+    modLogPosts = [];
+
+    assert.strictEqual(await dash.ensureModnotesDashboard(client), true);
+    assert.strictEqual(modLogPosts.length, 2, 'the header posted, then the dashboard re-posted under it');
+    const [headerMsg, dashMsg] = modLogPosts;
+    assert.strictEqual(dash.loadState().headerPostId, headerMsg.id, 'the new header is tracked');
+    assert.strictEqual(dash.loadState().postId, dashMsg.id, 'the dashboard record repointed');
+    assert.ok(headerMsg.createdTimestamp < dashMsg.createdTimestamp, 'the header ends above the dashboard');
+    assert.strictEqual(headerMsg.pinned, true, 'the header stands pinned');
+    assert.strictEqual(dashMsg.pinned, true, 'the dashboard stands pinned');
+    assert.ok(modLogDeletes.includes(old.id), 'the old dashboard came down');
+    assert.ok(!modLogDeletes.includes(headerMsg.id), 'the header was never deleted');
+    assert.ok(![...modLogMessages.values()].some((m) => m.type === 6), 'no pin notice left standing');
+    ok('header missing: header posted from the art, dashboard re-posted under it, old dashboard down');
+  }
+
+  // ---- 11. the header ensure: both standing in order — nothing posted or deleted --
+  {
+    resetWorld();
+    const modLog = makeModLog();
+    makeGuild(modLog);
+    const client = fakeClientFor(modLog);
+    seedNotes(notes.emptyNotes());
+    const header = await modLog.send(dash.headerPayload());
+    modLogMessages.delete(header.id);
+    header.id = 'header-standing';
+    modLogMessages.set(header.id, header);
+    header.pinned = true;
+    const standing = await modLog.send(dash.dashboardPayload(dash.computeDashboard(notes.emptyNotes(), NOW), () => null));
+    modLogMessages.delete(standing.id);
+    standing.id = 'dash-standing';
+    modLogMessages.set(standing.id, standing);
+    standing.pinned = true;
+    files.set(dash.STATE_FILE, { postId: standing.id, headerPostId: header.id });
+    modLogPosts = [];
+
+    assert.strictEqual(await dash.ensureModnotesDashboard(client), true);
+    assert.strictEqual(modLogPosts.length, 0, 'no post of either kind');
+    assert.strictEqual(modLogDeletes.length, 0, 'nothing deleted');
+    assert.strictEqual(modLogEdits.filter((e) => e.id === standing.id).length, 1, 'the dashboard edited in place');
+    assert.strictEqual(dash.loadState().headerPostId, header.id, 'the header record is untouched');
+    ok('both standing in order: no posts, no deletes, the dashboard edits in place');
+  }
+
+  // ---- 12. the header ensure: header below the dashboard — order restored --------
+  {
+    resetWorld();
+    const modLog = makeModLog();
+    makeGuild(modLog);
+    const client = fakeClientFor(modLog);
+    seedNotes(notes.emptyNotes());
+    // The restored arrangement the owner's correction produced:
+    // the dashboard already stood, the header was re-posted after
+    // it and so sits below it.
+    const standing = await modLog.send(dash.dashboardPayload(dash.computeDashboard(notes.emptyNotes(), NOW), () => null));
+    modLogMessages.delete(standing.id);
+    standing.id = 'dash-standing';
+    modLogMessages.set(standing.id, standing);
+    standing.pinned = true;
+    const header = await modLog.send(dash.headerPayload());
+    modLogMessages.delete(header.id);
+    header.id = 'header-standing';
+    modLogMessages.set(header.id, header);
+    header.pinned = true;
+    files.set(dash.STATE_FILE, { postId: standing.id, headerPostId: header.id });
+    modLogPosts = [];
+
+    assert.strictEqual(await dash.ensureModnotesDashboard(client), true);
+    assert.strictEqual(modLogPosts.length, 1, 'only the dashboard re-posted');
+    const dashMsg = modLogPosts[0];
+    assert.ok(header.createdTimestamp < dashMsg.createdTimestamp, 'the dashboard now stands under the header');
+    assert.deepStrictEqual(modLogDeletes.filter((id) => id !== `notice-${dashMsg.id}`), [standing.id],
+      'only the old dashboard came down (plus the new pin notice, cleaned)');
+    assert.ok(modLogMessages.has(header.id), 'the header still stands, untouched');
+    assert.strictEqual(dash.loadState().headerPostId, header.id, 'the header record is untouched');
+    assert.strictEqual(dash.loadState().postId, dashMsg.id, 'the dashboard record repointed');
+    ok('header below the dashboard: the dashboard re-posts under it, the header is never touched');
   }
 
   console.log(`\n${passed} groups passed`);

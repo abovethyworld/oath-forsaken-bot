@@ -17,8 +17,10 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps --chown=node:node /app/data ./data
 COPY package.json config.json ./
 COPY src ./src
-# Only assets/party-board survives .dockerignore (skill icons + font
-# atlas for the team finder party board). Pure-JS renderer, no native deps.
+# Only the named asset folders survive .dockerignore: party-board
+# (skill icons + font atlas for the team finder party board) and the
+# two panel header pictures (modnotes, modmail). Pure-JS renderer,
+# no native deps.
 COPY assets ./assets
 
 USER node

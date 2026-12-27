@@ -1578,21 +1578,41 @@ async function panelCardPayload(stats) {
 
 // ---- The panel shape record --------------------------------------------------
 // Which shape the standing post carries (text lines or the
-// picture), kept beside the modmail state: { messageId, picture }.
-// The conversion below trusts this record for the post it names,
-// and reads the post's own components as the second witness, so a
-// lost record still converts off the post itself.
+// picture), kept beside the modmail state: { messageId, picture,
+// headerPostId }. The conversion below trusts this record for the
+// post it names, and reads the post's own components as the
+// second witness, so a lost record still converts off the post
+// itself. headerPostId is the kept header post above the panel
+// (the header section below); every write here carries it
+// through, so a shape save never drops the header's record.
 const PANEL_SHAPE_FILE = path.join(__dirname, '..', '..', 'data', 'modmail-panel.json');
 
 function loadPanelShape() {
   const raw = loadJsonSafe(PANEL_SHAPE_FILE, () => null, (v) => v && typeof v === 'object');
-  return raw && typeof raw.messageId === 'string'
-    ? { messageId: raw.messageId, picture: raw.picture === true }
-    : { messageId: null, picture: false };
+  if (!raw || typeof raw !== 'object') return { messageId: null, picture: false, headerPostId: null };
+  return {
+    messageId: typeof raw.messageId === 'string' ? raw.messageId : null,
+    picture: raw.picture === true,
+    headerPostId: typeof raw.headerPostId === 'string' ? raw.headerPostId : null,
+  };
 }
 
 function savePanelShape(messageId, picture) {
-  atomicWrite(PANEL_SHAPE_FILE, { messageId: messageId || null, picture: !!picture });
+  const cur = loadPanelShape();
+  atomicWrite(PANEL_SHAPE_FILE, {
+    messageId: messageId || null,
+    picture: !!picture,
+    headerPostId: cur.headerPostId,
+  });
+}
+
+function savePanelHeaderId(headerPostId) {
+  const cur = loadPanelShape();
+  atomicWrite(PANEL_SHAPE_FILE, {
+    messageId: cur.messageId,
+    picture: cur.picture,
+    headerPostId: headerPostId || null,
+  });
 }
 
 function messageHasPicture(message) {
@@ -1606,6 +1626,85 @@ function panelIsPicture(messageId, message) {
   const shape = loadPanelShape();
   if (shape.messageId === messageId && shape.picture) return true;
   return messageHasPicture(message);
+}
+
+// ---- The header post ---------------------------------------------------------
+// The Modmail panel carries a header as its own post above it,
+// the owner's ruling (Dec 26, 2026: "You removed my headers" —
+// a panel's header card stands above the panel as its own post,
+// the Mod-And-Notes dashboard's shape). The panel never had one
+// before that ruling; the art is the owner's pick, shipped as a
+// repo asset (assets/modmail/Modmail-Header-v7.png, 1200x360,
+// the house frame: the wordmark, the MODMAIL title, the art
+// panel). The ensure below keeps it the way the dashboard keeps
+// its header: posted from the asset when missing, pinned, never
+// deleted, and the panel re-posted fresh under it whenever the
+// header had to be (re)posted or stands below the panel, so the
+// pair ends every pass in order. The tracked post id lives in
+// the panel shape record (headerPostId), seeded from config's
+// modmail.headerMessageId — the post that stands today.
+const HEADER_ART_FILE = path.join(__dirname, '..', '..', 'assets', 'modmail', 'Modmail-Header-v7.png');
+const HEADER_ART_NAME = 'Modmail-Header-v7.png';
+const CONFIG_HEADER_POST_ID = (config.modmail && config.modmail.headerMessageId) || null;
+
+function headerPayload() {
+  return {
+    files: [new AttachmentBuilder(HEADER_ART_FILE, { name: HEADER_ART_NAME })],
+    allowedMentions: { parse: [] },
+  };
+}
+
+function trackedHeaderPostId() {
+  return loadPanelShape().headerPostId || CONFIG_HEADER_POST_ID || null;
+}
+
+// Discord answers every pin with a system post in the channel
+// ("pinned a message to this channel"). The owner's rule (Dec 26,
+// 2026): no pin notice stands. Every pin in this panel door goes
+// through here — the pin lands, then the notice it just caused is
+// deleted in the same pass. Best effort throughout: a notice the
+// sweep cannot reach is untidy, never a reason to fail the door.
+async function pinAndCleanPinNotice(channel, message, client) {
+  if (!message || typeof message.pin !== 'function') return;
+  await message.pin().catch(() => {});
+  try {
+    const recent = await channel.messages.fetch({ limit: 5 });
+    const list = recent && typeof recent.values === 'function' ? [...recent.values()] : [];
+    const botId = client && client.user && client.user.id;
+    for (const m of list) {
+      if (!m || m.type !== 6) continue; // 6: the pin system post
+      if (botId && (!m.author || m.author.id !== botId)) continue;
+      await m.delete().catch(() => {});
+    }
+  } catch { /* the notice sweep is best effort */ }
+}
+
+// Stand the header post: adopted untouched when it is already
+// there (pinned here if a hand unpin dropped the pin), posted
+// from the shipped art when it is proven gone (no tracked id or
+// a 10008). A transient fetch error leaves the pass quiet — the
+// header is skipped, the panel logic below runs as it always
+// has, and nothing is duplicated. Returns { msg, posted }.
+async function ensureModmailHeader(parent, client) {
+  const id = trackedHeaderPostId();
+  if (id) {
+    try {
+      const existing = await parent.messages.fetch(id);
+      if (existing) {
+        if (!existing.pinned) await pinAndCleanPinNotice(parent, existing, client);
+        return { msg: existing, posted: false };
+      }
+    } catch (err) {
+      if (!err || err.code !== 10008) {
+        console.error(`${TAG} header fetch failed (transient), stored id kept:`, err && err.message);
+        return { msg: null, posted: false };
+      }
+    }
+  }
+  const sent = await parent.send(headerPayload());
+  savePanelHeaderId(sent.id);
+  await pinAndCleanPinNotice(parent, sent, client);
+  return { msg: sent, posted: true };
 }
 
 // Boot entry: post the start panel in the Modmail channel; when it already
@@ -1631,6 +1730,11 @@ async function ensureModmailPanel(client, stats) {
   }
   const q = stats === undefined ? modmailDashboardStats(client) : stats;
   const state = loadState();
+  // The header post is ensured first: it stands above the panel,
+  // and a pass that (re)posted it — or finds it standing below
+  // the panel — re-posts the panel fresh under it below, so the
+  // pair ends the pass in order.
+  const header = await ensureModmailHeader(parent, client);
   // The picture payload is built only once a post or an edit is
   // actually going to happen, so a skipped pass (a transient fetch
   // error below) never spends a card-service call.
@@ -1642,7 +1746,11 @@ async function ensureModmailPanel(client, stats) {
   if (state.panelMessageId) {
     try {
       const existing = await parent.messages.fetch(state.panelMessageId);
-      if (isCardStyle(existing)) {
+      const outOfOrder = !!header.msg
+        && typeof header.msg.createdTimestamp === 'number'
+        && typeof existing.createdTimestamp === 'number'
+        && header.msg.createdTimestamp > existing.createdTimestamp;
+      if (!header.posted && !outOfOrder && isCardStyle(existing)) {
         const payload = await getPayload();
         const hasPicture = !!(payload.files && payload.files.length);
         if (!hasPicture || panelIsPicture(state.panelMessageId, existing)) {
@@ -1657,7 +1765,9 @@ async function ensureModmailPanel(client, stats) {
       // 12), and a text-lines card does not become the picture card
       // by edit either (Dec 26, 2026, the panel-look build): the
       // new post goes up, the record repoints, a pin carries, and
-      // only then is the old post deleted.
+      // only then is the old post deleted. A header (re)post or an
+      // out-of-order pair takes the same road: the fresh panel
+      // lands under the header.
       const payload = await getPayload();
       const sent = await parent.send(payload);
       await mutateModmail(async () => {
@@ -1666,7 +1776,7 @@ async function ensureModmailPanel(client, stats) {
         saveState(fresh);
       });
       savePanelShape(sent.id, !!(payload.files && payload.files.length));
-      if (existing.pinned) await sent.pin().catch(() => {});
+      if (existing.pinned || header.posted) await pinAndCleanPinNotice(parent, sent, client);
       await existing.delete().catch(() => {});
       return true;
     } catch (err) {
@@ -1693,6 +1803,9 @@ async function ensureModmailPanel(client, stats) {
     saveState(fresh);
   });
   savePanelShape(msg.id, !!(payload.files && payload.files.length));
+  // The fresh panel stands pinned under its header (when the
+  // header pass above could stand one): the pair is a kept pair.
+  if (header.msg || header.posted) await pinAndCleanPinNotice(parent, msg, client);
   return true;
 }
 
@@ -2260,6 +2373,14 @@ module.exports = {
   THREAD_ADD_EXCLUDED_USER_IDS,
   ensureStaffInModmailThread,
   ensureModmailPanel,
+  ensureModmailHeader,
+  headerPayload,
+  trackedHeaderPostId,
+  loadPanelShape,
+  savePanelHeaderId,
+  PANEL_SHAPE_FILE,
+  CONFIG_HEADER_POST_ID,
+  HEADER_ART_FILE,
   panelPayload,
   panelCardData,
   panelCardPayload,

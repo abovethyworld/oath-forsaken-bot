@@ -334,6 +334,18 @@ now answers with a confirm card naming the member ("Are you sure
 you want to message this person?"), the confirm opens the thread
 with nothing sent, and staff type in the thread. The form's submit
 handler stays in the engine dormant; nothing shows the form.
+Above the panel stands a header post of its own (Dec 26, 2026,
+the owner's ruling "You removed my headers": a panel's header
+card stands above the panel as its own post). The art ships in
+the repo (`assets/modmail/Modmail-Header-v7.png`, 1200x360, the
+house frame) and `ensureModmailPanel` keeps the pair: the header
+is posted from the asset when missing, pinned, and never
+deleted, and the panel re-posts fresh under it whenever the
+header had to be (re)posted or stands below the panel. The
+tracked header id lives in `data/modmail-panel.json`
+(`headerPostId`), seeded from config's `modmail.headerMessageId`.
+Every pin in the pass deletes its pin notice in the same pass,
+so no "pinned a message" system post stands in the channel.
 
 ### 8. Leavers and restores
 Files: `src/leavers/leaver-cleanup.js`, `src/leavers/departed.js`, `src/leavers/standing-reconcile.js`,
@@ -530,10 +542,20 @@ filings), debounced and signature-guarded the Modmail panel's way.
 Since the panel-look build (Dec 26, 2026) the dashboard's words
 are drawn into a picture by the card service in the CC Rank
 Checklist's shape (`dashboardCardData`), the two buttons live
-under the picture, the text render stays as the fallback, and
-the pinned header photo post that stood above the text card
-came down once the picture dashboard stood (its id lives in
-config's `modnotes.headerMessageId`).
+under the picture, and the text render stays as the fallback.
+Above the dashboard stands a header photo post of its own (the
+owner's accepted art, shipped as `assets/modnotes/
+Mod-And-Notes-Card-v13.png`): the panel-look build took it down
+once, the owner corrected that the same evening ("You removed
+my headers" — a panel's header card stands above the panel as
+its own post), and the ensure door now keeps it the way it
+keeps the dashboard: posted from the asset when missing,
+pinned, never deleted, with the dashboard re-posted fresh
+under it whenever the header had to be (re)posted or stands
+below it. The tracked header id lives in the dashboard state
+(`headerPostId` in `data/modnotes-dashboard.json`), seeded from
+config's `modnotes.headerMessageId`. Every pin in the pass
+deletes its pin notice in the same pass.
 The Staff Hub's second row carries a Mod and Notes link button to
 the dashboard post (its stored id read at render time, the
 channel as the fallback), sequenced after the dashboard's boot

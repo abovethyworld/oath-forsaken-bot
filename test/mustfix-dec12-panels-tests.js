@@ -166,7 +166,11 @@ test('modmail panel: a proven-gone panel (10008) is reposted', async () => {
   const client = { channels: { fetch: async () => parent }, guilds: { cache: new Collection() } };
   const ok = await mm.ensureModmailPanel(client);
   assert.strictEqual(ok, true);
-  assert.strictEqual(parentSends, 1, 'fresh panel posted');
+  // Two sends since the header build (Dec 26, 2026): the header
+  // post is proven gone by the same 10008 and re-posts first,
+  // then the fresh panel under it. Both sends return 'pm-2' in
+  // this fake, so the stored panel id still lands on 'pm-2'.
+  assert.strictEqual(parentSends, 2, 'header reposted, then the fresh panel under it');
   assert.strictEqual(readMmState().panelMessageId, 'pm-2', 'stored id updated to the new panel');
 });
 

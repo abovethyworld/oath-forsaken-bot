@@ -5,6 +5,8 @@ data
 assets/*
 !assets/party-board/
 !assets/cc-rank-sheet.png
+!assets/modnotes/
+!assets/modmail/
 deploy
 tools
 docs

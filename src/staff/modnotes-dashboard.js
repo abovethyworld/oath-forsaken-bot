@@ -10,11 +10,20 @@
 // card now carries its words as a drawn picture at the top, the
 // CC Rank Checklist's shape, with the two buttons live under the
 // picture. The text render below stays as the fallback for when
-// the card service is down. The separate header photo post that
-// stood pinned above the text card comes down once the picture
-// dashboard stands (its id is config's modnotes.headerMessageId,
-// the LEGACY_HEADER_POST_ID migration below): the picture lives
-// inside the card now, like the reference panels.
+// the card service is down.
+//
+// The header photo post (Dec 26, 2026, the owner's correction
+// "You removed my headers"): the panel-look build took the
+// separate header photo post down, on the thinking that the
+// picture inside the card replaced it. It does not — the owner's
+// standing rule is that a panel's header card stands above the
+// panel as its own post. The header is a KEPT post again, ensured
+// by the same boot door that keeps the dashboard: the accepted
+// art (assets/modnotes/Mod-And-Notes-Card-v13.png, the owner's
+// own concept-sheet figures) stands pinned above the dashboard,
+// and this door never deletes it. Its post id is tracked in the
+// dashboard state (headerPostId), seeded from config's
+// modnotes.headerMessageId.
 //
 // Everything on the card reads the ONE notes store through the
 // notes module's own doors (the same loadJsonSafe + getNotes read
@@ -45,9 +54,9 @@
 //
 // The guide card this replaces (LEGACY_GUIDE_POST_ID) comes down
 // once the dashboard stands: the ensure deletes that exact post
-// when it is still there, and the header photo post
-// (LEGACY_HEADER_POST_ID) comes down the same way once the
-// picture dashboard stands. Note copies are the notes module's
+// when it is still there. The header photo post is the opposite
+// case — a kept post, ensured above the dashboard (see the
+// header section below). Note copies are the notes module's
 // business, never this card's: no note has posted one since the
 // recall change (Dec 26, 2026), and a standing copy from before it
 // comes down with its note's removal. No flow here pings anyone:
@@ -56,6 +65,7 @@
 const path = require('node:path');
 const {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
@@ -85,12 +95,16 @@ const ID_RE = /^\d{17,20}$/;
 // channels entry as a channel, so a message id there read as a
 // missing channel on every boot.
 const LEGACY_GUIDE_POST_ID = (config.modnotes && config.modnotes.guideMessageId) || null;
-// The header photo post that stood pinned above the text card.
-// Once the picture dashboard stands, this exact post comes down
-// (the picture lives inside the card now); nothing else is ever
-// deleted by id. A message id under modnotes, like the guide's,
-// so the boot config probe never reads it as a channel.
-const LEGACY_HEADER_POST_ID = (config.modnotes && config.modnotes.headerMessageId) || null;
+// The header photo post that stands pinned above the dashboard:
+// the owner's accepted art, shipped as a repo asset and posted by
+// the ensure door whenever it is missing. The tracked post id
+// lives in the dashboard state (headerPostId); this config value
+// is the seed — the post that stands today — read when the state
+// holds none. A message id under modnotes, like the guide's, so
+// the boot config probe never reads it as a channel.
+const CONFIG_HEADER_POST_ID = (config.modnotes && config.modnotes.headerMessageId) || null;
+const HEADER_ART_FILE = path.join(__dirname, '..', '..', 'assets', 'modnotes', 'Mod-And-Notes-Card-v13.png');
+const HEADER_ART_NAME = 'Mod-And-Notes-Card-v13.png';
 
 const TEXT = {
   title: 'Mod and Notes',
@@ -112,14 +126,16 @@ const TEXT = {
 
 // ─── State ──────────────────────────────────────────────────────────
 // The dashboard's own record: the standing post's id, so a boot
-// edits the same post instead of stacking a new one, and whether
+// edits the same post instead of stacking a new one, whether
 // that post carries the picture shape (the conversion in the
-// ensure below reads it). Shape: { postId: string|null,
-// picture: boolean } in data/modnotes-dashboard.json.
+// ensure below reads it), and the header post's id (the kept
+// post above the dashboard). Shape: { postId: string|null,
+// picture: boolean, headerPostId: string|null } in
+// data/modnotes-dashboard.json.
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'modnotes-dashboard.json');
 
 function emptyState() {
-  return { postId: null, picture: false };
+  return { postId: null, picture: false, headerPostId: null };
 }
 
 function validState(d) {
@@ -128,7 +144,12 @@ function validState(d) {
 
 function loadState() {
   const d = store.loadJsonSafe(STATE_FILE, emptyState, validState);
-  return validState(d) ? d : emptyState();
+  if (!validState(d)) return emptyState();
+  return {
+    postId: d.postId,
+    picture: d.picture === true,
+    headerPostId: typeof d.headerPostId === 'string' ? d.headerPostId : null,
+  };
 }
 
 function saveState(state) {
@@ -418,32 +439,111 @@ async function removeLegacyGuidePost(channel) {
   if (msg) await msg.delete().catch(() => {});
 }
 
-// The header photo migration: the same shape as the guide's, for
-// the pinned photo post the text card stood under. Once the
-// picture dashboard stands, the exact post comes down.
-async function removeLegacyHeaderPost(channel) {
-  if (!LEGACY_HEADER_POST_ID || LEGACY_HEADER_POST_ID === loadState().postId) return;
-  const msg = await channel.messages.fetch(LEGACY_HEADER_POST_ID).catch(() => null);
-  if (msg) await msg.delete().catch(() => {});
+// ─── Pins and their notices ─────────────────────────────────────────
+// Discord answers every pin with a system post in the channel
+// ("pinned a message to this channel"). The owner's rule (Dec 26,
+// 2026): no pin notice stands. Every pin this door makes goes
+// through here — the pin lands, then the notice it just caused is
+// deleted in the same pass. Best effort throughout: a notice the
+// sweep cannot reach is untidy, never a reason to fail the door.
+async function pinAndCleanPinNotice(channel, message, client) {
+  if (!message || typeof message.pin !== 'function') return;
+  await message.pin().catch(() => {});
+  try {
+    const recent = await channel.messages.fetch({ limit: 5 });
+    const list = recent && typeof recent.values === 'function' ? [...recent.values()] : [];
+    const botId = client && client.user && client.user.id;
+    for (const m of list) {
+      if (!m || m.type !== 6) continue; // 6: the pin system post
+      if (botId && (!m.author || m.author.id !== botId)) continue;
+      await m.delete().catch(() => {});
+    }
+  } catch { /* the notice sweep is best effort */ }
 }
 
-// Boot entry: the dashboard stands pinned in Mod-And-Notes,
-// edited in place when it already exists in the same shape (so a
-// wording or count change lands on the live post), posted fresh
-// when it is gone — or when the standing post still carries the
-// old text shape and the picture is ready: a text card does not
-// become the picture card by edit, so the new post goes up, the
-// record repoints, and only then is the old post deleted (the
-// modmail panel's conversion rule). Only a 10008 (Unknown
-// Message) proves the stored post is gone — a transient fetch
-// error keeps the stored id and posts nothing, the modmail
-// panel's rule, so a rough boot never stacks a duplicate
-// dashboard.
+// ─── The header post ────────────────────────────────────────────────
+// The header photo is a kept post in its own right, the same way
+// the dashboard is kept: the ensure below stands it pinned above
+// the dashboard, re-posts it from the shipped art when it is
+// missing, and never deletes it. (The panel-look build deleted
+// it once; the owner's correction the same evening — "You
+// removed my headers" — is why this section exists.)
+function headerPayload() {
+  return {
+    files: [new AttachmentBuilder(HEADER_ART_FILE, { name: HEADER_ART_NAME })],
+    allowedMentions: { parse: [] },
+  };
+}
+
+// The header post id this door tracks: the state's record once
+// the door has posted or adopted one, the config seed until then.
+function trackedHeaderPostId(state) {
+  return (state && state.headerPostId) || CONFIG_HEADER_POST_ID || null;
+}
+
+// Resolve the standing header post. Returns { msg } when it
+// stands, { missing: true } when it is proven gone (no tracked id
+// or a 10008), and { unknown: true } on a transient fetch error —
+// the dashboard's own rule: an unproven absence posts nothing, so
+// a rough pass never stacks a duplicate header.
+async function fetchHeaderPost(channel, state) {
+  const id = trackedHeaderPostId(state);
+  if (!id || id === state.postId) return { missing: true };
+  try {
+    const msg = await channel.messages.fetch(id);
+    return msg ? { msg } : { missing: true };
+  } catch (err) {
+    if (err && err.code === 10008) return { missing: true };
+    console.error('[modnotes-dashboard] header fetch failed (transient), stored id kept:', err && err.message);
+    return { unknown: true };
+  }
+}
+
+// Post the header from the shipped art, record its id, pin it
+// (notice cleaned in the same pass).
+async function postHeaderPost(channel, client) {
+  const sent = await channel.send(headerPayload());
+  const fresh = loadState();
+  fresh.headerPostId = sent.id;
+  saveState(fresh);
+  await pinAndCleanPinNotice(channel, sent, client);
+  return sent;
+}
+
+// Boot entry: two kept posts stand in Mod-And-Notes, the header
+// photo above the dashboard, both pinned. The header is ensured
+// first: posted from the shipped art when it is missing (and
+// adopted, never touched, when it stands). The dashboard is then
+// edited in place when it already exists in the same shape below
+// the header (so a wording or count change lands on the live
+// post), and posted fresh when it is gone, when the standing post
+// still carries the old text shape and the picture is ready (a
+// text card does not become the picture card by edit — the
+// modmail panel's conversion rule), or whenever the header had
+// to be posted or stands below the dashboard: a fresh dashboard
+// post lands under the header, the record repoints, and only
+// then is the old post deleted, so the header ends the pass
+// above the dashboard either way. Only a 10008 (Unknown Message)
+// proves a stored post is gone — a transient fetch error keeps
+// the stored ids and posts nothing, the modmail panel's rule, so
+// a rough boot never stacks a duplicate of either post.
 async function ensureModnotesDashboard(client) {
   const channel = await fetchModLogChannel(client);
   if (!channel) {
     console.error('[modnotes-dashboard] Mod-And-Notes channel could not be fetched; the dashboard cannot stand');
     return false;
+  }
+  // The header first. A transient header fetch ends the pass the
+  // same way a transient dashboard fetch does: nothing posts.
+  const headerFetch = await fetchHeaderPost(channel, loadState());
+  if (headerFetch.unknown) return false;
+  let headerMsg = headerFetch.msg || null;
+  let headerPosted = false;
+  if (!headerMsg) {
+    headerMsg = await postHeaderPost(channel, client);
+    headerPosted = true;
+  } else if (!headerMsg.pinned) {
+    await pinAndCleanPinNotice(channel, headerMsg, client);
   }
   const { payload } = await buildLivePayload(client, channel.guild);
   const hasPicture = !!(payload.files && payload.files.length);
@@ -452,27 +552,34 @@ async function ensureModnotesDashboard(client) {
     try {
       const existing = await channel.messages.fetch(state.postId);
       const isPicture = state.picture === true || messageHasPicture(existing);
-      if (hasPicture && !isPicture) {
-        const sent = await channel.send(payload);
-        const fresh = loadState();
-        fresh.postId = sent.id;
-        fresh.picture = true;
-        saveState(fresh);
-        await sent.pin().catch(() => {});
-        await existing.delete().catch(() => {});
+      // The header must stand above the dashboard: a header
+      // created after the dashboard (a re-post, or the restored
+      // post that landed under an already-standing dashboard)
+      // leaves the pair out of order until the dashboard is
+      // re-posted under it.
+      const outOfOrder = !!headerMsg
+        && typeof headerMsg.createdTimestamp === 'number'
+        && typeof existing.createdTimestamp === 'number'
+        && headerMsg.createdTimestamp > existing.createdTimestamp;
+      if (!headerPosted && !outOfOrder && !(hasPicture && !isPicture)) {
+        await existing.edit(payload);
+        if (!existing.pinned) await pinAndCleanPinNotice(channel, existing, client);
+        if (hasPicture && state.picture !== true) {
+          const fresh = loadState();
+          fresh.picture = true;
+          saveState(fresh);
+        }
         await removeLegacyGuidePost(channel);
-        await removeLegacyHeaderPost(channel);
         return true;
       }
-      await existing.edit(payload);
-      if (!existing.pinned) await existing.pin().catch(() => {});
-      if (hasPicture && state.picture !== true) {
-        const fresh = loadState();
-        fresh.picture = true;
-        saveState(fresh);
-      }
+      const sent = await channel.send(payload);
+      const fresh = loadState();
+      fresh.postId = sent.id;
+      fresh.picture = hasPicture;
+      saveState(fresh);
+      await pinAndCleanPinNotice(channel, sent, client);
+      await existing.delete().catch(() => {});
       await removeLegacyGuidePost(channel);
-      await removeLegacyHeaderPost(channel);
       return true;
     } catch (err) {
       if (!err || err.code !== 10008) {
@@ -486,9 +593,8 @@ async function ensureModnotesDashboard(client) {
   fresh.postId = sent.id;
   fresh.picture = hasPicture;
   saveState(fresh);
-  await sent.pin().catch(() => {});
+  await pinAndCleanPinNotice(channel, sent, client);
   await removeLegacyGuidePost(channel);
-  await removeLegacyHeaderPost(channel);
   return true;
 }
 
@@ -621,7 +727,8 @@ module.exports = {
   TEXT,
   HOUSE_RED,
   LEGACY_GUIDE_POST_ID,
-  LEGACY_HEADER_POST_ID,
+  CONFIG_HEADER_POST_ID,
+  HEADER_ART_FILE,
   STATE_FILE,
   emptyState,
   validState,
@@ -637,6 +744,8 @@ module.exports = {
   resolveNames,
   buildLiveData,
   buildLivePayload,
+  headerPayload,
+  trackedHeaderPostId,
   dashboardPostUrl,
   ensureModnotesDashboard,
   refreshDashboard,
