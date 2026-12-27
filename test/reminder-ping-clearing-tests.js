@@ -2,7 +2,10 @@
 // src/reminders/reminder-panel.js: a person handled at the level a
 // ping post announced comes off the post, a post left naming
 // nobody is deleted, and standing posts from before the record
-// existed parse back into records. Pure logic only.
+// existed parse back into records. The Dec 26, 2026 dedup adds the
+// bare post shape (no buttons since the dedup): bare posts adopt
+// by matching their lines back to the live rows, and a reconcile
+// edit strips the buttons off any older post it edits down.
 // Run with: node test/reminder-ping-clearing-tests.js
 
 const assert = require('node:assert');
@@ -13,6 +16,8 @@ const {
   remainingPingPeople,
   buildPingPostContent,
   parsePingPost,
+  parseBarePingPost,
+  reconcilePingPosts,
   recordContact,
 } = require('../src/reminders/reminder-panel');
 
@@ -215,4 +220,179 @@ check('parse: card posts and other shapes are refused', () => {
   }, opts), null);
 });
 
-console.log(`\n${passed} checks passed`);
+// ---- parseBarePingPost: adoption of bare posts (Dec 26, 2026 dedup) -------
+// Since the dedup the grouped pings are bare: the owner's ping and
+// the names, no buttons. Adoption matches each printed line back
+// to exactly one live row of its group; the announced level comes
+// from the line's ending.
+
+const bareRows = rowsWith({
+  na: [
+    { userId: '185878764427673600', name: 'Grub', rsn: null, rsns: null, stage: 7 },
+    { userId: '524395832670158866', name: 'Azarias', rsn: null, rsns: null, stage: 3 },
+  ],
+  guest: [{ userId: '222', name: null, rsn: 'GuestRS', rsns: 'GuestRS', stage: 14 }],
+  gq: [gqRow('232377735740129290', 30, 'l:2026-11-26')],
+});
+
+check('bare parse: a two-person stage post matches its rows', () => {
+  const record = parseBarePingPost({
+    id: 'b1',
+    thread: 'reminders',
+    content: `<@${OWNER}> New reminders: Grub (not applied, day 7) • Azarias (not applied, day 3)`,
+  }, { owner: OWNER, rows: bareRows });
+  assert.ok(record);
+  assert.deepStrictEqual(record.people, [
+    { kind: 'na', userId: '185878764427673600', stage: 7, spell: null, text: 'Grub (not applied, day 7)' },
+    { kind: 'na', userId: '524395832670158866', stage: 3, spell: null, text: 'Azarias (not applied, day 3)' },
+  ]);
+});
+
+check('bare parse: a guest line matches on the RSN when the row has no name', () => {
+  const record = parseBarePingPost({
+    id: 'b2',
+    thread: 'reminders',
+    content: `<@${OWNER}> New reminders: GuestRS (guest check-in, day 14)`,
+  }, { owner: OWNER, rows: bareRows });
+  assert.ok(record);
+  assert.strictEqual(record.people[0].kind, 'guest');
+  assert.strictEqual(record.people[0].userId, '222');
+});
+
+check('bare parse: a gone-quiet post matches on name and standing', () => {
+  const record = parseBarePingPost({
+    id: 'b3',
+    thread: 'gq',
+    content: `<@${OWNER}> Gone quiet: N (Member, 30 days quiet)`,
+  }, { owner: OWNER, rows: bareRows });
+  assert.ok(record);
+  assert.deepStrictEqual(record.people, [
+    { kind: 'gq', userId: '232377735740129290', stage: 30, spell: null, text: 'N (Member, 30 days quiet)' },
+  ]);
+});
+
+check('bare parse: a handled person comes off an adopted bare post', () => {
+  const record = parseBarePingPost({
+    id: 'b4',
+    thread: 'reminders',
+    content: `<@${OWNER}> New reminders: Grub (not applied, day 7) • Azarias (not applied, day 3)`,
+  }, { owner: OWNER, rows: bareRows });
+  const contacted = recordContact({}, 'na', '185878764427673600', 7, 1000);
+  assert.deepStrictEqual(remainingPingPeople(record, bareRows, contacted).map((p) => p.userId), ['524395832670158866']);
+});
+
+check('bare parse: refusals (unknown name, ambiguous name, wrong shape)', () => {
+  const opts = { owner: OWNER, rows: bareRows };
+  // A name nobody on the list carries.
+  assert.strictEqual(parseBarePingPost({
+    id: 'x1', thread: 'reminders',
+    content: `<@${OWNER}> New reminders: Stranger (not applied, day 7)`,
+  }, opts), null);
+  // Two rows with the same name: the line cannot be told apart.
+  const dupRows = rowsWith({
+    na: [
+      { userId: '1', name: 'Sam', rsn: null, rsns: null, stage: 7 },
+      { userId: '2', name: 'Sam', rsn: null, rsns: null, stage: 7 },
+    ],
+  });
+  assert.strictEqual(parseBarePingPost({
+    id: 'x2', thread: 'reminders',
+    content: `<@${OWNER}> New reminders: Sam (not applied, day 7)`,
+  }, { owner: OWNER, rows: dupRows }), null);
+  // Addressed to someone else.
+  assert.strictEqual(parseBarePingPost({
+    id: 'x3', thread: 'reminders',
+    content: '<@999> New reminders: Grub (not applied, day 7)',
+  }, opts), null);
+  // The card post: empty content.
+  assert.strictEqual(parseBarePingPost({ id: 'x4', thread: 'reminders', content: '' }, opts), null);
+  // A line whose announced level cannot be read.
+  assert.strictEqual(parseBarePingPost({
+    id: 'x5', thread: 'reminders',
+    content: `<@${OWNER}> New reminders: Grub (not applied)`,
+  }, opts), null);
+  // A gone-quiet line in the Reminders thread (wrong home).
+  assert.strictEqual(parseBarePingPost({
+    id: 'x6', thread: 'reminders',
+    content: `<@${OWNER}> Gone quiet: N (Member, 30 days quiet)`,
+  }, opts), null);
+});
+
+// ---- reconcilePingPosts: both shapes clear, edits strip buttons -----------
+// Fake threads in the shape reconcile reads: messages.fetch({limit})
+// returns a Map of the standing posts, messages.fetch(id) returns
+// one post (or throws the Unknown Message error), and a post
+// records its edits and deletion.
+
+function fakeMessage(id, content, components = []) {
+  return {
+    id, content, components,
+    author: { id: 'b1' },
+    edited: null, deleted: false,
+    async edit(payload) { this.edited = payload; this.content = payload.content; this.components = payload.components; return this; },
+    async delete() { this.deleted = true; return this; },
+  };
+}
+function fakeThread(messagesById) {
+  return {
+    client: { user: { id: 'b1' } },
+    messages: {
+      fetch: async (arg) => {
+        if (arg && typeof arg === 'object') return new Map(Object.values(messagesById).map((m) => [m.id, m]));
+        const msg = messagesById[arg];
+        if (!msg) { const err = new Error('Unknown Message'); err.code = 10008; throw err; }
+        return msg;
+      },
+    },
+  };
+}
+
+const asyncChecks = [];
+function acheck(name, fn) { asyncChecks.push([name, fn]); }
+
+acheck('reconcile: an adopted buttoned post is edited down and its buttons come off', async () => {
+  const post = fakeMessage('old1',
+    `<@${OWNER}> New reminders: Grub (not applied, day 7) • Azarias (not applied, day 3)`,
+    [{ components: [
+      { customId: 'remind:contact:na:185878764427673600', label: 'Grub' },
+      { customId: 'remind:contact:na:524395832670158866', label: 'Azarias' },
+    ] }]);
+  const state = { pings: [], contacted: recordContact({}, 'na', '185878764427673600', 7, 1000) };
+  await reconcilePingPosts({ state, rows: bareRows, thread: fakeThread({ old1: post }), gqThread: null });
+  assert.strictEqual(post.deleted, false);
+  assert.ok(post.edited);
+  assert.strictEqual(post.edited.content, `<@${OWNER}> New reminders: Azarias (not applied, day 3)`);
+  assert.deepStrictEqual(post.edited.components, []);
+  assert.strictEqual(state.pings.length, 1);
+  assert.deepStrictEqual(state.pings[0].people.map((p) => p.userId), ['524395832670158866']);
+});
+
+acheck('reconcile: an adopted bare post left naming nobody is deleted', async () => {
+  const post = fakeMessage('bare1', `<@${OWNER}> New reminders: Grub (not applied, day 7)`);
+  const state = { pings: [], contacted: recordContact({}, 'na', '185878764427673600', 7, 1000) };
+  await reconcilePingPosts({ state, rows: bareRows, thread: fakeThread({ bare1: post }), gqThread: null });
+  assert.strictEqual(post.deleted, true);
+  assert.deepStrictEqual(state.pings, []);
+});
+
+acheck('reconcile: a recorded bare post with nobody handled stands untouched', async () => {
+  const post = fakeMessage('bare2', `<@${OWNER}> New reminders: Azarias (not applied, day 3)`);
+  const record = {
+    id: 'bare2', thread: 'reminders',
+    people: [{ kind: 'na', userId: '524395832670158866', stage: 3, spell: null, text: 'Azarias (not applied, day 3)' }],
+  };
+  const state = { pings: [record], contacted: {} };
+  await reconcilePingPosts({ state, rows: bareRows, thread: fakeThread({ bare2: post }), gqThread: null });
+  assert.strictEqual(post.deleted, false);
+  assert.strictEqual(post.edited, null);
+  assert.strictEqual(state.pings.length, 1);
+});
+
+(async () => {
+  for (const [name, fn] of asyncChecks) {
+    await fn();
+    passed += 1;
+    console.log(`ok - ${name}`);
+  }
+  console.log(`\n${passed} checks passed`);
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -428,6 +428,12 @@ person handled at or past the stage or mark a post announced (or
 no longer standing in the group it announced) comes off the post,
 a post left naming nobody is deleted, and standing posts sent
 before the record existed are adopted by the same reconcile.
+Since Dec 26, 2026 (the dedup) the grouped ping posts are bare:
+the owner's ping and the new names only, no buttons and no
+restated list, because the cards are the only button surface;
+the reconcile's edits are content-only and strip any buttons an
+older adopted post still carries, and bare posts adopt by
+matching their printed lines back to the live rows.
 
 ### 11. Staff surfaces
 Panels: Staff Controls (`src/staff/staff-controls.js`, panel record
