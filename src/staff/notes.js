@@ -11,13 +11,18 @@
 // nothing about a note ever reaches the member.
 //
 // Storage is the bot's own data file (data/staff-notes.json): the
-// record of truth. Every added note is also posted to Mod-And-Notes
-// (config.channels.modLog) so staff see it in the flow of the notes
-// channel, and the post's message ID is kept on the note so removing
-// the note can take the post down with it. The channel post is a
-// copy, never the storage: /note view answers from the data file even
-// if a post was deleted by hand. Posts are sent with mentions off —
-// notes never ping anyone.
+// record of truth, and since Dec 26, 2026 the ONLY place a note
+// stands. Note copies no longer post to Mod-And-Notes (the owner's
+// order that evening: the channel holds only its header and the
+// dashboard, and nothing about filing, recalling or removing a
+// note may leave a post behind). A note filed before the change
+// can still carry the post ID of its old channel copy; removing
+// such a note takes that copy down with it when it still stands,
+// and a copy already gone by hand never blocks a removal. Recalling
+// a note answers with the recall card (see "The recall card"
+// below): a drawn picture of the note with the doors staff act
+// through, always ephemeral, so a recall leaves nothing standing
+// anywhere either.
 //
 // A second door onto the same store: the Notes button on the Staff
 // Controls panel (Dec 11, 2026 — Staff Controls only, nothing in
@@ -32,12 +37,17 @@
 // prompts after the note saves: the staffer posts the photo as their
 // next message in the Staff Controls thread within two minutes, and
 // the bot takes it, deletes their message, and attaches the file to
-// the note. Either way the file itself is RE-UPLOADED onto the
-// note's own Mod-And-Notes post — never the original upload's CDN
-// link, which expires — so the photo lives and dies with that post,
-// and /note remove takes it down with the note as before. The note
-// record keeps only the file's name, so /note view can say a photo
-// is attached and point at the post.
+// the note. Either way the file itself is kept on disk beside the
+// notes store (data/note-photos/, named by note id) — never the
+// original upload's CDN link, which expires — so the photo lives
+// and dies with the note: the recall card shows it, and removing
+// the note deletes the file with the record. (Until Dec 26, 2026
+// the file rode on the note's Mod-And-Notes copy post instead; a
+// note from that era whose photo was never pulled to disk is
+// fetched from its copy post the first time its card is opened,
+// and kept on disk from then on.) The note record keeps only the
+// file's name, so the notes list can say a photo is attached.
+const fs = require('node:fs');
 const path = require('node:path');
 const {
   AttachmentBuilder,
@@ -83,7 +93,10 @@ const PHOTO_PROMPT_WINDOW_MS = 2 * 60 * 1000;
 // Shape: { nextId: 1, byUser: { [userId]: [note, ...] } } with note =
 // { id, authorId, authorTag, text, at, postId, attachmentName }.
 // attachmentName is the file name of the note's photo, or null — the
-// photo bytes live only on the note's Mod-And-Notes post. Notes are stored
+// photo bytes live on disk under note-photos/ (see below), named by
+// note id. postId names the note's old Mod-And-Notes copy post from
+// before Dec 26, 2026, or null: notes filed since carry no copy and
+// the field stays null. Notes are stored
 // oldest first; ids are global and never reused, so the number a
 // staffer sees in /note view is the number /note remove takes.
 function emptyNotes() {
@@ -153,6 +166,55 @@ function setNoteAttachmentName(data, userId, noteId, attachmentName) {
   return true;
 }
 
+// ─── Photo files ────────────────────────────────────────────────────
+// A note's photo bytes live on disk beside the notes store, one
+// file per note, named "<note id>-<file name>" so two notes can
+// carry same-named photos without meeting. Every function here is
+// best effort: a disk failure never loses the note itself, and the
+// record's attachmentName is only set once the file is really
+// there (the save path clears the claim when the write fails).
+const PHOTOS_DIR = path.join(path.dirname(NOTES_FILE), 'note-photos');
+
+function photoPathFor(note) {
+  if (!note || !note.attachmentName || !Number.isInteger(note.id)) return null;
+  const base = path.basename(String(note.attachmentName)).replace(/[^\w.\-]+/g, '_');
+  if (!base) return null;
+  return path.join(PHOTOS_DIR, `${note.id}-${base}`);
+}
+
+function saveNotePhoto(note, buffer) {
+  const target = photoPathFor(note);
+  if (!target || !buffer) return false;
+  try {
+    fs.mkdirSync(PHOTOS_DIR, { recursive: true });
+    fs.writeFileSync(target, buffer);
+    return true;
+  } catch (e) {
+    console.error('[notes] photo save failed:', e.message);
+    return false;
+  }
+}
+
+function readNotePhoto(note) {
+  const target = photoPathFor(note);
+  if (!target) return null;
+  try {
+    return fs.readFileSync(target);
+  } catch {
+    return null;
+  }
+}
+
+function deleteNotePhoto(note) {
+  const target = photoPathFor(note);
+  if (!target) return;
+  try {
+    fs.unlinkSync(target);
+  } catch {
+    // Already gone: the finished state, not an error.
+  }
+}
+
 // ─── Member lookup (Dec 3 design: name search or pasted ID) ────────
 // The RSN Lookup matcher covers linked RSNs and the Discord names of
 // linked members; members with no link record are matched on their
@@ -219,7 +281,7 @@ function notesEmbed(targetTag, notes) {
   const sorted = notes.slice().sort((a, b) => b.id - a.id);
   const blocks = sorted.map((n) => {
     const photo = n.attachmentName
-      ? `\nPhoto attached: ${n.attachmentName} — on the note's post in Mod-And-Notes.`
+      ? `\nPhoto attached: ${n.attachmentName} — it shows on the note's card when the note is opened.`
       : '';
     return `**#${n.id}** — ${n.authorTag || 'unknown'} · ${noteDate(n.at)}\n${n.text}${photo}`;
   });
@@ -262,8 +324,10 @@ function notePostEmbed(targetTag, userId, note) {
 // card-style run) ────────────────────────────────────────────────
 // Every embed this module answers with stands as container text
 // in the house red frame: the notes list (notesPayload, from
-// notesEmbed) and the note's Mod-And-Notes post (notePostPayload,
-// from notePostEmbed). The embed builders stay as the words'
+// notesEmbed) and the single note's words (notePostPayload, from
+// notePostEmbed — since Dec 26, 2026 these are the recall card's
+// fallback words for when the card service is down, no longer a
+// channel post). The embed builders stay as the words'
 // single sources and the payloads read them back as JSON, so the
 // two forms can never drift. The flow's step replies that a later
 // step updates in place (the pickers, the action step, the remove
@@ -281,7 +345,42 @@ function notesPayload(targetTag, notes) {
   return { flags: MessageFlags.IsComponentsV2, components: [container] };
 }
 
-function notePostPayload(targetTag, userId, note) {
+// The view every door answers with since Dec 26, 2026: the notes
+// list, then a divider and a picker of the person's notes (newest
+// first, the remove picker's shape) — picking one opens its
+// recall card. The list alone (notesPayload) stays for callers
+// that render words without a next step.
+function buildOpenMenuRow(userId, notes) {
+  const options = notes.slice().sort((a, b) => b.id - a.id).slice(0, 25).map((n) => ({
+    label: `#${n.id} — ${String(n.text || '').replace(/\s+/g, ' ').trim().slice(0, 70)}`.slice(0, 100),
+    description: `${noteDate(n.at)} · by ${n.authorTag || 'unknown'}`.slice(0, 100),
+    value: String(n.id),
+  }));
+  return new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(`note:open:${userId}`)
+      .setPlaceholder('Pick a note to open it')
+      .addOptions(options),
+  );
+}
+
+function notesViewPayload(targetTag, userId, notes) {
+  // An empty list has nothing to open: the plain list render (a
+  // select menu with no options is not a legal component).
+  if (!Array.isArray(notes) || notes.length === 0) return notesPayload(targetTag, notes || []);
+  const j = notesEmbed(targetTag, notes).toJSON();
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(`## ${j.title}\n\n${j.description}`),
+  );
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(buildOpenMenuRow(userId, notes));
+  return { flags: MessageFlags.IsComponentsV2, components: [container] };
+}
+
+// The single note's words as lines, shared by notePostPayload and
+// the recall card's fallback so the two can never drift.
+function noteTextLines(targetTag, userId, note) {
   const j = notePostEmbed(targetTag, userId, note).toJSON();
   const lines = [`## ${j.title}`, j.description];
   const about = (j.fields || []).find((f) => f.name === 'About');
@@ -291,8 +390,12 @@ function notePostPayload(targetTag, userId, note) {
   if (by) bits.push(`By ${by.value}`);
   if (bits.length) lines.push(bits.join(' · '));
   if (j.timestamp) lines.push(`<t:${Math.floor(new Date(j.timestamp).getTime() / 1000)}:F>`);
+  return lines;
+}
+
+function notePostPayload(targetTag, userId, note) {
   const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(lines.join('\n\n')));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(noteTextLines(targetTag, userId, note).join('\n\n')));
   if (note.attachmentName) {
     container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
       new MediaGalleryItemBuilder().setURL(`attachment://${note.attachmentName}`),
@@ -333,17 +436,10 @@ async function targetTag(interaction, userId) {
   );
 }
 
-async function postToModLog(interaction, payload) {
-  const channelId = config.channels && config.channels.modLog;
-  if (!channelId || !interaction.guild) return null;
-  const channel = interaction.guild.channels.cache.get(channelId)
-    || await interaction.guild.channels.fetch(channelId).catch(() => null);
-  if (!channel) return null;
-  return channel.send({ ...payload, allowedMentions: { parse: [] } }).catch((e) => {
-    console.error('[notes] mod log post failed:', e.message);
-    return null;
-  });
-}
+// postToModLog stood here until Dec 26, 2026: it posted each
+// note's copy (and, for a while, the removal audit line) to
+// Mod-And-Notes. The recall change retired it — nothing in this
+// module posts to a channel any more.
 
 // ─── Photos ─────────────────────────────────────────────────────────
 // The pending-add stash: /note add and the button flow's Add both
@@ -433,25 +529,15 @@ async function fetchModLogChannel(guild) {
     || await guild.channels.fetch(channelId).catch(() => null);
 }
 
-// Attach an already-downloaded photo to a saved note: re-upload it
-// onto the note's own Mod-And-Notes post (editing that post), then
-// record the file name on the note. Returns true only when the post
-// actually carries the file — the record never claims a photo that
-// is not there.
+// Attach an already-downloaded photo to a saved note: keep the
+// file on disk beside the notes store, then record the file name
+// on the note. Returns true only when the file is really there —
+// the record never claims a photo that is not there.
 async function attachPhotoToNote(interaction, userId, noteId, photo) {
   const data = loadNotes();
   const note = getNotes(data, userId).find((n) => n && n.id === noteId);
-  if (!note || !note.postId) return false;
-  const channel = await fetchModLogChannel(interaction.guild);
-  if (!channel) return false;
-  const msg = await channel.messages.fetch(note.postId).catch(() => null);
-  if (!msg || typeof msg.edit !== 'function') return false;
-  const tag = await targetTag(interaction, userId);
-  const edited = await msg.edit({
-    ...notePostPayload(tag, userId, { ...note, attachmentName: photo.name }),
-    files: [new AttachmentBuilder(photo.buffer, { name: photo.name })],
-  }).catch(() => null);
-  if (!edited) return false;
+  if (!note) return false;
+  if (!saveNotePhoto({ ...note, attachmentName: photo.name }, photo.buffer)) return false;
   const fresh = loadNotes();
   if (setNoteAttachmentName(fresh, userId, noteId, photo.name)) saveNotes(fresh);
   return true;
@@ -521,7 +607,7 @@ function startPhotoPrompt({ interaction, userId, noteId, windowMs }) {
         return;
       }
       // The file is in hand: take the staffer's message down, then
-      // put the photo on the note's own post.
+      // keep the photo with the note.
       if (typeof msg.delete === 'function') await msg.delete().catch(() => {});
       const attached = await attachPhotoToNote(interaction, userId, noteId, {
         name: att.name || 'photo.png',
@@ -555,17 +641,23 @@ function buildNoteModal(userId, tag) {
     ));
 }
 
-// The removal itself: drop the note from the store and take its
-// Mod-And-Notes post down with it (best effort — a post deleted by
-// hand never blocks the removal). A removal posts nothing anywhere
-// (the owner's ruling, Dec 26, 2026): the store and /note view carry
-// the truth, so the channel stays free of record-only notices.
+// The removal itself, and the whole cleanup in one press (the
+// owner's main point, Dec 26, 2026: "I don't want mod notes
+// stranded here I want it easy to clean up"): drop the note from
+// the store, delete its photo file, and take down its old
+// Mod-And-Notes copy post when it still stands (best effort — a
+// post already gone never blocks the removal). A removal posts
+// nothing anywhere (the owner's ruling, Dec 26, 2026): the store
+// and /note view carry the truth, so the channel stays free of
+// record-only notices, and the dashboard's counts move on their
+// own through the store's change door.
 // Returns the removed note, or null when there is no such note.
 async function removeNoteEverywhere(interaction, userId, noteId) {
   const data = loadNotes();
   const removed = removeNote(data, userId, noteId);
   if (!removed) return null;
   saveNotes(data);
+  deleteNotePhoto(removed);
   if (removed.postId) {
     const channelId = config.channels && config.channels.modLog;
     const channel = channelId && interaction.guild
@@ -583,10 +675,9 @@ async function removeNoteEverywhere(interaction, userId, noteId) {
 // The system door onto the same store (Dec 26, 2026): a note filed
 // by the bot itself, with no staffer and no interaction — the
 // AutoMod sync (src/staff/automod-notes.js) files one for every
-// blocked message. The save path is the same as every other door:
-// the record lands in the store first, its copy posts to
-// Mod-And-Notes with mentions off, and the post's ID is kept on
-// the note so a removal takes the post down with it. The author
+// blocked message. The record lands in the store and nowhere else:
+// since the same evening's recall change, no note posts a copy to
+// Mod-And-Notes, this door included. The author
 // is a label, not a person, so the note reads as a system record;
 // nothing reaches the member, exactly like a staff-written note.
 // Returns the saved note, or null when the filing was refused.
@@ -604,22 +695,227 @@ async function fileSystemNote({ guild, userId, authorTag, text }) {
     attachmentName: null,
   });
   saveNotes(data);
-  const channel = await fetchModLogChannel(guild);
-  if (channel) {
-    const tag = await targetTagForGuild(guild, userId);
-    const posted = await channel.send({
-      ...notePostPayload(tag, userId, note),
-      allowedMentions: { parse: [] },
-    }).catch((e) => {
-      console.error('[notes] system note post failed:', e.message);
-      return null;
-    });
-    if (posted && posted.id) {
-      const fresh = loadNotes();
-      if (setNotePostId(fresh, userId, note.id, posted.id)) saveNotes(fresh);
+  return note;
+}
+
+// ─── The recall card (Dec 26, 2026, the owner's order) ──────────────
+// Recalling one note answers with a full card: a picture drawn by
+// the card service in the house style carrying the note's full
+// words, who it is about (their name, and the linked RSN where the
+// record has one), who filed it and when; the note's photo rides
+// in the same post when it has one. Five buttons stand under the
+// picture, each wired to a door that already exists: the person's
+// full note history, the Leave a note flow with the person already
+// picked, the modmail start (which lands on its confirm step,
+// never straight into a thread), the one-press removal, and Close.
+// Every recall door is ephemeral, so the card stands in no
+// channel: Close clears it in place, Remove takes the card down
+// with the note, and a recall leaves nothing behind anywhere (the
+// owner's main point that evening: nothing stranded, cleanup in
+// one press). Any staff member can use the card — every press
+// re-runs the standing staff check, and a non-staff press gets
+// the standing refusal.
+async function resolveSubject(guild, client, userId) {
+  let name = null;
+  let tag = null;
+  const member = guild && guild.members && guild.members.cache
+    ? guild.members.cache.get(userId)
+    : null;
+  if (member) {
+    tag = member.user && member.user.tag ? member.user.tag : null;
+    name = member.displayName || tag;
+  }
+  if (!tag) {
+    const fetcher = client || (guild && guild.client);
+    const user = fetcher && fetcher.users && typeof fetcher.users.fetch === 'function'
+      ? await fetcher.users.fetch(userId).catch(() => null)
+      : null;
+    if (user) {
+      tag = user.tag || null;
+      name = name || user.username || null;
     }
   }
-  return note;
+  if (!name) name = tag || 'A former member';
+  const rsn = rsnLinks.activeRsnOf(userId, loadLinks());
+  return { name, tag, rsn, shortName: String(name).slice(0, 32) };
+}
+
+// The card service payload for one note (pure; the tests read it).
+function noteCardData(note, subject) {
+  const staffCard = require('./staff-card');
+  return {
+    title: `Note #${note.id}`,
+    verdict: staffCard.cleanWho(subject.name, subject.rsn),
+    legend: false,
+    sections: [{
+      title: 'The note',
+      groups: [{
+        entries: [{
+          name: `Filed by ${note.authorTag || 'unknown'}`,
+          facts: note.text,
+          chip: { text: noteDate(note.at), tone: 'none' },
+        }],
+      }],
+    }],
+    refreshedText: 'Staff note',
+    footer: note.attachmentName ? 'The note\u2019s photo rides under the card.' : '',
+  };
+}
+
+function noteCardButtons(userId, note, shortName) {
+  const who = String(shortName || 'them').trim() || 'them';
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`notecard:history:${userId}:${note.id}`).setLabel(`Notes for ${who}`.slice(0, 80)).setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`notecard:add:${userId}:${note.id}`).setLabel('Add a note').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`notecard:message:${userId}:${note.id}`).setLabel(`Message ${who}`.slice(0, 80)).setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`notecard:remove:${userId}:${note.id}`).setLabel('Remove note').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId(`notecard:close:${userId}:${note.id}`).setLabel('Close').setStyle(ButtonStyle.Secondary),
+  );
+}
+
+// A note filed before the recall change can still carry its photo
+// only on its old copy post. Pull the file down from that post so
+// the card can show it (the caller then keeps it on disk, and the
+// copy post is free to come down).
+async function fetchLegacyPhotoBuffer(guild, note) {
+  if (!note.postId || !note.attachmentName) return null;
+  const channel = await fetchModLogChannel(guild);
+  if (!channel) return null;
+  const msg = await channel.messages.fetch(note.postId).catch(() => null);
+  if (!msg) return null;
+  const atts = msg.attachments;
+  let att = null;
+  if (atts && typeof atts.find === 'function') {
+    att = atts.find((a) => a && a.name === note.attachmentName) || (typeof atts.first === 'function' ? atts.first() : null);
+  } else if (Array.isArray(atts)) {
+    att = atts.find((a) => a && a.name === note.attachmentName) || atts[0] || null;
+  }
+  if (!att) return null;
+  return downloadAttachment(snapshotAttachment(att));
+}
+
+async function buildNoteCardPayload(interaction, userId, note) {
+  const staffCard = require('./staff-card');
+  const subject = await resolveSubject(interaction.guild, interaction.client, userId);
+  let photoBuffer = readNotePhoto(note);
+  if (!photoBuffer && note.attachmentName && note.postId) {
+    photoBuffer = await fetchLegacyPhotoBuffer(interaction.guild, note);
+    if (photoBuffer) saveNotePhoto(note, photoBuffer);
+  }
+  const files = [];
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  const cardFiles = await staffCard.cardFiles('note-card.png', noteCardData(note, subject)).catch(() => null);
+  if (cardFiles) {
+    files.push(...cardFiles);
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL('attachment://note-card.png').setDescription(`Note #${note.id}`),
+    ));
+  } else {
+    // The card service is down: the note's own words in the house
+    // frame, the notePostPayload shape, so the card never goes
+    // blank.
+    const tag = await targetTag(interaction, userId);
+    container.addTextDisplayComponents(new TextDisplayBuilder()
+      .setContent(noteTextLines(tag, userId, note).join('\n\n')));
+  }
+  if (photoBuffer && note.attachmentName) {
+    files.push(new AttachmentBuilder(photoBuffer, { name: note.attachmentName }));
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL(`attachment://${note.attachmentName}`),
+    ));
+  }
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(noteCardButtons(userId, note, subject.shortName));
+  return { flags: MessageFlags.IsComponentsV2, components: [container], files, allowedMentions: { parse: [] } };
+}
+
+async function showNoteCard(interaction, userId, noteId) {
+  const note = getNotes(loadNotes(), userId).find((n) => n && n.id === noteId);
+  if (!note) {
+    await interaction.reply({ content: 'That note is already gone.', ephemeral: true }).catch(() => {});
+    return true;
+  }
+  const payload = await buildNoteCardPayload(interaction, userId, note);
+  await interaction.reply({ ...payload, ephemeral: true });
+  return true;
+}
+
+// The notes list's open picker (note:open:<userId>): the pick is a
+// note id, and the answer is that note's recall card.
+async function handleNoteOpenSelect(interaction) {
+  const parts = String(interaction.customId || '').split(':');
+  if (parts[0] !== 'note' || parts[1] !== 'open') return false;
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: 'This is for staff.', ephemeral: true }).catch(() => {});
+    return true;
+  }
+  const userId = parts[2];
+  if (!userId || !ID_RE.test(userId)) return true;
+  const noteId = Number.parseInt(String((interaction.values || [])[0] || ''), 10);
+  if (!Number.isInteger(noteId) || noteId < 1) return true;
+  return showNoteCard(interaction, userId, noteId);
+}
+
+// The recall card's five buttons (notecard:<action>:<userId>:<noteId>).
+async function handleNoteCardButton(interaction) {
+  const parts = String(interaction.customId || '').split(':');
+  if (parts[0] !== 'notecard') return false;
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: 'This is for staff.', ephemeral: true }).catch(() => {});
+    return true;
+  }
+  const action = parts[1];
+  const userId = parts[2];
+  const noteId = Number.parseInt(parts[3] || '', 10);
+  if (!userId || !ID_RE.test(userId) || !Number.isInteger(noteId) || noteId < 1) return true;
+  if (action === 'history') {
+    const tag = await targetTag(interaction, userId);
+    const list = getNotes(loadNotes(), userId);
+    if (list.length === 0) {
+      await interaction.reply({ content: `${tag} has no notes.`, ephemeral: true });
+      return true;
+    }
+    await interaction.reply({ ...notesViewPayload(tag, userId, list), ephemeral: true });
+    return true;
+  }
+  if (action === 'add') {
+    const tag = await targetTag(interaction, userId);
+    // The dashboard stamp: the shared submit offers its post-the-
+    // photo prompt only on the Staff Controls button door, so this
+    // door stays text only, like the dashboard's own Leave a note.
+    setPendingAdd(interaction.user.id, userId, { door: 'dashboard', attachment: null });
+    await interaction.showModal(buildNoteModal(userId, tag));
+    return true;
+  }
+  if (action === 'message') {
+    // The modmail start door, landed on its confirm step: the
+    // same card the panel's Start pick shows, never a thread.
+    const { handleStartForUser } = require('../conversations/conversations');
+    await handleStartForUser(interaction, userId);
+    return true;
+  }
+  if (action === 'remove') {
+    // One press, the whole cleanup: the store record, its photo
+    // file, and its old copy post if one stands — then the card
+    // itself comes down to the outcome line, files cleared.
+    const removed = await removeNoteEverywhere(interaction, userId, noteId);
+    await interaction.update({
+      ...stepPayload(removed ? `Note #${removed.id} removed.` : 'That note is already gone.'),
+      files: [],
+      attachments: [],
+    }).catch(() => {});
+    return true;
+  }
+  if (action === 'close') {
+    await interaction.update({
+      ...stepPayload('Card closed.'),
+      files: [],
+      attachments: [],
+    }).catch(() => {});
+    return true;
+  }
+  return true;
 }
 
 // ─── Handlers ───────────────────────────────────────────────────────
@@ -657,7 +953,7 @@ async function noteCommand(interaction) {
       await interaction.reply({ content: `${tag} has no notes.`, ephemeral: true });
       return;
     }
-    await interaction.reply({ ...notesPayload(tag, notes), ephemeral: true });
+    await interaction.reply({ ...notesViewPayload(tag, userId, notes), ephemeral: true });
     return;
   }
 
@@ -750,8 +1046,10 @@ async function handleNoteModal(interaction) {
 }
 
 // The one save path every add lands on: settle the photo (when one
-// rides along), save the note, post its copy to Mod-And-Notes,
-// confirm privately. Callers: the note:add modal submit (button
+// rides along), save the note to the store, keep the photo file
+// beside it, confirm privately. Nothing posts to any channel —
+// since Dec 26, 2026 a filing leaves Mod-And-Notes exactly as it
+// found it. Callers: the note:add modal submit (button
 // door), /note add itself (Dec 19, 2026 amendment — the text is
 // typed in the command, no popup), and the Add button after a
 // /note banned pick when text was typed in that command.
@@ -794,28 +1092,13 @@ async function saveNoteNow(interaction, userId, text, opts = {}) {
     attachmentName: photoFile ? photoFile.name : null,
   });
   saveNotes(data);
-  const payload = { ...notePostPayload(tag, userId, note) };
-  if (photoFile) payload.files = [new AttachmentBuilder(photoFile.buffer, { name: photoFile.name })];
-  let posted = await postToModLog(interaction, payload);
-  if (!posted && photoFile) {
-    // The upload itself was refused (e.g. the file is still too
-    // large for the channel): the note stands, the photo does not.
+  if (photoFile && !saveNotePhoto(note, photoFile.buffer)) {
+    // The file could not be kept: the note stands, the photo does
+    // not, and the record must not claim one.
     photoFile = null;
-    photoProblem = ' The photo was not attached: Discord refused the upload.';
-    posted = await postToModLog(interaction, {
-      ...notePostPayload(tag, userId, { ...note, attachmentName: null }),
-    });
-  }
-  {
+    photoProblem = ' The photo was not attached: I could not keep the file.';
     const fresh = loadNotes();
-    let dirty = false;
-    if (posted && posted.id) dirty = setNotePostId(fresh, userId, note.id, posted.id);
-    // If a photo was attempted but did not land on a post, the
-    // record must not claim one.
-    if (attachment && !photoFile) {
-      dirty = setNoteAttachmentName(fresh, userId, note.id, null) || dirty;
-    }
-    if (dirty) saveNotes(fresh);
+    if (setNoteAttachmentName(fresh, userId, note.id, null)) saveNotes(fresh);
   }
 
   // Button door: no attachment can ride a modal, so after the save
@@ -1002,7 +1285,7 @@ async function handleNoteButton(interaction) {
       await interaction.reply({ content: `${tag} has no notes.`, ephemeral: true });
       return true;
     }
-    await interaction.reply({ ...notesPayload(tag, notes), ephemeral: true });
+    await interaction.reply({ ...notesViewPayload(tag, userId, notes), ephemeral: true });
     return true;
   }
   if (action === 'add') {
@@ -1083,8 +1366,13 @@ module.exports = {
   buildNoteModal,
   fileSystemNote,
   targetTagForGuild,
+  handleNoteOpenSelect,
+  handleNoteCardButton,
+  showNoteCard,
+  buildNoteCardPayload,
   // For tests.
   NOTES_FILE,
+  PHOTOS_DIR,
   emptyNotes,
   validNotes,
   addNote,
@@ -1096,7 +1384,16 @@ module.exports = {
   notesEmbed,
   notePostEmbed,
   notesPayload,
+  notesViewPayload,
+  buildOpenMenuRow,
   notePostPayload,
+  noteCardData,
+  noteCardButtons,
+  resolveSubject,
+  saveNotePhoto,
+  readNotePhoto,
+  deleteNotePhoto,
+  photoPathFor,
   stepPayload,
   noteCommand,
   MAX_PHOTO_BYTES,

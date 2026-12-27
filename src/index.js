@@ -52,7 +52,7 @@ const { syncTotalRoles } = require('./total-roles');
 const { refreshCompRoster } = require('./competitions/comp-roster');
 const { mergeSiteLinkRequests } = require('./website/link-requests');
 const { handleStaffLinkSelect, handleStaffLinkModal } = require('./staff/staff-link');
-const { handleNoteModal, handleNoteRemoveSelect, handleNoteMemberSelect, handleBanSelect } = require('./staff/notes');
+const { handleNoteModal, handleNoteRemoveSelect, handleNoteOpenSelect, handleNoteMemberSelect, handleBanSelect } = require('./staff/notes');
 const { handleAutomodAlertMessage, armAutomodNotes } = require('./staff/automod-notes');
 const { handleWebsiteControlsSelect } = require('./staff/website-controls');
 const { refreshChecklist } = require('./cc-checklist');
@@ -674,6 +674,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleMemberSelect(interaction);
       } else if (interaction.customId.startsWith('note:rm:')) {
         await handleNoteRemoveSelect(interaction);
+      } else if (interaction.customId.startsWith('note:open:')) {
+        await handleNoteOpenSelect(interaction);
       } else if (interaction.customId === 'note:bansel') {
         await handleBanSelect(interaction);
       } else if (interaction.customId.startsWith('forceunlink:rsn:')) {

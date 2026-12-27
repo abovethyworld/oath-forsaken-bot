@@ -2,7 +2,8 @@
 // private per-member notes built to the Dec 3, 2026 design — /note
 // add/view/remove, staff-only both ways, notes keyed to Discord ID,
 // every note saved with author + timestamp in the bot's own data
-// file, and a copy posted to Mod-And-Notes on add. The member
+// file — and, since Dec 26, 2026, nowhere else: no copy posts to
+// Mod-And-Notes on add. The member
 // search (Discord names + linked RSNs, pasted ID) is the button
 // door's resolver since Dec 19, 2026, when the slash door came
 // back on Discord's person picker with a select-menu remove.
@@ -251,19 +252,14 @@ async function runTests() {
     await notes.noteCommand(ix);
     assert.strictEqual(ix.modal, null, 'the command door opens no modal anymore');
     assert.match(ix.replies[0].content, /Note #1 saved/);
-    assert.strictEqual(modLogPosts.length, 1, 'the note was posted to Mod-And-Notes');
-    const post = modLogPosts[0];
-    assert.deepStrictEqual(post.allowedMentions, { parse: [] }, 'the channel post pings nobody');
-    const postText = contText(post);
-    assert.match(postText, /## Note #1: memberone#0003/);
-    assert.match(postText, /scam warning/);
+    assert.strictEqual(modLogPosts.length, 0, 'no copy posts to Mod-And-Notes anymore');
 
     const stored = storedNotes(MEMBER_USER.id);
     assert.strictEqual(stored.length, 1);
     assert.strictEqual(stored[0].authorId, AUTHOR.id);
     assert.ok(stored[0].at > 0, 'the note carries a timestamp');
-    assert.strictEqual(stored[0].postId, 'post1', 'the channel post id is kept on the note');
-    ok('add: the command saves the note and posts a copy to Mod-And-Notes');
+    assert.strictEqual(stored[0].postId, null, 'a note filed now carries no channel copy');
+    ok('add: the command saves the note to the store and posts nothing');
   }
 
   // ── View: staff see the history, answered from data ──────────────
@@ -282,7 +278,7 @@ async function runTests() {
     ok('view: staff see the note history, answered ephemerally');
   }
 
-  // ── Remove: note and its channel post come down, nothing posts ──
+  // ── Remove: the note comes out, nothing posts ────────────────────
   {
     const guild = makeGuild();
     const ix = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id });
@@ -292,37 +288,34 @@ async function runTests() {
     assert.strictEqual(menu.custom_id, `note:rm:${MEMBER_USER.id}`, 'remove answers with the note picker');
     const pick = makeRemovePick({ user: AUTHOR, staff: true, targetId: MEMBER_USER.id, noteId: 1 });
     pick.guild = guild;
-    const postsBefore = modLogPosts.length;
     await notes.handleNoteRemoveSelect(pick);
     assert.match(contText(pick.updates[0]), /Removed note #1/);
-    assert.deepStrictEqual(modLogDeletes, ['post1'], 'removing the note deletes its channel post');
-    assert.strictEqual(modLogPosts.length, postsBefore, 'a removal posts nothing to the log channel');
-    assert.ok(!modLogPosts.some((p) => /removed by/.test(String(p.content || ''))), 'no removal notice stands in the log');
+    assert.deepStrictEqual(modLogDeletes, [], 'a note filed now has no channel post to take down');
+    assert.strictEqual(modLogPosts.length, 0, 'a removal posts nothing to the log channel');
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
 
     const again = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id });
     again.guild = guild;
     await notes.noteCommand(again);
     assert.match(again.replies[0].content, /has no notes/);
-    ok('remove: takes the note and its channel post down, posts nothing');
+    ok('remove: takes the note out of the store, posts nothing');
   }
 
-  // ── The channel post is a copy, never the storage ────────────────
+  // ── The store is the only record ─────────────────────────────────
   {
     const guild = makeGuild();
-    const submit = makeModalSubmit({ user: AUTHOR, staff: true, targetId: MEMBER_USER.id, text: 'Second note, channel copy lost.' });
+    const submit = makeModalSubmit({ user: AUTHOR, staff: true, targetId: MEMBER_USER.id, text: 'Second note, store only.' });
     submit.guild = guild;
     await notes.handleNoteModal(submit);
     const stored = storedNotes(MEMBER_USER.id);
     assert.strictEqual(stored.length, 1);
     assert.strictEqual(stored[0].id, 2, 'ids keep counting after a removal');
-    // The channel post is deleted by hand; the note must survive.
-    modLogMessages.delete(stored[0].postId);
+    assert.strictEqual(modLogPosts.length, 0, 'the modal door posts no copy either');
     const ix = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'view', memberQuery: MEMBER_USER.id });
     ix.guild = guild;
     await notes.noteCommand(ix);
-    assert.match(contText(ix.replies[0]), /channel copy lost/, 'view answers from the data file even with the post gone');
-    // And removing it still works with no post to delete.
+    assert.match(contText(ix.replies[0]), /store only/, 'view answers from the data file');
+    // Removing it works with no post anywhere to delete.
     const rm = makeInteraction({ user: AUTHOR, staff: true, subcommand: 'remove', memberQuery: MEMBER_USER.id });
     rm.guild = guild;
     await notes.noteCommand(rm);
@@ -331,7 +324,7 @@ async function runTests() {
     await notes.handleNoteRemoveSelect(pick);
     assert.match(contText(pick.updates[0]), /Removed note #2/);
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
-    ok('storage wins: a deleted channel post never loses the note');
+    ok('storage wins: the data file is the whole record');
   }
 
   console.log(`\nnotes-tests: ${passed} groups passed`);

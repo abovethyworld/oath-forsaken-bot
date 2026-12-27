@@ -251,7 +251,7 @@ async function runTests() {
     ok('picker: a pick resolves to Add / View / Remove buttons');
   }
 
-  // ── Add through the buttons: same modal, same store + post ───────
+  // ── Add through the buttons: same modal, same store, no post ─────
   {
     const guild = makeGuild();
     const addBtn = actButton({ user: AUTHOR, staff: true }, 'add', MEMBER_USER.id);
@@ -267,9 +267,9 @@ async function runTests() {
     const stored = storedNotes(MEMBER_USER.id);
     assert.strictEqual(stored.length, 1);
     assert.strictEqual(stored[0].text, 'Button-flow note.');
-    assert.strictEqual(modLogPosts.length, 1, 'the note posted to Mod-And-Notes');
-    assert.strictEqual(stored[0].postId, 'post1');
-    ok('add: the button flow stores and posts through the /note path');
+    assert.strictEqual(modLogPosts.length, 0, 'no copy posts to Mod-And-Notes');
+    assert.strictEqual(stored[0].postId, null);
+    ok('add: the button flow stores through the /note path and posts nothing');
   }
 
   // ── View through the buttons: same embed, ephemeral ──────────────
@@ -320,13 +320,12 @@ async function runTests() {
 
     const pick = removePick({ user: AUTHOR, staff: true }, MEMBER_USER.id, 1);
     pick.guild = guild;
-    const postsBefore = modLogPosts.length;
     await notes.handleNoteRemoveSelect(pick);
     assert.match(contText(pick.updates[0]), /Removed note #1 for memberone#0003\./);
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
-    assert.deepStrictEqual(modLogDeletes, ['post1'], 'the channel post came down with the note');
-    assert.strictEqual(modLogPosts.length, postsBefore, 'a removal posts nothing to the log channel');
-    ok('remove: the button flow removes through the shared menu, post down, nothing new posted');
+    assert.deepStrictEqual(modLogDeletes, [], 'no channel post stands to take down');
+    assert.strictEqual(modLogPosts.length, 0, 'a removal posts nothing to the log channel');
+    ok('remove: the button flow removes through the shared menu, nothing posted');
   }
 
   console.log(`\nstaff-notes-button-tests: ${passed} groups passed`);

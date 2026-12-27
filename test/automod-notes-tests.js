@@ -246,13 +246,12 @@ function armFresh() {
     assert.strictEqual(note.authorTag, 'AutoMod');
     assert.strictEqual(note.authorId, null, 'no staffer is named as the author');
     assert.strictEqual(note.text, text);
-    assert.strictEqual(sent.length, 1, 'one copy posted');
-    assert.deepStrictEqual(sent[0].allowedMentions, { parse: [] }, 'the copy pings nobody');
+    assert.strictEqual(sent.length, 0, 'no copy posts to Mod-And-Notes anymore');
     const stored = notes.getNotes(files.get(notes.NOTES_FILE), MEMBER);
     assert.strictEqual(stored.length, 1);
     assert.strictEqual(stored[0].id, note.id);
-    assert.strictEqual(stored[0].postId, '777000111222333444', 'the Mod-And-Notes post id is kept on the stored note');
-    ok('fileSystemNote saves through the notes store and posts its copy, mentions off');
+    assert.strictEqual(stored[0].postId, null, 'the stored note carries no channel copy');
+    ok('fileSystemNote saves through the notes store and posts nothing');
   }
   {
     // Refusals: no guild, a bad user id, empty text.

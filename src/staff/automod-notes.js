@@ -24,12 +24,13 @@
 // the sync never guesses a block into a member's record.
 //
 // Filing goes through the notes module's system door
-// (notes.fileSystemNote): the same store, the same Mod-And-Notes
-// copy with mentions off, authored "AutoMod" so the note reads
-// as a system record, not a staffer's words. Nothing pings and
-// nothing reaches the member. Staff members are never noted by
-// this door: exempt members should never alert at all, and one
-// who somehow does is handled in the open, not filed.
+// (notes.fileSystemNote): the same store and nothing else (no
+// note posts a channel copy since Dec 26, 2026), authored
+// "AutoMod" so the note reads as a system record, not a staffer's
+// words. Nothing pings and nothing reaches the member. Staff
+// members are never noted by this door: exempt members should
+// never alert at all, and one who somehow does is handled in the
+// open, not filed.
 //
 // Once only: an alert files at most one note. The module keeps a
 // small state file (data/automod-notes.json): the time the

@@ -321,12 +321,12 @@ async function runTests() {
     assert.strictEqual(list[0].authorId, AUTHOR.id, 'authored by the pressing staffer');
     assert.strictEqual(list[0].authorTag, AUTHOR.tag);
     assert.strictEqual(list[0].text, 'Dashboard note about caps');
-    assert.strictEqual(modLogPosts.length, 1, 'its copy post landed in Mod-And-Notes');
-    assert.strictEqual(list[0].postId, modLogPosts[0].id, 'the post id is kept on the note');
+    assert.strictEqual(modLogPosts.length, 0, 'no copy posts to Mod-And-Notes');
+    assert.strictEqual(list[0].postId, null, 'the note carries no channel copy');
     const confirm = submit.replies.map((r) => r.content || '').join(' ');
     assert.ok(confirm.includes(`Note #${list[0].id} saved`), 'the staffer gets the save line');
     assert.ok(!confirm.includes('post it as your next message'), 'no photo prompt on this door');
-    ok('leave a note: picker → shared modal → filed through addNote with the staffer as author, copy posted');
+    ok('leave a note: picker → shared modal → filed through addNote with the staffer as author, nothing posted');
   }
 
   // ---- 7. view notes: button, picker, the /note view shape ----------------------

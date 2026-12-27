@@ -21,7 +21,7 @@ const { handleStaffControlsButton } = require('./staff/staff-controls');
 const { handleOwnerControlsButton } = require('./staff/owner-controls');
 const { handleModmailButton } = require('./conversations/modmail');
 const { handleConversationButton } = require('./conversations/conversations');
-const { handleNoteButton } = require('./staff/notes');
+const { handleNoteButton, handleNoteCardButton } = require('./staff/notes');
 const { handleDashboardButton } = require('./staff/modnotes-dashboard');
 const { handleForceUnlinkButton } = require('./website/plugin-connect');
 const { handleReminderButton } = require('./reminders/reminder-panel');
@@ -68,6 +68,9 @@ async function routeButton(interaction) {
   // both keyed to the thread (conv:close:<threadId>, conv:notes:<threadId>).
   if (kind === 'conv') return handleConversationButton(interaction);
   if (kind === 'note') return handleNoteButton(interaction);
+  // Note recall card (notecard:<action>:<userId>:<noteId>): the
+  // recalled note's history / add / message / remove / close.
+  if (kind === 'notecard') return handleNoteCardButton(interaction);
   // Mod-And-Notes dashboard (moddash:add / moddash:view): the
   // standing card's Leave a note / View notes buttons.
   if (kind === 'moddash') return handleDashboardButton(interaction);

@@ -187,7 +187,7 @@ test('a banned pick lands on the action step, and add/view/remove run on the ban
   await notes.handleNoteModal(submit);
   assert.match(submit.replies[0].content, /Note #1 saved for badactor#0005/);
   assert.strictEqual(storedNotes(BANNED.id).length, 1, 'the note is stored under the banned user ID');
-  assert.strictEqual(modLogPosts.length, 1, 'the copy posted to Mod-And-Notes');
+  assert.strictEqual(modLogPosts.length, 0, 'no copy posts to Mod-And-Notes');
 
   const viewBtn = baseIx(AUTHOR, true);
   viewBtn.customId = `note:act:view:${BANNED.id}`;
@@ -205,7 +205,7 @@ test('a banned pick lands on the action step, and add/view/remove run on the ban
   await notes.handleNoteRemoveSelect(rmPick);
   assert.match(contText(rmPick.updates[0]), /Removed note #1/);
   assert.strictEqual(storedNotes(BANNED.id).length, 0);
-  assert.deepStrictEqual(modLogDeletes, ['post1'], 'the note post came down too');
+  assert.deepStrictEqual(modLogDeletes, [], 'no channel post stands to take down');
 });
 
 test('button door: the picker carries a Banned users button that opens the same ban menu', async () => {
@@ -253,7 +253,7 @@ test('banned with text typed in the command: Add after the pick saves it, no pop
   assert.strictEqual(addBtn.modal, null, 'no popup — the typed text saves directly');
   assert.match(addBtn.replies[0].content, /Note #1 saved for badactor#0005\./);
   assert.strictEqual(storedNotes(BANNED.id)[0].text, 'Banned for scam links. Never unban.');
-  assert.strictEqual(modLogPosts.length, 1, 'the copy posted to Mod-And-Notes');
+  assert.strictEqual(modLogPosts.length, 0, 'no copy posts to Mod-And-Notes');
 
   // The stash is spent: a second Add (button door) opens the modal.
   const addBtn2 = baseIx(AUTHOR, true);

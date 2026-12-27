@@ -480,12 +480,29 @@ card shaping for the staff thread panels), and `src/staff/staff-link.js`
 surfaces stand in the new card style (Dec 25, 2026, Surface 8 of the
 card-style run): the Member 360 card and its picker, the RSN Lookup
 standing post (resting and result forms, converted once from the old
-style), the notes list on every door that answers with it, the note's
-Mod-And-Notes post, and the notes flow's step replies (pickers, action
+style), the notes list on every door that answers with it, the note
+recall card, and the notes flow's step replies (pickers, action
 step, remove picker and outcome) all carry Components V2 containers in
 the house red frame with their words, buttons, and gates unchanged; the
 Member 360 card no longer prints the raw Discord ID as text beside the
 mention.
+Note recall (Dec 26, 2026, `src/staff/notes.js`): a note stands in
+the store only — filing (any door, the AutoMod sync included) posts
+no copy to Mod-And-Notes, and a note's photo is kept on disk beside
+the store (`data/note-photos/`, named by note id) instead of riding
+a channel post. Every view door answers with the notes list plus an
+open-a-note picker; picking a note (or any door that recalls one)
+answers ephemerally with the recall card: a picture drawn by the
+card service carrying the note's full words, who it is about (name
+and linked RSN), who filed it and when, the photo riding in the same
+post, and five buttons wired to the standing doors — Notes for
+<name> (the full history), Add a note (the shared modal, person
+picked), Message <name> (the modmail start, landed on its confirm
+step), Remove note (one press: record, photo file and any old copy
+post out, nothing posted), and Close (the card clears in place).
+Removal is the whole cleanup: the dashboard's counts move on their
+own through the store's change door, and Mod-And-Notes holds only
+its header and the dashboard.
 AutoMod notes sync (`src/staff/automod-notes.js`): the watcher reads
 Discord AutoMod's own alerts in aMod-Log (`config.channels.automodLog`)
 and files a staff note for every blocked message through the notes

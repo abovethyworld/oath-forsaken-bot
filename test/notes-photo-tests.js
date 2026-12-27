@@ -4,14 +4,15 @@
 // consumed by the modal submit. Button door: after the note saves,
 // the staffer is prompted to post the photo as their next message in
 // the Staff Controls thread; the bot takes it, deletes their
-// message, and re-uploads the file onto the note's own Mod-And-Notes
-// post (never the original CDN link). Non-images and oversize files
+// message, and keeps the file on disk beside the notes store
+// (never the original CDN link). Non-images and oversize files
 // are refused politely and the note still saves text-only. /note
-// view names the photo; /note remove takes post + photo down.
+// view names the photo; /note remove takes the record + file down.
 // Run with: node test/notes-photo-tests.js
-// Stubs only: in-memory JSON store, fake guild/channel/interactions,
-// a stubbed global fetch for the attachment download. No Discord, no
-// real data/ writes.
+// Stubs: in-memory JSON store, fake guild/channel/interactions,
+// a stubbed global fetch for the attachment download. The photo
+// files themselves land in the real note-photos dir for the length
+// of a block; resetWorld sweeps it, so no test leaves files behind.
 const assert = require('node:assert');
 // Surface 8 (new card style): a reply payload carries one container;
 // its type-10 parts are the texts, its type-1 parts the rows.
@@ -21,6 +22,7 @@ function contText(p) { return contTexts(p).join('\n'); }
 function contRows(p) { return contJson(p).components.filter((c) => c.type === 1); }
 function contMenu(p) { return contRows(p)[0].components[0]; }
 
+const fs = require('node:fs');
 const path = require('node:path');
 
 // In-memory files in place of the real store's disk reads/writes.
@@ -198,6 +200,7 @@ async function flush(times = 12) {
 
 function resetWorld() {
   files.clear();
+  fs.rmSync(notes.PHOTOS_DIR, { recursive: true, force: true });
   modLogPosts = [];
   modLogDeletes = [];
   modLogEdits = [];
@@ -248,7 +251,7 @@ async function runTests() {
     ok('image check: png/jpg/gif/webp by content type or extension only');
   }
 
-  // ── Slash door: photo rides the post, record names the file ──────
+  // ── Slash door: photo kept on disk, record names the file ────────
   // (Dec 19, 2026 amendment: the command saves directly — the text
   // is an option on the command, no modal, no submit step.)
   {
@@ -265,22 +268,18 @@ async function runTests() {
     assert.match(ix.replies[0].content, /Note #1 saved/);
     assert.match(ix.replies[0].content, /Photo attached: evidence\.png/);
 
-    assert.strictEqual(modLogPosts.length, 1);
-    const post = modLogPosts[0];
-    assert.ok(Array.isArray(post.files) && post.files.length === 1, 'the file was re-uploaded onto the note post');
-    assert.strictEqual(post.files[0].name, 'evidence.png');
-    assert.deepStrictEqual(post.allowedMentions, { parse: [] }, 'the post still pings nobody');
-    const gallery = contJson(post).components.find((c) => c.type === 12);
-    assert.strictEqual(gallery.items[0].media.url, 'attachment://evidence.png', 'the post renders the re-uploaded file');
+    assert.strictEqual(modLogPosts.length, 0, 'no copy posts to the channel');
 
     const stored = storedNotes(MEMBER_USER.id);
     assert.strictEqual(stored.length, 1);
     assert.strictEqual(stored[0].attachmentName, 'evidence.png', 'the record names the photo');
-    assert.strictEqual(stored[0].postId, 'post1');
-    ok('slash door: photo re-uploaded onto the note post, record names the file');
+    assert.strictEqual(stored[0].postId, null, 'no channel copy exists to name');
+    const kept = notes.readNotePhoto(stored[0]);
+    assert.ok(kept && kept.length === 4, 'the photo bytes are kept beside the store');
+    ok('slash door: photo kept on disk with the note, record names the file');
   }
 
-  // ── View names the photo; remove takes post + photo down ─────────
+  // ── View names the photo; remove takes record + file down ────────
   {
     const guild = makeGuild();
     const view = {
@@ -299,7 +298,7 @@ async function runTests() {
     await notes.noteCommand(view);
     const viewText = contText(view.replies[0]);
     assert.match(viewText, /Photo attached: evidence\.png/, 'view says a photo is attached and names it');
-    assert.match(viewText, /Mod-And-Notes/, 'view points at the post');
+    assert.match(viewText, /shows on the note's card/, 'view points at the recall card');
 
     // Remove (Dec 19, 2026 shape): the command answers with the
     // picker; the pick itself runs the removal.
@@ -332,11 +331,13 @@ async function runTests() {
       reply: async (p) => { pick.updates.push(p); },
       client: fakeClient,
     };
+    const photoNote = storedNotes(MEMBER_USER.id)[0];
     await notes.handleNoteRemoveSelect(pick);
     assert.match(contText(pick.updates[0]), /Removed note #1/);
-    assert.deepStrictEqual(modLogDeletes, ['post1'], 'removing the note deletes the post — the photo dies with it');
+    assert.deepStrictEqual(modLogDeletes, [], 'no channel post stands to take down');
+    assert.strictEqual(notes.readNotePhoto(photoNote), null, 'the photo file dies with the note');
     assert.strictEqual(storedNotes(MEMBER_USER.id).length, 0);
-    ok('view + remove: the photo is named in view and dies with the post');
+    ok('view + remove: the photo is named in view and dies with the note');
   }
 
   // ── Slash door: a non-image is refused, the note still saves ─────
@@ -351,7 +352,7 @@ async function runTests() {
     assert.match(ix.replies[0].content, /Note #1 saved/);
     assert.match(ix.replies[0].content, /only image files/, 'the refusal is explained');
     assert.strictEqual(fetchCalls.length, 0, 'a non-image is never downloaded');
-    assert.strictEqual(modLogPosts[0].files, undefined, 'no file on the post');
+    assert.strictEqual(modLogPosts.length, 0, 'nothing posts to the channel');
     assert.strictEqual(storedNotes(MEMBER_USER.id)[0].attachmentName, null, 'the record claims no photo');
     ok('slash door: non-image refused politely, note saves text-only');
   }
@@ -417,21 +418,21 @@ async function runTests() {
     assert.match(submit.replies[0].content, /Note #1 saved/);
     assert.match(submit.replies[0].content, /post it as your next message here within 2 minutes/, 'the prompt is given');
     assert.strictEqual(notes.hasPendingPhotoPrompt(AUTHOR.id), true, 'the watcher is armed');
-    assert.strictEqual(modLogPosts[0].files, undefined, 'the note post starts text-only');
+    assert.strictEqual(modLogPosts.length, 0, 'the note stands in the store only');
 
     releasePhoto();
     await flush();
     assert.strictEqual(theirPhoto.deleted, true, "the staffer's message was taken down after the grab");
-    assert.strictEqual(modLogEdits.length, 1, 'the note post was edited to carry the photo');
-    assert.strictEqual(modLogEdits[0].id, 'post1');
-    assert.strictEqual(modLogEdits[0].payload.files[0].name, 'shot.jpg');
-    assert.strictEqual(modLogEdits[0].payload.components[0].toJSON().components.find((c) => c.type === 12).items[0].media.url, 'attachment://shot.jpg');
-    assert.strictEqual(storedNotes(MEMBER_USER.id)[0].attachmentName, 'shot.jpg', 'the record names the photo');
+    assert.strictEqual(modLogEdits.length, 0, 'no channel post exists to edit');
+    const keptNote = storedNotes(MEMBER_USER.id)[0];
+    assert.strictEqual(keptNote.attachmentName, 'shot.jpg', 'the record names the photo');
+    const keptBytes = notes.readNotePhoto(keptNote);
+    assert.ok(keptBytes && keptBytes.length === 4, 'the photo bytes are kept beside the store');
     assert.strictEqual(submit.followUps.length, 1);
     assert.match(submit.followUps[0].content, /Photo attached to note #1/);
     assert.strictEqual(submit.followUps[0].ephemeral, true, 'the confirmation is private');
     assert.strictEqual(notes.hasPendingPhotoPrompt(AUTHOR.id), false, 'the prompt is spent');
-    ok('button door: prompt → photo posted → message deleted → re-uploaded onto the note post');
+    ok('button door: prompt → photo posted → message deleted → file kept with the note');
   }
 
   // ── Button door: someone else's message is not the photo ─────────

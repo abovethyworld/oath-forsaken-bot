@@ -21,12 +21,12 @@
 // the Member 360 card uses), and both buttons run the notes
 // module's own flows: Leave a note picks the person with Discord's
 // user picker and opens the shared note:add modal, whose submit
-// saves through saveNoteNow — the note's copy post lands in
-// Mod-And-Notes exactly like every other note, authored by the
-// pressing staffer. View notes answers with the same notesPayload
-// /note view renders. No second store, no second count: if this
-// card and /note view ever disagreed, one of them would be lying,
-// so both read the same record the same way.
+// saves through saveNoteNow into the store only (no note posts a
+// copy to the channel since Dec 26, 2026). View notes answers with
+// the same notesViewPayload /note view renders. No second store,
+// no second count: if this card and /note view ever disagreed, one
+// of them would be lying, so both read the same record the same
+// way.
 //
 // Text only on this door: photos stay on the doors that already
 // carry them (/note add's attachment option and the Staff Controls
@@ -47,10 +47,12 @@
 // once the dashboard stands: the ensure deletes that exact post
 // when it is still there, and the header photo post
 // (LEGACY_HEADER_POST_ID) comes down the same way once the
-// picture dashboard stands. Every note copy in the channel stands
-// as it is. No flow here pings anyone: every payload pins
-// mentions off and every step answer is ephemeral, so the
-// channel stays clean.
+// picture dashboard stands. Note copies are the notes module's
+// business, never this card's: no note has posted one since the
+// recall change (Dec 26, 2026), and a standing copy from before it
+// comes down with its note's removal. No flow here pings anyone:
+// every payload pins mentions off and every step answer is
+// ephemeral, so the channel stays clean.
 const path = require('node:path');
 const {
   ActionRowBuilder,
@@ -576,11 +578,11 @@ async function handleDashboardButton(interaction) {
 
 // The Leave a note pick: open the notes module's shared add modal
 // for the picked person. The submit lands on handleNoteModal →
-// saveNoteNow, which files the note, posts its copy to
-// Mod-And-Notes and sets the post id — the same path as every
-// other door. The pending add is stamped door 'dashboard' so the
-// submit never offers the button door's photo prompt here: this
-// door is text only, by the contract.
+// saveNoteNow, which files the note in the store and nowhere else
+// (since Dec 26, 2026 no note posts a copy to the channel) — the
+// same path as every other door. The pending add is stamped door
+// 'dashboard' so the submit never offers the button door's photo
+// prompt here: this door is text only, by the contract.
 async function handleDashboardAddSelect(interaction) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: 'This is for staff.', ephemeral: true }).catch(() => {});
@@ -595,7 +597,9 @@ async function handleDashboardAddSelect(interaction) {
 }
 
 // The View notes pick: the person's standing notes in the /note
-// view shape (notesPayload), newest first, ephemeral.
+// view shape (notesViewPayload — the list plus its open-a-note
+// picker, so a pick here lands on the note's recall card), newest
+// first, ephemeral.
 async function handleDashboardViewSelect(interaction) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: 'This is for staff.', ephemeral: true }).catch(() => {});
@@ -609,7 +613,7 @@ async function handleDashboardViewSelect(interaction) {
     await interaction.reply({ content: `${tag} has no notes.`, ephemeral: true });
     return true;
   }
-  await interaction.reply({ ...notes.notesPayload(tag, list), ephemeral: true });
+  await interaction.reply({ ...notes.notesViewPayload(tag, userId, list), ephemeral: true });
   return true;
 }
 

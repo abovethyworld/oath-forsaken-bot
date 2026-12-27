@@ -1281,7 +1281,7 @@ async function showNotes(interaction, threadId) {
   const list = notes.getNotes(notes.validNotes(data) ? data : notes.emptyNotes(), rec.userId);
   let tag = rec.userId;
   try { tag = (await interaction.client.users.fetch(rec.userId)).username; } catch { /* keep the id */ }
-  await interaction.reply({ ...notes.notesPayload(tag, list), ephemeral: true, allowedMentions: { parse: [] } });
+  await interaction.reply({ ...notes.notesViewPayload(tag, rec.userId, list), ephemeral: true, allowedMentions: { parse: [] } });
 }
 
 // =====================================================================
@@ -1413,6 +1413,19 @@ async function handleStartSelect(interaction) {
   }
   const targetId = interaction.values && interaction.values[0];
   if (!targetId) return;
+  return handleStartForUser(interaction, targetId);
+}
+
+// The same landing for a caller that already holds the person:
+// the note recall card's Message button (Dec 26, 2026) names its
+// member directly instead of picking from a menu. The answer is
+// the confirm card either way — never a thread from one press.
+async function handleStartForUser(interaction, targetId) {
+  const m = mm();
+  if (!canUse(interaction)) {
+    await interaction.reply({ content: m.TEXT.staffOnly, ephemeral: true });
+    return;
+  }
   let member = null;
   try { member = await interaction.guild.members.fetch(targetId); } catch { member = null; }
   if (!member) {
@@ -1592,6 +1605,7 @@ module.exports = {
   dmAuthorFor,
   headerRow,
   handleStartSelect,
+  handleStartForUser,
   handleStartConfirm,
   handleStartCancel,
   startConfirmPayload,
