@@ -19,7 +19,9 @@ const {
   visibleRows,
   canMarkContact,
   contactButtonId,
+  modmailButtonId,
   buildContactRows,
+  buildModmailRows,
   trackedPeople,
   PER_PAGE,
   panelPage,
@@ -668,7 +670,8 @@ check('button names and panel names agree, person for person', () => {
   assert.ok(desc.includes('**2.** **Gamma** <@b>'));
   assert.ok(desc.includes('**3.** **haaqo** <@c>'));
   const labels = buildPanelRows(rows, 0).flatMap((r) => r.toJSON().components.map((c) => c.label));
-  assert.deepStrictEqual(labels, ['Fresh', 'Gamma', 'haaqo']);
+  assert.deepStrictEqual(labels, ['Fresh', 'Gamma', 'haaqo', 'Start Modmail', 'Start Modmail', 'Start Modmail'],
+    'the named buttons in panel order, then one Start Modmail per person in the same order');
 });
 
 check('buttonNameOf: the cleaned display name, then the RSN, never the ID', () => {
@@ -828,13 +831,13 @@ check('whoOf: one bracket group per row, the full list, active tagged (Dec 23, 2
   );
 });
 
-check('panel buttons: one page of named buttons plus the checklist Prev/Next row, per card', () => {
+check('panel buttons: one page of named buttons, the Start Modmail row, plus the checklist Prev/Next row, per card', () => {
   const rows = bigRows();
   // The Reminders card pages the stage view alone (20 people, 4
   // pages); its page buttons carry the card's view name.
   const stageView = remindersViewOf(rows);
   const page0 = buildPanelRows(stageView, 0).map((r) => r.toJSON());
-  assert.strictEqual(page0.length, 2); // contact row + nav row
+  assert.strictEqual(page0.length, 3); // contact row + modmail row + nav row
   assert.deepStrictEqual(
     page0[0].components.map((c) => c.custom_id),
     ['remind:contact:na:na0', 'remind:contact:na:na1', 'remind:contact:na:na2', 'remind:contact:na:na3', 'remind:contact:na:na4'],
@@ -845,29 +848,73 @@ check('panel buttons: one page of named buttons plus the checklist Prev/Next row
     page0[0].components.map((c) => c.label),
     ['Mark Contacted', 'Mark Contacted', 'Mark Contacted', 'Mark Contacted', 'Mark Contacted'],
   );
-  const nav0 = page0[1].components;
+  // The modmail row names the same five people in the same order.
+  assert.deepStrictEqual(
+    page0[1].components.map((c) => c.custom_id),
+    ['remind:modmail:na:na0', 'remind:modmail:na:na1', 'remind:modmail:na:na2', 'remind:modmail:na:na3', 'remind:modmail:na:na4'],
+  );
+  assert.deepStrictEqual(
+    page0[1].components.map((c) => c.label),
+    ['Start Modmail', 'Start Modmail', 'Start Modmail', 'Start Modmail', 'Start Modmail'],
+  );
+  const nav0 = page0[2].components;
   assert.strictEqual(nav0[0].custom_id, 'remind:page:reminders:prev');
   assert.strictEqual(nav0[0].disabled, true);
   assert.strictEqual(nav0[1].custom_id, 'remind:page:reminders:next');
   assert.ok(!nav0[1].disabled);
   const lastStage = buildPanelRows(stageView, 3).map((r) => r.toJSON());
-  assert.strictEqual(lastStage[1].components[1].disabled, true); // Next off on the last page
+  assert.strictEqual(lastStage[2].components[1].disabled, true); // Next off on the last page
   // The Gone Quiet card pages its own view alone (7 people, 2
   // pages), with its own view name on the page buttons.
   const gqView = goneQuietViewOf(rows);
   const gqLast = buildPanelRows(gqView, 1, 'gq').map((r) => r.toJSON());
-  assert.strictEqual(gqLast.length, 2);
+  assert.strictEqual(gqLast.length, 3);
   assert.deepStrictEqual(gqLast[0].components.map((c) => c.custom_id), ['remind:contact:gq:q5', 'remind:contact:gq:q6']);
   assert.deepStrictEqual(gqLast[0].components.map((c) => c.label), ['Quiet5', 'Quiet6']);
-  assert.strictEqual(gqLast[1].components[0].custom_id, 'remind:page:gq:prev');
-  assert.strictEqual(gqLast[1].components[1].custom_id, 'remind:page:gq:next');
-  assert.strictEqual(gqLast[1].components[1].disabled, true);
-  assert.ok(!gqLast[1].components[0].disabled);
+  assert.deepStrictEqual(gqLast[1].components.map((c) => c.custom_id), ['remind:modmail:gq:q5', 'remind:modmail:gq:q6']);
+  assert.strictEqual(gqLast[2].components[0].custom_id, 'remind:page:gq:prev');
+  assert.strictEqual(gqLast[2].components[1].custom_id, 'remind:page:gq:next');
+  assert.strictEqual(gqLast[2].components[1].disabled, true);
+  assert.ok(!gqLast[2].components[0].disabled);
   // A one-page list carries no nav row at all.
   const small = buildPanelRows({ notApplied: [{ userId: 'a', stage: 1, since: NOW - DAY }], guests: [], goneQuiet: [] }, 0);
-  assert.strictEqual(small.length, 1);
+  assert.strictEqual(small.length, 2); // contact row + modmail row, no nav
   // No people, no rows.
   assert.deepStrictEqual(buildPanelRows({ notApplied: [], guests: [], goneQuiet: [] }, 0), []);
+});
+
+check('modmail buttons: the id carries kind and userId, the label is uniform, grey, five to a row', () => {
+  assert.strictEqual(modmailButtonId('gq', '42'), 'remind:modmail:gq:42');
+  const people = [
+    { kind: 'na', userId: '1', name: 'Ana' }, { kind: 'na', userId: '2', name: 'Bo' }, { kind: 'guest', userId: '3', name: 'Cy' },
+    { kind: 'guest', userId: '4', name: 'Di' }, { kind: 'guest', userId: '5', name: 'Ed' }, { kind: 'guest', userId: '6', name: 'Fi' },
+  ];
+  const rows = buildModmailRows(people).map((r) => r.toJSON());
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0].components.length, 5);
+  assert.strictEqual(rows[1].components.length, 1);
+  const first = rows[0].components[0];
+  assert.strictEqual(first.custom_id, 'remind:modmail:na:1');
+  // The uniform action label (the Modmail panel's own Start
+  // button's words), never the person's name and never an ID;
+  // grey, and no emoji - the door's own button carries none.
+  assert.strictEqual(first.label, 'Start Modmail');
+  assert.strictEqual(first.style, 2); // ButtonStyle.Secondary
+  assert.strictEqual(first.emoji, undefined);
+  assert.deepStrictEqual(buildModmailRows([]), []);
+});
+
+check('the modmail tap runs the engine staff-start door with the contacted write as its post-open hook', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'reminders', 'reminder-panel.js'), 'utf8');
+  assert.ok(src.includes("if (parts[1] === 'modmail')"), 'the button router carries the modmail branch');
+  assert.ok(src.includes('await handleStartForUser(interaction, userId, {'), 'the tap hands the named person to the standing door');
+  assert.ok(src.includes('onOpen: () => recordModmailContact(interaction.client, kind, userId)'),
+    'the contacted write rides the door as its post-open hook, so a cancelled confirm records nothing');
+  // The door's own staff gate answers for this button: the
+  // panel's owner-only Mark contacted gate must not wrap it.
+  const branch = src.slice(src.indexOf('async function handleModmailButton'));
+  assert.ok(!branch.slice(0, branch.indexOf('\n}')).includes('canMarkContact'),
+    'handleModmailButton never applies the owner-only gate');
 });
 
 check('gone quiet people carry named buttons of their own on their own card', () => {
@@ -879,8 +926,11 @@ check('gone quiet people carry named buttons of their own on their own card', ()
     ],
   };
   const comps = buildPanelRows(goneQuietViewOf(rows), 0, 'gq').flatMap((r) => r.toJSON().components);
-  assert.deepStrictEqual(comps.map((c) => c.custom_id), ['remind:contact:gq:q1', 'remind:contact:gq:q2']);
-  assert.deepStrictEqual(comps.map((c) => c.label), ['Berk', 'Limp']);
+  assert.deepStrictEqual(comps.map((c) => c.custom_id), [
+    'remind:contact:gq:q1', 'remind:contact:gq:q2',
+    'remind:modmail:gq:q1', 'remind:modmail:gq:q2',
+  ]);
+  assert.deepStrictEqual(comps.map((c) => c.label), ['Berk', 'Limp', 'Start Modmail', 'Start Modmail']);
 });
 
 check('trackedPeople includes gone quiet, numbered within their own section', () => {
@@ -1015,8 +1065,10 @@ check('split: page state is independent per view', () => {
   assert.deepStrictEqual(gqP0.goneQuiet.map((e) => e.userId), ['q0', 'q1', 'q2', 'q3', 'q4']);
   const gqButtons = buildPanelRows(gqView, 0, 'gq').map((r) => r.toJSON());
   const stageButtons = buildPanelRows(stageView, 0, 'reminders').map((r) => r.toJSON());
-  assert.strictEqual(gqButtons[1].components[1].custom_id, 'remind:page:gq:next');
-  assert.strictEqual(stageButtons[1].components[1].custom_id, 'remind:page:reminders:next');
+  // The nav row stands last on each card, under the contact row
+  // and the Start Modmail row.
+  assert.strictEqual(gqButtons[2].components[1].custom_id, 'remind:page:gq:next');
+  assert.strictEqual(stageButtons[2].components[1].custom_id, 'remind:page:reminders:next');
 });
 
 check('split: row reasons lead each row on both cards', () => {
