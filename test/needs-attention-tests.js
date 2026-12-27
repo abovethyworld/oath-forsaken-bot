@@ -136,41 +136,41 @@ async function runTests() {
 
     assert.strictEqual(r.applications.available, true);
     assert.strictEqual(r.applications.count, 2, 'decided, in-progress and __decided are not waiting');
-    assert.strictEqual(r.applications.oldestLabel, "Sam Iron's application");
-    assert.strictEqual(r.applications.waited, '2 days');
+    assert.strictEqual(r.applications.oldestLabel, "Sam Iron's Application");
+    assert.strictEqual(r.applications.waited, '2 Days');
     assert.strictEqual(r.applications.url, `https://discord.com/channels/${GUILD}/${config.recruit.applicationsChannelId}`);
     ok('applications: submitted and undecided only; oldest by thread creation; links the applications channel');
 
     assert.strictEqual(r.checklist.count, 3, 'held entries still wait');
-    assert.strictEqual(r.checklist.oldestLabel, 'Rowan Rs (remove CC rank)');
-    assert.strictEqual(r.checklist.waited, '3 days');
+    assert.strictEqual(r.checklist.oldestLabel, 'Rowan Rs (Remove CC Rank)');
+    assert.strictEqual(r.checklist.waited, '3 Days');
     assert.strictEqual(r.checklist.url, `https://discord.com/channels/${GUILD}/${config.ccChecklist.threadId}/${fixtures().checklist.messageId}`);
     ok('checklist: every entry on the list; oldest by filing time; links the recorded panel message');
 
     assert.strictEqual(r.wom.count, 3);
-    assert.strictEqual(r.wom.oldestLabel, 'Sam Iron missing from the group');
-    assert.strictEqual(r.wom.waited, '4 days');
+    assert.strictEqual(r.wom.oldestLabel, 'Sam Iron Missing From The Group');
+    assert.strictEqual(r.wom.waited, '4 Days');
     assert.strictEqual(r.wom.url, `https://discord.com/channels/${GUILD}/${fixtures().wom.threadId}/${fixtures().wom.messageId}`);
     ok('wom: every case on the panel; oldest by first ping; links the recorded panel message');
 
     assert.strictEqual(r.modmail.count, 2);
-    assert.strictEqual(r.modmail.oldestLabel, 'a modmail', 'no cached name: plain words, never the id');
-    assert.strictEqual(r.modmail.waited, '1 day');
+    assert.strictEqual(r.modmail.oldestLabel, 'A Modmail', 'no cached name: plain words, never the id');
+    assert.strictEqual(r.modmail.waited, '1 Day');
     assert.strictEqual(r.modmail.url, `https://discord.com/channels/${GUILD}/${fixtures().modmail.conversations[U5].threadId}`);
     ok('modmail: every open conversation; legacy record timed from its thread; links the oldest thread');
 
     const rp = fixtures().reminderPanel;
     assert.strictEqual(r.reminders.available, true);
     assert.strictEqual(r.reminders.count, 3, 'notApplied + guests');
-    assert.strictEqual(r.reminders.oldestLabel, 'Kit (guest check-in)', 'oldest by earliest since');
-    assert.strictEqual(r.reminders.waited, '15 days');
+    assert.strictEqual(r.reminders.oldestLabel, 'Kit (Guest Check-In)', 'oldest by earliest since');
+    assert.strictEqual(r.reminders.waited, '15 Days');
     assert.strictEqual(r.reminders.url, `https://discord.com/channels/${GUILD}/${rp.threadId}/${rp.messageId}`);
     ok('reminders: everyone on the Reminders panel (not applied + guests); oldest by since; links the Reminders panel');
 
     assert.strictEqual(r.gonequiet.available, true);
     assert.strictEqual(r.gonequiet.count, 2, 'rows with no quiet mark do not count');
     assert.strictEqual(r.gonequiet.oldestLabel, 'Ash (Member)', 'oldest by largest days among counted rows');
-    assert.strictEqual(r.gonequiet.waited, '95 days');
+    assert.strictEqual(r.gonequiet.waited, '95 Days');
     assert.strictEqual(r.gonequiet.url, r.reminders.url);
     ok('gone quiet: rows past a quiet mark only; oldest by largest days; links the Reminders panel');
 
@@ -209,8 +209,8 @@ async function runTests() {
     f.conversations = { conversations: { [T9]: { threadId: T9, userId: U3, door: 'panel', kind: 'report', openedAt: NOW - 3 * DAY } } };
     const r = byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor }));
     assert.strictEqual(r.modmail.count, 3, 'two old-store conversations + one engine conversation');
-    assert.strictEqual(r.modmail.waited, '3 days', 'the engine conversation is the oldest');
-    assert.strictEqual(r.modmail.oldestLabel, 'modmail with Kit');
+    assert.strictEqual(r.modmail.waited, '3 Days', 'the engine conversation is the oldest');
+    assert.strictEqual(r.modmail.oldestLabel, 'Modmail With Kit');
     assert.strictEqual(r.modmail.url, `https://discord.com/channels/${GUILD}/${T9}`, 'links the engine thread');
     // A corrupt engine store makes the queue unavailable, never a false count.
     f.conversations = null;
@@ -241,7 +241,7 @@ async function runTests() {
       process.env.AUDIT_CANARY_USER_ID = U3;
       const r = byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor }));
       assert.strictEqual(r.modmail.count, 1, 'the canary\u2019s legacy and engine conversations do not count');
-      assert.strictEqual(r.modmail.oldestLabel, 'a modmail', 'only the unnamed legacy conversation remains');
+      assert.strictEqual(r.modmail.oldestLabel, 'A Modmail', 'only the unnamed legacy conversation remains');
       delete process.env.AUDIT_CANARY_USER_ID;
       const all = byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor }));
       assert.strictEqual(all.modmail.count, 3, 'no canary configured: every open conversation counts');
@@ -257,8 +257,8 @@ async function runTests() {
     const f = fixtures();
     delete f.modmail.conversations[U5];
     let r = byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor }));
-    assert.strictEqual(r.modmail.oldestLabel, 'modmail with Kit');
-    assert.strictEqual(r.modmail.waited, '6 hours');
+    assert.strictEqual(r.modmail.oldestLabel, 'Modmail With Kit');
+    assert.strictEqual(r.modmail.waited, '6 Hours');
 
     const empty = {
       applications: { [GUILD]: { __decided: {} } },
@@ -291,9 +291,9 @@ async function runTests() {
     nf.reminderRows.notApplied = [{ userId: U5, name: null, rsn: null, since: NOW - DAY, stage: 1 }];
     nf.reminderRows.goneQuiet = [{ userId: U5, standing: 'Member', days: 31, mark: 30 }];
     const nr = byKey(na.computeCounts(nf, { guildId: GUILD, now: NOW, nameFor }));
-    assert.strictEqual(nr.reminders.oldestLabel, 'a member (not applied)');
-    assert.strictEqual(nr.gonequiet.oldestLabel, 'a member (Member)');
-    ok('reminders / gone quiet: no name known reads "a member", never the id');
+    assert.strictEqual(nr.reminders.oldestLabel, 'A Member (Not Applied)');
+    assert.strictEqual(nr.gonequiet.oldestLabel, 'A Member (Member)');
+    ok('reminders / gone quiet: no name known reads "A Member", never the id');
 
     // Against the Reminders panel's REAL row builders (the shapes
     // loadRows returns): the fields this panel reads are the ones
@@ -311,12 +311,12 @@ async function runTests() {
     const rr = byKey(na.computeCounts({ ...fixtures(), reminderRows: realRows }, { guildId: GUILD, now: NOW, nameFor }));
     assert.strictEqual(rr.reminders.count, realRows.notApplied.length + realRows.guests.length);
     assert.strictEqual(rr.reminders.count, 1);
-    assert.strictEqual(rr.reminders.oldestLabel, 'Sam (guest check-in)');
-    assert.strictEqual(rr.reminders.waited, '10 days');
+    assert.strictEqual(rr.reminders.oldestLabel, 'Sam (Guest Check-In)');
+    assert.strictEqual(rr.reminders.waited, '10 Days');
     assert.strictEqual(rr.gonequiet.count, realRows.goneQuiet.length);
     assert.strictEqual(rr.gonequiet.count, 1, 'Kit (9 days) is under every mark');
     assert.strictEqual(rr.gonequiet.oldestLabel, 'Rowan (Member)');
-    assert.strictEqual(rr.gonequiet.waited, `${realRows.goneQuiet[0].days} days`);
+    assert.strictEqual(rr.gonequiet.waited, `${realRows.goneQuiet[0].days} Days`);
     ok('reminders / gone quiet: counts match rows from the real Reminders panel builders');
   }
 
@@ -344,8 +344,8 @@ async function runTests() {
     for (const k of ['applications', 'checklist', 'wom', 'modmail']) assert.strictEqual(gr[k].available, true, k);
     assert.ok(gr.reminders.url && gr.gonequiet.url);
     const gdesc = na.render(Object.values(gr), { now: NOW, guildId: GUILD }).embeds[0].data.description;
-    assert.match(gdesc, /\*\*Reminders:\*\* unavailable/);
-    assert.match(gdesc, /\*\*Gone Quiet:\*\* unavailable/);
+    assert.match(gdesc, /\*\*Reminders:\*\* Unavailable/);
+    assert.match(gdesc, /\*\*Gone Quiet:\*\* Unavailable/);
     // Wrong-shaped rows are unavailable too, never a throw.
     g.reminderRows = { notApplied: 'x', goneQuiet: 5 };
     const wr = byKey(na.computeCounts(g, { guildId: GUILD, now: NOW, nameFor }));
@@ -373,8 +373,8 @@ async function runTests() {
 
     const rendered = na.render(rows, { now: NOW, guildId: GUILD });
     const desc = rendered.embeds[0].data.description;
-    assert.match(desc, /\*\*WOM Sync:\*\* unavailable/);
-    assert.match(desc, /\*\*Applications:\*\* unavailable/);
+    assert.match(desc, /\*\*WOM Sync:\*\* Unavailable/);
+    assert.match(desc, /\*\*Applications:\*\* Unavailable/);
     fs.rmSync(dir, { recursive: true, force: true });
     ok('missing or corrupt store: that line reads "unavailable", no throw, the panel still renders, the file is untouched');
   }
@@ -387,11 +387,11 @@ async function runTests() {
     assert.strictEqual(embed.title, 'Needs Attention');
     const lines = embed.description.split('\n').filter((l) => /^\*\*[^*]+:\*\*/.test(l));
     assert.strictEqual(lines.length, na.QUEUES.length, 'one line per queue');
-    assert.ok(lines.includes("**Applications:** 2 waiting. Oldest: Sam Iron's application, waiting 2 days"), lines.join('\n'));
-    assert.ok(lines.includes('**Modmail:** 2 waiting. Oldest: a modmail, waiting 1 day'), lines.join('\n'));
+    assert.ok(lines.includes("**Applications:** 2 Waiting. Oldest: Sam Iron's Application, Waiting 2 Days"), lines.join('\n'));
+    assert.ok(lines.includes('**Modmail:** 2 Waiting. Oldest: A Modmail, Waiting 1 Day'), lines.join('\n'));
     assert.strictEqual(lines.length, 6, 'six queues');
-    assert.ok(lines.includes('**Reminders:** 3 waiting. Oldest: Kit (guest check-in), waiting 15 days'), lines.join('\n'));
-    assert.ok(lines.includes('**Gone Quiet:** 2 waiting. Oldest: Ash (Member), waiting 95 days'), lines.join('\n'));
+    assert.ok(lines.includes('**Reminders:** 3 Waiting. Oldest: Kit (Guest Check-In), Waiting 15 Days'), lines.join('\n'));
+    assert.ok(lines.includes('**Gone Quiet:** 2 Waiting. Oldest: Ash (Member), Waiting 95 Days'), lines.join('\n'));
     assert.ok(payload.components.length <= 5, 'within Discord\'s five action rows');
 
     const buttons = payload.components.flatMap((row) => row.components.map((c) => c.data));
@@ -500,10 +500,10 @@ async function runTests() {
     assert.deepStrictEqual(fetched, [homeId], 'only the Bot-Commands-Staff channel is touched');
     assert.ok(!fetched.includes(config.ccChecklist.staffChatId));
     const desc1 = sent[0].payload.embeds[0].data.description;
-    assert.match(desc1, /\*\*WOM Sync:\*\* unavailable/, 'the corrupt store reads unavailable');
-    assert.match(desc1, /\*\*CC Rank Checklist:\*\* 3 waiting/);
-    assert.match(desc1, /\*\*Reminders:\*\* 3 waiting/);
-    assert.match(desc1, /\*\*Gone Quiet:\*\* 2 waiting/);
+    assert.match(desc1, /\*\*WOM Sync:\*\* Unavailable/, 'the corrupt store reads unavailable');
+    assert.match(desc1, /\*\*CC Rank Checklist:\*\* 3 Waiting/);
+    assert.match(desc1, /\*\*Reminders:\*\* 3 Waiting/);
+    assert.match(desc1, /\*\*Gone Quiet:\*\* 2 Waiting/);
     assert.deepStrictEqual(sent[0].payload.allowedMentions, { parse: [] });
 
     // A throwing loadRows: Reminders and Gone Quiet unavailable, the rest render.
@@ -512,10 +512,10 @@ async function runTests() {
     assert.strictEqual(loadCalls, 2, 'again exactly one call');
     assert.strictEqual(sent.length, 1, 'second run posts nothing new');
     const desc2 = edits[0].p.embeds[0].data.description;
-    assert.match(desc2, /\*\*Reminders:\*\* unavailable/);
-    assert.match(desc2, /\*\*Gone Quiet:\*\* unavailable/);
-    assert.match(desc2, /\*\*CC Rank Checklist:\*\* 3 waiting/);
-    assert.match(desc2, /\*\*Modmail:\*\* 2 waiting/);
+    assert.match(desc2, /\*\*Reminders:\*\* Unavailable/);
+    assert.match(desc2, /\*\*Gone Quiet:\*\* Unavailable/);
+    assert.match(desc2, /\*\*CC Rank Checklist:\*\* 3 Waiting/);
+    assert.match(desc2, /\*\*Modmail:\*\* 2 Waiting/);
     assert.strictEqual(edits.length, 1, 'it edits in place');
     assert.deepStrictEqual(pins, ['m1'], 'an edit does not re-pin');
 
@@ -609,30 +609,30 @@ async function runTests() {
     const f = fixtures();
     // Plain lines carry the same words as the embed, without markdown.
     assert.deepStrictEqual(
-      na.plainLineFor({ name: 'Applications', available: true, count: 3, oldestLabel: 'Kit', waited: '2 days' }),
-      { name: 'Applications', status: '3 waiting. Oldest: Kit, waiting 2 days' },
+      na.plainLineFor({ name: 'Applications', available: true, count: 3, oldestLabel: 'Kit', waited: '2 Days' }),
+      { name: 'Applications', status: '3 Waiting. Oldest: Kit, Waiting 2 Days' },
     );
     assert.deepStrictEqual(
       na.plainLineFor({ name: 'Modmail', available: true, count: 0, oldestLabel: null, waited: null }),
-      { name: 'Modmail', status: 'nothing waiting' },
+      { name: 'Modmail', status: 'Nothing Waiting' },
     );
     assert.deepStrictEqual(
       na.plainLineFor({ name: 'WOM Sync', available: false, count: null, oldestLabel: null, waited: null }),
-      { name: 'WOM Sync', status: 'unavailable' },
+      { name: 'WOM Sync', status: 'Unavailable' },
     );
     // The card's structured rows: count, oldest and wait travel as
     // separate parts so the card can weight them (Dec 19 rework).
     assert.deepStrictEqual(
-      na.cardRowFor({ name: 'Applications', available: true, count: 3, oldestLabel: 'Kit', waited: '2 days' }),
-      { name: 'Applications', count: 3, countText: '3 waiting', detail: 'Oldest: Kit', waitText: 'waiting 2 days' },
+      na.cardRowFor({ name: 'Applications', available: true, count: 3, oldestLabel: 'Kit', waited: '2 Days' }),
+      { name: 'Applications', count: 3, countText: '3 Waiting', detail: 'Oldest: Kit', waitText: 'Waiting 2 Days' },
     );
     assert.deepStrictEqual(
       na.cardRowFor({ name: 'Modmail', available: true, count: 0, oldestLabel: null, waited: null }),
-      { name: 'Modmail', count: 0, countText: 'nothing waiting', detail: null, waitText: null },
+      { name: 'Modmail', count: 0, countText: 'Nothing Waiting', detail: null, waitText: null },
     );
     assert.deepStrictEqual(
       na.cardRowFor({ name: 'WOM Sync', available: false, count: null, oldestLabel: null, waited: null }),
-      { name: 'WOM Sync', count: null, countText: 'count unavailable', detail: null, waitText: null },
+      { name: 'WOM Sync', count: null, countText: 'Count Unavailable', detail: null, waitText: null },
     );
 
     // The card payload: picture attached, no embed, same buttons.

@@ -52,11 +52,11 @@ function ok(name) { passed += 1; console.log(`ok ${passed} - ${name}`); }
 function queueRows() {
   return [
     { key: 'applications', name: 'Applications', button: 'Applications', available: true, count: 0, oldestLabel: null, oldestAt: null, waited: null, url: 'https://x/1' },
-    { key: 'checklist', name: 'CC Rank Checklist', button: 'CC Checklist', available: true, count: 2, oldestLabel: 'Odin [Bax Da Boy] (to BOTW Winner)', oldestAt: NOW - DAY, waited: '1 day', url: 'https://x/2' },
-    { key: 'wom', name: 'WOM Sync', button: 'WOM Sync', available: true, count: 1, oldestLabel: 'Wolf [Rolitin] left, still in the group', oldestAt: NOW - 15 * HOUR, waited: '15 hours', url: 'https://x/3' },
-    { key: 'modmail', name: 'Modmail', button: 'Modmail', available: true, count: 1, oldestLabel: null, oldestAt: NOW - 13 * HOUR, waited: '13 hours', url: 'https://x/4' },
-    { key: 'reminders', name: 'Reminders', button: 'Reminders', available: true, count: 5, oldestLabel: 'Gamma [Bud Curzon], guest day 14', oldestAt: NOW - 14 * DAY, waited: '14 days', url: 'https://x/5' },
-    { key: 'gonequiet', name: 'Gone Quiet', button: 'Gone Quiet', available: true, count: 4, oldestLabel: 'Huddy [HooliganHud]', oldestAt: NOW - 43 * DAY, waited: '43 days', url: 'https://x/6' },
+    { key: 'checklist', name: 'CC Rank Checklist', button: 'CC Checklist', available: true, count: 2, oldestLabel: 'Odin [Bax Da Boy] (to BOTW Winner)', oldestAt: NOW - DAY, waited: '1 Day', url: 'https://x/2' },
+    { key: 'wom', name: 'WOM Sync', button: 'WOM Sync', available: true, count: 1, oldestLabel: 'Wolf [Rolitin] Left, Still In The Group', oldestAt: NOW - 15 * HOUR, waited: '15 Hours', url: 'https://x/3' },
+    { key: 'modmail', name: 'Modmail', button: 'Modmail', available: true, count: 1, oldestLabel: null, oldestAt: NOW - 13 * HOUR, waited: '13 Hours', url: 'https://x/4' },
+    { key: 'reminders', name: 'Reminders', button: 'Reminders', available: true, count: 5, oldestLabel: 'Gamma [Bud Curzon], guest day 14', oldestAt: NOW - 14 * DAY, waited: '14 Days', url: 'https://x/5' },
+    { key: 'gonequiet', name: 'Gone Quiet', button: 'Gone Quiet', available: true, count: 4, oldestLabel: 'Huddy [HooliganHud]', oldestAt: NOW - 43 * DAY, waited: '43 Days', url: 'https://x/6' },
   ];
 }
 
@@ -82,18 +82,19 @@ async function runTests() {
   // ---- 3. the model -----------------------------------------------------------
   {
     const model = hub.buildModel({ queueRows: queueRows(), now: NOW });
-    assert.strictEqual(model.verdict, '13 things need a person today.');
+    assert.strictEqual(model.total, 13, 'the model totals the waiting count');
+    assert.ok(!('verdict' in model), 'no verdict line rides the model (Dec 27, 2026: the line came off the card)');
     assert.deepStrictEqual(model.startHere,
-      { text: 'Huddy [HooliganHud] has gone quiet. Longest wait on the card.', chip: '43 days' },
+      { text: 'Huddy [HooliganHud] has gone quiet. Longest wait on the card.', chip: '43 Days' },
       'the longest wait leads, as a sentence with its wait');
     assert.strictEqual(model.sections.length, 1, 'the Needs Attention summary is the only section');
     const naSec = model.sections[0];
     assert.strictEqual(naSec.title, 'Needs Attention');
     const apps = naSec.groups[0].entries[0];
-    assert.deepStrictEqual(apps, { name: 'Applications', countText: 'nothing waiting', calm: true }, 'an empty queue shrinks to one calm line');
+    assert.deepStrictEqual(apps, { name: 'Applications', countText: 'Nothing Waiting', calm: true }, 'an empty queue shrinks to one calm line');
     const checklist = naSec.groups[0].entries[1];
-    assert.strictEqual(checklist.countText, '2 waiting');
-    assert.deepStrictEqual(checklist.chip, { text: 'waiting 1 day', tone: 'days' });
+    assert.strictEqual(checklist.countText, '2 Waiting');
+    assert.deepStrictEqual(checklist.chip, { text: 'Waiting 1 Day', tone: 'days' });
     const whole = JSON.stringify(model.sections);
     assert.ok(!ID_LIKE.test(whole), 'no raw Discord ids anywhere on the card');
     // Dec 27, 2026, the hub cards pass: the row holding the longest
@@ -108,11 +109,11 @@ async function runTests() {
   {
     const empty = queueRows().map((r) => ({ ...r, count: 0, oldestLabel: null, oldestAt: null, waited: null }));
     const model = hub.buildModel({ queueRows: empty, now: NOW });
-    assert.strictEqual(model.verdict, hub.TEXT.allClear);
+    assert.strictEqual(model.total, 0);
     assert.strictEqual(model.startHere, null);
     assert.strictEqual(model.sections.length, 1);
     assert.ok(model.sections[0].groups[0].entries.every((e) => e.calm), 'every queue is one calm line');
-    ok('all clear: one calm verdict, no banner, calm summary rows');
+    ok('all clear: no banner, calm summary rows');
   }
 
   // ---- 5. unavailable queue ------------------------------------------------------
@@ -120,11 +121,11 @@ async function runTests() {
     const rows = queueRows();
     rows[4] = { ...rows[4], available: false, count: null };
     const model = hub.buildModel({ queueRows: rows, now: NOW });
-    // The reminders queue could not count: the verdict sums the five
+    // The reminders queue could not count: the total sums the five
     // queues that could (0 + 2 + 1 + 1 + 4 = 8) and the row says so.
-    assert.strictEqual(model.verdict, '8 things need a person today.');
-    assert.strictEqual(model.sections[0].groups[0].entries.find((e) => e.name === 'Reminders').countText, 'count unavailable');
-    ok('failures: an uncountable queue reads plainly and stays out of the verdict');
+    assert.strictEqual(model.total, 8);
+    assert.strictEqual(model.sections[0].groups[0].entries.find((e) => e.name === 'Reminders').countText, 'Count Unavailable');
+    ok('failures: an uncountable queue reads plainly and stays out of the total');
   }
 
   // ---- 6. dashboard only: all six links out front, Refresh ------------------
@@ -204,6 +205,7 @@ async function runTests() {
     const model = hub.buildModel({ queueRows: queueRows(), now: NOW });
     const payload = hub.cardPayload(model, NOW);
     assert.strictEqual(payload.title, 'Staff Hub');
+    assert.ok(!('verdict' in payload), 'the card payload carries no verdict line');
     assert.strictEqual(payload.sections.length, 1);
     const png = Buffer.from([137, 80, 78, 71]);
     const card = await hub.renderCard(model, { now: NOW, guildId: GUILD, fetchCard: async () => png });
@@ -225,13 +227,16 @@ async function runTests() {
     const fbContainer = fallback.components[0].toJSON();
     const text = fbContainer.components.find((c) => c.type === 10);
     assert.ok(text, 'the fallback words stand as container text');
-    assert.match(text.content, /13 things need a person today\./);
+    assert.ok(!text.content.includes('need a person today'), 'the fallback carries no verdict line either');
     // Bug pass, Dec 21, 2026: the queue lines read "[object Object]".
     assert.ok(!text.content.includes('[object'), text.content);
     assert.match(text.content, /^\*\*Applications:\*\* .+$/m);
     const down = queueRows().map((r) => ({ ...r, available: false, count: null, oldestAt: null, waited: null }));
-    assert.strictEqual(hub.buildModel({ queueRows: down, now: NOW }).verdict, hub.TEXT.countsMissing, 'unread queues are never "all clear"');
-    ok('payloads: the card and the fallback both stand in the new style, the model unchanged');
+    const downModel = hub.buildModel({ queueRows: down, now: NOW });
+    assert.strictEqual(downModel.total, 0, 'unread queues add nothing to the total');
+    assert.ok(downModel.sections[0].groups[0].entries.every((e) => e.countText === 'Count Unavailable'),
+      'unread queues say so on their own rows, never under an all-clear');
+    ok('payloads: the card and the fallback both stand in the new style, no verdict line on either');
   }
 
   // ---- 8. refresh button gate -------------------------------------------------------
@@ -562,12 +567,12 @@ async function runTests() {
     const model = hub.buildModel({ queueRows: rows, now: NOW });
     const entries = model.sections[0].groups[0].entries;
     const mm = entries.find((e) => e.name === 'Modmail');
-    assert.strictEqual(mm.countText, '1 waiting', 'an engine conversation counts on the Hub');
-    assert.strictEqual(model.verdict, '1 thing needs a person today.');
-    assert.strictEqual(model.startHere.text, 'modmail with Wren has waited in Modmail. Longest wait on the card.');
+    assert.strictEqual(mm.countText, '1 Waiting', 'an engine conversation counts on the Hub');
+    assert.strictEqual(model.total, 1);
+    assert.strictEqual(model.startHere.text, 'Modmail With Wren has waited in Modmail. Longest wait on the card.');
     const link = rows.find((r) => r.key === 'modmail').url;
     assert.strictEqual(link, `https://discord.com/channels/${GUILD}/${T}`, 'the jump goes to the engine thread');
-    ok('hub: a conversation on the new engine store shows in the Modmail row, the verdict and START HERE');
+    ok('hub: a conversation on the new engine store shows in the Modmail row, the total and START HERE');
   }
 
   // ---- 13. one list: the card rows and the buttons in the same order -------------
@@ -577,8 +582,8 @@ async function runTests() {
     // card and the buttons must both stand in the one surface
     // order regardless.
     const rows = queueRows();
-    rows.push({ key: 'modnotes', name: 'Mod and Notes', button: 'Mod and Notes', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'read or file a staff note', url: 'https://x/7' });
-    rows.push({ key: 'controls', name: 'Staff Controls', button: 'Staff Controls', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'the jobs staff run most, one tap each', url: 'https://x/9' });
+    rows.push({ key: 'modnotes', name: 'Mod and Notes', button: 'Mod and Notes', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'Member Notes', url: 'https://x/7' });
+    rows.push({ key: 'controls', name: 'Staff Controls', button: 'Staff Controls', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'Staff Commands', url: 'https://x/9' });
     const model = hub.buildModel({ queueRows: rows, now: NOW });
     const entries = model.sections[0].groups[0].entries;
     assert.deepStrictEqual(entries.map((e) => e.name),
@@ -588,12 +593,12 @@ async function runTests() {
       ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'controls'],
       'the one ordered list of surfaces');
     const notesEntry = entries.find((e) => e.name === 'Mod and Notes');
-    assert.deepStrictEqual(notesEntry, { name: 'Mod and Notes', countText: 'read or file a staff note', calm: true, plain: true },
+    assert.deepStrictEqual(notesEntry, { name: 'Mod and Notes', countText: 'Member Notes', calm: true, plain: true },
       'the Mod and Notes row stands plain, no number on it');
     const controlsEntry = entries.find((e) => e.name === 'Staff Controls');
-    assert.deepStrictEqual(controlsEntry, { name: 'Staff Controls', countText: 'the jobs staff run most, one tap each', calm: true, plain: true },
+    assert.deepStrictEqual(controlsEntry, { name: 'Staff Controls', countText: 'Staff Commands', calm: true, plain: true },
       'the Staff Controls row carries no count, only the panel lead as its plain line');
-    assert.strictEqual(model.verdict, hub.TEXT.verdict(13), 'the standing count and the plain rows never feed the verdict total');
+    assert.strictEqual(model.total, 13, 'the standing count and the plain rows never feed the total');
     const btnRows = hub.buttonRowsFor(model, GUILD).map((r) => r.toJSON());
     const btns = btnRows
       .flatMap((r) => r.components)
@@ -673,8 +678,8 @@ async function runTests() {
     rows.push({ key: 'modnotes', name: 'Mod and Notes', button: 'Mod and Notes', available: true, standing: true, count: 8, oldestLabel: null, oldestAt: null, waited: null, url: 'https://x/7' });
     const model = hub.buildModel({ queueRows: rows, now: NOW });
     const entry = model.sections[0].groups[0].entries.find((e) => e.name === 'Mod and Notes');
-    assert.strictEqual(entry.countText, '8 notes on file', 'a standing row still renders its count as a calm fact');
-    assert.strictEqual(model.verdict, hub.TEXT.verdict(13), 'a standing count never feeds the verdict total');
+    assert.strictEqual(entry.countText, '8 Notes On File', 'a standing row still renders its count as a calm fact');
+    assert.strictEqual(model.total, 13, 'a standing count never feeds the total');
     ok('standing shape: still renders a count calmly if a surface ever takes it');
   }
 

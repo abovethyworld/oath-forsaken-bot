@@ -156,30 +156,30 @@ const TEXT = {
   panelFooter: 'Messages are anonymous to the member.',
   startButton: 'Start modmail',
   openButton: 'Open modmails',
-  waitingNone: 'No conversations waiting.',
-  waitingUnavailable: 'The waiting count is unavailable right now.',
+  waitingNone: 'No Conversations Waiting.',
+  waitingUnavailable: 'The Waiting Count Is Unavailable Right Now.',
   // The dashboard rebuild (Dec 26, 2026): counts at the top, the
   // waiting list under them, in the Mod-And-Notes dashboard's
   // shape. The counts name exactly what the records prove.
-  dashWaitingNow: (n) => `Waiting now: **${n}**`,
-  dashOpenedWeek: (n) => `Opened in the last 7 days: **${n}**`,
-  dashClosedWeek: (n) => `Closed in the last 7 days: **${n}**`,
+  dashWaitingNow: (n) => `Waiting Now: **${n}**`,
+  dashOpenedWeek: (n) => `Opened In The Last 7 Days: **${n}**`,
+  dashClosedWeek: (n) => `Closed In The Last 7 Days: **${n}**`,
   dashWaitingTitle: 'Waiting',
   dashWaitingLine: (name, lane, waited) => (lane
-    ? `${name} · ${lane} · waiting ${waited}`
-    : `${name} · waiting ${waited}`),
+    ? `${name} · ${lane} · Waiting ${waited}`
+    : `${name} · Waiting ${waited}`),
   // The panel split (Dec 26, 2026, the owner's order "Build both
   // panels that way"): the panel leads with the waiting count as
   // the big number and the week's counts shrink to one small line
   // at the bottom. The small line's short form (the picture's foot
   // has room for one line); the text render keeps the full count
   // lines in the same small line.
-  dashHeroLine: (n) => `# ${n} waiting now`,
-  dashWeekShort: (opened, closed) => `Opened this week: ${opened} · Closed this week: ${closed}`,
-  dashMoreWaiting: (n) => `+${n} more waiting`,
-  cardOpenedWeek: 'opened this week',
-  cardClosedWeek: 'closed this week',
-  staffStarted: 'Staff-started',
+  dashHeroLine: (n) => `# ${n} Waiting Now`,
+  dashWeekShort: (opened, closed) => `Opened This Week: ${opened} · Closed This Week: ${closed}`,
+  dashMoreWaiting: (n) => `+${n} More Waiting`,
+  cardOpenedWeek: 'Opened This Week',
+  cardClosedWeek: 'Closed This Week',
+  staffStarted: 'Staff-Started',
   closeButton: 'Close',
   modalTitle: 'Start modmail',
   pickBody: 'Pick a member below. You confirm the pick, then the thread opens under Modmail.',
@@ -1506,7 +1506,7 @@ function panelPayload(stats) {
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(TEXT.dashHeroLine(stats.waiting)));
     if (stats.list.length) {
       const { shown, more } = displayWaitingList(stats);
-      const lines = shown.map((w) => TEXT.dashWaitingLine(w.name, w.lane, w.waited || 'under an hour'));
+      const lines = shown.map((w) => TEXT.dashWaitingLine(w.name, w.lane, w.waited || 'Under An Hour'));
       if (more > 0) lines.push(TEXT.dashMoreWaiting(more));
       container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
         `**${TEXT.dashWaitingTitle}**\n${lines.join('\n')}`,
@@ -1572,7 +1572,7 @@ function panelCardData(stats) {
       name: w.name,
       sub: w.lane || undefined,
       chip: {
-        text: `waiting ${w.waited || 'under an hour'}`,
+        text: `Waiting ${w.waited || 'Under An Hour'}`,
         tone: staffCard.toneForAge(Date.now() - w.waitingSince),
       },
     }));

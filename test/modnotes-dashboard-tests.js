@@ -283,17 +283,17 @@ async function runTests() {
     const p = dash.dashboardPayload(stats, (id) => names.get(id) || null);
     const texts = contTexts(p);
     assert.strictEqual(texts[0], '## Mod and Notes');
-    assert.ok(texts[1].includes('**Newest notes**'), 'the newest notes lead the card');
-    assert.ok(texts[1].includes('Member One · Warned about caps in clan chat · filed by staffer · '),
+    assert.ok(texts[1].includes('**Newest Notes**'), 'the newest notes lead the card');
+    assert.ok(texts[1].includes('Member One · Warned about caps in clan chat · Filed By staffer · '),
       'newest line: name, first words, who filed it, date');
-    assert.ok(texts[1].includes('filed by AutoMod'), 'an AutoMod filing names its filer too');
+    assert.ok(texts[1].includes('Filed By AutoMod'), 'an AutoMod filing names its filer too');
     assert.ok(texts[1].indexOf('Warned') < texts[1].indexOf('Blocked'), 'newest first inside the list');
     assert.ok(!texts.join('\n').includes('Most notes standing'), 'the standing section gave way');
     const small = texts[texts.length - 1];
     assert.ok(small.startsWith('-# '), 'the totals ride as one small line');
-    assert.ok(small.includes('2 notes on file'), 'the total note count in the small line');
-    assert.ok(small.includes('Notes filed in the last 7 days: **2**'), 'the week count in the small line');
-    assert.ok(small.includes('AutoMod blocks in the last 7 days: **1**'), 'the block count beside it');
+    assert.ok(small.includes('2 Notes On File'), 'the total note count in the small line');
+    assert.ok(small.includes('Notes Filed In The Last 7 Days: **2**'), 'the week count in the small line');
+    assert.ok(small.includes('AutoMod Blocks In The Last 7 Days: **1**'), 'the block count beside it');
     const btns = contRows(p)[0].components;
     assert.deepStrictEqual(btns.map((b) => [b.custom_id, b.label]),
       [['moddash:view', 'View notes'], ['moddash:add', 'Leave a note']],
@@ -434,7 +434,7 @@ async function runTests() {
     assert.ok(modLogDeletes.includes(dash.LEGACY_GUIDE_POST_ID), 'the guide card came down');
     assert.ok(!modLogDeletes.includes(copy.id), 'the note copy below was never touched');
     assert.ok(![...modLogMessages.values()].some((m) => m.type === 6), 'no pin notice left standing');
-    assert.ok(contTexts(dashMsg.payload).join('\n').includes('Notes filed in the last 7 days: **0**'));
+    assert.ok(contTexts(dashMsg.payload).join('\n').includes('Notes Filed In The Last 7 Days: **0**'));
 
     // Second ensure: both stand in order — the dashboard edits in
     // place, no new post of either kind.
@@ -457,7 +457,7 @@ async function runTests() {
     assert.strictEqual(await dash.refreshDashboard(client), true);
     assert.strictEqual(modLogEdits.length, editsAfterSeed + 1, 'the add re-rendered the card');
     assert.ok(contTexts(modLogEdits[modLogEdits.length - 1].payload).join('\n')
-      .includes('Notes filed in the last 7 days: **1**'), 'the count moved');
+      .includes('Notes Filed In The Last 7 Days: **1**'), 'the count moved');
 
     const after = readNotes();
     notes.removeNote(after, MEMBER_ONE.id, note.id);
@@ -466,7 +466,7 @@ async function runTests() {
     assert.strictEqual(await dash.refreshDashboard(client), true);
     assert.strictEqual(modLogEdits.length, editsBeforeRemove + 1, 'the removal re-rendered the card');
     assert.ok(contTexts(modLogEdits[modLogEdits.length - 1].payload).join('\n')
-      .includes('Notes filed in the last 7 days: **0**'), 'the count moved back');
+      .includes('Notes Filed In The Last 7 Days: **0**'), 'the count moved back');
     ok('standing posts: header posted above a pinned dashboard, guide down, copies untouched, refresh fires on add and remove only when moved');
   }
 
@@ -483,19 +483,19 @@ async function runTests() {
       assert.strictEqual(cd[k], undefined, `no ${k}: no foot line, no legend, no intro, the list leads`);
     }
     assert.strictEqual(cd.sections.length, 1, 'one section: the newest notes lead alone');
-    assert.strictEqual(cd.sections[0].title, 'Newest notes');
+    assert.strictEqual(cd.sections[0].title, 'Newest Notes');
     const row = cd.sections[0].rows[0];
     assert.strictEqual(row.name, 'Member One');
     assert.strictEqual(row.sub, 'Warned about caps in clan chat', 'the note itself on its own line');
-    assert.ok(/^filed by staffer · [A-Z][a-z]{2} \d{1,2}$/.test(row.side),
+    assert.ok(/^Filed By staffer · [A-Z][a-z]{2} \d{1,2}$/.test(row.side),
       `who filed it and the short day beside the name (got ${row.side})`);
     assert.deepStrictEqual(cd.stats, [
-      { value: '1', label: 'note on file' },
-      { value: '1', label: 'filed this week' },
-      { value: '0', label: 'AutoMod blocks this week' },
+      { value: '1', label: 'Note On File' },
+      { value: '1', label: 'Filed This Week' },
+      { value: '0', label: 'AutoMod Blocks This Week' },
     ], 'the totals close the card as a full-size row');
     const emptyCd = dash.dashboardCardData(dash.computeDashboard(notes.emptyNotes(), NOW), () => null);
-    assert.strictEqual(emptyCd.sections[0].calm, 'Nothing yet.');
+    assert.strictEqual(emptyCd.sections[0].calm, 'Nothing Yet.');
     assert.deepStrictEqual(emptyCd.stats.map((x) => x.value), ['0', '0', '0']);
     ok('picture data: newest rows lead, totals as a full-size closing row');
   }

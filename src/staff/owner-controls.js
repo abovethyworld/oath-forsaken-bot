@@ -92,7 +92,7 @@ const TEXT = {
   // fallback reads it).
   groups: [
     {
-      label: 'Members and ranks',
+      label: 'Members And Ranks',
       lines: [
         "**Set standing** — Set a member's standing by hand: member, guest, Friend of the Clan, or removed.",
         '**Sync seniority** — Assign clan rank roles from join dates.',
@@ -109,7 +109,7 @@ const TEXT = {
       ],
     },
     {
-      label: 'Panels and posts',
+      label: 'Panels And Posts',
       lines: [
         '**Bounty** — Post and run clan bounties.',
         '**Panel text** — Change the wording on a panel or a guide page.',

@@ -90,8 +90,8 @@ test('reminders text fallback: every word of the embed stands as container text'
   assert.strictEqual(text.type, 10, 'first part is a text display');
   const embed = panel.buildEmbed(ROWS, {}, 0).toJSON();
   assert.strictEqual(text.content, `## ${embed.title}\n\n${embed.description}`, 'the words are the embed words, unchanged');
-  assert.ok(text.content.includes('not applied, day 3 check-in'), 'the reason leads the row, in plain words');
-  assert.ok(text.content.includes('guest day 14 check-in'), 'the guest row stands');
+  assert.ok(text.content.includes('Not Applied, Day 3 Check-In'), 'the reason leads the row, in plain words');
+  assert.ok(text.content.includes('Guest Day 14 Check-In'), 'the guest row stands');
   assert.deepStrictEqual(rowButtons(c), expectedButtons(ROWS, 0, 'reminders'), 'the buttons still stand');
 });
 
@@ -100,7 +100,7 @@ test('gone quiet text fallback: the quiet words stand as container text', () => 
   const c = containerOf(payload);
   const embed = panel.buildGoneQuietEmbed(GQ_ROWS, {}, 0).toJSON();
   assert.strictEqual(c.components[0].content, `## ${embed.title}\n\n${embed.description}`);
-  assert.ok(c.components[0].content.includes('quiet 45 days'), 'the quiet row stands');
+  assert.ok(c.components[0].content.includes('Quiet 45 Days'), 'the quiet row stands');
 });
 
 test('empty cards: the all-caught-up words stand, no buttons, no divider, in both forms', () => {
@@ -108,13 +108,13 @@ test('empty cards: the all-caught-up words stand, no buttons, no divider, in bot
     const textPayload = panel.buildPayload(view, null, panel.buildPanelRows(EMPTY, 0, view), embed);
     const c = containerOf(textPayload);
     assert.strictEqual(c.components.length, 1, `${view}: only the text part stands`);
-    assert.ok(c.components[0].content.includes('All caught up.'), `${view}: the empty words stand`);
+    assert.ok(c.components[0].content.includes('All Caught Up.'), `${view}: the empty words stand`);
     const cardPayload = panel.buildPayload(view, [{ name: 'x.png' }], panel.buildPanelRows(EMPTY, 0, view), embed);
     const cc = containerOf(cardPayload);
     assert.strictEqual(cc.components.length, 1, `${view}: only the gallery stands when the list is empty`);
   }
-  assert.ok(panel.buildEmbed(EMPTY, {}, 0).toJSON().description.includes('Nobody is waiting on a check-in.'));
-  assert.ok(panel.buildGoneQuietEmbed(EMPTY, {}, 0).toJSON().description.includes('Nobody is on the quiet list.'));
+  assert.ok(panel.buildEmbed(EMPTY, {}, 0).toJSON().description.includes('Nobody Is Waiting On A Check-In.'));
+  assert.ok(panel.buildGoneQuietEmbed(EMPTY, {}, 0).toJSON().description.includes('Nobody Is On The Quiet List.'));
 });
 
 test('paging: six rows on the reminders card put Prev and Next on the nav row, disabled at the edges', () => {
@@ -235,7 +235,7 @@ test('conversion with the card service down: the replacement still stands in the
     assert.strictEqual(log.sent[1][1].flags, MessageFlags.IsComponentsV2, 'the fallback replacement is new-style too');
     assert.deepStrictEqual(log.sent[1][1].files, [], 'the fallback carries no picture');
     const c = containerOf(log.sent[1][1]);
-    assert.ok(c.components[0].content.includes('Nobody is on the quiet list.'), 'the empty words stand in the frame');
+    assert.ok(c.components[0].content.includes('Nobody Is On The Quiet List.'), 'the empty words stand in the frame');
     assert.strictEqual(c.components.length, 1, 'the empty fallback carries no buttons');
   } finally {
     cardUp = true;
