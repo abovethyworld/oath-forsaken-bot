@@ -585,8 +585,9 @@ function cardRowFor(row) {
 
 function plainLineFor(row) {
   if (!row.available) return { name: row.name, status: 'unavailable' };
-  // A plain row (the hub's RSN Lookup row): no count at all,
-  // only its ready line in the panel's own words.
+  // A plain row (the hub's Mod and Notes and Staff Controls
+  // rows): no count at all, only its ready line in the panel's
+  // own words.
   if (row.plainText) return { name: row.name, status: row.plainText };
   // A standing count, in the dashboard's own words. (No live
   // row takes this shape since the hub's Mod and Notes row went

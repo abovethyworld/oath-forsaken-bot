@@ -35,9 +35,11 @@
 // Reminders, Gone Quiet) lead the first row in the order staff
 // already know, and the less-used queues sit together on the
 // second row with Refresh beside them, so Refresh needs no row
-// of its own. Refresh is unchanged. (The list has since grown to
-// nine surfaces - Mod and Notes, RSN Lookup and Staff Controls
-// joined it - so the two rows now split five and five; see
+// of its own. Refresh is unchanged. (The list has since grown:
+// Mod and Notes and Staff Controls joined it, so the two rows
+// split five and four. RSN Lookup stood on the list for one
+// evening before the owner's correction took it back off the
+// hub; its panel still stands in its own thread. See
 // QUEUE_ORDER below.) A pre-style post cannot take
 // the new style by edit (Discord sets the style at creation), so
 // the first refresh after the conversion deletes the old post and
@@ -76,7 +78,6 @@ const { fetchCard } = require('../cards/showoff');
 const { alertHealth } = require('../bot-health');
 const na = require('./needs-attention');
 const modnotesDashboard = require('./modnotes-dashboard');
-const rsnLookup = require('./rsn-lookup');
 const staffControls = require('./staff-controls');
 
 const TAG = '[staff-hub]';
@@ -98,8 +99,6 @@ const TEXT = {
   refresh: 'Refresh',
   modnotes: 'Mod and Notes',
   modnotesReady: 'read or file a staff note',
-  rsn: 'RSN Lookup',
-  rsnReady: 'type a name or an RSN',
   controls: 'Staff Controls',
   controlsReady: 'the jobs staff run most, one tap each',
   staffOnly: 'That button is for staff only.',
@@ -147,10 +146,10 @@ function buildModel({ queueRows, now }) {
       continue;
     }
     if (row.plainText) {
-      // No count at all (RSN Lookup): the panel waits for a
-      // question, it never holds a queue. One calm line in the
-      // panel's own words; it never feeds the verdict total or
-      // START HERE.
+      // No count at all (the plain rows: Mod and Notes, Staff
+      // Controls): the surface holds no queue. One calm line in
+      // the panel's own words; it never feeds the verdict total
+      // or START HERE.
       queueEntries.push({ name: row.name, countText: row.plainText, calm: true });
       continue;
     }
@@ -227,17 +226,17 @@ function buildModel({ queueRows, now }) {
 // rest sit together on the second row with Refresh at its end
 // as the one control. Every link lands where its button lands
 // today, except Modmail: its link lands on the Modmail channel
-// itself (Dec 26, 2026, see modmailChannelUrl below). RSN Lookup
-// closes the list (Dec 26, 2026, the owner's order: "Rsn look up
-// should be on staff hub"): it stands with the records and
-// lookup tools at the end, after Mod and Notes, before Refresh.
-// Staff Controls closes the list behind RSN Lookup (Dec 26,
-// 2026, the owner's order: "Put staff controls as a button on
-// staff hub"). Nine surfaces plus Refresh make ten buttons, and
-// a Discord row holds five, so the rows now split five and
-// five: the front row takes the first five surfaces, the rest
-// sit on the second row with Refresh at its end.
-const QUEUE_ORDER = ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'rsn', 'controls'];
+// itself (Dec 26, 2026, see modmailChannelUrl below). Staff
+// Controls closes the list after Mod and Notes (Dec 26, 2026,
+// the owner's order: "Put staff controls as a button on staff
+// hub"). RSN Lookup stood between them for one evening before
+// the owner's correction the same night ("take it off the
+// hub"); its panel still stands in its own thread, only the
+// hub entry is gone. Eight surfaces plus Refresh make nine
+// buttons, and a Discord row holds five, so the rows split
+// five and four: the front row takes the first five surfaces,
+// the rest sit on the second row with Refresh at its end.
+const QUEUE_ORDER = ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'controls'];
 const FRONT_ROW_COUNT = 5;
 
 // The Modmail exception (Dec 26, 2026, owner order): the hub's
@@ -404,10 +403,6 @@ const HUB_FEED_STORES = new Set([
   // The dashboard's own record: a reposted Mod-And-Notes
   // dashboard moves the hub's Mod and Notes link, nothing else.
   'modnotes-dashboard',
-  // The RSN Lookup panel's own record: a recreated lookup
-  // thread moves the hub's RSN Lookup link, nothing else (the
-  // Mod and Notes dashboard shape).
-  'rsn-lookup',
   // The Staff Controls panel's own record: a reposted panel
   // moves the hub's Staff Controls link, nothing else.
   'staff-controls-panel',
@@ -450,25 +445,12 @@ function modnotesQueueRow(guildId) {
   };
 }
 
-// The RSN Lookup row (Dec 26, 2026): not a queue either - the
-// panel leads with words and no count ("Type a Discord name or
-// an RSN and the bot answers here"), so the row carries no
-// count, only its ready line in the panel's own words. Its jump
-// destination is read through the lookup module's own door at
-// render time, the Mod and Notes shape.
-function rsnQueueRow(guildId) {
-  return {
-    key: 'rsn', name: TEXT.rsn, button: TEXT.rsn, available: true,
-    count: null, oldestAt: null, oldestLabel: null, waited: null,
-    plainText: TEXT.rsnReady, url: rsnLookup.lookupPostUrl(guildId),
-  };
-}
-
-// The Staff Controls row (Dec 26, 2026): the same plain shape as
-// RSN Lookup - the panel leads with words and no count ("The
-// jobs staff run most, one tap each"), so the row carries no
-// count, only that lead as its plain line. Its jump destination
-// is read through the panel module's own door at render time.
+// The Staff Controls row (Dec 26, 2026): the same plain shape
+// as the Mod and Notes row - the panel leads with words and no
+// count ("The jobs staff run most, one tap each"), so the row
+// carries no count, only that lead as its plain line. Its jump
+// destination is read through the panel module's own door at
+// render time.
 function controlsQueueRow(guildId) {
   return {
     key: 'controls', name: TEXT.controls, button: TEXT.controls, available: true,
@@ -480,7 +462,7 @@ function controlsQueueRow(guildId) {
 // The one read behind the post:
 // every queue's count, oldest wait and jump link, computed the
 // Needs Attention way from the live stores, plus the Mod and
-// Notes, RSN Lookup and Staff Controls plain rows.
+// Notes and Staff Controls plain rows.
 async function computeQueueRows(client, { files = na.FILES, now = Date.now(), loadRows = null } = {}) {
   const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
   if (!guild) return null;
@@ -488,7 +470,6 @@ async function computeQueueRows(client, { files = na.FILES, now = Date.now(), lo
   stores.reminderRows = await na.loadReminderRows(client, loadRows);
   const rows = na.computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
   rows.push(modnotesQueueRow(guild.id));
-  rows.push(rsnQueueRow(guild.id));
   rows.push(controlsQueueRow(guild.id));
   return rows;
 }
@@ -685,7 +666,6 @@ module.exports = {
   QUEUE_ORDER,
   modmailChannelUrl,
   modnotesButton,
-  rsnQueueRow,
   controlsQueueRow,
   toneForAge,
   buildModel,

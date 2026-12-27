@@ -393,6 +393,8 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
   assert.strictEqual(embed.description, [
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     '',
+    "Link an RSN - Links a RuneScape name to a member's Discord. Their active RSN stays the same.",
+    '',
     'Calendar sync - Re-reads the clan Google Calendar and refreshes the Event Calendar post.',
     '',
     'Notes - Add or read staff notes on a member.',
@@ -409,7 +411,7 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
   assert.strictEqual(rows.length, 2);
   assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
-    [['sctl:pool', 'Reload bounties', 1], ['sctl:calendar', 'Calendar sync', 1], ['sctl:notes', 'Notes', 1]]);
+    [['sctl:pool', 'Reload bounties', 1], ['stafflink:open', 'Link an RSN', 4], ['sctl:calendar', 'Calendar sync', 1], ['sctl:notes', 'Notes', 1]]);
   assert.deepStrictEqual(rows[1].components.map((c) => [c.custom_id, c.label, c.style]),
     [['sctl:comproster', 'Comp roster', 1], ['sctl:forceunlink', 'Force unlink', 4], ['m360:open', 'Member 360', 1], ['sctl:transcripts', 'Find a transcript', 1]]);
 });

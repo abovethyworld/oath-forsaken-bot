@@ -437,7 +437,7 @@ matching their printed lines back to the live rows.
 
 ### 11. Staff surfaces
 Panels: Staff Controls (`src/staff/staff-controls.js`, panel record
-`staff-controls-panel`: bounty reload,
+`staff-controls-panel`: bounty reload, RSN link,
 calendar sync, notes, comp roster, force unlink, Member 360,
 transcript finder), Owner Controls (`src/staff/owner-controls.js`, panel
 record `owner-controls-panel`, +
@@ -500,8 +500,7 @@ two cards' visible view (handled names are out of both). Also: /note and `src/st
 Reminders), `src/staff/role-watch.js` (watches hand role moves and lines
 the membership record up behind them), `src/staff/staff-card.js` (shared
 card shaping for the staff thread panels), and `src/staff/staff-link.js`
-(the staff RSN link flow; its Staff Controls panel button came
-off Dec 26, 2026 at the owner's word, the flow itself stands). The staff reply
+(the staff RSN link flow on the Staff Controls panel). The staff reply
 surfaces stand in the new card style (Dec 25, 2026, Surface 8 of the
 card-style run): the Member 360 card and its picker, the RSN Lookup
 standing post (resting and result forms, converted once from the old
@@ -578,21 +577,22 @@ The Staff Hub's second row carries a Mod and Notes link button to
 the dashboard post (its stored id read at render time, the
 channel as the fallback), sequenced after the dashboard's boot
 step; the hub's rows and counts are untouched by it. The second
-row also carries an RSN Lookup link and a Staff Controls link,
-last before Refresh, each read through its own module's door
-(`lookupPostUrl` on the lookup module, `panelPostUrl` on the
+row also carries a Staff Controls link, last before Refresh,
+read through its own module's door (`panelPostUrl` on the
 controls module: the panel post once its ids are stored, the
 thread until then, the parent channel as the fallback); the
-card's RSN Lookup and Staff Controls rows carry no count, only
-their plain lines ("type a name or an RSN"; the controls panel's
-lead, "the jobs staff run most, one tap each"), and never feed
-the verdict. The Mod and Notes row stands plain the same way
+card's Staff Controls row carries no count, only its plain line
+(the controls panel's lead, "the jobs staff run most, one tap
+each"), and never feeds the verdict. An RSN Lookup link stood
+on the hub for one evening before the owner's correction took
+it back off; the lookup panel still stands in its own thread.
+The Mod and Notes row stands plain the same way
 ("read or file a staff note"): it carried the notes-on-file
 total for one evening before the owner ruled the number off the
 hub; the dashboard keeps its own figures, and the hub no longer
 reads the notes store at all. Rows and buttons both build from the one ordered
-surface list in `staff-hub.js` (QUEUE_ORDER). Nine surfaces plus
-Refresh make ten buttons, so the two rows split five and five.
+surface list in `staff-hub.js` (QUEUE_ORDER). Eight surfaces plus
+Refresh make nine buttons, so the two rows split five and four.
 
 ### 12. Community extras
 Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,
