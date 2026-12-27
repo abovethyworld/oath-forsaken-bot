@@ -112,13 +112,10 @@ const {
   MediaGalleryItemBuilder,
   MessageFlags,
   MessageReferenceType,
-  ModalBuilder,
   SectionBuilder,
   SeparatorBuilder,
   SlashCommandBuilder,
   TextDisplayBuilder,
-  TextInputBuilder,
-  TextInputStyle,
   ThumbnailBuilder,
   UserSelectMenuBuilder,
 } = require('discord.js');
@@ -127,10 +124,13 @@ const path = require('node:path');
 const config = require('../config');
 const { atomicWrite, loadJsonSafe, loadJsonPlain, storeExists, addStoreChangeListener } = require('../store');
 const { alertHealth } = require('../bot-health');
-const { isStaff, deleteThreadNotification, clampDesc, labelForTextInput, DAY_MS, messageHasPicture, isCardStyle } = require('../utils');
+const { isStaff, deleteThreadNotification, clampDesc, DAY_MS, messageHasPicture, isCardStyle } = require('../utils');
 // The one thread-add copy and the signed member-facing wording live
 // in the conversation engine (merge session 2, Dec 20, 2026).
 const conversations = require('./conversations');
+// The shared header door (Dec 27, 2026: this panel's own copies of
+// the pin and header helpers folded onto the one home).
+const panelHeader = require('../staff/panel-header');
 
 const TAG = '[modmail]';
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'modmail.json');
@@ -1673,16 +1673,16 @@ function panelIsPicture(messageId, message) {
 // header had to be (re)posted or stands below the panel, so the
 // pair ends every pass in order. The tracked post id lives in
 // the panel shape record (headerPostId), seeded from config's
-// modmail.headerMessageId — the post that stands today.
+// modmail.headerMessageId — the post that stands today. The door
+// itself is the shared one (src/staff/panel-header.js) since
+// Dec 27, 2026; what stays here is this panel's own record of
+// the header's id, and the one standing difference below.
 const HEADER_ART_FILE = path.join(__dirname, '..', '..', 'assets', 'modmail', 'Modmail-Header-v7.png');
 const HEADER_ART_NAME = 'Modmail-Header-v7.png';
 const CONFIG_HEADER_POST_ID = (config.modmail && config.modmail.headerMessageId) || null;
 
 function headerPayload() {
-  return {
-    files: [new AttachmentBuilder(HEADER_ART_FILE, { name: HEADER_ART_NAME })],
-    allowedMentions: { parse: [] },
-  };
+  return panelHeader.headerPayload(HEADER_ART_FILE, HEADER_ART_NAME);
 }
 
 function trackedHeaderPostId() {
@@ -1692,50 +1692,48 @@ function trackedHeaderPostId() {
 // Discord answers every pin with a system post in the channel
 // ("pinned a message to this channel"). The owner's rule (Dec 26,
 // 2026): no pin notice stands. Every pin in this panel door goes
-// through here — the pin lands, then the notice it just caused is
-// deleted in the same pass. Best effort throughout: a notice the
-// sweep cannot reach is untidy, never a reason to fail the door.
+// through the shared door in panel-header.js — the pin lands,
+// then the notice it just caused is deleted in the same pass.
+// Best effort throughout: a notice the sweep cannot reach is
+// untidy, never a reason to fail the door. (This panel's own
+// copy of the helper stood here until Dec 27, 2026; the copy
+// swallowed a failed pin where the shared door logs it — the
+// one wording difference, kept.)
 async function pinAndCleanPinNotice(channel, message, client) {
-  if (!message || typeof message.pin !== 'function') return;
-  await message.pin().catch(() => {});
-  try {
-    const recent = await channel.messages.fetch({ limit: 5 });
-    const list = recent && typeof recent.values === 'function' ? [...recent.values()] : [];
-    const botId = client && client.user && client.user.id;
-    for (const m of list) {
-      if (!m || m.type !== 6) continue; // 6: the pin system post
-      if (botId && (!m.author || m.author.id !== botId)) continue;
-      await m.delete().catch(() => {});
-    }
-  } catch { /* the notice sweep is best effort */ }
+  return panelHeader.pinAndCleanPinNotice(channel, message, client && client.user && client.user.id, TAG);
 }
 
-// Stand the header post: adopted untouched when it is already
-// there (pinned here if a hand unpin dropped the pin), posted
-// from the shipped art when it is proven gone (no tracked id or
-// a 10008). A transient fetch error leaves the pass quiet — the
-// header is skipped, the panel logic below runs as it always
-// has, and nothing is duplicated. Returns { msg, posted }.
+// Stand the header post, through the shared door: adopted
+// untouched when it is already there (pinned there if a hand
+// unpin dropped the pin), posted from the shipped art when it is
+// proven gone (no tracked id or a 10008). Returns { msg, posted }.
+//
+// The one standing difference from the shared door's plain read,
+// kept on purpose: the shared door reads a transient fetch error
+// as { unknown } and its callers leave their panel alone that
+// pass. This panel never did — a transient header fetch skips
+// the header and the panel logic below runs as it always has
+// (the Dec 26, 2026 settled behaviour: the header pass can never
+// block the panel), so an unknown header reads here as no
+// header, and the panel pass carries on. The same carve-out
+// covers a failed header post, which the shared door also reads
+// as unknown: the copy that stood here let the throw end the
+// pass, but the settled read — the header is best-effort, the
+// panel is the kept post — is that the panel carries on.
 async function ensureModmailHeader(parent, client) {
-  const id = trackedHeaderPostId();
-  if (id) {
-    try {
-      const existing = await parent.messages.fetch(id);
-      if (existing) {
-        if (!existing.pinned) await pinAndCleanPinNotice(parent, existing, client);
-        return { msg: existing, posted: false };
-      }
-    } catch (err) {
-      if (!err || err.code !== 10008) {
-        console.error(`${TAG} header fetch failed (transient), stored id kept:`, err && err.message);
-        return { msg: null, posted: false };
-      }
-    }
-  }
-  const sent = await parent.send(headerPayload());
-  savePanelHeaderId(sent.id);
-  await pinAndCleanPinNotice(parent, sent, client);
-  return { msg: sent, posted: true };
+  const state = loadState();
+  const header = await panelHeader.ensurePanelHeader({
+    channel: parent,
+    botId: client && client.user && client.user.id,
+    tag: TAG,
+    artFile: HEADER_ART_FILE,
+    artName: HEADER_ART_NAME,
+    headerPostId: trackedHeaderPostId(),
+    panelPostId: state.panelMessageId || null,
+    recordHeaderPostId: (id) => savePanelHeaderId(id),
+  });
+  if (header.unknown) return { msg: null, posted: false };
+  return { msg: header.msg || null, posted: !!header.posted };
 }
 
 // Boot entry: post the start panel in the Modmail channel; when it already
@@ -1777,10 +1775,7 @@ async function ensureModmailPanel(client, stats) {
   if (state.panelMessageId) {
     try {
       const existing = await parent.messages.fetch(state.panelMessageId);
-      const outOfOrder = !!header.msg
-        && typeof header.msg.createdTimestamp === 'number'
-        && typeof existing.createdTimestamp === 'number'
-        && header.msg.createdTimestamp > existing.createdTimestamp;
+      const outOfOrder = panelHeader.headerBelowPanel(header.msg, existing);
       if (!header.posted && !outOfOrder && isCardStyle(existing)) {
         const payload = await getPayload();
         const hasPicture = !!(payload.files && payload.files.length);
@@ -2049,115 +2044,16 @@ async function handleModmailButton(interaction) {
   }
 }
 
-// DORMANT (Dec 26, 2026): this module's own picker answer and the
-// modal handler below it are the legacy lane's copies and no live
-// route reaches them - index.js sends the modmail:pick select and
-// every modmail modal submit to the conversation engine's start
-// door (handleStartSelect / handleStartModal in conversations.js),
-// and that door no longer shows a form at all. Kept in place under
-// the house rule: archive, never delete.
-//
-// The picker pop-up's answer: the member is already chosen, so the
-// only typing left is the optional first message - a modal holding
-// just that one field, the picked ID riding in its customId.
-async function handleModmailSelect(interaction) {
-  if (!canUse(interaction)) {
-    await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
-    return;
-  }
-  const targetId = interaction.values && interaction.values[0];
-  if (!targetId) return;
-  const msgInput = new TextInputBuilder()
-    .setCustomId('message')
-    .setLabel(TEXT.messageLabel)
-    .setStyle(TextInputStyle.Paragraph)
-    .setRequired(false)
-    .setMaxLength(1900);
-  const modal = new ModalBuilder()
-    .setCustomId(`modmail:start:${targetId}`)
-    .setTitle(TEXT.modalTitle)
-    .addLabelComponents(labelForTextInput(msgInput));
-  await interaction.showModal(modal);
-}
-
-async function handleModmailModal(interaction) {
-  if (!canUse(interaction)) {
-    await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
-    return;
-  }
-  const userId = interaction.customId.split(':')[2];
-  const firstMessage = interaction.fields.getTextInputValue('message');
-  if (!userId) {
-    console.error(`${TAG} start modal submit carried no target id`);
-    await interaction.reply({ content: 'Something went wrong. Try again.', ephemeral: true });
-    return;
-  }
-  let member = null;
-  try { member = await interaction.guild.members.fetch(userId); } catch { member = null; }
-  if (!member) {
-    await interaction.reply({ content: TEXT.badUser, ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  // The first message is optional: with none, the thread just opens
-  // and staff type in it - nothing is sent to the user yet.
-  const hasFirstMessage = !!(firstMessage && firstMessage.trim());
-  if (hasFirstMessage) {
-    try {
-      await relayToUser(interaction.client, userId, firstMessage, { guild: interaction.guild });
-    } catch {
-      await interaction.editReply({ content: TEXT.dmFailed });
-      return;
-    }
-  }
-  const { thread, openFailed } = await openConversation(interaction.client, member.user, 'staff');
-  if (openFailed) {
-    // The staff path gets the same Bot-Health alert the DM path
-    // has had since B-5 (Dec 19, 2026, modmail pass session 2,
-    // class 10) - and the card below says whether the first
-    // message already reached the member, so nobody retries
-    // blind and sends it twice.
-    await alertHealth(interaction.client, `modmail-open-failed:${userId}`, `Modmail: a staff-started thread could not be opened for user ${userId}. ${hasFirstMessage ? 'The first message WAS delivered to the member.' : 'Nothing was sent to the member.'}`).catch(() => {});
-  }
-  let mirror = null;
-  if (hasFirstMessage) {
-    logLine(userId, 'staff', firstMessage);
-    if (thread) {
-      await thread.send({
-        ...buildStaffThreadPayload({
-          staffName: interaction.user.username,
-          staffAvatar: interaction.user.displayAvatarURL(),
-          text: firstMessage,
-        }),
-        allowedMentions: { parse: [] },
-      }).catch(async (err) => {
-        // The mirror of the first message failed silently before
-        // (class 9): the member was DMed and the card claimed
-        // success, but the thread opened without the message.
-        // Post the words as a plain line so the thread holds them.
-        // The card below carries a note saying so (repair pass).
-        console.error(`${TAG} first-message mirror failed for ${userId}:`, err.message);
-        mirror = 'fallback';
-        await thread.send({
-          content: `**${interaction.user.username}:** ${firstMessage}`,
-          allowedMentions: { parse: [] },
-        }).catch((e) => {
-          mirror = 'missing';
-          console.error(`${TAG} first-message mirror fallback failed for ${userId}:`, e.message);
-        });
-      });
-    }
-  }
-  await interaction.editReply({
-    ...buildStartedCardPayload({
-      username: member.user.username,
-      threadId: thread ? thread.id : null,
-      failed: !thread,
-      sentFirst: hasFirstMessage,
-      mirror,
-    }),
-  });
-}
+// This module's own picker answer and first-message form handler
+// (handleModmailSelect / handleModmailModal) stood here, dormant
+// since the pick moved to the conversation engine's start door
+// on Dec 26, 2026. They were boxed on Dec 27, 2026 in
+// src/modmail-archive.js on the archive branch - they had no
+// live route, and keeping them here meant the tests exercised
+// an unrouted twin of the start flow. The live flow is the
+// engine's confirm door (conversations.handleStartSelect /
+// handleStartConfirm); the panel Start button above routes
+// there.
 
 // ---- Message relay ------------------------------------------------------------
 // The failure trio (B-5 pattern, Dec 16, 2026): the member is told
@@ -2449,8 +2345,6 @@ module.exports = {
   pickerPayload,
   buildStartedCard,
   handleModmailButton,
-  handleModmailSelect,
-  handleModmailModal,
   handleModmailMessage,
   openConversation,
   relayFallbackText,
