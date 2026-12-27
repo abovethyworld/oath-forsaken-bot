@@ -231,7 +231,7 @@ const HEADER_ART = {
 };
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
 const HOUSE_RED = 0xA31621; // the hub's frame red (card-style run, Surface 1)
-const STYLE_VERSION = 14; // in the panel signature: a restyle re-renders once (14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
+const STYLE_VERSION = 15; // in the panel signature: a restyle re-renders once (15: the hub cards renderer restyle, Dec 27, 2026; 14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const PER_PAGE = 5; // the CC Rank Checklist panel's page size
 const NOT_APPLIED_STAGES = [1, 3, 7];
