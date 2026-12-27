@@ -252,12 +252,15 @@ test('with a record and no updated line: content is the progress text alone', ()
   assert.strictEqual(after.components, before.components);
 });
 
-test('wiring: hubRender adds the line on the Overview tab only, after the existing content', () => {
+test('wiring: since Dec 26, 2026 the Overview card carries the progress in the picture (the rank band), not as text over it', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'cards', 'showoff.js'), 'utf8');
   const body = src.slice(src.indexOf('async function hubRender('), src.indexOf('async function hubPayload('));
-  assert.ok(body.includes("if ((st.tab || 'overview') === 'overview') return withRankProgress(out, rankProgressForRsn(st.rsn));"));
-  assert.ok(body.indexOf('updatedLineFor(st.rsn)') < body.indexOf('withRankProgress('));
-  assert.strictEqual((src.match(/return withRankProgress\(out/g) || []).length, 1, 'wired in one place only');
+  assert.ok(!body.includes('withRankProgress('), 'hubRender no longer appends the progress text');
+  assert.ok(body.includes('else if (!overview)'), 'the Updated line is kept off the Overview tab');
+  // The text helpers themselves stay put (other surfaces read them);
+  // the band facts and the picture swap have their own test file.
+  assert.ok(src.includes('function rankProgressForRsn('));
+  assert.ok(src.includes('function rankBandForRsn('));
 });
 
 (async () => {

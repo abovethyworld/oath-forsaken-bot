@@ -75,6 +75,11 @@ Stdlib + Pillow. Binds 127.0.0.1:8902; nginx proxies /api/cards/ to it.
                                rows: [{name, status}]}
                                (staff Needs Attention panel; the bot
                                computes the counts, this only draws)
+  POST /api/cards/profile-band {image: base64 PNG, label, count,
+                               fraction, nextLine or null}
+                               (the rank band drawn into a finished
+                               profile card picture; the bot computes
+                               the band facts, this only draws)
 
 Every response is a PNG. Bad input gets a 400 JSON error.
 """
@@ -3130,6 +3135,53 @@ def render_profile(data):
         x = MARGIN + draw.textlength("Driest item:  ", font=f)
         draw.text((x, y + 8), str(data["luckLine"]), font=f, fill=BONE)
     return to_png(img)
+
+def render_profile_band(data):
+    """The rank band drawn into a finished profile card picture
+    (Dec 26, 2026). The site share card file itself is never
+    touched: the bot sends its own copy of the picture plus the
+    band facts its tenure math computed, and this only draws. The
+    band sits in the empty space in the right column under the
+    Top boss line, in the share card's own palette and serif: a
+    "Rank progress" row with the rung count at the right, a drawn
+    bar under it (the Collection log bar's track and fill), and
+    the next-rank line in red under the bar. nextLine null (the
+    top rank) draws no third line. Coordinates are the 1200x630
+    share card's, scaled to whatever picture arrives."""
+    from PIL import Image, ImageDraw
+    raw = base64.b64decode(str(data.get("image") or ""))
+    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    w, h = img.size
+    sx, sy = w / 1200.0, h / 630.0
+    draw = ImageDraw.Draw(img)
+    cream = (243, 239, 235)
+    red = (220, 38, 38)
+    track = (30, 13, 13)
+    fill = (228, 224, 220)
+    x0, x1 = int(435 * sx), int(1160 * sx)
+    row_y = int(465 * sy)
+    label = str(data.get("label") or "Rank progress")
+    count = str(data.get("count") or "")
+    lf = _serif(int(round(31 * sx)))
+    cf = _serif(int(round(31 * sx)), True)
+    draw.text((x0, row_y), label, font=lf, fill=cream)
+    if count:
+        tw = draw.textlength(count, font=cf)
+        draw.text((x1 - tw, row_y), count, font=cf, fill=cream)
+    frac = data.get("fraction")
+    frac = float(frac) if isinstance(frac, (int, float)) else 0.0
+    frac = min(1.0, max(0.0, frac))
+    bar_y0, bar_y1 = int(516 * sy), int(529 * sy)
+    draw.rectangle([x0, bar_y0, x1, bar_y1], fill=track)
+    fw = int(round((x1 - x0) * frac))
+    if fw > 0:
+        draw.rectangle([x0, bar_y0, x0 + fw - 1, bar_y1], fill=fill)
+    nxt = data.get("nextLine")
+    if nxt:
+        nf = _serif(int(round(29 * sx)), True)
+        draw.text((x0, int(543 * sy)), str(nxt), font=nf, fill=red)
+    return to_png(img)
+
 
 def render_clue_summary(data):
     from PIL import Image
@@ -6634,6 +6686,7 @@ ROUTES = {
     "/api/cards/kc": render_kc,
     "/api/cards/clue-summary": render_clue_summary,
     "/api/cards/profile": render_profile,
+    "/api/cards/profile-band": render_profile_band,
     "/api/cards/bounty": render_bounty,
     "/api/cards/clog-total": render_clog_total,
     "/api/cards/clog-page": render_clog_page,

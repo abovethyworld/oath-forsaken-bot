@@ -2379,7 +2379,7 @@ async function profilePayload(rsn, userId) {
     console.error('[profile] site card fetch failed:', e.message);
     return profileTextPayload(PROFILE_SITE_DOWN);
   }
-  if (site) return site;
+  if (site) return bandedSitePayload(rsn, site);
   // No card. A misspelled name has none either: say that first.
   const st = await getStats(rsn).catch(() => null);
   if (st && st.notFound) return profileTextPayload(`Could not find the RuneScape name **${rsn}**. Check the spelling and try again.`);
@@ -5929,9 +5929,12 @@ function hubComparePickerRows(st, userId) {
 }
 
 // ---- Rank progress on the profile (betterment scan item 5, Dec 19, 2026)
-// One line and one bar under the Overview card's text: current rank,
-// time banked, next rank, and the calendar date the member reaches
-// it. The ladder is config.seniorityRanks (the one definition the
+// Current rank, time banked, next rank, and the calendar date the
+// member reaches it. First form (Dec 19, 2026): one line and one
+// bar under the Overview card's text. Since Dec 26, 2026 the card
+// carries it in the picture itself as the rank band (rankBandFacts
+// below); the text helpers stay for the surfaces that still read
+// them. The ladder is config.seniorityRanks (the one definition the
 // seniority sync reads, src/ranks/seniority.js rankForMonths); banked time
 // is the tenure ledger (src/ranks/tenure.js accruedMs), whose leave/rejoin
 // freeze-resume keeps the date honest. A member with no tenure
@@ -6014,9 +6017,9 @@ function rankProgressText(p) {
   return `${line}\n${rankProgressBar(p.fraction)}`;
 }
 
-// The progress text for the person who owns an RSN, or null when no
-// one owns it or they have no tenure record. deps are for tests.
-function rankProgressForRsn(rsn, nowMs = Date.now(), deps = {}) {
+// The progress result for the person who owns an RSN, or null when
+// no one owns it or they have no tenure record. deps are for tests.
+function rankProgressResultForRsn(rsn, nowMs = Date.now(), deps = {}) {
   try {
     const membershipMod = require('../membership');
     const tenure = require('../ranks/tenure');
@@ -6026,9 +6029,79 @@ function rankProgressForRsn(rsn, nowMs = Date.now(), deps = {}) {
     const rec = (deps.getRecord || tenure.getRecord)(owner);
     if (!rec) return null;
     const ladder = deps.ladder || config.seniorityRanks;
-    return rankProgressText(rankProgress(tenure.accruedMs(rec, nowMs), ladder, nowMs));
+    return rankProgress(tenure.accruedMs(rec, nowMs), ladder, nowMs);
   } catch (e) {
-    return null; // never break the card over the progress line
+    return null; // never break the card over the progress read
+  }
+}
+
+// The progress text for the person who owns an RSN, or null when no
+// one owns it or they have no tenure record. deps are for tests.
+function rankProgressForRsn(rsn, nowMs = Date.now(), deps = {}) {
+  return rankProgressText(rankProgressResultForRsn(rsn, nowMs, deps));
+}
+
+// ---- Rank band on the profile picture (Dec 26, 2026) ----------------
+// The same progress, drawn into the card picture itself by the card
+// service (route /profile-band): the count is rung-relative, days
+// served inside the current rung over that rung's own length, in
+// the owner's picked shape ("8 of 30 days to Acolyte"); the bar
+// fills by the rung share; the line under it names the next rank
+// and the date it lands. The top rank has no next: the count names
+// the days at the top rank, the bar stands full, and there is no
+// next line. Facts only here; the service draws.
+function rankBandFacts(p) {
+  if (!p) return null;
+  const cur = rankShortName(p.current.name);
+  if (!p.next) {
+    const days = Math.max(0, Math.floor((p.bankedMs - p.current.minMonths * MONTH_MS) / DAY_MS));
+    return { label: 'Rank progress', count: `${rankPlural(days, 'day')} at ${cur}`, fraction: 1, nextLine: null };
+  }
+  const fromMs = p.current.minMonths * MONTH_MS;
+  const rungDays = Math.round(((p.next.minMonths - p.current.minMonths) * MONTH_MS) / DAY_MS);
+  // Full days served inside the rung, capped one short of the rung
+  // length: the count never reads as a finished rung before the
+  // rank lands (the never-early rule rankNeededWords keeps).
+  const intoDays = Math.min(
+    Math.max(0, Math.floor((p.bankedMs - fromMs) / DAY_MS)),
+    Math.max(0, rungDays - 1),
+  );
+  return {
+    label: 'Rank progress',
+    count: `${intoDays} of ${rankPlural(rungDays, 'day')} to ${rankShortName(p.next.name)}`,
+    fraction: p.fraction,
+    nextLine: `Next rank: ${rankShortName(p.next.name)} · ${rankDateWords(p.reachDate)}`,
+  };
+}
+
+// The band facts for the person who owns an RSN: exactly the
+// members rankProgressForRsn answers for, or null. deps for tests.
+function rankBandForRsn(rsn, nowMs = Date.now(), deps = {}) {
+  return rankBandFacts(rankProgressResultForRsn(rsn, nowMs, deps));
+}
+
+// Draw the rank band into the bot's own copy of the site card
+// picture (the site file itself is never touched: it is also the
+// website's share card). Any failure - no band facts, the service
+// down, bad bytes back - posts the plain picture, the same
+// never-break-the-card rule the text line followed. deps for tests.
+async function bandedSitePayload(rsn, payload, deps = {}) {
+  try {
+    const facts = (deps.bandForRsn || rankBandForRsn)(rsn);
+    if (!facts || !payload || !Array.isArray(payload.files) || !payload.files.length) return payload;
+    const raw = payload.files[0] && payload.files[0].attachment;
+    if (!Buffer.isBuffer(raw) || raw.length < 8 || !raw.subarray(0, 8).equals(PNG_SIGNATURE)) return payload;
+    const card = await (deps.fetchCard || fetchCard)('/profile-band', {
+      image: raw.toString('base64'),
+      label: facts.label,
+      count: facts.count,
+      fraction: facts.fraction,
+      nextLine: facts.nextLine,
+    });
+    if (!card || card.length < 8 || !card.subarray(0, 8).equals(PNG_SIGNATURE)) return payload;
+    return { ...payload, files: [new AttachmentBuilder(card, { name: 'profile.png' })] };
+  } catch (e) {
+    return payload; // never break the card over the band
   }
 }
 
@@ -6063,12 +6136,16 @@ async function hubRender(st, userId) {
   }
   const out = { components: rows.slice(0, 5) };
   if (card.files) out.files = card.files;
+  const overview = (st.tab || 'overview') === 'overview';
   if (card.content) out.content = card.content;
-  else {
+  else if (!overview) {
     const line = updatedLineFor(st.rsn);
     if (line) out.content = line;
   }
-  if ((st.tab || 'overview') === 'overview') return withRankProgress(out, rankProgressForRsn(st.rsn));
+  // Overview carries no loose text over the picture: the Updated
+  // line and the rank progress sentence that rode here moved into
+  // the picture itself as the rank band (Dec 26, 2026). The other
+  // tabs keep their Updated line; their pictures carry no band.
   return out;
 }
 
@@ -6539,4 +6616,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, v2TextFields, v2PictureFields, profileTextPayload, CARD_DOWN_FOOTER, HOUSE_RED, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, hubMsg, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, v2TextFields, v2PictureFields, profileTextPayload, CARD_DOWN_FOOTER, HOUSE_RED, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, rankBandFacts, rankBandForRsn, bandedSitePayload, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, hubMsg, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
