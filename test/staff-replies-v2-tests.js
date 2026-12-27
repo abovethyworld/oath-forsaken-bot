@@ -149,12 +149,13 @@ function fakeOldMessage(id) {
 }
 
 test('rsn lookup refresh: a converted standing post edits in place, nothing sent or deleted', async () => {
-  STATE = { threadId: 'T1', messageId: 'S1' };
+  STATE = { threadId: 'T1', messageId: 'S1', headerPostId: 'H1' };
   const standing = fakeV2Message('S1');
+  const headerMsg = fakeV2Message('H1');
   const sent = [];
   const thread = {
     id: 'T1',
-    messages: { fetch: async () => standing },
+    messages: { fetch: async (id) => (id === 'H1' ? headerMsg : standing) },
     send: async (p) => { sent.push(p); return fakeV2Message('NEW'); },
   };
   await lookup.refreshPanel(thread, STATE);
@@ -162,6 +163,7 @@ test('rsn lookup refresh: a converted standing post edits in place, nothing sent
   containerOf(standing.edits[0]);
   assert.strictEqual(sent.length, 0);
   assert.strictEqual(standing.deleted, false);
+  assert.strictEqual(headerMsg.edits.length, 0, 'the standing header is adopted untouched');
   assert.strictEqual(STATE.messageId, 'S1');
 });
 
@@ -179,8 +181,9 @@ test('rsn lookup refresh: a pre-style standing post is replaced once, pin carrie
   await lookup.refreshPanel(thread, state);
   assert.strictEqual(standing.deleted, true, 'the old post is deleted once');
   assert.strictEqual(standing.edits.length, 0, 'a pre-style post is never edited into the style');
-  assert.strictEqual(sent.length, 1);
-  containerOf(sent[0]);
+  assert.strictEqual(sent.length, 2, 'the header lands first, then the replacement panel under it');
+  assert.strictEqual(sent[0].files[0].name, 'Rsn-Lookup-Header-v1.png', 'the first post is the header, from the shipped art');
+  containerOf(sent[1]);
   assert.strictEqual(replacement.pinCalled, true, 'the replacement takes the pin');
   assert.strictEqual(STATE.messageId, 'NEW1', 'the record points at the new post');
 });
