@@ -278,7 +278,7 @@ async function runTests() {
       assert.ok(row.url, `${row.key} still links somewhere`);
     }
     r = byKey(rows);
-    assert.strictEqual(r.modmail.url, `https://discord.com/channels/${GUILD}/${config.tickets.panelChannelId}`, 'no open conversation: link the Contact Staff channel (merge session 2: new threads live there)');
+    assert.strictEqual(r.modmail.url, `https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`, 'no open conversation: link the Modmail channel (Dec 26, 2026: conversation threads live there)');
     assert.strictEqual(r.checklist.url, `https://discord.com/channels/${GUILD}/${config.ccChecklist.threadId}`, 'no recorded message: link the thread');
     const home = `https://discord.com/channels/${GUILD}/${config.staffControls.parentChannelId}`;
     assert.strictEqual(r.reminders.url, home, 'no Reminders thread recorded: Bot-Commands-Staff');

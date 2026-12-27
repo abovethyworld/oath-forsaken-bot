@@ -64,6 +64,7 @@ const STAFF = config.roles.staff; // [Lord of Chaos, Warmonger, Ritualist, Inqui
 const NO_PING = (config.roles.staffNoPing || []).map(String);
 const PING_ROLES = STAFF.map(String).filter((r) => !NO_PING.includes(r));
 const PANEL_ID = config.tickets.panelChannelId;
+const PARENT_ID = config.modmail.parentChannelId;
 
 // Ordered event log so tests can prove adds land BEFORE the welcome send.
 let events = [];
@@ -97,6 +98,10 @@ const panelChannel = {
   id: PANEL_ID,
   threads: { create: async (o) => { events.push('create'); createOpts.push(o); return thread; } },
 };
+// Since Dec 26, 2026 the engine opens its threads under the Modmail
+// channel; the fake Modmail parent shares the panel channel's thread
+// recorder so a create lands in the same event log either way.
+const modmailChannel = { id: PARENT_ID, threads: panelChannel.threads };
 // The opening ping is the thread's first post; the header follows.
 // Since the card-style run the ping line stands as the first text
 // inside the kind card (the new style forbids a content field
@@ -124,7 +129,7 @@ const pings = () => sentPayloads.filter((p) => pingText(p).startsWith('<@'));
 function makeGuild({ roleMembers = new Map(), allMembers = new Map() } = {}) {
   return {
     id: 'g',
-    channels: { cache: { get: (id) => (id === PANEL_ID ? panelChannel : undefined) } },
+    channels: { cache: { get: (id) => (id === PANEL_ID ? panelChannel : id === PARENT_ID ? modmailChannel : undefined) } },
     roles: {
       cache: {
         get: (roleId) => {
@@ -148,7 +153,7 @@ function makeInteraction(guild, userId = 'creator1', username = 'creator') {
     guild,
     user,
     client: {
-      channels: { fetch: async (id) => { if (id === PANEL_ID) return panelChannel; if (id === 'thread1') return thread; throw Object.assign(new Error('Unknown Channel'), { code: 10003 }); } },
+      channels: { fetch: async (id) => { if (id === PANEL_ID) return panelChannel; if (id === PARENT_ID) return modmailChannel; if (id === 'thread1') return thread; throw Object.assign(new Error('Unknown Channel'), { code: 10003 }); } },
       users: { fetch: async () => user },
       guilds: { cache: { get: () => guild } },
     },
@@ -336,7 +341,7 @@ test('one copy: tickets and modmail both use the engine\'s thread-add and its ex
   assert.deepStrictEqual(adds(), ['owner1'], 'both names add through the one copy (second call sees owner1 already in)');
 });
 
-test('the panel thread: private, not invitable, auto-archives after 7 days, under Contact Staff', async () => {
+test('the panel thread: private, not invitable, auto-archives after 7 days, under Modmail', async () => {
   reset();
   await tickets.handleTicketButton(makeInteraction(makeGuild({})));
   assert.strictEqual(createOpts.length, 1);

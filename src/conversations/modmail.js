@@ -182,7 +182,7 @@ const TEXT = {
   staffStarted: 'Staff-started',
   closeButton: 'Close',
   modalTitle: 'Start modmail',
-  pickBody: 'Pick a member below. You confirm the pick, then the thread opens under Contact Staff.',
+  pickBody: 'Pick a member below. You confirm the pick, then the thread opens under Modmail.',
   pickPlaceholder: 'Pick a member',
   messageLabel: 'First message (optional)',
   // The confirm step that replaced the first-message form at the
@@ -1361,7 +1361,7 @@ function countSystemLines(log, prefix, cutoff) {
 // Pure: tests drive this with fixture stores and logs. nameFor
 // answers a member's display name or null (the row then reads
 // "A member" — never a raw id). The Open modmails target is the
-// longest-waiting conversation's thread, with the Contact Staff
+// longest-waiting conversation's thread, with the Modmail
 // channel as the standing fallback when none are waiting.
 function panelStatsFromRecords({ legacyState, engineState, legacyLog, engineLog, now, nameFor, guildId }) {
   const na = require('../staff/needs-attention');
@@ -1417,8 +1417,8 @@ function panelStatsFromRecords({ legacyState, engineState, legacyLog, engineLog,
     || String(a.threadId).localeCompare(String(b.threadId)));
   const gid = guildId || config.guildId;
   const first = waiting[0];
-  const fallbackChannel = (config.tickets && config.tickets.panelChannelId)
-    || (config.modmail && config.modmail.parentChannelId);
+  const fallbackChannel = (config.modmail && config.modmail.parentChannelId)
+    || (config.tickets && config.tickets.panelChannelId);
   const url = first && first.threadId
     ? `https://discord.com/channels/${gid}/${first.threadId}`
     : (fallbackChannel

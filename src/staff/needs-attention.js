@@ -472,8 +472,9 @@ function computeCounts(stores = {}, opts = {}) {
     },
     modmail: (oldest) => {
       if (oldest && oldest.threadId) return link(guildId, oldest.threadId);
-      // New conversations live under Contact Staff (merge session 2).
-      return link(guildId, (cfg.tickets && cfg.tickets.panelChannelId) || (cfg.modmail && cfg.modmail.parentChannelId));
+      // Conversations live under the Modmail channel (Dec 26, 2026;
+      // before that, under Contact Staff, merge session 2).
+      return link(guildId, (cfg.modmail && cfg.modmail.parentChannelId) || (cfg.tickets && cfg.tickets.panelChannelId));
     },
     reminders: () => reminderPanelUrl(),
     // The thread move (Dec 24, 2026): the Gone Quiet hub button

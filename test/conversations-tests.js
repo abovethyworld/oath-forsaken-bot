@@ -203,7 +203,7 @@ function makeWorld({ users = [] } = {}) {
           if (knobs.createThrows) throw new Error('Missing Permissions (injected)');
           const t = makeThread(`thread${++n}`, id);
           p.created.push(opts);
-          if (id === CONTACT_ID) parentCreated.push(opts);
+          if (id === MODMAIL_PARENT) parentCreated.push(opts);
           return t;
         },
       },
@@ -221,7 +221,7 @@ function makeWorld({ users = [] } = {}) {
     id: GUILD_ID, name: 'Oath Forsaken', iconURL: () => null,
     roles: { cache: new Collection() },
     channels: {
-      cache: new Collection([[CONTACT_ID, contact]]),
+      cache: new Collection([[CONTACT_ID, contact], [MODMAIL_PARENT, modmailParent]]),
       fetch: async (id) => { if (threads.has(id)) return threads.get(id); throw Object.assign(new Error('Unknown Channel'), { code: 10003 }); },
     },
     members: {
@@ -410,18 +410,18 @@ test('signed wording: the built payloads carry the signed strings (panel, cards,
 // ════════════════════════════════════════════════════════════════
 // 2. Doors, one conversation per member
 // ════════════════════════════════════════════════════════════════
-test('panel door: private staff-only thread under Contact Staff, staff roles only in the ping, Doorman never, card carries the kind; member gets the signed opening DM', async () => {
+test('panel door: private staff-only thread under Modmail, staff roles only in the ping, Doorman never, card carries the kind; member gets the signed opening DM', async () => {
   const m = makeUser('300000000000000001', 'fake-ana');
   const w = makeWorld({ users: [m] });
   const i = panelTap(w, m, 'report');
   await tickets.handleTicketButton(i);
-  assert.strictEqual(w.parentCreated.length, 1, 'one thread, under Contact Staff');
+  assert.strictEqual(w.parentCreated.length, 1, 'one thread, under Modmail');
   const opts = w.parentCreated[0];
   assert.strictEqual(opts.type, ChannelType.PrivateThread);
   assert.strictEqual(opts.invitable, false);
   assert.strictEqual(opts.autoArchiveDuration, 10080, 'auto-archives after 7 days');
   const t = w.threads.get('thread1');
-  assert.strictEqual(t.parentId, CONTACT_ID);
+  assert.strictEqual(t.parentId, MODMAIL_PARENT);
   assert.ok(!t.memberSet.has(m.id), 'the member is NOT added to the thread (Dec 20, 2026 ruling)');
   const ping = t.sent[0];
   assert.ok(isPing(ping), 'the first post is the ping');
@@ -920,8 +920,13 @@ test('cutover: an old record whose thread is proven gone never reopens on the ol
   mem.set('modmail.json', { panelMessageId: null, conversations: { [m.id]: { threadId: 'gone1', openedAt: Date.now() - 1000, openedBy: 'user' } } });
   w.knobs.fetchErr.set('gone1', Object.assign(new Error('Unknown Channel'), { code: 10003 }));
   await conversations.handleMessage(dm(w, m, 'anyone there?'));
-  assert.strictEqual(w.modmailParent.created.length, 0, 'nothing opened under the old Modmail channel');
-  assert.strictEqual(w.parentCreated.length, 1, 'the engine opened under Contact Staff');
+  // Since the Dec 26, 2026 move the engine opens under the same
+  // Modmail channel the old lane used, so the parent no longer
+  // tells them apart: the engine's open is the one thread created,
+  // and the old store staying empty (asserted below) proves the
+  // old system opened nothing.
+  assert.strictEqual(w.modmailParent.created.length, 1, 'one thread opened under the Modmail channel');
+  assert.strictEqual(w.parentCreated.length, 1, 'the engine opened under Modmail');
   const t = w.threads.get('thread1');
   assert.deepStrictEqual(relayDescs(t), ['anyone there?']);
   assert.ok(!JSON.stringify(t.sent).includes(`<@&${DOORMAN}>`) || STAFF_ROLES.includes(DOORMAN), 'no Doorman ping');
@@ -1154,7 +1159,7 @@ test('staff-opened: the member gets nothing until the first staff message, which
   };
   await conversations.handleStartModal(modal);
   const t = w.threads.get('thread1');
-  assert.ok(t && t.parentId === CONTACT_ID, 'thread under Contact Staff');
+  assert.ok(t && t.parentId === MODMAIL_PARENT, 'thread under Modmail');
   assert.ok(isPing(t.sent[0]) && t.sent[0].content === PING_ROLES.map((r) => `<@&${r}>`).join(' '), 'same ping rule: staff roles only, minus the no-ping list');
   assert.ok(!t.sent[0].content.includes(m.id) && !t.memberSet.has(m.id), 'the member is neither named nor added');
   assert.ok(isHeader(t.sent[1]));
@@ -1257,7 +1262,7 @@ test('start door: the confirm button opens the thread, sends the member nothing,
   await modmail.handleModmailButton(i);
   assert.strictEqual(i.calls.deferUpdate, 1, 'the confirm card is the message that gets edited');
   const t = w.threads.get('thread1');
-  assert.ok(t && t.parentId === CONTACT_ID, 'the thread opened');
+  assert.ok(t && t.parentId === MODMAIL_PARENT, 'the thread opened under Modmail');
   assert.strictEqual(m.sent.length, 0, 'nothing was sent to the member at open: no first message exists any more');
   assert.strictEqual(convStore()[t.id].door, 'staff');
   assert.ok(partsOf(i.calls.editReply[0]).join(' ').includes('Modmail started with **fake-ole**'), 'the started card answers on the confirm card');
@@ -1466,7 +1471,7 @@ test('R1e: a staff start for a member with an OLD modmail conversation points at
   const edits = [];
   await conversations.handleStartModal(startModal(w, m, 'hello', edits));
   assert.deepStrictEqual(edits, [{ content: `**fake-xia** already has an open conversation: <#oldmm1>` }]);
-  assert.strictEqual(w.parentCreated.length + w.modmailParent.created.length, 0, 'nothing opened');
+  assert.strictEqual(w.modmailParent.created.length, 0, 'nothing opened');
   assert.strictEqual(m.sent.length, 0, 'nothing sent to the member');
   assert.deepStrictEqual(convStore(), {});
   assert.strictEqual(alerts.length, 0);

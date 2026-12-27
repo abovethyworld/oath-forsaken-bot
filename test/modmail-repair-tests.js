@@ -161,7 +161,8 @@ function makeWorld({ targets = [], threadKnobs = {} } = {}) {
   };
   const parent = makeParent(PARENT_ID);
   const notes = makeParent(NOTES_CHANNEL_ID);
-  // Merge session 2: new conversations open under Contact Staff.
+  // Merge session 2 opened new conversations under Contact Staff;
+  // since Dec 26, 2026 they open under the Modmail channel.
   const contact = makeParent(CONTACT_ID);
   const logSends = [];
   const logChannel = { id: LOG_CHANNEL_ID, send: async (p) => { logSends.push(p); return { id: 'logmsg' }; } };
@@ -306,7 +307,7 @@ test('(c) "!" DMs through the real router: a command opens and relays nothing; a
   const member = makeUser('300000000000000203', 'repair-c');
   // Merge session 2: the router hands a member with no old modmail
   // record to the conversation engine, so the unknown "!" opens an
-  // engine thread under Contact Staff (store + log sandboxed too).
+  // engine thread under the Modmail channel (store + log sandboxed too).
   await withFile(STATE_FILE, freshState(), async () => {
     await withFile(LOG_FILE, {}, async () => { await withFile(CONV_FILE, null, async () => { await withFile(CONV_LOG_FILE, null, async () => {
       const world = makeWorld({ targets: [member] });
@@ -323,8 +324,8 @@ test('(c) "!" DMs through the real router: a command opens and relays nothing; a
       // Control: a "!" that is not a command reaches staff - exactly once.
       await deliver(dmMessage(member, world.client, { content: '!help i need a staff member' }));
       assert.strictEqual(kcCalls.length, 3, 'no card command for an unknown !');
-      assert.strictEqual(world.contact.created.length, 1, 'the unknown ! opened one thread (engine, under Contact Staff)');
-      assert.strictEqual(world.parent.created.length, 0, 'nothing new opened under the old Modmail channel');
+      assert.strictEqual(world.parent.created.length, 1, 'the unknown ! opened one thread (engine, under Modmail)');
+      assert.strictEqual(world.contact.created.length, 0, 'nothing opened under Contact Staff');
       assert.deepStrictEqual(relayDescs(world.threads.get('thread1')), ['!help i need a staff member'], 'relayed into the thread exactly once');
       // A guild "!" unknown outside modmail stays ignored.
       const guildMsg = { ...dmMessage(member, world.client, { content: '!nonsense' }), channel: { type: ChannelType.GuildText, id: 'general', isThread: () => false }, guild: world.guild };

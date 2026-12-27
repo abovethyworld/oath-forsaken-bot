@@ -288,7 +288,13 @@ Staff panel door), `src/conversations/modmail.js` (panel door + the legacy lane)
 `src/conversations/transcript-finder.js` (searches both transcript logs). One open
 conversation per person; the member talks in DMs, staff in a private
 thread. Conversations opened before the Dec 20, 2026 merge finish on
-the old modules - a draining lane, not a second system. Every post in
+the old modules - a draining lane, not a second system. Every new
+conversation thread, from every door, opens under the Modmail
+channel (config.modmail.parentChannelId; owner ruling, Dec 26,
+2026: "It should all be put in mod mail at this point"); the
+engine's router tells its threads from the legacy lane's by the
+engine record, not the parent channel, so a thread opened before
+the move under Contact Staff finishes on the engine. Every post in
 the lane stands in Discord's new card style (Components V2, Dec 25,
 2026): the Contact Staff and Modmail panels, the mirrors in both
 directions, the thread header, the kind card, the opening DMs, the
@@ -337,7 +343,7 @@ card-service-down fallback, and a standing text-shape post is
 replaced by a fresh picture post (the shape recorded in
 `data/modmail-panel.json`).
 (the link lands on the longest-waiting conversation's
-thread, the Contact Staff channel when none are waiting). A
+thread, the Modmail channel when none are waiting). A
 store-change refresh off the same door the hub uses — either
 conversation store or either transcript log — keeps it current,
 debounced and signature-guarded. The Start modmail flow lost its

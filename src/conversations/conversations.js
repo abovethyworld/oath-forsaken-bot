@@ -13,6 +13,13 @@
 //   open attempt points the member at the conversation they already
 //   have."
 // - "threads live under the Contact Staff channel"
+// - Dec 26, 2026: "It should all be put in mod mail at this point
+//   and delete all the old threads in contact staff." Supersedes
+//   the line above: conversation threads open under the Modmail
+//   channel (config.modmail.parentChannelId). The router below
+//   tells this engine's threads from the legacy lane's by their
+//   records, not by the parent channel, and a thread opened
+//   before the move under Contact Staff finishes on this engine.
 // - "On open, the thread pings the member and the staff roles.
 //   Doorman is NOT pinged on conversations: Doorman is for joining
 //   applications only." The member half of that ping is superseded
@@ -48,8 +55,8 @@
 // Door 2 is a DM to the bot (no kind; a DM starting with "!" is a
 // card command, never a conversation). Staff can also start one
 // (the Modmail panel's Start button and Member 360's door). Every
-// door opens the same thing: one private thread under the Contact
-// Staff channel (config.tickets.panelChannelId) with the staff added
+// door opens the same thing: one private thread under the Modmail
+// channel (config.modmail.parentChannelId) with the staff added
 // and the member NOT added (they talk to staff through their DMs with
 // the bot, on every door), one record in data/conversations.json keyed by
 // the THREAD id, one close path.
@@ -164,7 +171,7 @@ const KIND_LABEL = { report: 'Report', inquiry: 'Inquiry', claim: 'Claim Reward'
 
 // ---- Config reads -----------------------------------------------------
 function parentChannelId() {
-  return (config.tickets && config.tickets.panelChannelId) || null;
+  return (config.modmail && config.modmail.parentChannelId) || null;
 }
 function logChannelId() {
   return (config.modmail && config.modmail.logChannelId) || null;
@@ -656,7 +663,7 @@ async function openInner(client, user, { door, kind, openedBy, guild }) {
     try { parent = await client.channels.fetch(parentId); } catch { parent = null; }
   }
   if (!parent || !parent.threads) {
-    console.error(`${TAG} Contact Staff channel unavailable (config.tickets.panelChannelId=${parentId})`);
+    console.error(`${TAG} Modmail channel unavailable (config.modmail.parentChannelId=${parentId})`);
     return { openFailed: true, noParent: true };
   }
   let thread;
@@ -1133,9 +1140,18 @@ async function handleMessage(message, opts = {}) {
       return await handleDm(message, opts); // awaited, so a throw lands in the catch below
     }
     if (!message.channel || typeof message.channel.isThread !== 'function' || !message.channel.isThread()) return;
+    // Both lanes' threads stand under the Modmail channel since the
+    // Dec 26, 2026 move, so the parent channel no longer tells them
+    // apart: this engine's record does. A thread with an engine
+    // record routes here wherever it stands (one opened before the
+    // move still stands under Contact Staff and finishes here); a
+    // thread under the Modmail channel with no engine record is the
+    // legacy lane's; a record-less thread under Contact Staff keeps
+    // the engine's door, which reads its record and stands down.
+    if (recordForThread(loadStore(message.client), message.channel.id)) return await handleThreadMessage(message);
     const modmailParent = config.modmail && config.modmail.parentChannelId;
     if (modmailParent && message.channel.parentId === modmailParent) return await m.handleModmailMessage(message, opts);
-    if (message.channel.parentId === parentChannelId()) return await handleThreadMessage(message);
+    if (message.channel.parentId === (config.tickets && config.tickets.panelChannelId)) return await handleThreadMessage(message);
   } catch (err) {
     console.error(`${TAG} message handling failed:`, err.message);
   }

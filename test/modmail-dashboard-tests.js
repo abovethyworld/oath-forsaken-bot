@@ -202,8 +202,8 @@ function statsOf(fx, now = NOW) {
   assert.strictEqual(stats.waiting, 0);
   assert.deepStrictEqual(stats.list, []);
   assert.strictEqual(stats.url,
-    `https://discord.com/channels/${GUILD}/${config.tickets.panelChannelId}`,
-    'none waiting: Open modmails falls back to the Contact Staff channel');
+    `https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`,
+    'none waiting: Open modmails falls back to the Modmail channel');
   const p = modmail.panelPayload(stats);
   const parts = partsOf(p);
   assert.ok(parts.some((t) => t === modmail.TEXT.waitingNone), 'the empty line stands in place of the list');

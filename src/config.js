@@ -62,7 +62,9 @@ for (const panel of config.rolePanels || []) {
   }
 }
 // config.tickets: panelChannelId is the Contact Staff channel (the
-// panel and, since merge session 2, every conversation thread);
+// panel; conversation threads lived there from merge session 2
+// until Dec 26, 2026, when they moved under the Modmail channel,
+// config.modmail.parentChannelId);
 // logChannelId is read by the join log. categoryId was removed on
 // Dec 20, 2026 (merge session 2): nothing read it but this check (the
 // only other mention was the one-shot server setup writer,
