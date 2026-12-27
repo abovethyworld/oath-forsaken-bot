@@ -287,7 +287,7 @@ function dashboardPayload(stats, nameFor) {
 
 function dashboardButtons() {
   return [
-    new ButtonBuilder().setCustomId('moddash:view').setLabel(TEXT.viewButton).setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('moddash:view').setLabel(TEXT.viewButton).setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('moddash:add').setLabel(TEXT.addButton).setStyle(ButtonStyle.Secondary),
   ];
 }

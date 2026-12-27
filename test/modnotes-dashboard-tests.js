@@ -298,7 +298,7 @@ async function runTests() {
     assert.deepStrictEqual(btns.map((b) => [b.custom_id, b.label]),
       [['moddash:view', 'View notes'], ['moddash:add', 'Leave a note']],
       'View notes stands first: looking a person up is the main use');
-    assert.strictEqual(btns[0].style, 1, 'the front job carries the primary style');
+    assert.deepStrictEqual(btns.map((b) => b.style), [2, 2], 'both buttons are grey (the owner\'s colour ruling, Dec 27, 2026)');
     assert.deepStrictEqual(p.allowedMentions, { parse: [] }, 'the card never pings');
     const whole = texts.join('\n');
     assert.ok(!whole.includes(MEMBER_ONE.id) && !whole.includes(AUTHOR.id), 'no raw Discord ids as text');

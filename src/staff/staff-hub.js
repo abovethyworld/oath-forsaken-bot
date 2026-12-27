@@ -340,7 +340,7 @@ function buttonRowsFor(model, guildId) {
     : linkButtonFor(rows.find((row) => row.key === key), guildId));
   const present = QUEUE_ORDER.filter((key) => key === 'modnotes' || rows.some((row) => row.key === key));
   const refreshBtn = new ButtonBuilder()
-    .setCustomId('hub:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Primary);
+    .setCustomId('hub:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Secondary);
   const buttons = [...present.map(buttonFor), refreshBtn];
   const out = [];
   for (let i = 0; i < buttons.length; i += BUTTONS_PER_ROW) {

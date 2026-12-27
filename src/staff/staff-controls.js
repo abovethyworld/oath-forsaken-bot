@@ -227,26 +227,25 @@ function buildButtons(guildId) {
     .setStyle(ButtonStyle.Link).setLabel(TEXT.buttons.lookup)
     .setURL(lookupUrl(guildId) || `https://discord.com/channels/${guildId || config.guildId}`);
   // One button row per card group, in the card's order (hub cards
-  // pass, Dec 27, 2026). The style says what a tap does: grey looks
-  // something up, blue runs a job or opens a form that changes
-  // something, red is the one destructive job (Force unlink). Link
-  // an RSN was red before; it adds a link and removes nothing, so
-  // it takes blue. Every custom id and every door is unchanged.
+  // pass, Dec 27, 2026). Colour ruling (the owner, Dec 27, 2026):
+  // every button is grey, and red stands only on Force unlink, the
+  // one destructive job. RSN Lookup stays a link button. Every
+  // custom id and every door is unchanged.
   return [
     new ActionRowBuilder().addComponents(
       btn('m360:open', TEXT.buttons.member360, ButtonStyle.Secondary),
-      btn('sctl:notes', TEXT.buttons.notes, ButtonStyle.Primary),
+      btn('sctl:notes', TEXT.buttons.notes, ButtonStyle.Secondary),
       btn('sctl:transcripts', TEXT.buttons.transcripts, ButtonStyle.Secondary),
     ),
     new ActionRowBuilder().addComponents(
       lookupBtn,
-      btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Primary),
+      btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Secondary),
       btn('sctl:forceunlink', TEXT.buttons.forceunlink, ButtonStyle.Danger),
     ),
     new ActionRowBuilder().addComponents(
-      btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Primary),
-      btn('sctl:calendar', TEXT.buttons.calendar, ButtonStyle.Primary),
-      btn('sctl:comproster', TEXT.buttons.comproster, ButtonStyle.Primary),
+      btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Secondary),
+      btn('sctl:calendar', TEXT.buttons.calendar, ButtonStyle.Secondary),
+      btn('sctl:comproster', TEXT.buttons.comproster, ButtonStyle.Secondary),
     ),
   ];
 }

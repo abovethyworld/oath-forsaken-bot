@@ -414,12 +414,12 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
   assert.strictEqual(embed.footer, undefined);
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
   assert.strictEqual(rows.length, 3);
-  // Grey looks something up, blue runs a job, red is the one
-  // destructive job; the lookup stays a link.
+  // The owner's colour ruling (Dec 27, 2026): all grey, red only on
+  // Force unlink; the lookup stays a link.
   assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
-    [['m360:open', 'Member 360', 2], ['sctl:notes', 'Notes', 1], ['sctl:transcripts', 'Find a transcript', 2]],
-    [[undefined, 'RSN Lookup', 5], ['stafflink:open', 'Link an RSN', 1], ['sctl:forceunlink', 'Force unlink', 4]],
-    [['sctl:pool', 'Reload bounties', 1], ['sctl:calendar', 'Calendar sync', 1], ['sctl:comproster', 'Comp roster', 1]],
+    [['m360:open', 'Member 360', 2], ['sctl:notes', 'Notes', 2], ['sctl:transcripts', 'Find a transcript', 2]],
+    [[undefined, 'RSN Lookup', 5], ['stafflink:open', 'Link an RSN', 2], ['sctl:forceunlink', 'Force unlink', 4]],
+    [['sctl:pool', 'Reload bounties', 2], ['sctl:calendar', 'Calendar sync', 2], ['sctl:comproster', 'Comp roster', 2]],
   ]);
   assert.ok(rows[1].components[0].url.includes('/channels/'), 'the RSN Lookup button is a channel jump link');
 });
@@ -451,12 +451,12 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
   ].join('\n'));
   assert.strictEqual(embed.footer, undefined);
   // Dec 27, 2026, the hub cards pass: one row per card group, the
-  // same ten ids; grey only looks, blue runs a job.
+  // same ten ids; all grey under the owner's colour ruling.
   const rows = ownerControls.buildButtons().map((r) => r.toJSON());
   assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
-    [['webctl:open', 'Set standing', 1], ['octl:seniority', 'Sync seniority', 1], ['octl:hold', 'Seniority hold', 1], ['octl:quiet', 'Quiet roster', 2]],
+    [['webctl:open', 'Set standing', 2], ['octl:seniority', 'Sync seniority', 2], ['octl:hold', 'Seniority hold', 2], ['octl:quiet', 'Quiet roster', 2]],
     [['octl:status', 'Bot status', 2], ['octl:perms', 'Check permissions', 2], ['octl:applystats', 'Apply stats', 2]],
-    [['octl:bounty', 'Bounty', 1], ['octl:paneltext', 'Panel text', 1], ['octl:panels', 'Repost panels', 1]],
+    [['octl:bounty', 'Bounty', 2], ['octl:paneltext', 'Panel text', 2], ['octl:panels', 'Repost panels', 2]],
   ]);
 });
 test('config: both panels are threaded under their verified parent channels', () => {

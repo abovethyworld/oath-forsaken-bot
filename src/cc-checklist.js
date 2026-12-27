@@ -528,7 +528,7 @@ function buildButtons(entries, page) {
     new ButtonBuilder()
       .setCustomId('cc:clearall')
       .setLabel('Clear All')
-      .setStyle(ButtonStyle.Danger)
+      .setStyle(ButtonStyle.Secondary)
       .setEmoji('🗑️')
   );
   rows.push(navRow);

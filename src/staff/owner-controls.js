@@ -195,15 +195,15 @@ function buildButtons() {
   // One button row per card group, in the card's order (hub cards
   // pass, Dec 27, 2026; before, the rows split three, five and two
   // and did not follow the card: Repost panels stood eighth on the
-  // buttons and tenth on the card). The style says what a tap does:
-  // grey only looks (status, permissions, stats, the quiet roster),
-  // blue runs a job or opens a form that changes something. Every
-  // custom id and every door is unchanged.
+  // buttons and tenth on the card). Colour ruling (the owner, Dec
+  // 27, 2026): every button here is grey; the one red button in the
+  // set is Force unlink on Staff Controls. Every custom id and every
+  // door is unchanged.
   return [
     new ActionRowBuilder().addComponents(
-      btn('webctl:open', TEXT.buttons.standing, ButtonStyle.Primary),
-      btn('octl:seniority', TEXT.buttons.seniority, ButtonStyle.Primary),
-      btn('octl:hold', TEXT.buttons.hold, ButtonStyle.Primary),
+      btn('webctl:open', TEXT.buttons.standing, ButtonStyle.Secondary),
+      btn('octl:seniority', TEXT.buttons.seniority, ButtonStyle.Secondary),
+      btn('octl:hold', TEXT.buttons.hold, ButtonStyle.Secondary),
       btn('octl:quiet', TEXT.buttons.quiet, ButtonStyle.Secondary),
     ),
     new ActionRowBuilder().addComponents(
@@ -212,9 +212,9 @@ function buildButtons() {
       btn('octl:applystats', TEXT.buttons.applystats, ButtonStyle.Secondary),
     ),
     new ActionRowBuilder().addComponents(
-      btn('octl:bounty', TEXT.buttons.bounty, ButtonStyle.Primary),
-      btn('octl:paneltext', TEXT.buttons.paneltext, ButtonStyle.Primary),
-      btn('octl:panels', TEXT.buttons.panels, ButtonStyle.Primary),
+      btn('octl:bounty', TEXT.buttons.bounty, ButtonStyle.Secondary),
+      btn('octl:paneltext', TEXT.buttons.paneltext, ButtonStyle.Secondary),
+      btn('octl:panels', TEXT.buttons.panels, ButtonStyle.Secondary),
     ),
   ];
 }
