@@ -250,7 +250,11 @@ function canUse(interactionOrMember) {
 // this build tickets.js and modmail.js each kept a hand-copied
 // version of this function and of the exclusion list; both now call
 // this one. Best-effort: a failed add is logged and never breaks the
-// open. creatorId (optional) is skipped - the caller adds them.
+// open. creatorId (optional) names one person the caller has already
+// added itself (a thread creator); the skip holds only when that
+// person holds no staff role. A staff holder named there (a staff
+// member whose own conversation this is) stays in the set and is
+// added like any staff (Dec 27, 2026).
 // =====================================================================
 const THREAD_ADD_EXCLUDED_USER_IDS = new Set(
   (config.modmail && Array.isArray(config.modmail.threadAddExcludedUserIds))
@@ -291,7 +295,15 @@ async function ensureStaffInThread(guild, thread, creatorId) {
         });
       }
     }
-    if (creatorId) holderIds.delete(String(creatorId));
+    // The caller-named skip holds only for someone with no staff
+    // role. A staff holder named as the skip (a staff member whose
+    // own conversation this is) is added like any staff, so a
+    // self-modmail includes its owner in the thread (Dec 27, 2026,
+    // narrowing the Dec 20, 2026 member-never-added ruling: that
+    // ruling was written for members generally, and a member with
+    // no staff role is never in this set to begin with, so plain
+    // members stay out exactly as before).
+    if (creatorId && !holderIds.has(String(creatorId))) holderIds.delete(String(creatorId));
     for (const id of THREAD_ADD_EXCLUDED_USER_IDS) holderIds.delete(id);
     if (!holderIds.size) return;
     const fetched = await thread.members.fetch().catch((e) => {
@@ -1182,24 +1194,41 @@ async function handleThreadMessage(message) {
   const rec = openRecordForThread(state, message.channel.id);
   if (!rec) return; // not an engine conversation (an old ticket, or closed)
   const attachments = [...(message.attachments ? message.attachments.values() : [])];
+  const staff = canUse(message.member);
   // The member is never added to the thread (Dec 20, 2026 ruling). If
   // they somehow post in it anyway, nothing relays; it is kept in the
-  // transcript only.
-  if (message.author.id === rec.userId) {
+  // transcript only. The split is by role, not by person (Dec 27,
+  // 2026): a post by someone holding a staff role is a staff reply,
+  // even when the conversation is their own, so a staff member's
+  // self-modmail works from the thread side. Where a person posts
+  // decides the side: their DM messages still arrive as the member's
+  // words (the DM door never reads this split).
+  if (message.author.id === rec.userId && !staff) {
     const words = m.relayText(message.content, attachments) || m.relayFallbackText(message);
     if (words) logLine(rec.userId, rec.threadId, 'user', words);
     return;
   }
-  const staff = canUse(message.member);
   if (!staff) return;
   // Discord adds a person to a private thread when someone who can
   // manage threads mentions them in it. The thread is staff only (Dec
   // 20, 2026 ruling), so a staff line naming the member would let them
-  // read all of it: take them straight back out (Dec 21, 2026).
+  // read all of it: take them straight back out (Dec 21, 2026). The
+  // same role split as the add applies (Dec 27, 2026): a member who
+  // holds a staff role belongs in the thread, so a mention does not
+  // take them out. In a self-conversation the poster and the member
+  // are the same person and the author's own staff test settles it;
+  // for anyone else the named member object rides on the mention.
+  // When neither proves staff, the removal stands.
   const named = message.mentions && message.mentions.users;
   if (named && named.has(rec.userId)) {
-    await message.channel.members.remove(rec.userId)
-      .catch((e) => console.error(`${TAG} could not take the mentioned member out of thread ${rec.threadId}:`, e.message));
+    const namedMember = (message.mentions.members && typeof message.mentions.members.get === 'function')
+      ? message.mentions.members.get(rec.userId)
+      : null;
+    const memberIsStaff = canUse(namedMember) || (message.author.id === rec.userId && staff);
+    if (!memberIsStaff) {
+      await message.channel.members.remove(rec.userId)
+        .catch((e) => console.error(`${TAG} could not take the mentioned member out of thread ${rec.threadId}:`, e.message));
+    }
   }
   // A staff forward in the thread carries to the member's DMs as
   // a true forward (Dec 25, 2026), the same door the member side
