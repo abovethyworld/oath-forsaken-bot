@@ -177,6 +177,8 @@ const TEXT = {
   dashHeroLine: (n) => `# ${n} waiting now`,
   dashWeekShort: (opened, closed) => `Opened this week: ${opened} · Closed this week: ${closed}`,
   dashMoreWaiting: (n) => `+${n} more waiting`,
+  cardOpenedWeek: 'opened this week',
+  cardClosedWeek: 'closed this week',
   staffStarted: 'Staff-started',
   closeButton: 'Close',
   modalTitle: 'Start modmail',
@@ -1545,47 +1547,44 @@ function countLabel(lineFn) {
 
 function panelCardData(stats) {
   const staffCard = require('../staff/staff-card');
-  const sections = [];
-  if (stats) {
-    if (stats.list.length) {
-      const { shown, more } = displayWaitingList(stats);
-      const entries = shown.map((w) => ({
-        name: w.name,
-        facts: w.lane || undefined,
-        chip: {
-          text: `waiting ${w.waited || 'under an hour'}`,
-          tone: staffCard.toneForAge(Date.now() - w.waitingSince),
-        },
-      }));
-      if (more > 0) entries.push({ name: TEXT.dashMoreWaiting(more) });
-      sections.push({ title: TEXT.dashWaitingTitle, groups: [{ entries }] });
-    } else {
-      sections.push({ title: TEXT.dashWaitingTitle, calm: TEXT.waitingNone });
-    }
+  // The improvement pass (Dec 26, 2026): the standing panel layout.
+  // The card carries the title, the counts and the rows, nothing
+  // else: no intro line, no how-it-works, no foot line (the owner:
+  // no tiny text, no instructions on the card). The week's opened
+  // and closed numbers sit in the count band at full size.
+  let section;
+  if (stats && stats.list.length) {
+    const { shown, more } = displayWaitingList(stats);
+    const rows = shown.map((w) => ({
+      name: w.name,
+      sub: w.lane || undefined,
+      chip: {
+        text: `waiting ${w.waited || 'under an hour'}`,
+        tone: staffCard.toneForAge(Date.now() - w.waitingSince),
+      },
+    }));
+    if (more > 0) rows.push({ name: TEXT.dashMoreWaiting(more), more: true });
+    section = { title: TEXT.dashWaitingTitle, rows };
   } else {
-    sections.push({ title: TEXT.dashWaitingTitle, calm: TEXT.waitingUnavailable });
+    section = stats
+      ? { title: TEXT.dashWaitingTitle, calm: TEXT.waitingNone }
+      : { title: TEXT.dashWaitingTitle, calm: TEXT.waitingUnavailable, unread: true };
   }
-  const howLines = TEXT.panelHow.split('\n')
-    .map((l) => l.trim().replace(/^⛧\s*/, ''))
-    .filter(Boolean);
-  sections.push({
-    title: TEXT.panelHowTitle,
-    groups: [{ entries: howLines.map((name) => ({ name })) }],
-  });
   return {
+    layout: 'panel',
     title: TEXT.panelTitle.replace(/⛧/g, '').trim(),
-    verdict: TEXT.panelBody,
-    // The split's lead: the waiting count drawn large (the card
-    // service's hero), so a staffer knows in two seconds whether
-    // someone sits unanswered. No hero on a failed read: the
-    // unavailable line stands instead, never a wrong zero.
+    // The split's lead: the waiting count drawn large, so a staffer
+    // knows in two seconds whether someone sits unanswered. No count
+    // on a failed read: the unavailable line stands instead, never a
+    // wrong zero, and no invented week numbers either.
     hero: stats ? { value: String(stats.waiting), label: countLabel(TEXT.dashWaitingNow) } : undefined,
-    legend: !!(stats && stats.list.length),
-    sections,
-    refreshedText: 'Modmail panel',
-    footer: stats
-      ? `${TEXT.dashWeekShort(stats.openedWeek, stats.closedWeek)} · ${TEXT.panelFooter}`
-      : TEXT.panelFooter,
+    stats: stats
+      ? [
+        { value: String(stats.openedWeek), label: TEXT.cardOpenedWeek },
+        { value: String(stats.closedWeek), label: TEXT.cardClosedWeek },
+      ]
+      : undefined,
+    sections: [section],
   };
 }
 

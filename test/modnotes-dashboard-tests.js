@@ -478,18 +478,26 @@ async function runTests() {
     const stats = dash.computeDashboard(data, NOW);
     const cd = dash.dashboardCardData(stats, (id) => (id === MEMBER_ONE.id ? 'Member One' : null));
     assert.strictEqual(cd.title, 'Mod and Notes');
-    assert.strictEqual(cd.legend, false, 'no wait chips on this card, no legend row');
+    assert.strictEqual(cd.layout, 'panel', 'drawn in the standing panel layout');
+    for (const k of ['footer', 'refreshedText', 'legend', 'verdict', 'hero']) {
+      assert.strictEqual(cd[k], undefined, `no ${k}: no foot line, no legend, no intro, the list leads`);
+    }
     assert.strictEqual(cd.sections.length, 1, 'one section: the newest notes lead alone');
     assert.strictEqual(cd.sections[0].title, 'Newest notes');
-    assert.strictEqual(cd.sections[0].groups[0].entries[0].name, 'Member One');
-    assert.ok(cd.sections[0].groups[0].entries[0].facts.startsWith('Warned about caps in clan chat · filed by staffer · '),
-      'the newest rows: first words, who filed it, and the date under the name');
-    assert.strictEqual(cd.footer, '1 note on file · 1 filed this week · 0 AutoMod blocks this week',
-      'the totals ride in the picture foot as one small line');
+    const row = cd.sections[0].rows[0];
+    assert.strictEqual(row.name, 'Member One');
+    assert.strictEqual(row.sub, 'Warned about caps in clan chat', 'the note itself on its own line');
+    assert.ok(/^filed by staffer · [A-Z][a-z]{2} \d{1,2}$/.test(row.side),
+      `who filed it and the short day beside the name (got ${row.side})`);
+    assert.deepStrictEqual(cd.stats, [
+      { value: '1', label: 'note on file' },
+      { value: '1', label: 'filed this week' },
+      { value: '0', label: 'AutoMod blocks this week' },
+    ], 'the totals close the card as a full-size row');
     const emptyCd = dash.dashboardCardData(dash.computeDashboard(notes.emptyNotes(), NOW), () => null);
     assert.strictEqual(emptyCd.sections[0].calm, 'Nothing yet.');
-    assert.strictEqual(emptyCd.footer, '0 notes on file · 0 filed this week · 0 AutoMod blocks this week');
-    ok('picture data: newest rows lead, totals in the foot — the same words in the card shape');
+    assert.deepStrictEqual(emptyCd.stats.map((x) => x.value), ['0', '0', '0']);
+    ok('picture data: newest rows lead, totals as a full-size closing row');
   }
   {
     resetWorld();

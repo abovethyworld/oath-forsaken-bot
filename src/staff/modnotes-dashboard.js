@@ -130,6 +130,9 @@ const TEXT = {
   // (one line of room).
   totalLine: (n) => `${n} note${n === 1 ? '' : 's'} on file`,
   filedWeekShort: (n) => `${n} filed this week`,
+  cardTotalLabel: (n) => `note${n === 1 ? '' : 's'} on file`,
+  cardWeekLabel: 'filed this week',
+  cardBlocksLabel: (n) => `AutoMod block${n === 1 ? '' : 's'} this week`,
   blocksWeekShort: (n) => `${n} AutoMod block${n === 1 ? '' : 's'} this week`,
   addButton: 'Leave a note',
   viewButton: 'View notes',
@@ -237,6 +240,16 @@ function firstWords(text, max = 60) {
 
 // The notes module's date shape (en-US, Eastern), so a date here
 // reads the same as the same note's date in /note view.
+// The card's note text: room for two lines under the name.
+function cardNoteText(text) {
+  return firstWords(text, 140);
+}
+
+// The card's short day ("Dec 26"), Eastern like noteDate.
+function noteDayShort(at) {
+  return new Date(at).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' });
+}
+
 function noteDate(at) {
   return new Date(at).toLocaleDateString('en-US', { timeZone: 'America/New_York' });
 }
@@ -290,26 +303,29 @@ function dashboardCardData(stats, nameFor) {
     const n = typeof nameFor === 'function' ? nameFor(userId) : null;
     return n || 'A former member';
   };
-  const sections = [];
-  if (stats.newest.length) {
-    sections.push({
+  // The improvement pass (Dec 26, 2026): the standing panel layout.
+  // Each row: the person's name large, who filed it and the day on
+  // the right, the note itself on its own line underneath. The
+  // totals close the card as a full-size row, not a small foot line.
+  const section = stats.newest.length
+    ? {
       title: TEXT.newestTitle,
-      groups: [{
-        entries: stats.newest.map(({ userId, note }) => ({
-          name: name(userId),
-          facts: `${firstWords(note.text)} · filed by ${note.authorTag || 'unknown'} · ${noteDate(note.at)}`,
-        })),
-      }],
-    });
-  } else {
-    sections.push({ title: TEXT.newestTitle, calm: TEXT.newestEmpty });
-  }
+      rows: stats.newest.map(({ userId, note }) => ({
+        name: name(userId),
+        side: `filed by ${note.authorTag || 'unknown'} · ${noteDayShort(note.at)}`,
+        sub: cardNoteText(note.text),
+      })),
+    }
+    : { title: TEXT.newestTitle, calm: TEXT.newestEmpty };
   return {
+    layout: 'panel',
     title: TEXT.title,
-    legend: false,
-    sections,
-    refreshedText: 'Mod and Notes dashboard',
-    footer: `${TEXT.totalLine(stats.total)} · ${TEXT.filedWeekShort(stats.weekNotes)} · ${TEXT.blocksWeekShort(stats.weekBlocks)}`,
+    sections: [section],
+    stats: [
+      { value: String(stats.total), label: TEXT.cardTotalLabel(stats.total) },
+      { value: String(stats.weekNotes), label: TEXT.cardWeekLabel },
+      { value: String(stats.weekBlocks), label: TEXT.cardBlocksLabel(stats.weekBlocks) },
+    ],
   };
 }
 
@@ -344,7 +360,7 @@ function dashboardSig(stats, names) {
     b: stats.weekBlocks,
     newest: stats.newest.map(({ userId, note }) => [
       note.id, userId, names.get(userId) || null,
-      note.authorTag || null, firstWords(note.text),
+      note.authorTag || null, cardNoteText(note.text),
     ]),
   });
 }

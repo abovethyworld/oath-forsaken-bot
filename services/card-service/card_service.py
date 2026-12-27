@@ -4848,6 +4848,200 @@ def _hub_entry(draw, x, y, w, e, lines, img=None):
     return y + h + 10
 
 
+# =====================================================================
+# STANDING PANEL LAYOUT (Dec 26, 2026, the panels improvement pass):
+# the Modmail panel and the Mod-And-Notes dashboard. Payloads that
+# carry layout: "panel" draw here; every other staff card keeps the
+# hub layout below untouched. The owner's rules for these two:
+# no text smaller than the row text, no instruction lines, no foot
+# line, no dead space, the person's name the biggest and brightest
+# thing on its row. Modmail is the inbox (a count band leads);
+# Notes is the record (the rows lead, the totals close the card as
+# a proper row at the same size).
+#
+# Payload: {layout: "panel", title,
+#           hero?: {value, label},          the count band
+#           stats?: [{value, label}],       in the count band when
+#                                           there is a hero, else a
+#                                           totals row under the list
+#           sections: [{title, rows: [{name, side?, sub?, chip?,
+#                       more?}]} | {title, calm}]}
+# =====================================================================
+
+PANEL_ROW = 25          # the row text size: the floor for every word
+PANEL_NAME = 34         # names: the biggest, brightest thing on a row
+PANEL_STAT = 46         # stat numbers in the count band / totals row
+
+
+def _panel_fit(draw, text, font, width):
+    text = str(text or "")
+    if draw.textlength(text, font=font) <= width:
+        return text
+    while text and draw.textlength(text + "\u2026", font=font) > width:
+        text = text[:-1]
+    return text.rstrip() + "\u2026"
+
+
+def _panel_row_layout(probe, row, cw):
+    """(sub_lines, height) for one panel row."""
+    if row.get("more"):
+        return [], 60
+    sub = str(row.get("sub") or "")
+    lines = _wrap(probe, sub, _serif(PANEL_ROW), cw - 40, lines=2) if sub else []
+    return lines, 16 + 40 + (len(lines) * 32 + 4 if lines else 0) + 14
+
+
+def _panel_stat_cells(draw, x0, x1, y, h, stats, align_right=False):
+    """Stat cells (number over its label) split across x0..x1 with a
+    thin divider between them, vertically centred in the band."""
+    if not stats:
+        return
+    f_v = _sans(PANEL_STAT, True)
+    f_l = _sans(PANEL_ROW)
+    n = len(stats)
+    cell_w = (x1 - x0) / n
+    block_h = PANEL_STAT + 8 + PANEL_ROW + 4
+    ty = y + (h - block_h) / 2 - 4
+    for i, st in enumerate(stats):
+        cx = x0 + i * cell_w
+        if i:
+            draw.line([cx, y + 20, cx, y + h - 20], fill=BLOCK_EDGE, width=2)
+        label = _panel_fit(draw, st.get("label"), f_l, cell_w - 44)
+        draw.text((cx + 24, ty), str(st.get("value") or "0"), font=f_v, fill=BONE)
+        draw.text((cx + 24, ty + PANEL_STAT + 10), label, font=f_l, fill=DIM)
+
+
+def _render_panel(data):
+    sections = data.get("sections") or []
+    cw = W - 2 * MARGIN
+    probe = base_canvas(height=10, panel=False)[1]
+    hero = data.get("hero") if isinstance(data.get("hero"), dict) else None
+    stats = [s for s in (data.get("stats") or []) if isinstance(s, dict)]
+    HERO_H = 156
+    FOOT_H = 112
+    # Layout pass.
+    y0 = 196
+    h = y0
+    if hero:
+        h += HERO_H + 26
+    laid = []
+    for sec in sections:
+        rows = []
+        if sec.get("calm"):
+            sh = 50 + 66 + 10
+        else:
+            sh = 50
+            for r in sec.get("rows") or []:
+                lines, rh = _panel_row_layout(probe, r, cw)
+                rows.append((r, lines, rh))
+                sh += rh + 10
+        laid.append((sec, rows))
+        h += sh
+    if stats and not hero:
+        h += 6 + FOOT_H + 10
+    height = h - 10 + 44
+    img, draw = base_canvas(height=height, panel=False)
+    draw.text((MARGIN, 118), str(data.get("title") or ""),
+              font=_display(56), fill=RED_HI)
+    y = y0
+    if hero:
+        # The count band: the inbox's lead. A red edge on the left,
+        # the count huge, its label in red caps beside it, the
+        # week's numbers at full size on the right.
+        draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + HERO_H], radius=10,
+                               fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
+        value = str(hero.get("value") or "0")
+        f_val = _display(150)
+        bb = draw.textbbox((0, 0), value, font=f_val)
+        vx = MARGIN + 36
+        vy = y + (HERO_H - (bb[3] - bb[1])) / 2 - bb[1]
+        draw.text((vx, vy), value, font=f_val, fill=BONE)
+        label = str(hero.get("label") or "").upper()
+        f_lab = _sans(32, True)
+        lx = vx + (bb[2] - bb[0]) + 30
+        stats_w = 0
+        if stats:
+            # Each cell as wide as its widest word plus padding, so a
+            # label never clips; the count keeps the left of the band.
+            f_l = _sans(PANEL_ROW)
+            f_v = _sans(PANEL_STAT, True)
+            cell = max(max(draw.textlength(str(st.get("label") or ""), font=f_l),
+                           draw.textlength(str(st.get("value") or ""), font=f_v))
+                       for st in stats) + 52
+            stats_w = min(cw * 0.58, cell * len(stats))
+        label = _panel_fit(draw, label, f_lab, MARGIN + cw - stats_w - lx - 20)
+        draw.text((lx, y + HERO_H / 2 - 20), label, font=f_lab, fill=RED_HI)
+        if stats:
+            sx0 = MARGIN + cw - stats_w
+            draw.line([sx0, y + 20, sx0, y + HERO_H - 20], fill=BLOCK_EDGE, width=2)
+            _panel_stat_cells(draw, sx0, MARGIN + cw, y, HERO_H, stats)
+        y += HERO_H + 26
+    f_sec = _sans(PANEL_ROW, True)
+    f_name = _sans(PANEL_NAME, True)
+    f_row = _sans(PANEL_ROW)
+    f_chip = _sans(PANEL_ROW, True)
+    f_sub = _serif(PANEL_ROW)
+    for sec, rows in laid:
+        draw.text((MARGIN, y), str(sec.get("title") or "").upper(), font=f_sec, fill=BONE)
+        y += 34
+        draw.line([MARGIN, y, MARGIN + cw, y], fill=RED, width=3)
+        y += 16
+        if sec.get("calm"):
+            draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + 66], radius=8,
+                                   fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
+            # The tick means all clear; a failed read (unread: true)
+            # draws its line without one.
+            tx0 = MARGIN + 20
+            if not sec.get("unread"):
+                draw.line([MARGIN + 20, y + 33, MARGIN + 27, y + 41], fill=DIM, width=3)
+                draw.line([MARGIN + 27, y + 41, MARGIN + 40, y + 24], fill=DIM, width=3)
+                tx0 = MARGIN + 54
+            draw.text((tx0, y + 18),
+                      _panel_fit(draw, sec["calm"], f_chip, MARGIN + cw - 20 - tx0),
+                      font=f_chip, fill=DIM)
+            y += 66 + 10
+            continue
+        for r, lines, rh in rows:
+            x = MARGIN
+            draw.rounded_rectangle([x, y, x + cw, y + rh], radius=8,
+                                   fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
+            if r.get("more"):
+                draw.text((x + 20, y + 16), _panel_fit(draw, r.get("name"), f_chip, cw - 40),
+                          font=f_chip, fill=DIM)
+                y += rh + 10
+                continue
+            right_w = 0
+            chip = r.get("chip") if isinstance(r.get("chip"), dict) else None
+            side = str(r.get("side") or "")
+            if chip and chip.get("text"):
+                ctext = _panel_fit(draw, chip["text"], f_chip, cw * 0.45)
+                bg, tx = TONE_CHIPS.get(str(chip.get("tone") or "none"), TONE_CHIPS["none"])
+                tw = draw.textlength(ctext, font=f_chip) + 28
+                draw.rounded_rectangle([x + cw - 18 - tw, y + 16, x + cw - 18, y + 56],
+                                       radius=20, fill=bg)
+                draw.text((x + cw - 18 - tw + 14, y + 22), ctext, font=f_chip, fill=tx)
+                right_w = tw + 18
+            elif side:
+                stext = _panel_fit(draw, side, f_row, cw * 0.45)
+                tw = draw.textlength(stext, font=f_row)
+                draw.text((x + cw - 20 - tw, y + 24), stext, font=f_row, fill=DIM)
+                right_w = tw + 20
+            name = _panel_fit(draw, r.get("name"), f_name, cw - 40 - right_w - 20)
+            draw.text((x + 20, y + 15), name, font=f_name, fill=BONE)
+            ly = y + 16 + 40 + 2
+            for ln in lines:
+                draw.text((x + 20, ly), ln, font=f_sub, fill=DIM)
+                ly += 32
+            y += rh + 10
+    if stats and not hero:
+        # The totals row: the record's closing line, at full size.
+        y += 6
+        draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + FOOT_H], radius=10,
+                               fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
+        _panel_stat_cells(draw, MARGIN, MARGIN + cw, y, FOOT_H, stats)
+    return to_png(img)
+
+
 @_staff_density
 def render_staff_hub(data):
     """The one staff card. The bot computes every word and number;
@@ -4855,7 +5049,11 @@ def render_staff_hub(data):
     oldest first. An optional hero ({value, label}) draws one big
     number under the verdict, the count-led lead (the Modmail
     panel's waiting count, Dec 26, 2026); payloads that do not set
-    it draw exactly as before."""
+    it draw exactly as before. Payloads with layout: "panel" (the
+    Modmail panel and the Mod-And-Notes dashboard) draw in the
+    standing panel layout above instead."""
+    if data.get("layout") == "panel":
+        return _render_panel(data)
     sections = data.get("sections") or []
     cw = W - 2 * MARGIN
     # Optional sheet image stacked on top of the card (Dec 20,

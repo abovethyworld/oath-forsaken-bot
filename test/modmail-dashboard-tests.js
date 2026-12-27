@@ -211,40 +211,38 @@ function statsOf(fx, now = NOW) {
   const stats = statsOf(fixtures());
   const data = modmail.panelCardData(stats);
   assert.strictEqual(data.title, 'Modmail', 'the title drawn in the display font, ornaments off (no glyph)');
-  assert.strictEqual(data.verdict, modmail.TEXT.panelBody, 'the intro line is the verdict');
+  assert.strictEqual(data.layout, 'panel', 'drawn in the standing panel layout');
   assert.deepStrictEqual(data.hero, { value: '3', label: 'Waiting now' },
     'the waiting count is the hero: the big number with its label');
-  assert.strictEqual(data.footer,
-    `${modmail.TEXT.dashWeekShort(4, 2)} · ${modmail.TEXT.panelFooter}`,
-    'the week counts ride in the picture foot, one small line, the anonymous line beside them');
-  assert.strictEqual(data.legend, true, 'waiting chips carry the legend');
-  assert.strictEqual(data.sections.length, 2, 'two sections: the waiting list and how it works');
-  const [waiting, how] = data.sections;
+  assert.deepStrictEqual(data.stats, [
+    { value: '4', label: 'opened this week' },
+    { value: '2', label: 'closed this week' },
+  ], 'the week counts stand in the count band at full size, not in a foot line');
+  for (const k of ['verdict', 'footer', 'refreshedText', 'legend']) {
+    assert.strictEqual(data[k], undefined, `no ${k}: no intro, no foot line, no legend on the card`);
+  }
+  assert.strictEqual(data.sections.length, 1, 'one section: the waiting list (no how-it-works on the card)');
+  const [waiting] = data.sections;
   assert.strictEqual(waiting.title, modmail.TEXT.dashWaitingTitle);
-  assert.deepStrictEqual(waiting.groups[0].entries.map((e) => [e.name, e.facts, e.chip.text]), [
+  assert.deepStrictEqual(waiting.rows.map((e) => [e.name, e.sub, e.chip.text]), [
     ['Third Member', 'Staff-started', 'waiting 5 days'],
     ['Second Member', 'Report', 'waiting 2 days'],
     ['Beloved', undefined, 'waiting 1 day'],
-  ], 'waiting entries: name first, lane under it, the wait as the chip');
-  assert.strictEqual(waiting.groups[0].entries[0].chip.tone, 'days');
-  assert.strictEqual(how.title, modmail.TEXT.panelHowTitle);
-  assert.deepStrictEqual(how.groups[0].entries.map((e) => e.name), [
-    'Type in the thread and it goes to their DMs.',
-    'Their replies come back to the same thread.',
-    'Lines starting with // stay in the thread.',
-  ], 'the How-it-works words word for word, ornaments off');
+  ], 'waiting rows: name first, lane under it, the wait as the chip');
+  assert.strictEqual(waiting.rows[0].chip.tone, 'days');
   const empty = modmail.panelCardData(statsOf({
     legacyState: { conversations: {} }, engineState: { conversations: {} }, legacyLog: {}, engineLog: {},
   }));
-  assert.strictEqual(empty.legend, false, 'no chips, no legend');
   assert.deepStrictEqual(empty.hero, { value: '0', label: 'Waiting now' }, 'an empty queue still leads with its zero');
   assert.strictEqual(empty.sections[0].calm, modmail.TEXT.waitingNone, 'the empty queue is the calm line');
+  assert.ok(!empty.sections[0].unread, 'an empty queue is all clear');
   const none = modmail.panelCardData(null);
   assert.strictEqual(none.hero, undefined, 'no hero on a failed read');
-  assert.strictEqual(none.sections.length, 2, 'waiting plus how-it-works when the read failed');
+  assert.strictEqual(none.stats, undefined, 'no invented week counts on a failed read');
+  assert.strictEqual(none.sections.length, 1, 'the waiting section alone when the read failed');
   assert.strictEqual(none.sections[0].calm, modmail.TEXT.waitingUnavailable, 'unavailable, never a wrong zero');
-  assert.strictEqual(none.footer, modmail.TEXT.panelFooter, 'no invented week counts in the foot either');
-  ok('picture data: hero count, waiting list, how-it-works, week line in the foot');
+  assert.strictEqual(none.sections[0].unread, true, 'a failed read draws without the all-clear tick');
+  ok('picture data: hero count with the week beside it, the waiting list, nothing instructional');
 }
 
 // ---- 7. the cap: five shown, the rest in one row ---------------------------------
@@ -269,9 +267,10 @@ function statsOf(fx, now = NOW) {
   assert.strictEqual(shown.length, modmail.WAITING_LIST_CAP, 'the drawn list caps at the house page size');
   assert.strictEqual(more, 2, 'the overflow is counted');
   const data = modmail.panelCardData(stats);
-  const entries = data.sections[0].groups[0].entries;
+  const entries = data.sections[0].rows;
   assert.strictEqual(entries.length, 6, 'five rows plus the overflow row');
   assert.strictEqual(entries[5].name, modmail.TEXT.dashMoreWaiting(2), 'the overflow row names the rest');
+  assert.strictEqual(entries[5].more, true, 'the overflow row is drawn as the quiet row');
   const parts = partsOf(modmail.panelPayload(stats));
   assert.ok(parts[3].endsWith(modmail.TEXT.dashMoreWaiting(2)), 'the text render caps the same way');
   ok('cap: five drawn, the rest in a "+N more waiting" row, the hero counts everyone');
