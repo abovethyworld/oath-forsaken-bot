@@ -231,11 +231,8 @@ function claimDmText(bounty) {
 async function dmClaimer(client, claimerId, text) {
   try {
     const user = await client.users.fetch(claimerId);
-    const guild = client.guilds && client.guilds.cache
-      ? client.guilds.cache.get(config.guildId)
-      : null;
     await user.send({
-      ...modmail().buildStaffDmPayload({ guildName: guild ? guild.name : undefined, text }),
+      ...modmail().buildStaffDmPayload({ text }),
       allowedMentions: { parse: [] },
     });
     return true;
