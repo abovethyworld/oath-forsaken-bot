@@ -205,6 +205,12 @@ test('wom-sync panel thread: a proven-gone thread (10003) still resets for a fre
 
 test('wom-sync panel update: a transient message fetch posts no duplicate', async () => {
   let sends = 0;
+  // The header set (Dec 26, 2026): a settled panel has its header
+  // standing above it, so the scenario seeds the standing header
+  // (pinned, older than the panel) and the transient failure is
+  // the panel fetch's alone — the header door adopts the header
+  // untouched and posts nothing.
+  const headerMsg = { id: 'ws-h1', pinned: true, createdTimestamp: 400 };
   const channel = {
     id: 'ws-t1',
     parentId: config.womSync.panelChannelId,
@@ -214,6 +220,7 @@ test('wom-sync panel update: a transient message fetch posts no duplicate', asyn
     messages: {
       fetch: async (arg) => {
         if (arg && typeof arg === 'object') return new Collection(); // migrations scan
+        if (arg === 'ws-h1') return headerMsg;
         throw errWith(500, 'Internal Server Error');
       },
     },
@@ -224,7 +231,7 @@ test('wom-sync panel update: a transient message fetch posts no duplicate', asyn
     channels: { fetch: async () => channel },
   };
   const state = {
-    threadId: 'ws-t1', messageId: 'ws-m1', sig: 'old', pings: {}, sent: {}, cases: [], page: 0,
+    threadId: 'ws-t1', messageId: 'ws-m1', headerPostId: 'ws-h1', sig: 'old', pings: {}, sent: {}, cases: [], page: 0,
     cleanedOld: true, ccDropped: true,
   };
   const out = await womSync.updatePanel(client, state, []);
@@ -244,12 +251,21 @@ test('reminder panel thread: a transient fetch error keeps every stored id', asy
 
 test('reminder panel update: a transient message fetch posts no duplicate', async () => {
   let sends = 0;
+  // The header set (Dec 26, 2026): the standing header is seeded
+  // the same way as the wom-sync scenario above — adopted
+  // untouched, so the only fetch that fails is the panel's.
+  const headerMsg = { id: 'rp-h1', pinned: true, createdTimestamp: 400 };
   const thread = {
     id: 'rp-t1',
     send: async () => { sends++; return { id: 'rp-m2' }; },
-    messages: { fetch: async () => { throw errWith(500, 'Internal Server Error'); } },
+    messages: {
+      fetch: async (arg) => {
+        if (arg === 'rp-h1') return headerMsg;
+        throw errWith(500, 'Internal Server Error');
+      },
+    },
   };
-  const state = { threadId: 'rp-t1', messageId: 'rp-m1', sig: 'old' };
+  const state = { threadId: 'rp-t1', messageId: 'rp-m1', headerPostId: 'rp-h1', sig: 'old' };
   await reminderPanel.updatePanel(thread, state, { notApplied: [], guests: [] }, {});
   assert.strictEqual(sends, 0, 'no duplicate panel posted');
   assert.strictEqual(state.messageId, 'rp-m1', 'stored message id kept');
@@ -258,10 +274,15 @@ test('reminder panel update: a transient message fetch posts no duplicate', asyn
 test('gone quiet thread: created beside Reminders under its own name, recorded, and the card posts there', async () => {
   const created = [];
   let gqSends = 0;
+  // The header set (Dec 26, 2026): a fresh thread has no header
+  // yet, so the card's first pass posts the header first and the
+  // card under it — two sends, in that order (the fake hands out
+  // 'gq-h1' first, then 'gq-m1').
+  const gqSendIds = ['gq-h1', 'gq-m1'];
   const gqThread = {
     id: 'gq-t1', name: 'Gone Quiet', archived: false,
     parentId: config.reminders.panelChannelId,
-    send: async () => { gqSends++; return { id: 'gq-m1' }; },
+    send: async () => { gqSends++; return { id: gqSendIds[gqSends - 1] }; },
     messages: { fetch: async () => { throw errWith(10008, 'Unknown Message'); } },
   };
   const parent = {
@@ -284,7 +305,8 @@ test('gone quiet thread: created beside Reminders under its own name, recorded, 
   assert.strictEqual(created[0].name, 'Gone Quiet', 'named in the panel-thread pattern');
   assert.strictEqual(state.threadIdGq, 'gq-t1', 'thread id recorded in the panel state');
   await reminderPanel.updateGoneQuietPanel(gqThread, state, { notApplied: [], guests: [], goneQuiet: [] }, {});
-  assert.strictEqual(gqSends, 1, 'the quiet card posted into its own thread');
+  assert.strictEqual(gqSends, 2, 'the header posted first, then the quiet card under it');
+  assert.strictEqual(state.headerPostIdGq, 'gq-h1', 'header message id recorded');
   assert.strictEqual(state.messageIdGq, 'gq-m1', 'card message id recorded');
 });
 
