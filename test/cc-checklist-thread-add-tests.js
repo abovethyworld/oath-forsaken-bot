@@ -1,8 +1,13 @@
-// Tests for the CC Updater thread auto-add (src/cc-checklist.js
-// ensureCcUpdatersInThread, Dec 11, 2026): Discord only delivers a
-// thread role mention to thread members, so before a filing ping
-// posts, any CC Updater role holder missing from the checklist
-// thread is added. Run with: node test/cc-checklist-thread-add-tests.js
+// Tests for the CC checklist's no-add rule (src/cc-checklist.js,
+// owner ruling Dec 26, 2026): the bot NEVER adds anyone to the
+// checklist thread. The Dec 11, 2026 auto-add step
+// (ensureCcUpdatersInThread) is removed: adding a person to a
+// thread they have not joined makes Discord write a member-add
+// system post nobody can delete. Filing pings go out by CC
+// Updater role mention, the shape they always carried, and
+// updaters join the thread by opening it. These tests pin that
+// no filing door ever calls thread.members.add, and that the
+// pings still post. Run with: node test/cc-checklist-thread-add-tests.js
 // Stubs only: in-memory store, fake thread/guild. No Discord, no data/ writes.
 const assert = require('node:assert');
 
@@ -16,15 +21,13 @@ require.cache[storePath].exports = {
   setHealthClient: () => {},
 };
 
-// Ordered event log so tests can prove adds land BEFORE the ping send.
+// Ordered event log so tests can prove no add ever fires around a ping.
 const events = [];
 const posted = new Map();
 let threadMemberIds = new Set();
-let addFailsFor = new Set();
-let memberFetchFails = false;
 const thread = {
   send: async (m) => {
-    events.push(m.content ? 'send:ping' : 'send:panel');
+    events.push(m.content ? `send:ping:${m.content}` : 'send:panel');
     const id = `m${posted.size + 1}`;
     const msg = { id, edit: async () => {}, delete: async () => {} };
     posted.set(id, msg);
@@ -32,13 +35,9 @@ const thread = {
   },
   messages: { fetch: async (id) => posted.get(id) || { edit: async () => {} } },
   members: {
-    fetch: async () => {
-      if (memberFetchFails) throw new Error('Unknown Channel');
-      return new Map([...threadMemberIds].map((id) => [id, { id }]));
-    },
+    fetch: async () => new Map([...threadMemberIds].map((id) => [id, { id }])),
     add: async (id) => {
       events.push(`add:${id}`);
-      if (addFailsFor.has(String(id))) throw new Error('Missing Permissions');
       threadMemberIds.add(String(id));
     },
   },
@@ -51,7 +50,9 @@ const cc = require('../src/cc-checklist');
 const config = require('../src/config');
 const ROLE_ID = config.ccChecklist.ccUpdaterRoleId;
 
-// Holders: 'u1' starts in the thread, 'u2' does not.
+// Holders: 'u1' starts in the thread, 'u2' does not. Under the old
+// rule u2 would be added before the ping; under the new rule the
+// ping posts by role mention and u2 is never added.
 const holderMembers = new Map([
   ['u1', { id: 'u1', roles: { cache: { has: (r) => r === ROLE_ID } } }],
   ['u2', { id: 'u2', roles: { cache: { has: (r) => r === ROLE_ID } } }],
@@ -73,90 +74,48 @@ const reset = () => {
   disk = { entries: [], messageId: null, page: 0 };
   events.length = 0; posted.clear();
   threadMemberIds = new Set(['u1']);
-  addFailsFor = new Set();
-  memberFetchFails = false;
 };
 const adds = () => events.filter((e) => e.startsWith('add:'));
-const pingIdx = () => events.indexOf('send:ping');
+const pings = () => events.filter((e) => e.startsWith('send:ping:'));
 
-test('addEntry: missing holder added before the ping; holder already in thread is not re-added', async () => {
+test('the add door is gone: the module no longer exports it', async () => {
+  assert.strictEqual(cc.ensureCcUpdatersInThread, undefined);
+});
+
+test('addEntry: nobody is added; the ping posts by role mention', async () => {
   reset();
   await cc.addEntry(guild, '42', 'None', 'Initiate');
-  assert.deepStrictEqual(adds(), ['add:u2'], 'only the missing holder is added');
-  assert.ok(events.indexOf('add:u2') < pingIdx(), 'add lands before the ping posts');
-  assert.ok(pingIdx() >= 0, 'ping still posted');
+  assert.deepStrictEqual(adds(), [], 'no thread add fires');
+  assert.strictEqual(pings().length, 1, 'ping still posted');
+  assert.ok(pings()[0].includes(`<@&${ROLE_ID}>`), 'ping carries the CC Updater role mention');
   assert.strictEqual(disk.entries.length, 1);
-  assert.ok(threadMemberIds.has('u2'));
+  assert.ok(disk.entries[0].pingMsgId, 'ping tracked on the entry');
+  assert.ok(!threadMemberIds.has('u2'), 'missing holder stays out of the thread');
 });
 
-test('second filing adds nobody: the first add sticks', async () => {
-  reset();
-  await cc.addEntry(guild, '42', 'None', 'Initiate');
-  events.length = 0;
-  await cc.addEntry(guild, '43', 'None', 'Initiate');
-  assert.deepStrictEqual(adds(), []);
-  assert.ok(pingIdx() >= 0);
-});
-
-test('addRsEntry: missing holder added before the ping', async () => {
+test('addRsEntry: nobody is added; the ping posts by role mention', async () => {
   reset();
   await cc.addRsEntry(guild, 'Zezima', 'None', 'SOTW Winner');
-  assert.deepStrictEqual(adds(), ['add:u2']);
-  assert.ok(events.indexOf('add:u2') < pingIdx());
+  assert.deepStrictEqual(adds(), []);
+  assert.strictEqual(pings().length, 1);
+  assert.ok(pings()[0].includes(`<@&${ROLE_ID}>`));
 });
 
-test('addEntriesBatch: missing holder added before the batch ping', async () => {
+test('addEntriesBatch: nobody is added; the batch ping posts by role mention', async () => {
   reset();
   await cc.addEntriesBatch(guild, [{ userId: '7', oldRank: 'None', newRank: 'SOTW Winner', what: 'title set' }]);
-  assert.deepStrictEqual(adds(), ['add:u2']);
-  assert.ok(events.indexOf('add:u2') < pingIdx());
-});
-
-test('a failed add never blocks the entry or the ping', async () => {
-  reset();
-  addFailsFor = new Set(['u2']);
-  const orig = console.error; console.error = () => {};
-  try {
-    await cc.addEntry(guild, '42', 'None', 'Initiate');
-  } finally { console.error = orig; }
-  assert.strictEqual(disk.entries.length, 1, 'entry still filed');
-  assert.ok(disk.entries[0].pingMsgId, 'ping still posted and tracked');
-  assert.ok(!threadMemberIds.has('u2'), 'failed add did not fake membership');
-});
-
-test('thread member fetch failure: no adds attempted, ping still posts', async () => {
-  reset();
-  memberFetchFails = true;
-  const orig = console.error; console.error = () => {};
-  try {
-    await cc.addEntry(guild, '42', 'None', 'Initiate');
-  } finally { console.error = orig; }
   assert.deepStrictEqual(adds(), []);
-  assert.strictEqual(disk.entries.length, 1);
-  assert.ok(disk.entries[0].pingMsgId);
+  assert.strictEqual(pings().length, 1);
+  assert.ok(pings()[0].includes(`<@&${ROLE_ID}>`));
 });
 
-test('fallback: no role member cache -> holders found via member fetch filtered by role', async () => {
+test('repeated filings never add anyone', async () => {
   reset();
-  const bareGuild = {
-    id: 'g',
-    client: {},
-    roles: { cache: { get: () => undefined } },
-    members: {
-      cache: new Map(),
-      fetch: async (id) => (id !== undefined ? (holderMembers.get(id) || { id }) : new Map(holderMembers)),
-    },
-  };
-  await cc.ensureCcUpdatersInThread(bareGuild, thread);
-  assert.deepStrictEqual(adds(), ['add:u2'], 'u9 (no role) is not added');
-});
-
-test('no thread member manager (plain channel fake): ensure is a no-op and never throws', async () => {
-  reset();
-  await cc.ensureCcUpdatersInThread(guild, { send: async () => {} });
-  await cc.ensureCcUpdatersInThread(null, thread);
-  await cc.ensureCcUpdatersInThread(guild, null);
+  await cc.addEntry(guild, '42', 'None', 'Initiate');
+  await cc.addEntry(guild, '43', 'None', 'Initiate');
+  await cc.addRsEntry(guild, 'Zezima', 'None', 'SOTW Winner');
   assert.deepStrictEqual(adds(), []);
+  assert.strictEqual(disk.entries.length, 3);
 });
 
 (async () => {

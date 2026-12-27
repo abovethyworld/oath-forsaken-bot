@@ -544,60 +544,18 @@ function getChecklistThread(guild) {
   return needChannel(guild.client, CC_THREAD_ID, 'cc-checklist thread');
 }
 
-// ---- CC Updater thread membership (Dec 11, 2026) ---------------------
-// Discord only delivers a role mention inside a thread to people who
-// have joined that thread. A CC Updater who has never opened the
-// checklist thread would silently miss every filing ping, so before a
-// ping posts, any current role holder missing from the thread is
-// added first. Adding a member posts nothing and pings no one, and
-// the add is idempotent (holders already in the thread are skipped).
-// Best-effort by design: a failed add (permissions, rate limit) is
-// logged and the ping still posts - an add failure never blocks or
-// loses the entry it precedes.
-async function ensureCcUpdatersInThread(guild, thread) {
-  try {
-    if (!guild || !thread || !thread.members
-      || typeof thread.members.add !== 'function'
-      || typeof thread.members.fetch !== 'function') return;
-    // Current holders of the CC Updater role: the role's member cache
-    // first, the shared member cache filtered by role as the fallback
-    // (Dec 25, 2026: a direct guild.members.fetch() here bypassed the
-    // shared cache and its fetch-everyone rate guard).
-    let holderIds = null;
-    const role = guild.roles && guild.roles.cache && typeof guild.roles.cache.get === 'function'
-      ? guild.roles.cache.get(CC_UPDATER_ROLE_ID)
-      : null;
-    if (role && role.members && typeof role.members.keys === 'function') {
-      holderIds = [...role.members.keys()];
-    } else {
-      const all = await require('./guild-cache').getMembers(guild).catch(() => null);
-      if (all && typeof all.forEach === 'function') {
-        holderIds = [];
-        all.forEach((m, key) => {
-          if (m && m.roles && m.roles.cache && typeof m.roles.cache.has === 'function' && m.roles.cache.has(CC_UPDATER_ROLE_ID)) {
-            holderIds.push(String(m.id || key));
-          }
-        });
-      }
-    }
-    if (!holderIds || !holderIds.length) return;
-    // Who is already in the thread. If that cannot be read, skip the
-    // adds rather than guess - the ping still posts either way.
-    const fetched = await thread.members.fetch().catch((e) => {
-      console.error('[cc-checklist] CC Updater thread member fetch failed:', e.message);
-      return null;
-    });
-    if (!fetched || typeof fetched.forEach !== 'function') return;
-    const inThread = new Set();
-    fetched.forEach((tm, key) => { inThread.add(String((tm && tm.id) || key)); });
-    for (const id of holderIds) {
-      if (inThread.has(String(id))) continue;
-      await thread.members.add(id).catch((e) => console.error(`[cc-checklist] CC Updater thread add failed for ${id}:`, e.message));
-    }
-  } catch (err) {
-    console.error('[cc-checklist] CC Updater thread ensure failed:', err.message);
-  }
-}
+// ---- CC Updater thread membership: the bot adds NOBODY (Dec 26, 2026) --
+// The Dec 11, 2026 step that added every CC Updater role holder to
+// the checklist thread before a filing ping is REMOVED, by the
+// owner's ruling: adding a person to a thread they have not joined
+// makes Discord write a member-add system post in the thread, and
+// nobody can delete those posts. (The old note here claimed an add
+// "posts nothing and pings no one"; that was wrong for anyone who
+// had never opened the thread.) The filing ping still goes out by
+// CC Updater role mention, the shape it always carried. Discord
+// only delivers a thread role mention to people who have joined
+// the thread, so an updater joins by opening the thread, which
+// writes nothing. The bot never adds anyone to this thread.
 
 // ---- Entry resolution check (Dec 12, 2026, the owner's ask) ------------
 // Rides refreshChecklist - the pass that already runs at boot, on
@@ -920,7 +878,6 @@ async function addEntry(guild, userId, oldRank, newRank, filed, opts = {}) {
   try {
     const channel = await getChecklistThread(guild);
     if (channel) {
-      await ensureCcUpdatersInThread(guild, channel);
       const pingMsg = await channel.send({
         content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: ${whoOf(entry)} - ${oldRankDisplay(normalizedOld)} → **${newRankDisplay(newRank)}**`,
         allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
@@ -958,7 +915,6 @@ async function addRsEntry(guild, rsn, oldRank, newRank) {
   try {
     const channel = await getChecklistThread(guild);
     if (channel) {
-      await ensureCcUpdatersInThread(guild, channel);
       const pingMsg = await channel.send({
         content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: ${whoOf(entry)} - ${oldRankDisplay(normalizedOld)} → **${newRankDisplay(newRank)}**`,
         allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
@@ -1049,7 +1005,6 @@ async function addEntriesBatch(guild, items) {
   try {
     const channel = await getChecklistThread(guild);
     if (channel) {
-      await ensureCcUpdatersInThread(guild, channel);
       const links = loadLinks();
       const rows = added.map((it) => {
         const nm = it.userId ? names.get(String(it.userId)) : null;
@@ -1577,7 +1532,6 @@ async function handleCcButton(interaction) {
       try {
         const channel = await getChecklistThread(interaction.guild);
         if (channel) {
-          await ensureCcUpdatersInThread(interaction.guild, channel);
           const pingMsg = await channel.send({
             content: `<@&${CC_UPDATER_ROLE_ID}> New CC update needed: ${whoOf(stash.entry)} - ${oldRankDisplay(stash.entry.oldRank)} → **${targetDisplayOf(stash.entry)}**`,
             allowedMentions: { roles: [CC_UPDATER_ROLE_ID] },
@@ -1665,4 +1619,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, reconcileStaffHolds, isLadderGrant, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, targetDisplayOf, groupAccountListOf, ensureCcUpdatersInThread, filedRsnOf, caseIdentityOf, listTextOf, buildCard, buildButtons, buildEmbed, buildPayload, buildHowToPayload, isHowToMessage, HOWTO_TITLE, HOWTO_COLOR, HOWTO_DESCRIPTION };
+module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, reconcileStaffHolds, isLadderGrant, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, targetDisplayOf, groupAccountListOf, filedRsnOf, caseIdentityOf, listTextOf, buildCard, buildButtons, buildEmbed, buildPayload, buildHowToPayload, isHowToMessage, HOWTO_TITLE, HOWTO_COLOR, HOWTO_DESCRIPTION };
