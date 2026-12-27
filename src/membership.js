@@ -17,6 +17,7 @@ const store = require('./store');
 const rsnLinks = require('./rsn-links');
 const womGroup = require('./wom-group');
 function normName(name) { return rsnLinks.normRsnName(name); }
+const entryRsns = rsnLinks.entryRsns;
 
 // The game's real name alphabet, shared by every path that accepts
 // a typed RSN (Dec 15, 2026, deep review B2): letters, numbers,
