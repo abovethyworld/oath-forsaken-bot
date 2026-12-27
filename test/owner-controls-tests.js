@@ -390,33 +390,38 @@ test('Staff Controls no longer carries the bounty posting door', () => {
 test('Staff Controls panel: exact copy, buttons and styles', () => {
   const embed = staffControls.buildEmbed().toJSON();
   assert.strictEqual(embed.title, '⛧ Staff Controls ⛧');
+  // Dec 27, 2026, the hub cards pass: the same nine lines, word for
+  // word, in the card's group order (Members, RSNs, Syncs).
   assert.strictEqual(embed.description, [
-    'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
-    '',
-    "Link an RSN - Links a RuneScape name to a member's Discord. Their active RSN stays the same.",
-    '',
-    'RSN Lookup - Opens the lookup thread: type a name or an RSN there and the bot answers whose it is.',
-    '',
-    'Calendar sync - Re-reads the clan Google Calendar and refreshes the Event Calendar post.',
+    'Member 360 - One private card with everything on a member: standing, RSNs, rank, notes, modmails, status and activity.',
     '',
     'Notes - Add or read staff notes on a member.',
     '',
-    'Comp roster - Rebuilds the competition roster and sends the current files.',
+    'Find a transcript - Look up a member\'s past Contact Staff conversations and read one here.',
+    '',
+    'RSN Lookup - Opens the lookup thread: type a name or an RSN there and the bot answers whose it is.',
+    '',
+    "Link an RSN - Links a RuneScape name to a member's Discord. Their active RSN stays the same.",
     '',
     'Force unlink - Clears an RSN link for a member.',
     '',
-    'Member 360 - One private card with everything on a member: standing, RSNs, rank, notes, modmails, status and activity.',
+    'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     '',
-    'Find a transcript - Look up a member\'s past Contact Staff conversations and read one here.',
+    'Calendar sync - Re-reads the clan Google Calendar and refreshes the Event Calendar post.',
+    '',
+    'Comp roster - Rebuilds the competition roster and sends the current files.',
   ].join('\n'));
   assert.strictEqual(embed.footer, undefined);
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
-  assert.strictEqual(rows.length, 2);
-  assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
-    [['sctl:pool', 'Reload bounties', 1], ['stafflink:open', 'Link an RSN', 4], [undefined, 'RSN Lookup', 5], ['sctl:calendar', 'Calendar sync', 1], ['sctl:notes', 'Notes', 1]]);
-  assert.ok(rows[0].components[2].url.includes('/channels/'), 'the RSN Lookup button is a channel jump link');
-  assert.deepStrictEqual(rows[1].components.map((c) => [c.custom_id, c.label, c.style]),
-    [['sctl:comproster', 'Comp roster', 1], ['sctl:forceunlink', 'Force unlink', 4], ['m360:open', 'Member 360', 1], ['sctl:transcripts', 'Find a transcript', 1]]);
+  assert.strictEqual(rows.length, 3);
+  // The owner's colour ruling (Dec 27, 2026): all grey, red only on
+  // Force unlink; the lookup stays a link.
+  assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
+    [['m360:open', 'Member 360', 2], ['sctl:notes', 'Notes', 2], ['sctl:transcripts', 'Find a transcript', 2]],
+    [[undefined, 'RSN Lookup', 5], ['stafflink:open', 'Link an RSN', 2], ['sctl:forceunlink', 'Force unlink', 4]],
+    [['sctl:pool', 'Reload bounties', 2], ['sctl:calendar', 'Calendar sync', 2], ['sctl:comproster', 'Comp roster', 2]],
+  ]);
+  assert.ok(rows[1].components[0].url.includes('/channels/'), 'the RSN Lookup button is a channel jump link');
 });
 test('Owner Controls panel: exact copy, buttons and styles', () => {
   const embed = ownerControls.buildEmbed().toJSON();
@@ -424,7 +429,13 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
   assert.strictEqual(embed.description, [
     'One-tap owner jobs. Every reply is private.',
     '',
+    "**Set standing** — Set a member's standing by hand: member, guest, Friend of the Clan, or removed.",
+    '',
     '**Sync seniority** — Assign clan rank roles from join dates.',
+    '',
+    "**Seniority hold** — Puts a hold on a member's seniority rank, or releases it.",
+    '',
+    '**Quiet roster** — Every Friend, Guest, and Member by how quiet they have been.',
     '',
     '**Bot status** — Jobs, services, and data files at a glance.',
     '',
@@ -432,24 +443,20 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
     '',
     '**Apply stats** — Application decisions from the last 30 days.',
     '',
-    "**Set standing** — Set a member's standing by hand: member, guest, Friend of the Clan, or removed.",
-    '',
     '**Bounty** — Post and run clan bounties.',
-    '',
-    '**Quiet roster** — Every Friend, Guest, and Member by how quiet they have been.',
-    '',
-    "**Seniority hold** — Puts a hold on a member's seniority rank, or releases it.",
     '',
     '**Panel text** — Change the wording on a panel or a guide page.',
     '',
     '**Repost panels** — Refresh the CC Rank Checklist, Staff Controls, this panel, Applications, and Tickets, and check the Roles, Rules, and Ranks panels are in place.',
   ].join('\n'));
   assert.strictEqual(embed.footer, undefined);
+  // Dec 27, 2026, the hub cards pass: one row per card group, the
+  // same ten ids; all grey under the owner's colour ruling.
   const rows = ownerControls.buildButtons().map((r) => r.toJSON());
   assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
-    [['octl:seniority', 'Sync seniority', 1], ['octl:status', 'Bot status', 1], ['octl:perms', 'Check permissions', 1]],
-    [['octl:applystats', 'Apply stats', 1], ['webctl:open', 'Set standing', 1], ['octl:bounty', 'Bounty', 1], ['octl:quiet', 'Quiet roster', 1], ['octl:panels', 'Repost panels', 2]],
-    [['octl:hold', 'Seniority hold', 1], ['octl:paneltext', 'Panel text', 1]],
+    [['webctl:open', 'Set standing', 2], ['octl:seniority', 'Sync seniority', 2], ['octl:hold', 'Seniority hold', 2], ['octl:quiet', 'Quiet roster', 2]],
+    [['octl:status', 'Bot status', 2], ['octl:perms', 'Check permissions', 2], ['octl:applystats', 'Apply stats', 2]],
+    [['octl:bounty', 'Bounty', 2], ['octl:paneltext', 'Panel text', 2], ['octl:panels', 'Repost panels', 2]],
   ]);
 });
 test('config: both panels are threaded under their verified parent channels', () => {

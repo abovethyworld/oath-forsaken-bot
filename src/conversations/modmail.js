@@ -1479,7 +1479,7 @@ function modmailDashboardStats(client) {
 
 function panelButtons(stats) {
   return [
-    new ButtonBuilder().setCustomId('modmail:start').setLabel(TEXT.startButton).setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('modmail:start').setLabel(TEXT.startButton).setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(TEXT.openButton)
       .setURL(stats ? stats.url : `https://discord.com/channels/${config.guildId}`),
   ];

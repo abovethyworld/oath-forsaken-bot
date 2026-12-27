@@ -252,7 +252,7 @@ function buildPanelPayload(cases, page = 0) {
     );
   }
   navRow.addComponents(
-    new ButtonBuilder().setCustomId('womsync:clearall').setLabel('Clear All').setStyle(ButtonStyle.Danger).setEmoji('🗑️'),
+    new ButtonBuilder().setCustomId('womsync:clearall').setLabel('Clear All').setStyle(ButtonStyle.Secondary).setEmoji('🗑️'),
   );
   return { embeds: [embed], components: [doneRow, navRow], allowedMentions: { parse: [] } };
 }

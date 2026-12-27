@@ -240,9 +240,13 @@ function firstWords(text, max = 60) {
 
 // The notes module's date shape (en-US, Eastern), so a date here
 // reads the same as the same note's date in /note view.
-// The card's note text: room for two lines under the name.
+// The card's note text. The hub cards pass (Dec 27, 2026: no card
+// ships with words trailing off) gives the note room to stand
+// whole: up to 300 characters, wrapped on up to six lines under the
+// name. Only a note longer than that still ends in an ellipsis; the
+// whole note stays one tap away behind View notes.
 function cardNoteText(text) {
-  return firstWords(text, 140);
+  return firstWords(text, 300);
 }
 
 // The card's short day ("Dec 26"), Eastern like noteDate.
@@ -283,7 +287,7 @@ function dashboardPayload(stats, nameFor) {
 
 function dashboardButtons() {
   return [
-    new ButtonBuilder().setCustomId('moddash:view').setLabel(TEXT.viewButton).setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('moddash:view').setLabel(TEXT.viewButton).setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('moddash:add').setLabel(TEXT.addButton).setStyle(ButtonStyle.Secondary),
   ];
 }

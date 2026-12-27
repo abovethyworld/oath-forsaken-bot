@@ -96,7 +96,12 @@ async function runTests() {
     assert.deepStrictEqual(checklist.chip, { text: 'waiting 1 day', tone: 'days' });
     const whole = JSON.stringify(model.sections);
     assert.ok(!ID_LIKE.test(whole), 'no raw Discord ids anywhere on the card');
+    // Dec 27, 2026, the hub cards pass: the row holding the longest
+    // wait carries the START HERE mark, exactly one row.
+    const leads = naSec.groups[0].entries.filter((e) => e.lead);
+    assert.deepStrictEqual(leads.map((e) => e.name), ['Gone Quiet'], 'the longest-wait row is the one lead row');
     ok('model: verdict sums the queues, oldest wait leads, summary rows only, names once, no ids');
+
   }
 
   // ---- 4. all clear ------------------------------------------------------------
@@ -126,16 +131,20 @@ async function runTests() {
   {
     const model = hub.buildModel({ queueRows: queueRows(), now: NOW });
     const rows = hub.buttonRowsFor(model, GUILD).map((r) => r.toJSON());
-    assert.strictEqual(rows.length, 2, 'two rows of buttons, no third row for Refresh alone');
-    const frontLinks = rows[0].components.filter((c) => c.type === 2 && c.style === 5);
-    assert.deepStrictEqual(frontLinks.map((l) => l.label),
-      ['Applications', 'CC Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync'],
-      'the everyday queues lead the front row, WOM Sync beside them since the rows split five and five');
+    // Dec 27, 2026, the hub cards pass: three to a row, the six
+    // queues over two rows in card order, the doors beside Refresh
+    // last; each link reads as its card row.
+    assert.strictEqual(rows.length, 3, 'three rows: the queues three to a row, then the doors beside Refresh');
+    const queueLinks = [...rows[0].components, ...rows[1].components].filter((c) => c.type === 2 && c.style === 5);
+    const frontLinks = queueLinks.slice(0, 5);
+    assert.deepStrictEqual(queueLinks.map((l) => l.label),
+      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail'],
+      'the six queues fill the first two rows in card order, each labelled as its card row');
     assert.deepStrictEqual(frontLinks.map((l) => l.url),
-      ['https://x/1', 'https://x/2', 'https://x/5', 'https://x/6', 'https://x/3'], 'front links land where they land today');
-    const secondLinks = rows[1].components.filter((c) => c.type === 2 && c.style === 5);
+      ['https://x/1', 'https://x/2', 'https://x/5', 'https://x/6', 'https://x/3'], 'queue links land where they land today');
+    const secondLinks = [queueLinks[5], ...rows[2].components.filter((c) => c.type === 2 && c.style === 5)];
     assert.deepStrictEqual(secondLinks.map((l) => l.label), ['Modmail', 'Mod and Notes', 'Bot Commands'],
-      'Modmail and the Mod and Notes link sit together on the second row, the Bot Commands channel link beside them');
+      'Modmail closes the queues; the Mod and Notes door opens the last row, the Bot Commands thread link beside it');
     assert.deepStrictEqual(secondLinks.map((l) => l.url),
       [`https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`,
         `https://discord.com/channels/${GUILD}/${config.channels.modLog}`,
@@ -146,11 +155,12 @@ async function runTests() {
     const controls = rows.flatMap((r) => r.components).filter((c) => c.type === 2 && c.style !== 5);
     assert.deepStrictEqual(controls.map((c) => c.custom_id), ['hub:refresh'],
       'Refresh is the only working button on the post');
-    assert.strictEqual(rows[1].components[rows[1].components.length - 1].custom_id, 'hub:refresh',
-      'Refresh rides at the end of the second row');
+    assert.strictEqual(rows[2].components[rows[2].components.length - 1].custom_id, 'hub:refresh',
+      'Refresh rides at the end of the last row');
     const everyLink = [...frontLinks, ...secondLinks];
     assert.strictEqual(everyLink.length, 8, 'all six queues land from the hub in one tap, plus the Mod and Notes jump and the Bot Commands thread link');
-    assert.strictEqual(frontLinks.length, 5, 'the front row holds five: a Discord row holds no more');
+    assert.deepStrictEqual(rows.map((r) => r.components.length), [3, 3, 3],
+      'the queues split three and three; the doors row carries Mod and Notes, Bot Commands and Refresh in this set');
     const flat = rows.flatMap((r) => r.components);
     assert.strictEqual(flat.filter((c) => c.type === 3).length, 0, 'no pickers on the dashboard');
     assert.ok(!flat.some((c) => String(c.custom_id || '').startsWith('remind:')), 'no Mark contacted on the hub');
@@ -164,7 +174,7 @@ async function runTests() {
     assert.strictEqual(hub.handleStaffHubOverflow, undefined, 'the menu handler is gone');
     assert.strictEqual(hub.menuComponentsFor, undefined, 'the menu list builder is gone');
     assert.strictEqual(hub.TEXT.more, undefined, 'the menu words are gone');
-    ok('dashboard: links out front in two rows of five, Refresh last, no More queues menu anywhere');
+    ok('dashboard: links out front three to a row, Refresh last, no More queues menu anywhere');
   }
 
   // ---- 6b. Mod and Notes link: the dashboard post once its id is stored -----
@@ -174,9 +184,9 @@ async function runTests() {
     try {
       const model = hub.buildModel({ queueRows: queueRows(), now: NOW });
       const rows = hub.buttonRowsFor(model, GUILD).map((r) => r.toJSON());
-      const secondLinks = rows[1].components.filter((c) => c.type === 2 && c.style === 5);
-      const mn = secondLinks.find((l) => l.label === 'Mod and Notes');
-      assert.ok(mn, 'the Mod and Notes link stands on the second row');
+      const lastLinks = rows[2].components.filter((c) => c.type === 2 && c.style === 5);
+      const mn = lastLinks.find((l) => l.label === 'Mod and Notes');
+      assert.ok(mn, 'the Mod and Notes link stands on the last row');
       assert.strictEqual(mn.url,
         `https://discord.com/channels/${GUILD}/${config.channels.modLog}/1586515065631285299`,
         'with a stored dashboard post id, the link lands on the dashboard post itself');
@@ -205,7 +215,7 @@ async function runTests() {
     assert.strictEqual(container.accent_color, 0xA31621, 'the house red frames it');
     const gallery = container.components.find((c) => c.type === 12);
     assert.ok(gallery && gallery.items[0].media.url === 'attachment://staff-hub.png', 'the card picture sits in the container');
-    assert.strictEqual(container.components.filter((c) => c.type === 1).length, 2, 'the two button rows ride inside');
+    assert.strictEqual(container.components.filter((c) => c.type === 1).length, 3, 'the three button rows ride inside');
     assert.deepStrictEqual(card.allowedMentions, { parse: [] });
     const fallback = hub.renderFallback(model, { now: NOW, guildId: GUILD });
     assert.ok(!JSON.stringify(fallback.components.map((c) => c.toJSON())).includes('hub:more'),
@@ -578,10 +588,10 @@ async function runTests() {
       ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'controls'],
       'the one ordered list of surfaces');
     const notesEntry = entries.find((e) => e.name === 'Mod and Notes');
-    assert.deepStrictEqual(notesEntry, { name: 'Mod and Notes', countText: 'read or file a staff note', calm: true },
+    assert.deepStrictEqual(notesEntry, { name: 'Mod and Notes', countText: 'read or file a staff note', calm: true, plain: true },
       'the Mod and Notes row stands plain, no number on it');
     const controlsEntry = entries.find((e) => e.name === 'Staff Controls');
-    assert.deepStrictEqual(controlsEntry, { name: 'Staff Controls', countText: 'the jobs staff run most, one tap each', calm: true },
+    assert.deepStrictEqual(controlsEntry, { name: 'Staff Controls', countText: 'the jobs staff run most, one tap each', calm: true, plain: true },
       'the Staff Controls row carries no count, only the panel lead as its plain line');
     assert.strictEqual(model.verdict, hub.TEXT.verdict(13), 'the standing count and the plain rows never feed the verdict total');
     const btnRows = hub.buttonRowsFor(model, GUILD).map((r) => r.toJSON());
@@ -589,14 +599,13 @@ async function runTests() {
       .flatMap((r) => r.components)
       .map((b) => b.label);
     assert.deepStrictEqual(btns,
-      ['Applications', 'CC Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes', 'Staff Controls', 'Bot Commands', 'Refresh'],
-      'the buttons stand in the same order as the rows, the Bot Commands thread link after the surfaces, Refresh last');
-    assert.strictEqual(btnRows[0].components.length, 5, 'the front row holds five, the Discord row limit');
-    const secondRow = btnRows[1].components;
-    assert.strictEqual(secondRow.length, 5, 'the second row holds four links beside Refresh');
-    assert.strictEqual(secondRow[2].url, 'https://x/9', 'the Staff Controls button lands where its row points');
-    assert.strictEqual(secondRow[3].label, 'Bot Commands', 'the Bot Commands link stands after the surfaces');
-    assert.strictEqual(secondRow[4].custom_id, 'hub:refresh', 'Refresh still rides last');
+      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes', 'Staff Controls', 'Bot Commands', 'Refresh'],
+      'the buttons stand in the same order as the rows and read as the rows, the Bot Commands thread link after the surfaces, Refresh last');
+    assert.deepStrictEqual(btnRows.map((r) => r.components.length), [3, 3, 4], 'the queues split three and three; the doors row holds four');
+    const lastRow = btnRows[2].components;
+    assert.strictEqual(lastRow[1].url, 'https://x/9', 'the Staff Controls button lands where its row points');
+    assert.strictEqual(lastRow[2].label, 'Bot Commands', 'the Bot Commands link stands after the surfaces');
+    assert.strictEqual(lastRow[3].custom_id, 'hub:refresh', 'Refresh still rides last');
     ok('one list: card rows and buttons share the surface order, Mod and Notes and Staff Controls plain with no count');
   }
 

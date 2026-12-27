@@ -5127,7 +5127,7 @@ def rank_icon(slug):
 
 
 def _rank_line_w(probe, rl):
-    f = _serif(25)
+    f = _sans(25)
     w = 0
     if rl.get("old") and rank_icon(rl.get("old")):
         w += 34
@@ -5148,72 +5148,153 @@ HUB_ROW = 25
 HUB_NAME = 34
 
 
-def _hub_chip(draw, x1, y, text, bg, tx, maxw):
+def _hub_chip(draw, x1, y, text, bg, tx, maxw=None):
+    # A tag is always drawn whole (hub cards pass, Dec 27, 2026: no
+    # card ships with words trailing off). maxw stays in the call
+    # shape; layouts that cannot give a tag room move its words to a
+    # line of their own instead of cutting them.
     f = _sans(HUB_ROW, True)
-    text = _panel_fit(draw, text, f, maxw - 28)
+    text = str(text or "")
     tw = draw.textlength(text, font=f) + 28
     draw.rounded_rectangle([x1 - tw, y, x1, y + 40], radius=20, fill=bg)
     draw.text((x1 - tw + 14, y + 6), text, font=f, fill=tx)
     return tw
 
 
-def _hub_entry_h(probe, e, cw):
-    if e.get("calm"):
+def _hub_chip_w(probe, text):
+    return probe.textlength(str(text or ""), font=_sans(HUB_ROW, True)) + 28
+
+
+# The one type voice of the staff cards (hub cards pass, Dec 27,
+# 2026): the display face for the card title only, and the house
+# sans for every other word - names bold and bright, details regular
+# and dim. The old-style serif under bold sans read as two voices.
+def _hub_detail_font():
+    return _sans(HUB_ROW)
+
+
+# The START HERE lead (hub cards pass, Dec 27, 2026): the row that
+# holds the longest wait carries the START HERE mark itself, a red
+# band across its top, instead of a separate box above the list
+# repeating the same person and the same wait.
+HUB_LEAD_H = 40
+LEAD_BG = (43, 15, 27)
+LEAD_TX = (255, 120, 130)
+
+
+def _calm_layout(probe, e, cw):
+    """(side_lines, height) for a calm row: the right-hand words sit
+    on the name line when they fit whole, else on lines of their own
+    under the name, never cut."""
+    side = str(e.get("countText") or "")
+    plain = bool(e.get("plain"))
+    name_x = 20 if plain else 54
+    name_w = probe.textlength(str(e.get("name") or ""), font=_sans(HUB_ROW, True))
+    if not side:
         return [], 66
+    if plain:
+        side_w = probe.textlength(side, font=_hub_detail_font())
+    else:
+        side_w = _hub_chip_w(probe, side)
+    if name_x + name_w + 32 + side_w + 18 <= cw:
+        return [], 66
+    lines = _wrap(probe, side, _hub_detail_font(), cw - name_x - 20, lines=6)
+    return lines, 66 + len(lines) * 32 + 4
+
+
+def _hub_entry_h(probe, e, cw):
+    lead = HUB_LEAD_H if e.get("lead") else 0
+    if e.get("calm"):
+        lines, h = _calm_layout(probe, e, cw)
+        return lines, h + lead
     facts = str(e.get("facts") or "")
     rl = e.get("rankLine")
     chip = isinstance(e.get("chip"), dict) and e["chip"].get("text")
     count = bool(e.get("countText"))
-    if isinstance(rl, dict) and _rank_line_w(probe, rl) <= cw - 40 - (0 if not (chip and count) else 300):
+    right2 = _hub_chip_w(probe, e["chip"]["text"]) + 18 if (chip and count) else 0
+    if isinstance(rl, dict) and _rank_line_w(probe, rl) <= cw - 40 - right2:
         lines = []
         body = 34
     else:
-        lines = _wrap(probe, facts, _serif(HUB_ROW), cw - 40) if facts else []
+        # The detail wraps beside the second tag when there is one,
+        # full width otherwise, and never trails off.
+        lines = _wrap(probe, facts, _hub_detail_font(), cw - 40 - right2, lines=6) if facts else []
         body = len(lines) * 32
         if chip and count:
             body = max(body, 46)
-    return lines, 16 + 40 + (body + 4 if body else 0) + 14
+    return lines, lead + 16 + 40 + (body + 4 if body else 0) + 14
+
+
+def _hub_lead_band(draw, x, y, w):
+    f_b = _sans(HUB_ROW, True)
+    draw.text((x + 20, y + 10), "START HERE", font=f_b, fill=LEAD_TX)
+    sx = x + 20 + draw.textlength("START HERE", font=f_b)
+    draw.text((sx, y + 10), "  \u00b7  longest wait on the card", font=_sans(HUB_ROW), fill=LEAD_TX)
 
 
 def _hub_entry(draw, x, y, w, e, lines, img=None):
+    lead = bool(e.get("lead"))
+    fill, edge, ew = (LEAD_BG, RED, 2) if lead else (BLOCK_BG, BLOCK_EDGE, 1)
     if e.get("calm"):
-        _h = 66
+        side_lines, _h = _calm_layout(draw, e, w)
+        if lead:
+            _h += HUB_LEAD_H
         draw.rounded_rectangle([x, y, x + w, y + _h], radius=8,
-                               fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
-        # The tick is drawn by hand: the card's sans font has no
-        # check-mark glyph (it renders as a hollow box).
-        draw.line([x + 20, y + 33, x + 27, y + 41], fill=DIM, width=3)
-        draw.line([x + 27, y + 41, x + 40, y + 24], fill=DIM, width=3)
-        cw_ = 0
+                               fill=fill, outline=edge, width=ew)
+        y0 = y
+        if lead:
+            _hub_lead_band(draw, x, y, w)
+            y += HUB_LEAD_H
+        plain = bool(e.get("plain"))
+        name_x = x + 20
+        if not plain:
+            # The tick means nothing is waiting; a plain row (a door,
+            # not a queue) carries none. The tick is drawn by hand:
+            # the card's sans font has no check-mark glyph.
+            draw.line([x + 20, y + 33, x + 27, y + 41], fill=DIM, width=3)
+            draw.line([x + 27, y + 41, x + 40, y + 24], fill=DIM, width=3)
+            name_x = x + 54
         count_text = str(e.get("countText") or "")
-        if count_text:
-            cw_ = _hub_chip(draw, x + w - 18, y + 13, count_text, COUNT_CHIP_BG, COUNT_CHIP_TX, w * 0.4) + 18
-        draw.text((x + 54, y + 18), _panel_fit(draw, e.get("name"), _sans(HUB_ROW, True), w - 54 - 20 - cw_),
-                  font=_sans(HUB_ROW, True), fill=DIM)
-        return y + _h + 10
+        f_name = _sans(HUB_ROW, True)
+        draw.text((name_x, y + 18), str(e.get("name") or ""), font=f_name,
+                  fill=BONE if plain else DIM)
+        if count_text and not side_lines:
+            if plain:
+                tw = draw.textlength(count_text, font=_hub_detail_font())
+                draw.text((x + w - 20 - tw, y + 18), count_text, font=_hub_detail_font(), fill=DIM)
+            else:
+                _hub_chip(draw, x + w - 18, y + 13, count_text, COUNT_CHIP_BG, COUNT_CHIP_TX)
+        ly = y + 58
+        for ln in side_lines:
+            draw.text((name_x, ly), ln, font=_hub_detail_font(), fill=DIM)
+            ly += 32
+        return y0 + _h + 10
     name_f = _sans(HUB_NAME, True)
-    detail_f = _serif(HUB_ROW)
+    detail_f = _hub_detail_font()
     _, h = _hub_entry_h(draw, e, w)
-    draw.rounded_rectangle([x, y, x + w, y + h], radius=8,
-                           fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
+    if not e.get("_joined"):
+        draw.rounded_rectangle([x, y, x + w, y + h], radius=8,
+                               fill=fill, outline=edge, width=ew)
+    y0 = y
+    if lead:
+        _hub_lead_band(draw, x, y, w)
+        y += HUB_LEAD_H
     chip = e.get("chip") if isinstance(e.get("chip"), dict) and e["chip"].get("text") else None
     count_text = str(e.get("countText") or "")
     right = 0
     # Name line: the count tag when there is one, else the wait tag.
     if count_text:
-        right = _hub_chip(draw, x + w - 18, y + 16, count_text, COUNT_CHIP_BG, COUNT_CHIP_TX, w * 0.4) + 18
+        right = _hub_chip(draw, x + w - 18, y + 16, count_text, COUNT_CHIP_BG, COUNT_CHIP_TX) + 18
     elif chip:
         bg, tx = TONE_CHIPS.get(str(chip.get("tone") or "none"), TONE_CHIPS["none"])
-        right = _hub_chip(draw, x + w - 18, y + 16, str(chip["text"]), bg, tx, w * 0.45) + 18
+        right = _hub_chip(draw, x + w - 18, y + 16, str(chip["text"]), bg, tx) + 18
     draw.text((x + 20, y + 15), _panel_fit(draw, e.get("name"), name_f, w - 40 - right - 16),
               font=name_f, fill=BONE)
     ly = y + 16 + 40 + 2
     rl = e.get("rankLine")
-    right2 = 0
     if chip and count_text:
         bg, tx = TONE_CHIPS.get(str(chip.get("tone") or "none"), TONE_CHIPS["none"])
-        right2 = _hub_chip(draw, x + w - 18, ly + 2, str(chip["text"]), bg, tx, w * 0.45) + 18
-    if chip and count_text:
+        _hub_chip(draw, x + w - 18, ly + 2, str(chip["text"]), bg, tx)
         ly += 4
     if isinstance(rl, dict) and img is not None and not lines:
         sx = x + 20
@@ -5237,7 +5318,7 @@ def _hub_entry(draw, x, y, w, e, lines, img=None):
         for ln in lines:
             draw.text((x + 20, ly), ln, font=detail_f, fill=DIM)
             ly += 32
-    return y + h + 10
+    return y0 + h + 10
 
 
 # =====================================================================
@@ -5279,7 +5360,7 @@ def _panel_row_layout(probe, row, cw):
     if row.get("more"):
         return [], 60
     sub = str(row.get("sub") or "")
-    lines = _wrap(probe, sub, _serif(PANEL_ROW), cw - 40, lines=2) if sub else []
+    lines = _wrap(probe, sub, _sans(PANEL_ROW), cw - 40, lines=6) if sub else []
     return lines, 16 + 40 + (len(lines) * 32 + 4 if lines else 0) + 14
 
 
@@ -5303,6 +5384,20 @@ def _panel_stat_cells(draw, x0, x1, y, h, stats, align_right=False):
         draw.text((cx + 24, ty + PANEL_STAT + 10), label, font=f_l, fill=DIM)
 
 
+def _panel_head_repeats(sec, title, hero):
+    """A section header that only repeats the card title, or the
+    count band's label right above it (Modmail's "WAITING" under "3
+    WAITING NOW"), is not drawn: each name once (hub cards pass,
+    Dec 27, 2026). A calm or empty section keeps its header so its
+    line still says what is empty."""
+    t = sec.get("title")
+    if _repeats_title(t, title):
+        return True
+    if hero and not sec.get("calm") and _repeats_title(t, hero.get("label")):
+        return True
+    return False
+
+
 def _render_panel(data):
     sections = data.get("sections") or []
     cw = W - 2 * MARGIN
@@ -5317,12 +5412,14 @@ def _render_panel(data):
     if hero:
         h += HERO_H + 26
     laid = []
+    title = str(data.get("title") or "")
     for sec in sections:
         rows = []
+        head = 0 if _panel_head_repeats(sec, title, hero) else 50
         if sec.get("calm"):
-            sh = 50 + 66 + 10
+            sh = head + 66 + 10
         else:
-            sh = 50
+            sh = head
             for r in sec.get("rows") or []:
                 lines, rh = _panel_row_layout(probe, r, cw)
                 rows.append((r, lines, rh))
@@ -5372,12 +5469,13 @@ def _render_panel(data):
     f_name = _sans(PANEL_NAME, True)
     f_row = _sans(PANEL_ROW)
     f_chip = _sans(PANEL_ROW, True)
-    f_sub = _serif(PANEL_ROW)
+    f_sub = _sans(PANEL_ROW)
     for sec, rows in laid:
-        draw.text((MARGIN, y), str(sec.get("title") or "").upper(), font=f_sec, fill=BONE)
-        y += 34
-        draw.line([MARGIN, y, MARGIN + cw, y], fill=RED, width=3)
-        y += 16
+        if not _panel_head_repeats(sec, title, hero):
+            draw.text((MARGIN, y), str(sec.get("title") or "").upper(), font=f_sec, fill=BONE)
+            y += 34
+            draw.line([MARGIN, y, MARGIN + cw, y], fill=RED, width=3)
+            y += 16
         if sec.get("calm"):
             draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + 66], radius=8,
                                    fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
@@ -5434,6 +5532,68 @@ def _render_panel(data):
     return to_png(img)
 
 
+# Where a staff card's content starts when it carries no verdict line:
+# right under the title (hub cards pass, Dec 27, 2026), the standing
+# panel layout's own start.
+HUB_TOP_BARE = 196
+
+
+def _name_words(text):
+    import re
+    return [w for w in re.findall(r"[a-z0-9]+", str(text or "").lower())]
+
+
+def _repeats_title(label, title):
+    """True when a header line only says the card's name again (the
+    WOM Sync card's "WOM SYNC" under "WOM Sync Check", Gone Quiet's
+    "GONE QUIET" under "Gone Quiet"): one name, once."""
+    words = _name_words(label)
+    if not words:
+        return False
+    tw = set(_name_words(title))
+    return all(w in tw for w in words)
+
+
+# Sheets stacked on top of a staff card are baked pictures. Two fixes
+# ride at paste time (hub cards pass, Dec 27, 2026), in the sheet's
+# own 1x pixel rows: the foot line (the wordmark name and "rank reference",
+# drawn far under the 25px floor and only repeating the wordmark) is
+# cut with the empty band around it, and the old-style subtitle is
+# redrawn in the card's one sans voice, same words.
+SHEET_FIXES = {
+    "cc-rank-sheet": {
+        "cut": (618, 688),
+        "caption": (196, 238, "The in-game rank icons, for the CC checklist."),
+    },
+}
+
+
+def _trim_sheet(sheet, name):
+    fix = SHEET_FIXES.get(name)
+    if not fix or not fix.get("cut"):
+        return sheet
+    from PIL import Image
+    s = _ss()
+    # The sheet arrives resized to the card width; map its 1x rows.
+    k = sheet.width / float(W)
+    a, b = int(fix["cut"][0] * k), int(fix["cut"][1] * k)
+    if not (0 < a < b < sheet.height):
+        return sheet
+    out = Image.new("RGB", (sheet.width, sheet.height - (b - a)), BG)
+    out.paste(sheet.crop((0, 0, sheet.width, a)), (0, 0))
+    out.paste(sheet.crop((0, b, sheet.width, sheet.height)), (0, a))
+    return out
+
+
+def _sheet_caption(draw, name):
+    fix = SHEET_FIXES.get(name)
+    if not fix or not fix.get("caption"):
+        return
+    y0, y1, text = fix["caption"]
+    draw.rectangle([0, y0, W, y1], fill=BG)
+    draw.text((MARGIN, 198), text, font=_sans(27, True), fill=BONE)
+
+
 @_staff_density
 def render_staff_hub(data):
     """The one staff card. The bot computes every word and number;
@@ -5465,36 +5625,63 @@ def render_staff_hub(data):
                 sheet = sheet.resize((tw, int(sheet.height * tw / sheet.width)))
         except Exception:
             sheet = None
+    if sheet is not None:
+        sheet = _trim_sheet(sheet, ts)
     # the sheet already carries the wordmark: no empty band under it
     off = (sheet.height // _ss() - 88) if sheet is not None else 0
     probe = base_canvas(height=10, panel=False)[1]
-    # Layout pass: measure everything before fixing the height.
-    top = 244 + off
+    title = str(data.get("title") or "Staff Hub")
+    verdict = str(data.get("verdict") or "")
+    # START HERE rides the lead row itself when the bot marks one
+    # (hub cards pass, Dec 27, 2026); the separate box stands only
+    # for a payload that marks no row.
+    has_lead = any(isinstance(e, dict) and e.get("lead")
+                   for sec in sections for grp in (sec.get("groups") or [])
+                   for e in (grp.get("entries") or []))
+    start_here = data.get("startHere") if not has_lead else None
+    # Layout pass: measure everything before fixing the height. With
+    # no verdict line the content starts right under the title (the
+    # Controls cards opened on an empty verdict slot).
+    top = (244 if verdict else HUB_TOP_BARE) + off
     hero = data.get("hero") if isinstance(data.get("hero"), dict) else None
     if hero:
         top += 132
-    if data.get("startHere"):
+    if start_here:
         top += 116
     total = 0
     laid = []
+    def _norm(t):
+        return " ".join(_name_words(t))
+    # An empty card's calm line that only repeats the verdict word for
+    # word ("Nobody is on the quiet list." twice) is not drawn, nor its
+    # header: the verdict already says the whole state once.
+    sections = [sec for sec in sections
+                if not (sec.get("calm") and verdict and _norm(sec["calm"]) == _norm(verdict))]
     for sec in sections:
-        sec_h = 52
+        show_title = not _repeats_title(sec.get("title"), title)
+        sec_h = 52 if show_title else 0
         groups = []
         if sec.get("calm"):
-            sec_h += 36
+            sec_h += 36 if show_title else 46
         else:
             for grp in sec.get("groups") or []:
                 entries = []
-                if grp.get("label"):
+                label = grp.get("label")
+                if label and _repeats_title(label, title):
+                    label = None
+                if label:
                     sec_h += 34
+                joined = bool(sec.get("joined"))
                 for e in grp.get("entries") or []:
+                    if joined:
+                        e = dict(e, _joined=True)
                     lines, h = _hub_entry_h(probe, e, cw)
                     entries.append((e, lines, h))
-                    sec_h += h + 10
-                sec_h += 4
-                groups.append((grp, entries))
+                    sec_h += h + (0 if joined else 10)
+                sec_h += 14 if joined else 4
+                groups.append((label, entries))
         sec_h += 10
-        laid.append((sec, groups, sec_h))
+        laid.append((sec, show_title, groups, sec_h))
         total += sec_h
     height = top + total + 34
     img, draw = base_canvas(height=height, panel=False)
@@ -5502,11 +5689,11 @@ def render_staff_hub(data):
         from PIL import ImageDraw as _ID2
         img.paste(sheet, (0, 0))
         draw = _wrap_draw(_ID2.Draw(img))
-    draw.text((MARGIN, 118 + off), str(data.get("title") or "Staff Hub"),
-              font=_display(56), fill=RED_HI)
-    if data.get("verdict"):
-        draw.text((MARGIN, 198 + off), str(data["verdict"]), font=_serif(27, True), fill=BONE)
-    y = 244 + off
+        _sheet_caption(draw, ts)
+    draw.text((MARGIN, 118 + off), title, font=_display(56), fill=RED_HI)
+    if verdict:
+        draw.text((MARGIN, 198 + off), verdict, font=_sans(27, True), fill=BONE)
+    y = (244 if verdict else HUB_TOP_BARE) + off
     if hero:
         # The lead number, drawn large in the display font: the
         # count itself in bone, its label in red caps beside it.
@@ -5519,38 +5706,51 @@ def render_staff_hub(data):
             draw.text((MARGIN + vw + 30, y + 34), label.upper(),
                       font=_sans(28, True), fill=RED_HI)
         y += 132
-    if data.get("startHere"):
-        sh = data["startHere"]
+    if start_here:
+        sh = start_here
         sh_text = str(sh.get("text") or "") if isinstance(sh, dict) else str(sh)
         sh_chip = str(sh.get("chip") or "") if isinstance(sh, dict) else ""
         draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + 104], radius=10,
-                               fill=(43, 15, 27), outline=RED, width=2)
+                               fill=LEAD_BG, outline=RED, width=2)
         draw.text((MARGIN + 20, y + 12), "START HERE", font=_sans(HUB_ROW, True),
-                  fill=(255, 120, 130))
+                  fill=LEAD_TX)
         f_b = _sans(30, True)
-        chip_w = 0
         if sh_chip:
-            chip_w = _hub_chip(draw, MARGIN + cw - 18, y + 12, sh_chip,
-                               (66, 18, 30), (255, 120, 130), cw * 0.4) + 18
-        draw.text((MARGIN + 20, y + 52), _panel_fit(draw, sh_text, f_b, cw - 40 - chip_w * 0),
+            _hub_chip(draw, MARGIN + cw - 18, y + 12, sh_chip, (66, 18, 30), LEAD_TX)
+        draw.text((MARGIN + 20, y + 52), _panel_fit(draw, sh_text, f_b, cw - 40),
                   font=f_b, fill=BONE)
         y += 116
     f_sec = _sans(25, True)
     f_grp = _sans(25, True)
-    f_calm = _serif(25)
-    for sec, groups, _sec_h in laid:
-        draw.text((MARGIN, y), str(sec.get("title") or "").upper(), font=f_sec, fill=BONE)
-        y += 34
-        draw.line([MARGIN, y, MARGIN + cw, y], fill=RED, width=3)
-        y += 18
+    f_calm = _sans(25)
+    for sec, show_title, groups, _sec_h in laid:
+        if show_title:
+            draw.text((MARGIN, y), str(sec.get("title") or "").upper(), font=f_sec, fill=BONE)
+            y += 34
+            draw.line([MARGIN, y, MARGIN + cw, y], fill=RED, width=3)
+            y += 18
         if sec.get("calm"):
             draw.text((MARGIN, y), str(sec["calm"]), font=f_calm, fill=DIM)
             y += 46
             continue
-        for grp, entries in groups:
-            if grp.get("label"):
-                draw.text((MARGIN, y), str(grp["label"]), font=f_grp, fill=GOLD)
+        for label, entries in groups:
+            if label:
+                draw.text((MARGIN, y), str(label), font=f_grp, fill=GOLD)
                 y += 34
+            if sec.get("joined") and entries:
+                # One block per group (hub cards pass, Dec 27, 2026):
+                # the group's rows share one frame with a hairline
+                # between them, so a group reads as one thing.
+                bh = sum(_h for _e, _l, _h in entries)
+                draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + bh], radius=8,
+                                       fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
+                for i, (e, lines, _h) in enumerate(entries):
+                    if i:
+                        draw.line([MARGIN + 20, y, MARGIN + cw - 20, y], fill=BLOCK_EDGE, width=1)
+                    _hub_entry(draw, MARGIN, y, cw, e, lines, img)
+                    y += _h
+                y += 14
+                continue
             for e, lines, _h in entries:
                 y = _hub_entry(draw, MARGIN, y, cw, e, lines, img)
             y += 4
