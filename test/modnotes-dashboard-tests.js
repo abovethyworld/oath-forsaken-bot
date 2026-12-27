@@ -45,6 +45,13 @@ const notes = require('../src/staff/notes');
 const dash = require('../src/staff/modnotes-dashboard');
 const config = require('../src/config');
 
+// The card service door, stubbed: cardUp decides whether the
+// picture fetch answers (the cc-checklist-v2 tests' pattern). It
+// starts down, so the standing groups below run on the text
+// fallback exactly as they did before the picture build.
+let cardUp = false;
+require('../src/cards/showoff').fetchCard = async () => (cardUp ? Buffer.from([137, 80, 78, 71]) : null);
+
 const STAFF_ROLE = config.roles.staff[0];
 const MODLOG_ID = config.channels.modLog;
 const GUILD = config.guildId;
@@ -87,8 +94,14 @@ function makeModLog() {
       const msg = {
         id: `post${modLogPosts.length + 1}`,
         payload,
+        components: payload && payload.components ? payload.components.map((c) => c.toJSON()) : [],
         pinned: false,
-        edit: async (p) => { modLogEdits.push({ id: msg.id, payload: p }); msg.payload = p; return msg; },
+        edit: async (p) => {
+          modLogEdits.push({ id: msg.id, payload: p });
+          msg.payload = p;
+          msg.components = p && p.components ? p.components.map((c) => c.toJSON()) : [];
+          return msg;
+        },
         pin: async () => { msg.pinned = true; modLogPins.push(msg.id); },
         delete: async () => { modLogDeletes.push(msg.id); modLogMessages.delete(msg.id); },
       };
@@ -404,6 +417,81 @@ async function runTests() {
     assert.ok(contTexts(modLogEdits[modLogEdits.length - 1].payload).join('\n')
       .includes('Notes filed in the last 7 days: **0**'), 'the count moved back');
     ok('standing post: posted pinned once, guide down, copies untouched, refresh fires on add and remove only when moved');
+  }
+
+  // ---- 9. the picture shape: data, conversion, header migration ------------------
+  {
+    resetWorld();
+    const data = notes.emptyNotes();
+    notes.addNote(data, { userId: MEMBER_ONE.id, authorId: AUTHOR.id, authorTag: 'staffer', text: 'Warned about caps in clan chat', at: NOW });
+    const stats = dash.computeDashboard(data, NOW);
+    const cd = dash.dashboardCardData(stats, (id) => (id === MEMBER_ONE.id ? 'Member One' : null));
+    assert.strictEqual(cd.title, 'Mod and Notes');
+    assert.strictEqual(cd.legend, false, 'no wait chips on this card, no legend row');
+    assert.deepStrictEqual(cd.sections[0].groups[0].entries, [
+      { name: 'Notes filed in the last 7 days', countText: '1' },
+      { name: 'AutoMod blocks in the last 7 days', countText: '0' },
+    ], 'the counts, labels from the standing lines, numbers as count chips');
+    assert.deepStrictEqual(cd.sections[1].groups[0].entries,
+      [{ name: 'Member One', countText: '1 note' }], 'the standing list: name, count as the chip');
+    assert.strictEqual(cd.sections[2].groups[0].entries[0].name, 'Member One');
+    assert.ok(cd.sections[2].groups[0].entries[0].facts.startsWith('Warned about caps in clan chat · '),
+      'the newest list: first words and date under the name');
+    const emptyCd = dash.dashboardCardData(dash.computeDashboard(notes.emptyNotes(), NOW), () => null);
+    assert.strictEqual(emptyCd.sections[1].calm, 'No notes on file yet.');
+    assert.strictEqual(emptyCd.sections[2].calm, 'Nothing yet.');
+    ok('picture data: counts, standing, newest — the same words in the card shape');
+  }
+  {
+    resetWorld();
+    cardUp = true;
+    try {
+      const modLog = makeModLog();
+      makeGuild(modLog);
+      const client = fakeClientFor(modLog);
+      seedNotes(notes.emptyNotes());
+      // The standing text-shape dashboard, pinned, and the header
+      // photo post above it.
+      const textPayload = dash.dashboardPayload(dash.computeDashboard(notes.emptyNotes(), NOW), () => null);
+      const old = await modLog.send(textPayload);
+      // A standing id the fake send counter can never reuse.
+      modLogMessages.delete(old.id);
+      old.id = 'textpost-standing';
+      modLogMessages.set(old.id, old);
+      old.pinned = true;
+      files.set(dash.STATE_FILE, { postId: old.id });
+      const header = await modLog.send({ content: 'header photo' });
+      header.id = dash.LEGACY_HEADER_POST_ID;
+      modLogMessages.set(header.id, header);
+      const copy = await modLog.send({ content: 'a note copy' });
+      modLogPosts = []; // only the conversion's own posts count from here
+
+      assert.strictEqual(await dash.ensureModnotesDashboard(client), true);
+      assert.strictEqual(modLogPosts.length, 1, 'the picture dashboard posted fresh');
+      const dashMsg = modLogPosts[0];
+      assert.strictEqual(dashMsg.pinned, true, 'the new dashboard stands pinned');
+      assert.strictEqual(dash.loadState().postId, dashMsg.id, 'the record repointed');
+      assert.strictEqual(dash.loadState().picture, true, 'the shape is recorded');
+      assert.ok(modLogDeletes.includes(old.id), 'the text-shape post came down');
+      assert.ok(modLogDeletes.includes(dash.LEGACY_HEADER_POST_ID), 'the header photo post came down');
+      assert.ok(!modLogDeletes.includes(copy.id), 'the note copy was never touched');
+      const cont = dashMsg.payload.components[0].toJSON();
+      assert.strictEqual(cont.components[0].type, 12, 'the picture stands at the top of the card');
+      assert.strictEqual(cont.components[0].items[0].media.url, 'attachment://modnotes-dashboard.png');
+      assert.ok(!cont.components.some((c) => c.type === 10), 'no text-rendered content lines');
+      assert.strictEqual(dashMsg.payload.files.length, 1, 'the picture rides as one attachment');
+      const btns = cont.components.filter((c) => c.type === 1)[0].components;
+      assert.deepStrictEqual(btns.map((b) => b.custom_id), ['moddash:add', 'moddash:view'],
+        'both buttons live under the picture');
+
+      // Second ensure: the picture post edits in place.
+      assert.strictEqual(await dash.ensureModnotesDashboard(client), true);
+      assert.strictEqual(modLogPosts.length, 1, 'no duplicate dashboard');
+      assert.strictEqual(modLogEdits.filter((e) => e.id === dashMsg.id).length, 1, 'edited in place');
+    } finally {
+      cardUp = false;
+    }
+    ok('picture shape: fresh post converts the text card, header down, copies untouched, then edits in place');
   }
 
   console.log(`\n${passed} groups passed`);

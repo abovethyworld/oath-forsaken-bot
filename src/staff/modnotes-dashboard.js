@@ -1,10 +1,20 @@
 // Mod-And-Notes dashboard (Dec 26, 2026, the owner's order "Now
 // build the system"): one standing card pinned in Mod-And-Notes
-// (config.channels.modLog), under the header photo, replacing the
-// plain what-lands-here guide card that stood there. The card is a
-// working surface, not a notice: the week's counts at the top, the
-// people with the most notes standing, the five newest notes, and
-// the two buttons staff act through — Leave a note and View notes.
+// (config.channels.modLog), replacing the plain what-lands-here
+// guide card that stood there. The card is a working surface, not
+// a notice: the week's counts at the top, the people with the
+// most notes standing, the five newest notes, and the two buttons
+// staff act through — Leave a note and View notes.
+//
+// The panel-look build (Dec 26, 2026, later the same day): the
+// card now carries its words as a drawn picture at the top, the
+// CC Rank Checklist's shape, with the two buttons live under the
+// picture. The text render below stays as the fallback for when
+// the card service is down. The separate header photo post that
+// stood pinned above the text card comes down once the picture
+// dashboard stands (its id is config's modnotes.headerMessageId,
+// the LEGACY_HEADER_POST_ID migration below): the picture lives
+// inside the card now, like the reference panels.
 //
 // Everything on the card reads the ONE notes store through the
 // notes module's own doors (the same loadJsonSafe + getNotes read
@@ -35,16 +45,20 @@
 //
 // The guide card this replaces (LEGACY_GUIDE_POST_ID) comes down
 // once the dashboard stands: the ensure deletes that exact post
-// when it is still there. Nothing else in the channel is touched —
-// the header photo above and every note copy below stand as they
-// are. No flow here pings anyone: every payload pins mentions off
-// and every step answer is ephemeral, so the channel stays clean.
+// when it is still there, and the header photo post
+// (LEGACY_HEADER_POST_ID) comes down the same way once the
+// picture dashboard stands. Every note copy in the channel stands
+// as it is. No flow here pings anyone: every payload pins
+// mentions off and every step answer is ephemeral, so the
+// channel stays clean.
 const path = require('node:path');
 const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
   MessageFlags,
   SeparatorBuilder,
   TextDisplayBuilder,
@@ -69,6 +83,12 @@ const ID_RE = /^\d{17,20}$/;
 // channels entry as a channel, so a message id there read as a
 // missing channel on every boot.
 const LEGACY_GUIDE_POST_ID = (config.modnotes && config.modnotes.guideMessageId) || null;
+// The header photo post that stood pinned above the text card.
+// Once the picture dashboard stands, this exact post comes down
+// (the picture lives inside the card now); nothing else is ever
+// deleted by id. A message id under modnotes, like the guide's,
+// so the boot config probe never reads it as a channel.
+const LEGACY_HEADER_POST_ID = (config.modnotes && config.modnotes.headerMessageId) || null;
 
 const TEXT = {
   title: 'Mod and Notes',
@@ -89,13 +109,15 @@ const TEXT = {
 };
 
 // ─── State ──────────────────────────────────────────────────────────
-// The dashboard's own record: only the standing post's id, so a
-// boot edits the same post instead of stacking a new one. Shape:
-// { postId: string|null } in data/modnotes-dashboard.json.
+// The dashboard's own record: the standing post's id, so a boot
+// edits the same post instead of stacking a new one, and whether
+// that post carries the picture shape (the conversion in the
+// ensure below reads it). Shape: { postId: string|null,
+// picture: boolean } in data/modnotes-dashboard.json.
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'modnotes-dashboard.json');
 
 function emptyState() {
-  return { postId: null };
+  return { postId: null, picture: false };
 }
 
 function validState(d) {
@@ -204,11 +226,103 @@ function dashboardPayload(stats, nameFor) {
     `**${TEXT.newestTitle}**\n${newestLines.join('\n')}`,
   ));
   container.addSeparatorComponents(new SeparatorBuilder());
-  container.addActionRowComponents(new ActionRowBuilder().addComponents(
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(...dashboardButtons()));
+  return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
+}
+
+function dashboardButtons() {
+  return [
     new ButtonBuilder().setCustomId('moddash:add').setLabel(TEXT.addButton).setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId('moddash:view').setLabel(TEXT.viewButton).setStyle(ButtonStyle.Secondary),
+  ];
+}
+
+// ─── The picture (the panel-look build) ─────────────────────────────
+// The same words in the card service's staff-panel shape, drawn
+// into a picture that stands at the top of the card with the two
+// buttons live under it — the CC Rank Checklist's build. The
+// counts keep their labels (the number rides as the entry's count
+// chip), the standing list keeps the person's name with their
+// count as the chip, and the newest list keeps name first with
+// the note's first words and date under it. dashboardPayload
+// above stays as the fallback for when the card service is down.
+
+// A count line's label, from the line itself so the words stay
+// single-sourced in TEXT: "Notes filed in the last 7 days: **2**"
+// -> "Notes filed in the last 7 days".
+function countLabel(lineFn) {
+  return lineFn(0).replace('**0**', '').trim().replace(/:$/, '');
+}
+
+function dashboardCardData(stats, nameFor) {
+  const name = (userId) => {
+    const n = typeof nameFor === 'function' ? nameFor(userId) : null;
+    return n || 'A former member';
+  };
+  const sections = [{
+    title: '',
+    groups: [{
+      entries: [
+        { name: countLabel(TEXT.weekNotes), countText: String(stats.weekNotes) },
+        { name: countLabel(TEXT.weekBlocks), countText: String(stats.weekBlocks) },
+      ],
+    }],
+  }];
+  if (stats.top.length) {
+    sections.push({
+      title: TEXT.topTitle,
+      groups: [{
+        entries: stats.top.map((p) => ({
+          name: name(p.userId),
+          countText: `${p.count} note${p.count === 1 ? '' : 's'}`,
+        })),
+      }],
+    });
+  } else {
+    sections.push({ title: TEXT.topTitle, calm: TEXT.topEmpty });
+  }
+  if (stats.newest.length) {
+    sections.push({
+      title: TEXT.newestTitle,
+      groups: [{
+        entries: stats.newest.map(({ userId, note }) => ({
+          name: name(userId),
+          facts: `${firstWords(note.text)} · ${noteDate(note.at)}`,
+        })),
+      }],
+    });
+  } else {
+    sections.push({ title: TEXT.newestTitle, calm: TEXT.newestEmpty });
+  }
+  return {
+    title: TEXT.title,
+    legend: false,
+    sections,
+    refreshedText: 'Mod and Notes dashboard',
+    footer: '',
+  };
+}
+
+// The picture payload, or null when the card service does not
+// answer (the caller then falls back to the text render).
+async function dashboardPicturePayload(stats, nameFor) {
+  const staffCard = require('./staff-card');
+  const files = await staffCard.cardFiles('modnotes-dashboard.png', dashboardCardData(stats, nameFor));
+  if (!files) return null;
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+    new MediaGalleryItemBuilder().setURL('attachment://modnotes-dashboard.png').setDescription(TEXT.title),
   ));
-  return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(...dashboardButtons()));
+  return { flags: MessageFlags.IsComponentsV2, files, components: [container], allowedMentions: { parse: [] } };
+}
+
+function messageHasPicture(message) {
+  const walk = (list) => (Array.isArray(list) ? list : []).some(
+    (c) => c && (c.type === 12 || walk(c.components)),
+  );
+  return walk(message && message.components);
 }
 
 // The render signature: the whole visible card as data. A refresh
@@ -255,10 +369,20 @@ async function resolveNames(client, guild, stats) {
   return names;
 }
 
-async function buildLivePayload(client, guild) {
+// The live read behind the card (stats, resolved names, and the
+// render signature), split from the payload build so the refresh
+// can check the signature without spending a card-service call.
+async function buildLiveData(client, guild) {
   const stats = computeDashboard(loadNotesData(), Date.now());
   const names = await resolveNames(client, guild, stats);
-  return { payload: dashboardPayload(stats, (id) => names.get(id) || null), sig: dashboardSig(stats, names) };
+  return { stats, names, sig: dashboardSig(stats, names) };
+}
+
+async function buildLivePayload(client, guild) {
+  const { stats, names, sig } = await buildLiveData(client, guild);
+  const nameFor = (id) => names.get(id) || null;
+  const picture = await dashboardPicturePayload(stats, nameFor);
+  return { payload: picture || dashboardPayload(stats, nameFor), sig };
 }
 
 // The Staff Hub's jump link lands here (Dec 26, 2026): on the
@@ -292,13 +416,27 @@ async function removeLegacyGuidePost(channel) {
   if (msg) await msg.delete().catch(() => {});
 }
 
+// The header photo migration: the same shape as the guide's, for
+// the pinned photo post the text card stood under. Once the
+// picture dashboard stands, the exact post comes down.
+async function removeLegacyHeaderPost(channel) {
+  if (!LEGACY_HEADER_POST_ID || LEGACY_HEADER_POST_ID === loadState().postId) return;
+  const msg = await channel.messages.fetch(LEGACY_HEADER_POST_ID).catch(() => null);
+  if (msg) await msg.delete().catch(() => {});
+}
+
 // Boot entry: the dashboard stands pinned in Mod-And-Notes,
-// edited in place when it already exists (so a wording or count
-// change lands on the live post), posted fresh when it is gone.
-// Only a 10008 (Unknown Message) proves the stored post is gone —
-// a transient fetch error keeps the stored id and posts nothing,
-// the modmail panel's rule, so a rough boot never stacks a
-// duplicate dashboard.
+// edited in place when it already exists in the same shape (so a
+// wording or count change lands on the live post), posted fresh
+// when it is gone — or when the standing post still carries the
+// old text shape and the picture is ready: a text card does not
+// become the picture card by edit, so the new post goes up, the
+// record repoints, and only then is the old post deleted (the
+// modmail panel's conversion rule). Only a 10008 (Unknown
+// Message) proves the stored post is gone — a transient fetch
+// error keeps the stored id and posts nothing, the modmail
+// panel's rule, so a rough boot never stacks a duplicate
+// dashboard.
 async function ensureModnotesDashboard(client) {
   const channel = await fetchModLogChannel(client);
   if (!channel) {
@@ -306,13 +444,33 @@ async function ensureModnotesDashboard(client) {
     return false;
   }
   const { payload } = await buildLivePayload(client, channel.guild);
+  const hasPicture = !!(payload.files && payload.files.length);
   const state = loadState();
   if (state.postId) {
     try {
       const existing = await channel.messages.fetch(state.postId);
+      const isPicture = state.picture === true || messageHasPicture(existing);
+      if (hasPicture && !isPicture) {
+        const sent = await channel.send(payload);
+        const fresh = loadState();
+        fresh.postId = sent.id;
+        fresh.picture = true;
+        saveState(fresh);
+        await sent.pin().catch(() => {});
+        await existing.delete().catch(() => {});
+        await removeLegacyGuidePost(channel);
+        await removeLegacyHeaderPost(channel);
+        return true;
+      }
       await existing.edit(payload);
       if (!existing.pinned) await existing.pin().catch(() => {});
+      if (hasPicture && state.picture !== true) {
+        const fresh = loadState();
+        fresh.picture = true;
+        saveState(fresh);
+      }
       await removeLegacyGuidePost(channel);
+      await removeLegacyHeaderPost(channel);
       return true;
     } catch (err) {
       if (!err || err.code !== 10008) {
@@ -324,9 +482,11 @@ async function ensureModnotesDashboard(client) {
   const sent = await channel.send(payload);
   const fresh = loadState();
   fresh.postId = sent.id;
+  fresh.picture = hasPicture;
   saveState(fresh);
   await sent.pin().catch(() => {});
   await removeLegacyGuidePost(channel);
+  await removeLegacyHeaderPost(channel);
   return true;
 }
 
@@ -351,7 +511,7 @@ async function refreshDashboard(client) {
   try {
     const channel = await fetchModLogChannel(client);
     if (!channel) return false;
-    const { sig } = await buildLivePayload(client, channel.guild);
+    const { sig } = await buildLiveData(client, channel.guild);
     if (lastDashSig !== null && sig === lastDashSig) return true;
     const ok = await ensureModnotesDashboard(client);
     if (ok) lastDashSig = sig;
@@ -385,8 +545,7 @@ function armDashboardRefresh(client) {
 // words in the house frame, a divider, then Discord's own user
 // picker — person picking is always the native picker, never a
 // typed name or id. Every answer is ephemeral, so the channel
-// itself only ever holds the dashboard, the header photo and the
-// note copies.
+// itself only ever holds the dashboard and the note copies.
 function pickerPayload(text, customId, placeholder) {
   const row = new ActionRowBuilder().addComponents(
     new UserSelectMenuBuilder()
@@ -458,6 +617,7 @@ module.exports = {
   TEXT,
   HOUSE_RED,
   LEGACY_GUIDE_POST_ID,
+  LEGACY_HEADER_POST_ID,
   STATE_FILE,
   emptyState,
   validState,
@@ -467,8 +627,11 @@ module.exports = {
   firstWords,
   noteDate,
   dashboardPayload,
+  dashboardCardData,
+  dashboardPicturePayload,
   dashboardSig,
   resolveNames,
+  buildLiveData,
   buildLivePayload,
   dashboardPostUrl,
   ensureModnotesDashboard,

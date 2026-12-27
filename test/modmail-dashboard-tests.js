@@ -28,6 +28,11 @@ const assert = require('node:assert');
 const modmail = require('../src/conversations/modmail');
 const config = require('../src/config');
 
+// The card service door, stubbed: cardUp decides whether the
+// picture fetch answers (the cc-checklist-v2 tests' pattern).
+let cardUp = false;
+require('../src/cards/showoff').fetchCard = async () => (cardUp ? Buffer.from([137, 80, 78, 71]) : null);
+
 const GUILD = config.guildId;
 const NOW = Date.UTC(2026, 11, 26, 12, 0, 0);
 const DAY = 24 * 3600 * 1000;
@@ -196,4 +201,67 @@ function statsOf(fx, now = NOW) {
   ok('unavailable: the plain line, no counts, buttons standing, signature honest');
 }
 
-console.log(`\n${passed} groups passed`);
+// ---- 6. the picture data: the same words in the card shape ----------------------
+{
+  const stats = statsOf(fixtures());
+  const data = modmail.panelCardData(stats);
+  assert.strictEqual(data.title, 'Modmail', 'the title drawn in the display font, ornaments off (no glyph)');
+  assert.strictEqual(data.verdict, modmail.TEXT.panelBody, 'the intro line is the verdict');
+  assert.strictEqual(data.footer, modmail.TEXT.panelFooter, 'the anonymous line is the picture footer');
+  assert.strictEqual(data.legend, true, 'waiting chips carry the legend');
+  const [counts, waiting, how] = data.sections;
+  assert.deepStrictEqual(counts.groups[0].entries, [
+    { name: 'Waiting now', countText: '3' },
+    { name: 'Opened in the last 7 days', countText: '4' },
+    { name: 'Closed in the last 7 days', countText: '2' },
+  ], 'the three counts, labels from the standing lines, numbers as count chips');
+  assert.strictEqual(waiting.title, modmail.TEXT.dashWaitingTitle);
+  assert.deepStrictEqual(waiting.groups[0].entries.map((e) => [e.name, e.facts, e.chip.text]), [
+    ['Third Member', 'Staff-started', 'waiting 5 days'],
+    ['Second Member', 'Report', 'waiting 2 days'],
+    ['Beloved', undefined, 'waiting 1 day'],
+  ], 'waiting entries: name first, lane under it, the wait as the chip');
+  assert.strictEqual(waiting.groups[0].entries[0].chip.tone, 'days');
+  assert.strictEqual(how.title, modmail.TEXT.panelHowTitle);
+  assert.deepStrictEqual(how.groups[0].entries.map((e) => e.name), [
+    'Type in the thread and it goes to their DMs.',
+    'Their replies come back to the same thread.',
+    'Lines starting with // stay in the thread.',
+  ], 'the How-it-works words word for word, ornaments off');
+  const empty = modmail.panelCardData(statsOf({
+    legacyState: { conversations: {} }, engineState: { conversations: {} }, legacyLog: {}, engineLog: {},
+  }));
+  assert.strictEqual(empty.legend, false, 'no chips, no legend');
+  assert.strictEqual(empty.sections[1].calm, modmail.TEXT.waitingNone, 'the empty queue is the calm line');
+  const none = modmail.panelCardData(null);
+  assert.strictEqual(none.sections.length, 2, 'no counts section when the read failed');
+  assert.strictEqual(none.sections[0].calm, modmail.TEXT.waitingUnavailable, 'unavailable, never a wrong zero');
+  ok('picture data: counts, waiting, how-it-works — the same words in the card shape');
+}
+
+// ---- 7. the picture payload: gallery over buttons, fallback to text --------------
+async function group7() {
+  const stats = statsOf(fixtures());
+  cardUp = true;
+  const p = await modmail.panelCardPayload(stats);
+  assert.strictEqual(p.files.length, 1, 'the picture rides as one attachment');
+  assert.strictEqual(p.files[0].name, 'modmail.png');
+  const json = p.components[0].toJSON();
+  assert.strictEqual(json.components[0].type, 12, 'the picture stands at the top of the card');
+  assert.strictEqual(json.components[0].items[0].media.url, 'attachment://modmail.png');
+  assert.ok(!json.components.some((c) => c.type === 10), 'no text-rendered content lines');
+  const btns = json.components.filter((c) => c.type === 1)[0].components;
+  assert.strictEqual(btns[0].custom_id, 'modmail:start');
+  assert.strictEqual(btns[0].label, modmail.TEXT.startButton);
+  assert.strictEqual(btns[1].label, modmail.TEXT.openButton);
+  assert.strictEqual(btns[1].url, stats.url, 'the link still lands where the stats point');
+  cardUp = false;
+  const down = await modmail.panelCardPayload(stats);
+  assert.ok(!down.files || down.files.length === 0, 'card service down: no attachment');
+  assert.strictEqual(partsOf(down)[0], `## ${modmail.TEXT.panelTitle}`, 'the fallback is the standing text render');
+  ok('picture payload: gallery plus both buttons, no text lines; down falls back to the text render');
+}
+
+group7().then(() => {
+  console.log(`\n${passed} groups passed`);
+}).catch((e) => { console.error(e); process.exit(1); });

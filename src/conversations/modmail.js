@@ -1455,6 +1455,14 @@ function modmailDashboardStats(client) {
   }
 }
 
+function panelButtons(stats) {
+  return [
+    new ButtonBuilder().setCustomId('modmail:start').setLabel(TEXT.startButton).setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(TEXT.openButton)
+      .setURL(stats ? stats.url : `https://discord.com/channels/${config.guildId}`),
+  ];
+}
+
 function panelPayload(stats) {
   const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${TEXT.panelTitle}`));
@@ -1476,19 +1484,135 @@ function panelPayload(stats) {
   }
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${TEXT.panelHowTitle}**\n${TEXT.panelHow}`));
   container.addSeparatorComponents(new SeparatorBuilder());
-  const buttons = [
-    new ButtonBuilder().setCustomId('modmail:start').setLabel(TEXT.startButton).setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(TEXT.openButton)
-      .setURL(stats ? stats.url : `https://discord.com/channels/${config.guildId}`),
-  ];
-  container.addActionRowComponents(new ActionRowBuilder().addComponents(...buttons));
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(...panelButtons(stats)));
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${TEXT.panelFooter}`));
   return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
 }
 
+// ---- The panel picture (Dec 26, 2026, the panel-look build) ----------------
+// The panel's words drawn into a picture by the card service, the
+// CC Rank Checklist's shape: the picture stands at the top of the
+// card and the two live buttons sit under it. panelPayload above
+// stays as the words' fallback for when the card service is down,
+// so the panel never goes blank. The words are the same words:
+// the counts keep their labels (the number rides as the entry's
+// count chip, the checklist's treatment), the waiting list keeps
+// name first with the lane under it and the wait as its chip, and
+// the How it works lines stand as their own entries. Two marks do
+// not survive into the picture: the ⛧ ornaments, because none of
+// the card fonts carry that glyph (it would draw as a hollow box,
+// the checklist's check-mark lesson), so the title and the How
+// lines go in without them.
+
+// A count line's label, from the line itself so the words stay
+// single-sourced in TEXT: "Waiting now: **3**" -> "Waiting now".
+function countLabel(lineFn) {
+  return lineFn(0).replace('**0**', '').trim().replace(/:$/, '');
+}
+
+function panelCardData(stats) {
+  const staffCard = require('../staff/staff-card');
+  const sections = [];
+  if (stats) {
+    sections.push({
+      title: '',
+      groups: [{
+        entries: [
+          { name: countLabel(TEXT.dashWaitingNow), countText: String(stats.waiting) },
+          { name: countLabel(TEXT.dashOpenedWeek), countText: String(stats.openedWeek) },
+          { name: countLabel(TEXT.dashClosedWeek), countText: String(stats.closedWeek) },
+        ],
+      }],
+    });
+    if (stats.list.length) {
+      sections.push({
+        title: TEXT.dashWaitingTitle,
+        groups: [{
+          entries: stats.list.map((w) => ({
+            name: w.name,
+            facts: w.lane || undefined,
+            chip: {
+              text: `waiting ${w.waited || 'under an hour'}`,
+              tone: staffCard.toneForAge(Date.now() - w.waitingSince),
+            },
+          })),
+        }],
+      });
+    } else {
+      sections.push({ title: TEXT.dashWaitingTitle, calm: TEXT.waitingNone });
+    }
+  } else {
+    sections.push({ title: TEXT.dashWaitingTitle, calm: TEXT.waitingUnavailable });
+  }
+  const howLines = TEXT.panelHow.split('\n')
+    .map((l) => l.trim().replace(/^⛧\s*/, ''))
+    .filter(Boolean);
+  sections.push({
+    title: TEXT.panelHowTitle,
+    groups: [{ entries: howLines.map((name) => ({ name })) }],
+  });
+  return {
+    title: TEXT.panelTitle.replace(/⛧/g, '').trim(),
+    verdict: TEXT.panelBody,
+    legend: !!(stats && stats.list.length),
+    sections,
+    refreshedText: 'Modmail panel',
+    footer: TEXT.panelFooter,
+  };
+}
+
+// The standing panel's payload: the picture card when the card
+// service answers, the text fallback when it does not.
+async function panelCardPayload(stats) {
+  const staffCard = require('../staff/staff-card');
+  const files = await staffCard.cardFiles('modmail.png', panelCardData(stats));
+  if (!files) return panelPayload(stats);
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+    new MediaGalleryItemBuilder().setURL('attachment://modmail.png').setDescription('Modmail'),
+  ));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(...panelButtons(stats)));
+  return { flags: MessageFlags.IsComponentsV2, files, components: [container], allowedMentions: { parse: [] } };
+}
+
+// ---- The panel shape record --------------------------------------------------
+// Which shape the standing post carries (text lines or the
+// picture), kept beside the modmail state: { messageId, picture }.
+// The conversion below trusts this record for the post it names,
+// and reads the post's own components as the second witness, so a
+// lost record still converts off the post itself.
+const PANEL_SHAPE_FILE = path.join(__dirname, '..', '..', 'data', 'modmail-panel.json');
+
+function loadPanelShape() {
+  const raw = loadJsonSafe(PANEL_SHAPE_FILE, () => null, (v) => v && typeof v === 'object');
+  return raw && typeof raw.messageId === 'string'
+    ? { messageId: raw.messageId, picture: raw.picture === true }
+    : { messageId: null, picture: false };
+}
+
+function savePanelShape(messageId, picture) {
+  atomicWrite(PANEL_SHAPE_FILE, { messageId: messageId || null, picture: !!picture });
+}
+
+function messageHasPicture(message) {
+  const walk = (list) => (Array.isArray(list) ? list : []).some(
+    (c) => c && (c.type === 12 || walk(c.components)),
+  );
+  return walk(message && message.components);
+}
+
+function panelIsPicture(messageId, message) {
+  const shape = loadPanelShape();
+  if (shape.messageId === messageId && shape.picture) return true;
+  return messageHasPicture(message);
+}
+
 // Boot entry: post the start panel in the Modmail channel; when it already
-// exists, EDIT it so a presentation change actually lands on the
-// live panel instead of only on a future repost. The dashboard
+// exists in the same shape, EDIT it so a presentation change
+// actually lands on the live panel instead of only on a future
+// repost; a post in an older shape is replaced by a fresh post.
+// The dashboard
 // stats ride along: a caller that already computed them (the
 // change refresh below) passes them in; anyone else gets them
 // read fresh here. A failed read renders the unavailable line,
@@ -1507,22 +1631,41 @@ async function ensureModmailPanel(client, stats) {
   }
   const q = stats === undefined ? modmailDashboardStats(client) : stats;
   const state = loadState();
+  // The picture payload is built only once a post or an edit is
+  // actually going to happen, so a skipped pass (a transient fetch
+  // error below) never spends a card-service call.
+  let payloadCache = null;
+  const getPayload = async () => {
+    if (!payloadCache) payloadCache = await panelCardPayload(q);
+    return payloadCache;
+  };
   if (state.panelMessageId) {
     try {
       const existing = await parent.messages.fetch(state.panelMessageId);
       if (isCardStyle(existing)) {
-        await existing.edit(panelPayload(q));
-        return true;
+        const payload = await getPayload();
+        const hasPicture = !!(payload.files && payload.files.length);
+        if (!hasPicture || panelIsPicture(state.panelMessageId, existing)) {
+          // Same shape (or the text fallback, which never forces a
+          // repost): the edit lands in place.
+          await existing.edit(payload);
+          if (hasPicture) savePanelShape(state.panelMessageId, true);
+          return true;
+        }
       }
       // A pre-style panel cannot take the new style by edit (Surface
-      // 12): the new post goes up, the record repoints, a pin
-      // carries, and only then is the old post deleted.
-      const sent = await parent.send(panelPayload(q));
+      // 12), and a text-lines card does not become the picture card
+      // by edit either (Dec 26, 2026, the panel-look build): the
+      // new post goes up, the record repoints, a pin carries, and
+      // only then is the old post deleted.
+      const payload = await getPayload();
+      const sent = await parent.send(payload);
       await mutateModmail(async () => {
         const fresh = loadState();
         fresh.panelMessageId = sent.id;
         saveState(fresh);
       });
+      savePanelShape(sent.id, !!(payload.files && payload.files.length));
       if (existing.pinned) await sent.pin().catch(() => {});
       await existing.delete().catch(() => {});
       return true;
@@ -1537,7 +1680,8 @@ async function ensureModmailPanel(client, stats) {
       }
     }
   }
-  const msg = await parent.send(panelPayload(q));
+  const payload = await getPayload();
+  const msg = await parent.send(payload);
   // Persist the new panel id through the mutation queue with a
   // fresh load (Dec 15, 2026, B11): saving the copy loaded at the
   // top could overwrite a conversation opened or closed meanwhile,
@@ -1548,6 +1692,7 @@ async function ensureModmailPanel(client, stats) {
     fresh.panelMessageId = msg.id;
     saveState(fresh);
   });
+  savePanelShape(msg.id, !!(payload.files && payload.files.length));
   return true;
 }
 
@@ -2116,6 +2261,9 @@ module.exports = {
   ensureStaffInModmailThread,
   ensureModmailPanel,
   panelPayload,
+  panelCardData,
+  panelCardPayload,
+  loadPanelShape,
   panelStatsFromRecords,
   modmailDashboardStats,
   panelDashboardSig,

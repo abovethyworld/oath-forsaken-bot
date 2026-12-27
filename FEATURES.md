@@ -307,7 +307,14 @@ under them (name first, the lane the record carries, longest
 waiting first; a row's wait runs from the member's last logged
 message when the log proves one, else from the open), the
 standing How-it-works words, and Start modmail beside Open
-modmails (the link lands on the longest-waiting conversation's
+modmails. Since the panel-look build (Dec 26, 2026) the panel's
+words are drawn into a picture by the card service in the CC
+Rank Checklist's shape (`panelCardData` / `panelCardPayload`),
+the picture at the top of the card and the two buttons live
+under it; the text render stays as the card-service-down
+fallback, and a standing text-shape post is replaced by a fresh
+picture post (the shape recorded in `data/modmail-panel.json`).
+(the link lands on the longest-waiting conversation's
 thread, the Contact Staff channel when none are waiting). A
 store-change refresh off the same door the hub uses — either
 conversation store or either transcript log — keeps it current,
@@ -481,8 +488,8 @@ most once: the module's state file (`data/automod-notes.json`) holds
 the first-arm watermark and the handled alert ids, so the channel's
 standing backlog and gateway redeliveries never re-file.
 Mod-And-Notes dashboard (`src/staff/modnotes-dashboard.js`): one
-standing card pinned in Mod-And-Notes under the header photo (it
-replaced the what-lands-here guide card), carrying the week's note
+standing card pinned in Mod-And-Notes (it replaced the
+what-lands-here guide card), carrying the week's note
 and AutoMod block counts, the people with the most notes standing,
 the five newest notes, and Leave a note / View notes buttons. Both
 buttons run the notes module's own flows (the native person picker,
@@ -493,6 +500,13 @@ so it can never disagree with `/note view`. A boot step ensures
 the post stands pinned; the store's change door re-renders it on
 every `staff-notes` write (staffer adds, removals, AutoMod
 filings), debounced and signature-guarded the Modmail panel's way.
+Since the panel-look build (Dec 26, 2026) the dashboard's words
+are drawn into a picture by the card service in the CC Rank
+Checklist's shape (`dashboardCardData`), the two buttons live
+under the picture, the text render stays as the fallback, and
+the pinned header photo post that stood above the text card
+came down once the picture dashboard stood (its id lives in
+config's `modnotes.headerMessageId`).
 The Staff Hub's second row carries a Mod and Notes link button to
 the dashboard post (its stored id read at render time, the
 channel as the fallback), sequenced after the dashboard's boot
