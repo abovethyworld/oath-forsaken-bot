@@ -924,7 +924,7 @@ client.on(Events.GuildMemberAdd, async (member) => {
       await member.roles.add(pingRole);
     }
   } catch (e) {
-    console.error('Oath Forsakers auto-assign failed:', e.message);
+    console.error('The Forsaken auto-assign failed:', e.message);
   }
   // Not in the Clan Yet marker: everyone who lands here is in the
   // Discord but not in the clan yet, applied or not. Bots never wear it.

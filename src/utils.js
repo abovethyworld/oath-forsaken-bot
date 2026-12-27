@@ -112,11 +112,12 @@ function getRoleById(guild, roleId, fallbackName) {
   return null;
 }
 
-// ─── Oath Forsakers ping role ───────────────────────────────────────
+// ─── The Forsaken ping role ───────────────────────────────────────
 // Auto-assigned on join and approval. ID from config, not name.
+// (Role renamed from "Oath Forsakers" to "The Forsaken", Dec 26, 2026.)
 function getPingRole(guild) {
   const roleId = config.roles?.oathForsakersId;
-  return getRoleById(guild, roleId, 'Oath Forsakers');
+  return getRoleById(guild, roleId, 'The Forsaken');
 }
 
 // ─── Initiate welcome message ───────────────────────────────────────

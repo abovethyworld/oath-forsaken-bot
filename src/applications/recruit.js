@@ -13,7 +13,7 @@
 // live on the post's starter message.
 // Approve: a member gets Member + their label (Iron Sworn/Unbound) +
 // Initiate seniority + a CC checklist entry; a guest gets Guest + the
-// label (no Member, Initiate or checklist entry). Both get Oath Forsakers.
+// label (no Member, Initiate or checklist entry). Both get The Forsaken.
 // Iron Sworn and Unbound are labels and grant nothing.
 // Approval also pre-links the typed RSNs and their stated types,
 // renames the post to "... - Approved", and locks it.
@@ -1254,7 +1254,7 @@ async function handleDecision(interaction) {
       if (config.roles?.member) await target.roles.add(config.roles.member).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
       if (t.roleId) await target.roles.add(t.roleId).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
     }
-    // Oath Forsakers (the everyone-ping role): every approval, guest or
+    // The Forsaken (the everyone-ping role): every approval, guest or
     // member.
     try {
       const pingRole = getPingRole(guild);

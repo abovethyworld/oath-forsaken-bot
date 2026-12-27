@@ -538,7 +538,7 @@ async function executePromotion(interaction, choice, badge = null) {
   // Member on, Guest/Friend off. Member is what makes them a member; the
   // Iron Sworn / Unbound label follows the pick (t.roleId) and the
   // other label comes off if they hold it, so nobody holds both.
-  // Oath Forsakers is deliberately not touched here (open call).
+  // The Forsaken is deliberately not touched here (open call).
   // Every role change is checked (merge session 2, inventory: a failed
   // Member add still stripped Guest/Friend and said "Welcome aboard"):
   // if the Member add fails nothing is removed. If any later change

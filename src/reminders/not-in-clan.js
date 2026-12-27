@@ -1,7 +1,7 @@
 // "Not in the Clan Yet" marker role (owner ruling, Nov 6, 2026): a
 // plain flag meaning this person is in the Discord but not in the clan
 // yet, whether or not they have applied. Granted on join beside the
-// Oath Forsakers grant, removed on approval, and removed by the
+// The Forsaken grant, removed on approval, and removed by the
 // member-update watch whenever any standing role lands by hand. The
 // role itself carries no permissions.
 const config = require('../config');
