@@ -337,18 +337,88 @@ function statsFetchedAt(rsn) {
   return hit && typeof hit.fetchedAt === 'number' ? hit.fetchedAt : null;
 }
 
-// Every cached player with KC on one metric, best first:
-// [{ name, kc }] with name in cache-key (lowercase) form. Cache-only:
+// The member claims the clan standings count over (Dec 27, 2026
+// ruling: Friends unranked, members counted against members only).
+// The claims are the RSNs linked to a record with 'member'
+// standing, read through the same doors the ranked pool reads:
+// the store's membership records, membership's link read, and
+// membership's entryRsns. rankedNames itself (in showoff.js) is
+// async and sits downstream of this file, so the claims are read
+// here through the doors both lanes share. Names are folded
+// through the one shared fold (membership's normName), and cache
+// keys are folded the same way before the test, so a name spelled
+// with an underscore in one store and a space in the other still
+// meets. Returns null when the records cannot be read at all:
+// the standings then read as no ranks rather than falling back
+// to the whole cache population the ruling removed.
+function memberStandsKeys() {
+  try {
+    const config = require('../config');
+    const membership = require('../membership');
+    const links = membership.loadLinks();
+    const recs = store.getMembership(config.guildId) || {};
+    const out = new Set();
+    for (const [userId, rec] of Object.entries(recs)) {
+      if (!rec || rec.standing !== 'member') continue;
+      for (const rsn of membership.entryRsns(links[userId])) {
+        const key = membership.normName(rsn);
+        if (key) out.add(key);
+      }
+    }
+    return out;
+  } catch { return null; }
+}
+
+// Is this cache key one of the member claims? Both sides meet at
+// the shared fold (see memberStandsKeys).
+function isStandsMember(members, cacheKey) {
+  return members.has(require('../membership').normName(cacheKey));
+}
+
+// Every cached member with KC on one metric, best first:
+// [{ name, kc }] with name in cache-key (lowercase) form. The
+// count is members only (see memberStandsKeys): a Friend or a
+// searched stranger stands in the cache with their own numbers
+// but never in these rows, so a member's rank and the clan total
+// the callers sum from these rows count members alone. Cache-only:
 // standings never fire a network lookup.
 function kcStandings(metric) {
+  const members = memberStandsKeys();
+  if (!members) return [];
   const cache = mergedPlayers();
   const rows = [];
   for (const [name, entry] of Object.entries(cache)) {
+    if (!isStandsMember(members, name)) continue;
     const kc = entry && entry.stats && entry.stats.kc ? entry.stats.kc[metric] : null;
     if (typeof kc === 'number' && kc > 0) rows.push({ name, kc });
   }
   rows.sort((a, b) => b.kc - a.kc);
   return rows;
+}
+
+// Clan standings for one skill (or overall) by XP, members only:
+// [{ name, xp }] with name in cache-key (lowercase) form, counted
+// over the same member claims as kcStandings. This is the door
+// the skills cards' ranks read through; showoff.js still carries
+// its own local copy over the whole cache population, named in
+// the Dec 27, 2026 follow-up report as the one line that lane
+// has to repoint here.
+function skillStandings(skillKey) {
+  const members = memberStandsKeys();
+  if (!members) return [];
+  const dataKey = skillKey === 'runecraft' ? 'runecrafting' : skillKey;
+  const rows = [];
+  try {
+    for (const [name, entry] of Object.entries(mergedPlayers())) {
+      if (!isStandsMember(members, name)) continue;
+      const st = entry && entry.stats;
+      if (!st || st.notFound || !st.skills) continue;
+      const sk = st.skills[dataKey];
+      if (!sk || typeof sk.xp !== 'number' || sk.xp <= 0) continue;
+      rows.push({ name, xp: sk.xp });
+    }
+  } catch { /* cache only */ }
+  return rows.sort((a, b) => b.xp - a.xp);
 }
 
 // Returns { combat, attack, strength, defence, ranged, prayer, magic, hitpoints }
@@ -813,4 +883,4 @@ async function searchPlayers(username) {
   });
 }
 
-module.exports = { pruneVault, getStats, getCachedStats, statsFetchedAt, kcStandings, cacheLookup, combatLevel, parseStats, getGroupMembers, getGroupMemberIds, getGroupMemberships, getGroupCompetitions, getCompetition, loadVault, mergedPlayers, vaultUpsert, getPlayerIdentity, getPlayerById, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, CACHE_MS, NOTFOUND_MS, groupListOrNull, beginWriteBatch, endWriteBatch, _testGroupGuard: { reloadBaseline: () => { baselineLoaded = false; lastGroupSize = 0; pendingShrink = null; pendingAccept = null; loadBaseline(); }, state: () => ({ lastGroupSize, pendingShrink }) } };
+module.exports = { pruneVault, getStats, getCachedStats, statsFetchedAt, kcStandings, skillStandings, cacheLookup, combatLevel, parseStats, getGroupMembers, getGroupMemberIds, getGroupMemberships, getGroupCompetitions, getCompetition, loadVault, mergedPlayers, vaultUpsert, getPlayerIdentity, getPlayerById, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, CACHE_MS, NOTFOUND_MS, groupListOrNull, beginWriteBatch, endWriteBatch, _testGroupGuard: { reloadBaseline: () => { baselineLoaded = false; lastGroupSize = 0; pendingShrink = null; pendingAccept = null; loadBaseline(); }, state: () => ({ lastGroupSize, pendingShrink }) } };
