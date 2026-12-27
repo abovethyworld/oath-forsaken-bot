@@ -3140,26 +3140,63 @@ def render_profile_band(data):
     """The rank band drawn into a finished profile card picture
     (Dec 26, 2026). The site share card file itself is never
     touched: the bot sends its own copy of the picture plus the
-    band facts its tenure math computed, and this only draws. The
-    band sits in the empty space in the right column under the
-    Top boss line, in the share card's own palette and serif: a
-    "Rank progress" row with the rung count at the right, a drawn
-    bar under it (the Collection log bar's track and fill), and
-    the next-rank line in red under the bar. nextLine null (the
-    top rank) draws no third line. Coordinates are the 1200x630
+    band facts its tenure math computed, and this only draws.
+
+    Placement: the band stands in its own strip cut into the
+    picture just above the footer row, on every card the same.
+    The approved sample put the band in the dead space under the
+    Top boss line, but that space only exists on sparse cards: a
+    full card (every completion row present) runs its content to
+    within a few pixels of the footer, and a fixed in-card band
+    would draw over the completion rows. So the picture is cut
+    at a line verified empty (background and frame sides only),
+    a strip is opened there, the footer and the frame's bottom
+    shift down intact, and the band draws inside the strip in
+    the share card's own palette and serif: a "Rank progress"
+    row with the rung count at the right, a drawn bar under it
+    (the Collection log bar's track and fill), and the next-rank
+    line in red under the bar. nextLine null (the top rank)
+    draws no third line. If the cut line is not empty on some
+    future card layout, the picture returns unbanded rather
+    than cut through content. Coordinates are the 1200x630
     share card's, scaled to whatever picture arrives."""
     from PIL import Image, ImageDraw
     raw = base64.b64decode(str(data.get("image") or ""))
     img = Image.open(io.BytesIO(raw)).convert("RGB")
     w, h = img.size
     sx, sy = w / 1200.0, h / 630.0
-    draw = ImageDraw.Draw(img)
+    cut = int(592 * sy)
+    # The cut line must be empty: background pixels and the
+    # frame's two side lines only. Anything else means the card
+    # layout changed; never slice through content.
+    bg = img.getpixel((2, 2))
+    px = img.load()
+    for y in range(max(0, cut - 3), min(h, cut + 4)):
+        nonbg = 0
+        for x in range(w):
+            p = px[x, y]
+            if abs(p[0] - bg[0]) + abs(p[1] - bg[1]) + abs(p[2] - bg[2]) > 40:
+                nonbg += 1
+        if nonbg > 12:
+            print("profile-band: cut line not empty at y={} ({} px); "
+                  "returning the picture unbanded".format(y, nonbg),
+                  file=sys.stderr)
+            return to_png(img)
+    strip = int(124 * sy)
+    out = Image.new("RGB", (w, h + strip), bg)
+    out.paste(img.crop((0, 0, w, cut)), (0, 0))
+    out.paste(img.crop((0, cut, w, h)), (0, cut + strip))
+    # Extend the cut row (background + frame sides) down the strip.
+    row = img.crop((0, cut - 1, w, cut))
+    for y in range(cut, cut + strip):
+        out.paste(row, (0, y))
+    draw = ImageDraw.Draw(out)
     cream = (243, 239, 235)
     red = (220, 38, 38)
     track = (30, 13, 13)
     fill = (228, 224, 220)
     x0, x1 = int(435 * sx), int(1160 * sx)
-    row_y = int(465 * sy)
+    row_y = cut + int(8 * sy)
     label = str(data.get("label") or "Rank progress")
     count = str(data.get("count") or "")
     lf = _serif(int(round(31 * sx)))
@@ -3171,7 +3208,7 @@ def render_profile_band(data):
     frac = data.get("fraction")
     frac = float(frac) if isinstance(frac, (int, float)) else 0.0
     frac = min(1.0, max(0.0, frac))
-    bar_y0, bar_y1 = int(516 * sy), int(529 * sy)
+    bar_y0, bar_y1 = cut + int(59 * sy), cut + int(72 * sy)
     draw.rectangle([x0, bar_y0, x1, bar_y1], fill=track)
     fw = int(round((x1 - x0) * frac))
     if fw > 0:
@@ -3179,8 +3216,8 @@ def render_profile_band(data):
     nxt = data.get("nextLine")
     if nxt:
         nf = _serif(int(round(29 * sx)), True)
-        draw.text((x0, int(543 * sy)), str(nxt), font=nf, fill=red)
-    return to_png(img)
+        draw.text((x0, cut + int(86 * sy)), str(nxt), font=nf, fill=red)
+    return to_png(out)
 
 
 def render_clue_summary(data):
