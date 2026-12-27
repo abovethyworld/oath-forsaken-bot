@@ -109,9 +109,11 @@
 //
 // Named buttons (Dec 24, 2026, owner order "need buttons like cc
 // updater"): every person on either card carries their own button
-// labelled with their NAME, in the house per-person shape (green
-// with a check, the CC checklist's and WOM Sync's done-action
-// style), and a tap runs that person's Mark contacted. The old
+// labelled with their NAME, in the house per-person shape (the
+// person's name with a check, the CC checklist's and WOM Sync's
+// done-action shape; grey since the owner's Dec 27, 2026 colour
+// ruling took the green off every button), and a tap runs that
+// person's Mark contacted. The old
 // numbered "Mark contacted N" labels are gone from the cards and
 // the grouped pings alike: one button shape for the whole module.
 //
@@ -618,10 +620,13 @@ function contactButtonId(kind, userId) {
 // name }]), packed five to a row up to Discord's cap. The button
 // is NAMED: the person's name is the label (Dec 24, 2026, owner
 // order "need buttons like cc updater"), in the house per-person
-// shape - green with a check, the CC checklist's and WOM Sync's
-// done-action style. A person with no name on their row falls
-// back to the plain action label. Pure: callers pass the people,
-// tests inspect the built rows.
+// shape - the name with a check, the CC checklist's and WOM
+// Sync's done-action shape. The colour is grey like every other
+// button since the owner's Dec 27, 2026 colour ruling (the green
+// these wore before is gone; the check carries the meaning). A
+// person with no name on their row falls back to the plain
+// action label. Pure: callers pass the people, tests inspect the
+// built rows.
 function buildContactRows(people) {
   const rows = [];
   const list = (people || []).slice(0, MAX_CONTACT_BUTTONS);
@@ -631,7 +636,7 @@ function buildContactRows(people) {
       row.addComponents(new ButtonBuilder()
         .setCustomId(contactButtonId(p.kind, p.userId))
         .setLabel(p.name ? String(p.name).slice(0, 80) : TEXT.contactButtonLabel)
-        .setStyle(ButtonStyle.Success)
+        .setStyle(ButtonStyle.Secondary)
         .setEmoji('✅'));
     }
     rows.push(row);

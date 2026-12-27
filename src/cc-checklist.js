@@ -481,7 +481,9 @@ function buildButtons(entries, page) {
   // Named per-person buttons (Dec 24, 2026, the house style):
   // the person's name on the button itself, the same name the
   // card row prints, on both the Done and the Hold button. The
-  // style and emoji carry which action the button is.
+  // emoji carries which action the button is; both buttons wear
+  // grey since the owner's Dec 27, 2026 colour ruling (the Done
+  // button's green is gone).
   const doneRow = new ActionRowBuilder();
   const holdRow = new ActionRowBuilder();
   for (let i = 0; i < pageEntries.length; i++) {
@@ -492,7 +494,7 @@ function buildButtons(entries, page) {
       new ButtonBuilder()
         .setCustomId(`cc:done:${e.id}`)
         .setLabel(name)
-        .setStyle(ButtonStyle.Success)
+        .setStyle(ButtonStyle.Secondary)
         .setEmoji('\u2705')
     );
     holdRow.addComponents(
@@ -1509,7 +1511,7 @@ async function handleCcButton(interaction) {
       new ButtonBuilder()
         .setCustomId('cc:confirmclear')
         .setLabel(`Yes, clear all ${count}`)
-        .setStyle(ButtonStyle.Danger),
+        .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId('cc:cancelclear')
         .setLabel('Cancel')

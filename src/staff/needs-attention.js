@@ -541,7 +541,7 @@ function componentsFor(rows, guildId) {
     components.push(new ActionRowBuilder().addComponents(...linkButtons.slice(i, i + 5)));
   }
   components.push(new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('needs:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('needs:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Secondary),
   ));
   return components;
 }

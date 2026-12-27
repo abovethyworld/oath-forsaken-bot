@@ -635,9 +635,10 @@ check('contact buttons carry kind and userId, the label is the person\'s name, f
   const first = rows[0].components[0];
   assert.strictEqual(first.custom_id, 'remind:contact:na:1');
   assert.strictEqual(first.label, 'Ana');
-  // The house per-person shape: green with a check (the CC
-  // checklist's and WOM Sync's done-action style).
-  assert.strictEqual(first.style, 3); // ButtonStyle.Success
+  // The house per-person shape: the name with a check (the CC
+  // checklist's and WOM Sync's done-action shape), grey since
+  // the owner's Dec 27, 2026 colour ruling.
+  assert.strictEqual(first.style, 2); // ButtonStyle.Secondary
   assert.strictEqual(first.emoji.name, '✅');
   assert.strictEqual(rows[0].components[2].label, 'Cy');
   assert.strictEqual(rows[1].components[0].label, 'Fi');

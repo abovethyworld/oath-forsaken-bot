@@ -615,7 +615,7 @@ async function handleHoldSelect(interaction) {
   await interaction.reply({
     content: TEXT.holdNow(target.tag, held),
     components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`octl:hold:set:${target.id}:1`).setLabel(TEXT.holdDo).setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId(`octl:hold:set:${target.id}:1`).setLabel(TEXT.holdDo).setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`octl:hold:set:${target.id}:0`).setLabel(TEXT.holdUndo).setStyle(ButtonStyle.Secondary),
     )],
     ephemeral: true,
@@ -667,7 +667,7 @@ async function handlePanelTextSelect(interaction) {
     await interaction.reply({
       content: `${TEXT.panelTextCurrent(key, tag)}\n${cur}`.slice(0, 1900),
       components: [new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`octl:paneltext:set:${key}`).setLabel(TEXT.panelTextChange).setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId(`octl:paneltext:set:${key}`).setLabel(TEXT.panelTextChange).setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId(`octl:paneltext:clear:${key}`).setLabel(TEXT.panelTextClear).setStyle(ButtonStyle.Secondary),
       )],
       ephemeral: true,

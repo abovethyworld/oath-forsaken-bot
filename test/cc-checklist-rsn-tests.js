@@ -156,7 +156,7 @@ test('per-person buttons carry the person\'s name, not the entry number (Dec 24,
   const hold = rows[1].components.map((b) => b.data.label);
   assert.deepStrictEqual(done, ['Reap [RuneReap3r]', 'WinnerRsn']);
   assert.deepStrictEqual(hold, ['Reap [RuneReap3r]', 'WinnerRsn']);
-  assert.ok(rows[0].components.every((b) => b.data.custom_id.startsWith('cc:done:') && b.data.style === 3));
+  assert.ok(rows[0].components.every((b) => b.data.custom_id.startsWith('cc:done:') && b.data.style === 2));
   assert.ok(rows[1].components.every((b) => b.data.custom_id.startsWith('cc:hold:') && b.data.style === 2));
 });
 

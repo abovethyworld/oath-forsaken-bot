@@ -79,7 +79,7 @@ test('gone quiet card payload: its own picture name, its own named button', () =
   const payload = panel.buildPayload('gq', [{ name: 'gone-quiet.png' }], panel.buildPanelRows(GQ_ROWS, 0, 'gq'), panel.buildGoneQuietEmbed(GQ_ROWS, {}, 0));
   const c = containerOf(payload);
   assert.strictEqual(c.components[0].items[0].media.url, 'attachment://gone-quiet.png');
-  assert.deepStrictEqual(rowButtons(c), [['remind:contact:gq:444', 'Devon', 3]], 'the quiet button stands with its name');
+  assert.deepStrictEqual(rowButtons(c), [['remind:contact:gq:444', 'Devon', 2]], 'the quiet button stands with its name');
 });
 
 test('reminders text fallback: every word of the embed stands as container text', () => {

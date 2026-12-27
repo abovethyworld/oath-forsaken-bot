@@ -76,7 +76,7 @@ test('card payload: page one carries five named Done buttons, paging, and Clear 
   const done = buttons.filter((b) => b.id.startsWith('womsync:done:'));
   assert.strictEqual(done.length, 5, 'one Done button per case on the page');
   assert.deepStrictEqual(done.map((b) => b.label), ['Wolf', 'Alex', 'Blair', 'Casey', 'DevonRS'], 'the Done buttons carry the case names');
-  assert.ok(done.every((b) => b.style === 3 && b.emoji === '✅'), 'Done buttons stay green with a check');
+  assert.ok(done.every((b) => b.style === 2 && b.emoji === '✅'), 'Done buttons stay grey with a check');
   assert.deepStrictEqual(done.map((b) => b.id), CASES.slice(0, 5).map((c) => `womsync:done:${womSync.caseId(c.key)}`), 'the Done ids are unchanged');
   const nav = buttons.filter((b) => !b.id.startsWith('womsync:done:'));
   assert.deepStrictEqual(nav.map((b) => [b.id, b.label, b.disabled]), [

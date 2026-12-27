@@ -404,7 +404,7 @@ async function runTests() {
     const refresh = buttons.filter((b) => b.style !== ButtonStyle.Link);
     assert.strictEqual(refresh.length, 1);
     assert.strictEqual(refresh[0].custom_id, 'needs:refresh');
-    assert.strictEqual(refresh[0].style, ButtonStyle.Primary);
+    assert.strictEqual(refresh[0].style, ButtonStyle.Secondary);
     assert.deepStrictEqual(payload.allowedMentions, { parse: [] }, 'the panel never pings');
     assert.ok(!/<@&?\d/.test(embed.description), 'no mentions in the panel text');
 

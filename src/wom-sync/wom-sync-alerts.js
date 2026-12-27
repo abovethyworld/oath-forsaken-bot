@@ -238,7 +238,7 @@ function buildPanelPayload(cases, page = 0) {
       new ButtonBuilder()
         .setCustomId(`womsync:done:${caseId(c.key)}`)
         .setLabel(buttonNameOf(c, start + i + 1))
-        .setStyle(ButtonStyle.Success)
+        .setStyle(ButtonStyle.Secondary)
         .setEmoji('\u2705'),
     );
   });
@@ -1526,7 +1526,7 @@ async function handleWomSyncButton(interaction) {
       return true;
     }
     const confirmRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('womsync:confirmclear').setLabel(`Yes, clear all ${count}`).setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId('womsync:confirmclear').setLabel(`Yes, clear all ${count}`).setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId('womsync:cancelclear').setLabel('Cancel').setStyle(ButtonStyle.Secondary),
     );
     await interaction.reply({ content: TEXT.clearAllConfirm(count), components: [confirmRow], ephemeral: true });
