@@ -559,9 +559,17 @@ posted from the shipped art and pinned, only a 10008 proves a
 tracked header gone (a transient read error skips the pass, so
 nothing posts on a guess), and a header that had to be posted —
 or a panel found standing above its header — re-posts the panel
-under the header. The two settled panels keep their own copies
-of the door. Every pin the door makes deletes its pin notice in
-the same pass. The two Roles panel pictures (PvM and Skilling,
+under the header. The two settled panels (the Modmail panel and
+the Mod-And-Notes dashboard) kept their own copies of the door
+until Dec 27, 2026, when they folded onto the shared door too:
+every panel with a header now reads through the one home, each
+caller keeping its own tracked id in its own record. The fold
+kept the settled pair's two small differences, both named in
+the code: the Modmail panel's pass still carries on without a
+header when the header read proves nothing (the shared door's
+other callers leave their panel alone that pass instead), and
+a failed pin is logged where the copies swallowed it. Every
+pin the door makes deletes its pin notice in the same pass. The two Roles panel pictures (PvM and Skilling,
 ids in `config.rolesHeaders`) are kept by
 `src/staff/roles-headers.js` in the same shape — adopted
 untouched, re-pinned if a pin drops — with one difference: no
@@ -835,6 +843,14 @@ On the `archive/scrapped-2026-12` branch:
   `tools/vm-update-embeds.py`) plus the offline bounty check
   (`tools/test-bounty-verify.js`). The full list sits in the
   branch's `ARCHIVE.md`.
+- The legacy modmail lane's dormant start copies
+  (`handleModmailSelect` / `handleModmailModal` out of
+  `src/conversations/modmail.js`), boxed Dec 27, 2026 as a new
+  section of `src/modmail-archive.js`, with the test cases that
+  exercised them boxed alongside in
+  `test/modmail-dormant-archive-tests.js`. No live route had
+  reached them since the pick moved to the conversation engine's
+  confirm door (Dec 26, 2026).
 
 Removed from the trunk Dec 22, 2026:
 - The Needs Attention job slot (30-min no-op reporting green). The

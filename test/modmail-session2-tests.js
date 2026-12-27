@@ -339,17 +339,14 @@ test('class 8: a failed opening ping still opens and relays', async () => {
 });
 
 // ─── Classes 9+10: staff start - mirror fallback, open-failure card ─
-function modalInteraction(world, rec, userId, firstMessage) {
-  return {
-    customId: `modmail:start:${userId}`,
-    user: { id: '100000000000000001', username: 'staffer', displayAvatarURL: () => null },
-    member: staffMember(),
-    guild: world.guild,
-    client: world.client,
-    fields: { getTextInputValue: () => firstMessage },
-    ...rec,
-  };
-}
+// The three cases that stood here drove the staff start through
+// this module's own first-message form handler. That flow is gone
+// (the pick now ends in the engine's confirm card, which sends
+// nothing first), and the handler was boxed on Dec 27, 2026 in
+// src/modmail-archive.js on the archive branch; the cases were
+// boxed with it in test/modmail-dormant-archive-tests.js there.
+// The live confirm door's open and its failure answers are
+// covered in test/conversations-tests.js.
 function recorder() {
   const calls = { reply: [], deferReply: [], editReply: [], showModal: [] };
   return {
@@ -360,51 +357,6 @@ function recorder() {
     showModal: async (p) => { calls.showModal.push(p); },
   };
 }
-
-test('class 10: staff start with a delivered first message and a failed open - the card says the message was sent', async () => {
-  const target = makeUser('200000000000000111', 'member11');
-  await withFile(STATE_FILE, { panelMessageId: null, conversations: {} }, async () => {
-    await withFile(LOG_FILE, {}, async () => {
-      const world = makeWorld({ targets: [target], createThrows: true });
-      const rec = recorder();
-      await modmail.handleModmailModal(modalInteraction(world, rec, target.id, 'first words for you'));
-      assert.strictEqual(target.sent.length, 1, 'the first message reached the member');
-      const card = partsOf(rec.calls.editReply[0]).join('\n');
-      assert.ok(card.includes('Your message was sent'), 'the card says the message was sent');
-      assert.ok(card.includes('could not be opened'), 'the card says the thread failed');
-    })();
-  })();
-});
-
-test('class 10b: staff start with no first message and a failed open - the plain failed card', async () => {
-  const target = makeUser('200000000000000112', 'member12');
-  await withFile(STATE_FILE, { panelMessageId: null, conversations: {} }, async () => {
-    await withFile(LOG_FILE, {}, async () => {
-      const world = makeWorld({ targets: [target], createThrows: true });
-      const rec = recorder();
-      await modmail.handleModmailModal(modalInteraction(world, rec, target.id, ''));
-      const card = partsOf(rec.calls.editReply[0]).join('\n');
-      assert.ok(card.includes('Could not open the modmail thread'), 'the plain failed text');
-      assert.ok(!card.includes('Your message was sent'), 'nothing claims a send that never happened');
-    })();
-  })();
-});
-
-test('class 9: staff start mirror failure posts the first message as a plain line', async () => {
-  const target = makeUser('200000000000000113', 'member13');
-  await withFile(STATE_FILE, { panelMessageId: null, conversations: {} }, async () => {
-    await withFile(LOG_FILE, {}, async () => {
-      // Embed posts into the thread fail (header included); plain
-      // content posts succeed.
-      const world = makeWorld({ targets: [target], threadKnobs: { sendThrows: (p) => !!p.components } });
-      const rec = recorder();
-      await modmail.handleModmailModal(modalInteraction(world, rec, target.id, 'opening words here'));
-      assert.ok(world.thread.sent.some((p) => typeof p.content === 'string' && p.content.includes('opening words here')), 'the first message is in the thread as a plain line');
-      const card = partsOf(rec.calls.editReply[0]).join('\n');
-      assert.ok(card.includes('Modmail started'), 'the card still confirms the start');
-    })();
-  })();
-});
 
 // ─── Classes 11+16: close outcomes are told to the closer ────────
 function closeInteraction(world, thread, userId) {

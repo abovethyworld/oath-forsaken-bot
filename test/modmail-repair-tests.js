@@ -1,8 +1,12 @@
 // Modmail repair pass (Dec 19, 2026): the tests the session 3
 // verification found missing (~/work/modmail-session-3-report.md),
-// plus tests for the two code fixes in the same pass (the header's
-// "Log unavailable" surviving the quarantine rename, and the
-// mirror-failed note on the staff start card).
+// plus tests for the code fixes in the same pass (the header's
+// "Log unavailable" surviving the quarantine rename among them).
+// The cases that drove the staff start through this module's own
+// first-message form (the mirror-failed note on the start card,
+// the staff-retry case, the staff-open alert) were boxed on
+// Dec 27, 2026 with that form's handler, in
+// test/modmail-dormant-archive-tests.js on the archive branch.
 //
 // Every test here asserts BEHAVIOUR (what reached the member, the
 // thread, Bot Health, the state file) - no source-text pins. The
@@ -211,22 +215,6 @@ function staffMember() {
   };
 }
 
-function startModal(world, userId, firstMessage) {
-  const calls = { reply: [], deferReply: [], editReply: [] };
-  return {
-    calls,
-    customId: `modmail:start:${userId}`,
-    user: { id: '100000000000000001', username: 'staffer', displayAvatarURL: () => null },
-    member: staffMember(),
-    guild: world.guild,
-    client: world.client,
-    fields: { getTextInputValue: () => firstMessage },
-    reply: async (p) => { calls.reply.push(p); },
-    deferReply: async (p) => { calls.deferReply.push(p); },
-    editReply: async (p) => { calls.editReply.push(p); },
-  };
-}
-
 // Surface 12: payloads are Components V2 containers; partsOf lists
 // every text part in order (a relay's parts are [author, body, foot]).
 function partsOf(p) {
@@ -365,19 +353,14 @@ test('(d2) a failed opening ping alerts Bot Health', async () => {
   });
 });
 
-test('(d3) a staff-started open that fails alerts Bot Health and says the first message went out', async () => {
-  const target = makeUser('300000000000000206', 'repair-d3');
-  await withFile(STATE_FILE, freshState(), async () => {
-    await withFile(LOG_FILE, {}, async () => {
-      const world = makeWorld({ targets: [target], threadKnobs: { createThrows: true } });
-      await modmail.handleModmailModal(startModal(world, target.id, 'hello from staff'));
-      const a = alerts.find((x) => keyIs(x, 'modmail-open-failed'));
-      assert.ok(a, 'the staff-path open-failed alert posted');
-      assert.ok(a.text.includes(target.id), 'the alert names the member');
-      assert.ok(a.text.includes('WAS delivered'), 'the alert says the first message reached the member');
-    });
-  });
-});
+// (d3) stood here: a staff-started open that fails alerts Bot
+// Health saying the first message went out. Boxed Dec 27, 2026
+// with the dormant start copies it drove
+// (test/modmail-dormant-archive-tests.js on the archive branch):
+// the alert it pinned belonged to the first-message form's open,
+// which sent the message before the open. The live confirm door
+// sends nothing first, and its failed-open alert is covered in
+// test/conversations-tests.js.
 
 test('(d4) a close whose archive fails alerts Bot Health', async () => {
   const member = makeUser('300000000000000207', 'repair-d4');
@@ -405,33 +388,11 @@ test('(d4) a close whose archive fails alerts Bot Health', async () => {
 });
 
 // ─── (e) class 10, no duplicate on a staff retry ─────────────────
-test('(e) a staff retry after a failed first open makes one conversation and never re-sends the message', async () => {
-  const target = makeUser('300000000000000208', 'repair-e');
-  await withFile(STATE_FILE, freshState(), async () => {
-    await withFile(LOG_FILE, {}, async () => {
-      const world = makeWorld({ targets: [target], threadKnobs: { createThrows: true } });
-      const first = startModal(world, target.id, 'the one message');
-      await modmail.handleModmailModal(first);
-      assert.strictEqual(target.sent.length, 1, 'the first message reached the member once');
-      assert.ok(partsOf(first.calls.editReply[0]).join('\n').includes('Your message was sent'), 'the card says it was sent');
-      // The staffer picks them again (the card's instruction), with no
-      // first message this time; the thread now opens.
-      world.knobs.createThrows = false;
-      const retry = startModal(world, target.id, '');
-      await modmail.handleModmailModal(retry);
-      // And presses Start once more for good measure.
-      await modmail.handleModmailModal(startModal(world, target.id, ''));
-      assert.strictEqual(target.sent.length, 1, 'the member still has exactly one message');
-      const okCreates = world.threads.size;
-      assert.strictEqual(okCreates, 1, 'exactly one thread exists');
-      const convs = Object.entries(readState().conversations).filter(([id]) => id === target.id);
-      assert.strictEqual(convs.length, 1, 'one conversation record');
-      assert.strictEqual(convs[0][1].threadId, 'thread1', 'the record points at the one thread');
-      assert.ok(partsOf(retry.calls.editReply[0]).join('\n').includes('Modmail started'), 'the retry card confirms the start');
-      assert.strictEqual(logLinesFor(target.id).filter((l) => l.from === 'staff').length, 1, 'the transcript holds the message once');
-    });
-  });
-});
+// Boxed Dec 27, 2026 with the dormant start copies it drove
+// (test/modmail-dormant-archive-tests.js on the archive branch):
+// the retry it pinned was the first-message form's retry, a flow
+// that no longer stands. The live confirm door's open is covered
+// in test/conversations-tests.js.
 
 // ─── (f) class 18, parent key unset fails safe ───────────────────
 test('(f) with the modmail parent key unset, an open creates nothing under Mod-And-Notes and alerts', async () => {
@@ -514,43 +475,15 @@ test('(header) a healthy log shows history normally, and no log at all reads Non
   });
 });
 
-// ─── Code fix: the started card notes a failed mirror ────────────
-let cardUserSeq = 220;
-async function startWith(threadKnobs, firstMessage, username) {
-  cardUserSeq += 1;
-  const target = makeUser(`300000000000000${cardUserSeq}`, username);
-  let card = null;
-  let world = null;
-  await withFile(STATE_FILE, freshState(), async () => {
-    await withFile(LOG_FILE, {}, async () => {
-      world = makeWorld({ targets: [target], threadKnobs });
-      const modal = startModal(world, target.id, firstMessage);
-      await modmail.handleModmailModal(modal);
-      card = partsOf(modal.calls.editReply[0])[1];
-    });
-  });
-  return { card, world, target };
-}
-
-test('(card) mirror fails, plain line posts: the card says the message is there as a plain line', async () => {
-  const { card, world } = await startWith({ sendThrows: (p) => !!p.components && !isHeader(p) }, 'opening words', 'repair-c1');
-  assert.ok(card.startsWith('Modmail started with **repair-c1**: <#thread1>'), 'the start line is unchanged');
-  assert.ok(card.includes('its card could not be posted in the thread. It is there as a plain line instead.'), 'the mirror-failed note is on the card');
-  assert.ok(world.threads.get('thread1').sent.some((p) => typeof p.content === 'string' && p.content.includes('opening words')), 'the plain line is in the thread');
-});
-
-test('(card) mirror and plain line both fail: the card says it is not in the thread', async () => {
-  const { card } = await startWith({ sendThrows: (p) => !isHeader(p) && (!!p.components || String(p.content || '').includes('opening words')) }, 'opening words', 'repair-c2');
-  assert.ok(card.includes('it could not be posted in the thread. It is not in the thread.'), 'the missing note is on the card');
-});
-
-test('(card) mirror works: the card is exactly the plain start line', async () => {
-  const { card, world } = await startWith({}, 'opening words', 'repair-c3');
-  assert.strictEqual(card, 'Modmail started with **repair-c3**: <#thread1>', 'no note when the mirror worked');
-  assert.deepStrictEqual(relayDescs(world.threads.get('thread1')), ['opening words'], 'the mirror embed is in the thread');
-  const none = await startWith({}, '', 'repair-c4');
-  assert.strictEqual(none.card, 'Modmail started with **repair-c4**: <#thread1>', 'no note with no first message');
-});
+// ─── The started card notes a failed mirror ─────────────────────
+// The (card) cases that stood here drove the staff start through
+// this module's own first-message form handler. That flow is gone
+// (the pick now ends in the engine's confirm card, which sends
+// nothing first), and the handler was boxed on Dec 27, 2026 in
+// src/modmail-archive.js on the archive branch; the cases were
+// boxed with it in test/modmail-dormant-archive-tests.js there.
+// The started card's standing shapes keep their coverage in
+// test/modmail-picker-tests.js (buildStartedCard).
 
 (async () => {
   for (const t of queue) await t();

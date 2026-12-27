@@ -75,7 +75,6 @@
 const path = require('node:path');
 const {
   ActionRowBuilder,
-  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
@@ -91,6 +90,7 @@ const store = require('../store');
 const { isStaff, DAY_MS, messageHasPicture } = require('../utils');
 const { alertHealth } = require('../bot-health');
 const notes = require('./notes');
+const panelHeader = require('./panel-header');
 
 // The note posts in this channel carry the notes module's house
 // red; the dashboard stands in the same frame.
@@ -439,22 +439,16 @@ async function removeLegacyGuidePost(channel) {
 // Discord answers every pin with a system post in the channel
 // ("pinned a message to this channel"). The owner's rule (Dec 26,
 // 2026): no pin notice stands. Every pin this door makes goes
-// through here — the pin lands, then the notice it just caused is
-// deleted in the same pass. Best effort throughout: a notice the
-// sweep cannot reach is untidy, never a reason to fail the door.
+// through the shared door in panel-header.js — the pin lands,
+// then the notice it just caused is deleted in the same pass.
+// Best effort throughout: a notice the sweep cannot reach is
+// untidy, never a reason to fail the door. (This dashboard's own
+// copy of the helper stood here until Dec 27, 2026, when the
+// settled panels folded onto the shared door; the copy swallowed
+// a failed pin where the shared door logs it — the one wording
+// difference, kept.)
 async function pinAndCleanPinNotice(channel, message, client) {
-  if (!message || typeof message.pin !== 'function') return;
-  await message.pin().catch(() => {});
-  try {
-    const recent = await channel.messages.fetch({ limit: 5 });
-    const list = recent && typeof recent.values === 'function' ? [...recent.values()] : [];
-    const botId = client && client.user && client.user.id;
-    for (const m of list) {
-      if (!m || m.type !== 6) continue; // 6: the pin system post
-      if (botId && (!m.author || m.author.id !== botId)) continue;
-      await m.delete().catch(() => {});
-    }
-  } catch { /* the notice sweep is best effort */ }
+  return panelHeader.pinAndCleanPinNotice(channel, message, client && client.user && client.user.id, 'modnotes-dashboard');
 }
 
 // ─── The header post ────────────────────────────────────────────────
@@ -463,47 +457,17 @@ async function pinAndCleanPinNotice(channel, message, client) {
 // the dashboard, re-posts it from the shipped art when it is
 // missing, and never deletes it. (The panel-look build deleted
 // it once; the owner's correction the same evening — "You
-// removed my headers" — is why this section exists.)
+// removed my headers" — is why this section exists.) The door
+// itself is the shared one (panel-header.js) since Dec 27, 2026;
+// what stays here is this panel's own record of the header's id.
 function headerPayload() {
-  return {
-    files: [new AttachmentBuilder(HEADER_ART_FILE, { name: HEADER_ART_NAME })],
-    allowedMentions: { parse: [] },
-  };
+  return panelHeader.headerPayload(HEADER_ART_FILE, HEADER_ART_NAME);
 }
 
 // The header post id this door tracks: the state's record once
 // the door has posted or adopted one, the config seed until then.
 function trackedHeaderPostId(state) {
   return (state && state.headerPostId) || CONFIG_HEADER_POST_ID || null;
-}
-
-// Resolve the standing header post. Returns { msg } when it
-// stands, { missing: true } when it is proven gone (no tracked id
-// or a 10008), and { unknown: true } on a transient fetch error —
-// the dashboard's own rule: an unproven absence posts nothing, so
-// a rough pass never stacks a duplicate header.
-async function fetchHeaderPost(channel, state) {
-  const id = trackedHeaderPostId(state);
-  if (!id || id === state.postId) return { missing: true };
-  try {
-    const msg = await channel.messages.fetch(id);
-    return msg ? { msg } : { missing: true };
-  } catch (err) {
-    if (err && err.code === 10008) return { missing: true };
-    console.error('[modnotes-dashboard] header fetch failed (transient), stored id kept:', err && err.message);
-    return { unknown: true };
-  }
-}
-
-// Post the header from the shipped art, record its id, pin it
-// (notice cleaned in the same pass).
-async function postHeaderPost(channel, client) {
-  const sent = await channel.send(headerPayload());
-  const fresh = loadState();
-  fresh.headerPostId = sent.id;
-  saveState(fresh);
-  await pinAndCleanPinNotice(channel, sent, client);
-  return sent;
 }
 
 // Boot entry: two kept posts stand in Mod-And-Notes, the header
@@ -529,18 +493,30 @@ async function ensureModnotesDashboard(client) {
     console.error('[modnotes-dashboard] Mod-And-Notes channel could not be fetched; the dashboard cannot stand');
     return false;
   }
-  // The header first. A transient header fetch ends the pass the
-  // same way a transient dashboard fetch does: nothing posts.
-  const headerFetch = await fetchHeaderPost(channel, loadState());
-  if (headerFetch.unknown) return false;
-  let headerMsg = headerFetch.msg || null;
-  let headerPosted = false;
-  if (!headerMsg) {
-    headerMsg = await postHeaderPost(channel, client);
-    headerPosted = true;
-  } else if (!headerMsg.pinned) {
-    await pinAndCleanPinNotice(channel, headerMsg, client);
-  }
+  // The header first, through the shared door (panel-header.js):
+  // a transient header fetch ends the pass the same way a
+  // transient dashboard fetch does — nothing posts. (The shared
+  // door also reads a failed header post as unknown, where this
+  // door's own copy used to let the throw end the pass; the pass
+  // ends either way, and nothing posts on a guess.)
+  const headerState = loadState();
+  const header = await panelHeader.ensurePanelHeader({
+    channel,
+    botId: client && client.user && client.user.id,
+    tag: 'modnotes-dashboard',
+    artFile: HEADER_ART_FILE,
+    artName: HEADER_ART_NAME,
+    headerPostId: trackedHeaderPostId(headerState),
+    panelPostId: headerState.postId,
+    recordHeaderPostId: (id) => {
+      const fresh = loadState();
+      fresh.headerPostId = id;
+      saveState(fresh);
+    },
+  });
+  if (header.unknown) return false;
+  const headerMsg = header.msg || null;
+  const headerPosted = !!header.posted;
   const { payload } = await buildLivePayload(client, channel.guild);
   const hasPicture = !!(payload.files && payload.files.length);
   const state = loadState();
@@ -553,10 +529,7 @@ async function ensureModnotesDashboard(client) {
       // post that landed under an already-standing dashboard)
       // leaves the pair out of order until the dashboard is
       // re-posted under it.
-      const outOfOrder = !!headerMsg
-        && typeof headerMsg.createdTimestamp === 'number'
-        && typeof existing.createdTimestamp === 'number'
-        && headerMsg.createdTimestamp > existing.createdTimestamp;
+      const outOfOrder = panelHeader.headerBelowPanel(headerMsg, existing);
       if (!headerPosted && !outOfOrder && !(hasPicture && !isPicture)) {
         if (!hasPicture && isPicture) {
           // Images only (the owner's standing rule, Dec 26,

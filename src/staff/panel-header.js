@@ -6,11 +6,16 @@
 // settled the same evening: the header is a kept post in its own
 // right — adopted untouched when it stands, re-posted from the
 // shipped repo asset when it is missing, pinned either way, and
-// never deleted. The two settled panels carry their own copies of
-// this door (src/conversations/modmail.js, src/staff/
-// modnotes-dashboard.js); the panels that gained headers after
+// never deleted. Every panel with a header reads through this
+// one home: the two settled panels (the Modmail panel and the
+// Mod-And-Notes dashboard) folded their own copies onto it on
+// Dec 27, 2026, joining the panels that gained headers after
 // them — the CC Rank Checklist, Reminders, Gone Quiet and WOM
-// Sync — read through this one home instead of copying it again.
+// Sync. (The settled pair's copies differed in two small ways,
+// both kept in the callers: a send that throws reads as unknown
+// here, where their copies let the panel pass carry on without
+// a header; and their pin helper swallowed a failed pin where
+// this door logs it.)
 //
 // The caller owns the header's tracked id (it lives in each
 // panel's own state record, beside the panel's message id) and
