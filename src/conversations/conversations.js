@@ -1145,6 +1145,10 @@ function splitStaffOnlyLines(content) {
 async function relayToMember(client, rec, text, { attachments, authorId, authorAvatar } = {}) {
   const m = mm();
   const user = await client.users.fetch(rec.userId);
+  // Staff shortcodes (:name:) become the guild's real emoji
+  // markup in what the member receives; the transcript keeps the
+  // typed words (Dec 27, 2026, the emoji relay fix).
+  text = m.resolveGuildEmojis(text, guildOf(client));
   // A staff-opened conversation's first staff message carries the
   // signed staff-opened line as the frame's first text (the new
   // style forbids a content field beside its flag).
