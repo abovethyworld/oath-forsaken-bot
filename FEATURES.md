@@ -613,14 +613,19 @@ the membership record up behind them), `src/staff/staff-card.js` (shared
 card shaping for the staff thread panels), and `src/staff/staff-link.js`
 (the staff RSN link flow on the Staff Controls panel). The staff reply
 surfaces stand in the new card style (Dec 25, 2026, Surface 8 of the
-card-style run): the Member 360 card and its picker, the RSN Lookup
+card-style run): the RSN Lookup
 standing post (resting and result forms, converted once from the old
 style), the notes list on every door that answers with it, the note
 recall card, and the notes flow's step replies (pickers, action
 step, remove picker and outcome) all carry Components V2 containers in
-the house red frame with their words, buttons, and gates unchanged; the
-Member 360 card no longer prints the raw Discord ID as text beside the
-mention.
+the house red frame with their words, buttons, and gates unchanged.
+The Member 360 card and its picker stand apart from that set since
+Dec 27, 2026: the card is a drawn picture (the card service's
+render_member_360, route /api/cards/member-360) carrying the seven
+fields in the house style, standing in the same red container with
+its two buttons under it, and the same words as container text only
+when the card service does not answer; the card prints no raw
+Discord ID in either form.
 The RSN Lookup thread carries a header post of its own (the header
 set, Dec 26, 2026): the art ships as
 `assets/rsn-lookup/Rsn-Lookup-Header-v1.png` (1200x360, the house

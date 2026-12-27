@@ -28,6 +28,8 @@ const {
   ButtonStyle,
   ContainerBuilder,
   EmbedBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
   MessageFlags,
   SeparatorBuilder,
   TextDisplayBuilder,
@@ -355,34 +357,54 @@ function cardButtons(userId) {
   );
 }
 
-// The card in the new card style (Dec 25, 2026, Surface 8 of the
-// card-style run): one red container holding the card's words as
-// text — the name as the heading, the mention under it, then every
-// field with its label — a divider, then the two buttons. The
-// words come from cardEmbed, the single source, read back as JSON
-// so the two forms can never drift. One change from the embed's
-// words, named in the surface contract: the raw Discord ID number
-// no longer stands as text beside the mention (the staff card rule
-// is no raw IDs as text; the mention names the person, and the ID
-// still rides in both buttons' ids where the handlers read it).
+// The card as a drawn picture (Dec 27, 2026: the owner ruled the
+// drawn draft an improvement and said send it). The picture comes
+// through the standing staff-card door (staff-card.js cardFiles,
+// the card service's /member-360 renderer) and stands in a media
+// gallery at the head of the one red container, the two buttons
+// live under it, unchanged. The words the picture carries are
+// cardEmbed's fields, the single source, handed to the renderer
+// as label/value pairs, so the picture and the fallback can never
+// drift. When the card service does not answer, the container
+// carries those same words as text (the note card's shape), so
+// the card never goes blank; the picture is the form whenever the
+// service answers. The raw Discord ID stands in neither form as
+// text (the staff card rule: no raw IDs as text); in the text
+// fallback the mention names the person, and the ID still rides
+// in both buttons' ids where the handlers read it.
 const HOUSE_RED = 0xA31621;
 
-function cardPayload(data, name) {
+async function cardPayload(data, name) {
   const embed = cardEmbed(data, name).toJSON();
+  const staffCard = require('./staff-card');
+  const drawData = {
+    name: name || data.userId,
+    fields: (embed.fields || []).map((f) => ({ label: f.name, value: f.value })),
+  };
+  const files = await staffCard.cardFiles('member-360.png', drawData, '/member-360').catch(() => null);
   const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
-  container.addTextDisplayComponents(
-    new TextDisplayBuilder().setContent(`## ${embed.title}\n<@${data.userId}>`),
-  );
-  for (const f of embed.fields || []) {
+  if (files) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder()
+        .setURL('attachment://member-360.png')
+        .setDescription(TEXT.title(drawData.name)),
+    ));
+  } else {
     container.addTextDisplayComponents(
-      new TextDisplayBuilder().setContent(`**${f.name}**\n${f.value}`),
+      new TextDisplayBuilder().setContent(`## ${embed.title}\n<@${data.userId}>`),
     );
+    for (const f of embed.fields || []) {
+      container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(`**${f.name}**\n${f.value}`),
+      );
+    }
   }
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(cardButtons(data.userId));
   return {
     flags: MessageFlags.IsComponentsV2,
     components: [container],
+    files: files || [],
     allowedMentions: { parse: [] },
   };
 }
@@ -443,7 +465,7 @@ async function handleMember360Select(interaction) {
   for (const f of Object.values(data.fields)) {
     if (!f.ok) console.error(`[member-360] field "${f.label}" unavailable for ${userId}: ${f.error}`);
   }
-  await interaction.update(cardPayload(data, name || userId));
+  await interaction.update(await cardPayload(data, name || userId));
 }
 
 // The same interaction, seen by another module's handler with the

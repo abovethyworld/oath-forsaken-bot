@@ -2,7 +2,9 @@
 // card builder against fixture readers, the staff gate on every
 // handler, and the card's two buttons carrying the picked ID into
 // the notes view and the modmail start door (the confirm card
-// naming the person since Dec 26, 2026; no form opens).
+// naming the person since Dec 26, 2026; no form opens). The card
+// itself is the drawn picture since Dec 27, 2026: the pick test
+// stubs the card service both ways, picture and text fallback.
 // Run with: node test/member-360-tests.js
 // Stubs only: in-memory JSON store in place of the data files, fake
 // guild/interactions. No Discord, no real data/ writes.
@@ -264,25 +266,56 @@ async function runHandlers() {
   }
   {
     // The pick renders the card in place of the ephemeral picker.
+    // The card service is stubbed both ways (the modnotes dashboard
+    // tests' shape): answering, the update carries the drawn
+    // picture and the renderer got the card's seven fields; silent,
+    // the update carries the same words as text, never blank.
     files.clear();
+    const showoff = require('../src/cards/showoff');
+    const realFetch = showoff.fetchCard;
+    let seen = null;
+    showoff.fetchCard = async (route, body) => { seen = { route, body }; return Buffer.from([137, 80, 78, 71]); };
     const i = ix({ user: STAFF, staff: true, customId: 'm360:pick', values: [TARGET.id] });
     await m360.handleMember360Select(i);
     assert.strictEqual(i.updates.length, 1);
-    const texts = contTexts(i.updates[0]);
+    const upd = i.updates[0];
+    assert.strictEqual(seen.route, '/member-360');
+    assert.strictEqual(seen.body.name, TARGET.tag);
+    assert.deepStrictEqual(seen.body.fields.map((f) => f.label),
+      ['Standing', 'RSNs', 'Rank and time in clan', 'Notes', 'Past modmails', 'Status', 'Activity']);
+    const drawn = Object.fromEntries(seen.body.fields.map((f) => [f.label, f.value]));
+    assert.strictEqual(drawn.Status, 'In the server (joined May 30, 2026)');
+    assert.strictEqual(drawn.Notes, 'No notes');
+    assert.strictEqual(upd.files.length, 1);
+    assert.strictEqual(upd.files[0].name, 'member-360.png');
+    const gallery = contJson(upd).components.find((c) => c.type === 12);
+    assert.ok(gallery, 'the picture stands in a media gallery');
+    assert.strictEqual(gallery.items[0].media.url, 'attachment://member-360.png');
+    assert.deepStrictEqual(contTexts(upd), [], 'no text form stands when the picture does');
+    assert.deepStrictEqual(upd.allowedMentions, { parse: [] });
+    const ids = contRows(upd)[0].components.map((c) => c.custom_id);
+    assert.deepStrictEqual(ids, [`m360:notes:${TARGET.id}`, `m360:mm:${TARGET.id}`]);
+    showoff.fetchCard = async () => null;
+    const j = ix({ user: STAFF, staff: true, customId: 'm360:pick', values: [TARGET.id] });
+    await m360.handleMember360Select(j);
+    assert.strictEqual(j.updates.length, 1);
+    assert.deepStrictEqual(j.updates[0].files, []);
+    const texts = contTexts(j.updates[0]);
     assert.strictEqual(texts[0], `## Member 360: ${TARGET.tag}\n<@${TARGET.id}>`);
     assert.deepStrictEqual(texts.slice(1).map((t) => t.split('\n')[0]),
       ['**Standing**', '**RSNs**', '**Rank and time in clan**', '**Notes**', '**Past modmails**', '**Status**', '**Activity**']);
     const byName = Object.fromEntries(texts.slice(1).map((t) => [t.split('\n')[0].replace(/\*\*/g, ''), t.split('\n').slice(1).join('\n')]));
     assert.strictEqual(byName.Status, 'In the server (joined May 30, 2026)');
     assert.strictEqual(byName.Notes, 'No notes');
-    assert.deepStrictEqual(i.updates[0].allowedMentions, { parse: [] });
-    const ids = contRows(i.updates[0])[0].components.map((c) => c.custom_id);
-    assert.deepStrictEqual(ids, [`m360:notes:${TARGET.id}`, `m360:mm:${TARGET.id}`]);
+    assert.deepStrictEqual(j.updates[0].allowedMentions, { parse: [] });
+    const idsDown = contRows(j.updates[0])[0].components.map((c) => c.custom_id);
+    assert.deepStrictEqual(idsDown, [`m360:notes:${TARGET.id}`, `m360:mm:${TARGET.id}`]);
+    showoff.fetchCard = realFetch;
     // A bad pick value does nothing.
     const bad = ix({ user: STAFF, staff: true, customId: 'm360:pick', values: ['nope'] });
     await m360.handleMember360Select(bad);
     assert.strictEqual(bad.updates.length + bad.replies.length, 0);
-    ok('the pick answers with the card and its two buttons carrying the picked ID');
+    ok('the pick answers with the drawn card and its two buttons carrying the picked ID (the same words as text when the card service is silent)');
   }
   {
     // View notes -> the notes module's own view path.
