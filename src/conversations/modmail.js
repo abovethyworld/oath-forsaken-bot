@@ -417,13 +417,15 @@ function makeRelayEmbed({ color, authorName, authorIcon, footerText, text, attac
 // little profile picture on the message, and the shared staff
 // name comes off when it is them). The corner slot is the one
 // the server icon was removed from the same day; the anonymous
-// card still carries no picture.
-function buildStaffDmEmbed({ guildName, text, attachments, authorName, authorIcon } = {}) {
+// card still carries no picture. The card's foot carries the
+// time alone: the author line already names who is speaking,
+// so the server name does not ride a second time in the footer
+// (owner ruling, Dec 27, 2026).
+function buildStaffDmEmbed({ text, attachments, authorName, authorIcon } = {}) {
   return makeRelayEmbed({
     color: STAFF_COLOR,
     authorName: authorName || TEXT.dmAuthor,
     authorIcon: authorIcon || undefined,
-    footerText: guildName || undefined,
     text,
     attachments,
   });
@@ -505,13 +507,14 @@ function buildTranscript({ username, userId, entries, openedAt, closedAt, closed
 // DMing the bot (the one approved system-written user message).
 // Author is the server, like every user-side modmail embed, and
 // carries no icon, so the card shows no corner picture (owner
-// ruling, Dec 26, 2026).
+// ruling, Dec 26, 2026). No footer: the foot carries the time
+// alone, the author line already names the server (owner
+// ruling, Dec 27, 2026).
 function buildOpenedDmEmbed({ guildName } = {}) {
   return new EmbedBuilder()
     .setColor(STAFF_COLOR)
     .setAuthor({ name: guildName || 'Oath Forsaken' })
     .setDescription(TEXT.openedDmBody)
-    .setFooter({ text: guildName || 'Oath Forsaken' })
     .setTimestamp(new Date());
 }
 
@@ -1072,10 +1075,9 @@ async function openConversationInner(client, user, openedBy, opts = {}) {
 // The DM always goes out as the anonymous staff embed; the typed
 // text is the body, word for word. Attachments ride along as files
 // as well as in the embed, like a normal DM.
-async function relayToUser(client, userId, text, { guild, attachments } = {}) {
+async function relayToUser(client, userId, text, { attachments } = {}) {
   const user = await client.users.fetch(userId);
   const payload = buildStaffDmPayload({
-    guildName: guild ? guild.name : undefined,
     text,
     attachments,
   });
@@ -2243,7 +2245,6 @@ async function handleModmailMessage(message, opts = {}) {
     if (!shouldRelayThreadMessage({ staff: canUse(message.member), isBot: false, content: message.content })) return;
     try {
       await relayToUser(message.client, found.userId, message.content, {
-        guild: message.guild,
         attachments,
       });
     } catch (err) {

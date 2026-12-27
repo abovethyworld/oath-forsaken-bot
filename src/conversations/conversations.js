@@ -631,10 +631,11 @@ function buildOpenedDm(guild) {
     .setColor(mm().STAFF_COLOR)
     // No author icon: on the card it stands as the corner picture,
     // and member-side cards carry no picture (owner ruling,
-    // Dec 26, 2026).
+    // Dec 26, 2026). No footer either: the foot carries the time
+    // alone, the author line already names the server (owner
+    // ruling, Dec 27, 2026).
     .setAuthor({ name: (guild && guild.name) || 'Oath Forsaken' })
     .setDescription(SIGNED.openedDm)
-    .setFooter({ text: (guild && guild.name) || 'Oath Forsaken' })
     .setTimestamp(new Date());
 }
 
@@ -651,7 +652,6 @@ function buildClosedDm(guild) {
     .setColor(mm().STAFF_COLOR)
     .setAuthor({ name: (guild && guild.name) || 'Oath Forsaken' })
     .setDescription(SIGNED.closedDm)
-    .setFooter({ text: (guild && guild.name) || 'Oath Forsaken' })
     .setTimestamp(new Date());
 }
 
@@ -1142,7 +1142,7 @@ function splitStaffOnlyLines(content) {
 // THREAD SIDE: staff lines relay out; the member's own lines in the
 // thread are kept in the transcript; nothing else.
 // =====================================================================
-async function relayToMember(client, rec, text, { guild, attachments, authorId, authorAvatar } = {}) {
+async function relayToMember(client, rec, text, { attachments, authorId, authorAvatar } = {}) {
   const m = mm();
   const user = await client.users.fetch(rec.userId);
   // A staff-opened conversation's first staff message carries the
@@ -1167,7 +1167,6 @@ async function relayToMember(client, rec, text, { guild, attachments, authorId, 
     }
   }
   const card = m.buildStaffDmPayload({
-    guildName: guild ? guild.name : undefined,
     text,
     attachments,
     ...(authorName ? { authorName, ...(authorIcon ? { authorIcon } : {}) } : {}),
@@ -1285,7 +1284,6 @@ async function handleThreadMessage(message) {
     }
     try {
       await relayToMember(message.client, live, visible, {
-        guild: message.guild,
         attachments,
         authorId: message.author.id,
         authorAvatar: typeof message.author.displayAvatarURL === 'function'
@@ -1798,7 +1796,7 @@ async function handleStartModal(interaction) {
   }
   if (hasFirst) {
     try {
-      await serial(`t:${res.rec.threadId}`, () => relayToMember(interaction.client, res.rec, firstVisible, { guild: interaction.guild }));
+      await serial(`t:${res.rec.threadId}`, () => relayToMember(interaction.client, res.rec, firstVisible, {}));
     } catch {
       logLine(userId, res.rec.threadId, 'system', 'A staff message was not delivered to the member (the DM send failed).');
       await res.thread.send({ content: m.TEXT.dmNotDelivered, allowedMentions: { parse: [] } }).catch(() => {});

@@ -238,13 +238,13 @@ check('conversationForThread finds the owner of a thread', () => {
 });
 
 // ---- presentation rework (Dec 10, 2026) --------------------------------------
-check('staff DM embed: red, server author, typed words only, no staff identity, no author icon', () => {
+check('staff DM embed: red, server author, typed words only, no staff identity, no author icon, no name in the footer', () => {
   const e = buildStaffDmEmbed({ guildName: 'Oath Forsaken', text: 'hello there' }).toJSON();
   assert.strictEqual(e.color, STAFF_COLOR);
   assert.strictEqual(e.author.name, 'Oath Forsaken Staff');
   assert.strictEqual(e.author.icon_url, undefined);
   assert.strictEqual(e.description, 'hello there');
-  assert.strictEqual(e.footer.text, 'Oath Forsaken');
+  assert.strictEqual(e.footer, undefined);
   assert.ok(e.timestamp);
   assert.ok(!JSON.stringify(e).includes('Staff Person'));
 });
