@@ -924,12 +924,14 @@ check('modmail button label: the name leads when it would crowd the words out, b
   assert.strictEqual(bare[0].components[0].label, 'Start Modmail');
 });
 
-check('the modmail tap runs the engine staff-start door with the contacted write as its post-open hook', () => {
+check('the modmail tap runs the engine staff-start door with the contacted write as its post-open hook, on the opened outcome only', () => {
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'reminders', 'reminder-panel.js'), 'utf8');
   assert.ok(src.includes("if (parts[1] === 'modmail')"), 'the button router carries the modmail branch');
   assert.ok(src.includes('await handleStartForUser(interaction, userId, {'), 'the tap hands the named person to the standing door');
-  assert.ok(src.includes('onOpen: () => recordModmailContact(interaction.client, kind, userId)'),
-    'the contacted write rides the door as its post-open hook, so a cancelled confirm records nothing');
+  assert.ok(src.includes("onOpen: (outcome) => (outcome === 'opened'"),
+    'the hook reads the outcome the door reports');
+  assert.ok(src.includes('? recordModmailContact(interaction.client, kind, userId)'),
+    'the contacted write rides the door as its post-open hook, on the opened outcome only: a cancelled confirm records nothing, and a confirm that joins a conversation already standing open records nothing either (Dec 27, 2026, the owner\'s ruling on Grub\'s tap)');
   // The door's own staff gate answers for this button: the
   // panel's owner-only Mark contacted gate must not wrap it.
   const branch = src.slice(src.indexOf('async function handleModmailButton'));

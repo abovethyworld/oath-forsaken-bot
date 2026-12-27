@@ -132,11 +132,16 @@
 // Start door's test - NOT this panel's owner-only Mark contacted
 // gate), the confirm card names the person, and the confirm
 // opens or joins their one conversation under Modmail with
-// nothing sent until staff write. When the open lands, the
+// nothing sent until staff write. When a NEW open lands, the
 // door's post-open hook records the same contacted write a Mark
 // contacted tap performs, at the stage or mark current at that
 // moment, so the row clears until the next stage the same way;
-// a cancelled confirm opens nothing and records nothing.
+// a cancelled confirm opens nothing and records nothing. A
+// confirm that lands on a conversation already standing open
+// records nothing either and the row stands (Dec 27, 2026, the
+// owner's ruling: "It should of just said something about a mod
+// mail being open" - the confirm's already-open line is the
+// whole answer on that path).
 //
 // Ping post clearing (Dec 25, 2026, owner report "Does not delete
 // message when I remove one off"): a grouped ping post is a
@@ -160,6 +165,21 @@
 // not just future ones. A fetch that fails without proving the
 // post gone keeps the record and retries next sweep; only a
 // proven-gone post drops out of the record.
+//
+// One post per thread (Dec 27, 2026, owner order "Make the ping
+// post clear itself", on his screenshot of a handled name still
+// standing under the card): the per-announcement posts above
+// could still stack two announcements in one thread, each living
+// its own life. The reconcile now folds each thread's recorded
+// posts into ONE standing post: the newest post survives, edited
+// to name everyone from the thread's posts who still waits (a
+// fresh announcement's own send carries the mention for its new
+// names, and the fold then brings the older names onto that same
+// post), the older posts are deleted once the survivor carries
+// the merged lines, and when nobody the post names is still
+// waiting the post deletes itself. An edit that only removes
+// names never re-pings: edits do not mention, and the fold's
+// edits use the same mention scope the sends do.
 //
 // The dedup (Dec 26, 2026, owner order "Why are thede down there
 // if they are on the card" / "Make it make sense"): the grouped
@@ -826,8 +846,11 @@ function buildPingMessage(pings, lead, nameFor) {
 // exact line the post prints for them. (Records written before the
 // Dec 26, 2026 dedup also carry the person's button label in
 // `name`; the posts are bare now and nothing reads it.) The
-// reconcile below keeps each post naming only the people who
-// still need the owner for that announcement.
+// reconcile below folds each thread's records into the thread's
+// one standing post, naming only the people who still need the
+// owner; between the sweep's send and the same sweep's fold, a
+// thread can briefly hold a second record for the announcement
+// just sent.
 
 // The most ping posts the record holds. Crossings are rare (a
 // person pings once per stage or spell mark), so the cap is a
@@ -869,6 +892,25 @@ function pingPersonResolved(person, rows, contacted) {
 // not done with it. Pure.
 function remainingPingPeople(record, rows, contacted) {
   return ((record && record.people) || []).filter((p) => !pingPersonResolved(p, rows, contacted));
+}
+
+// Fold several ping posts' people into one list (Dec 27, 2026,
+// the one-post shape): one entry per person, in first-announced
+// order, with a later announcement for the same person replacing
+// the earlier entry in place - the standing post prints the
+// newest stage or mark a person was announced at. Pure.
+function mergePingPeople(lists) {
+  const out = [];
+  const at = new Map();
+  for (const list of lists || []) {
+    for (const person of list || []) {
+      if (!person) continue;
+      const key = `${person.kind}:${person.userId}`;
+      if (at.has(key)) out[at.get(key)] = person;
+      else { at.set(key, out.length); out.push(person); }
+    }
+  }
+  return out;
 }
 
 // A ping post's content rebuilt from the people who remain on it:
@@ -999,15 +1041,22 @@ function parseBarePingPost(msg, { owner, rows }) {
 // Bring the recorded ping posts up to date with the live rows and
 // the contacted records, and adopt any standing grouped ping the
 // record does not hold yet (posts sent before the record existed,
-// or lost from it). A post whose people are all done with it is
-// deleted; a post with people left is edited down to their lines,
-// and any buttons it still carries come off in the same edit (the
-// Dec 26, 2026 dedup: the cards are the only button surface). A
-// fetch that fails without proving the post
-// gone keeps its record untouched and retries next sweep - the
-// Dec 12, 2026 rule from the panel class fix. Runs inside the
-// sweep, so a Mark contacted tap (which ends in a sweep) clears
-// the tap's own post in the same pass. Mutates state.pings.
+// or lost from it). Each thread then holds ONE standing post
+// (Dec 27, 2026, owner order "Make the ping post clear itself"):
+// the thread's posts fold into the newest one, edited to name
+// only the people who still wait, and any buttons an older post
+// still carries come off in the same edit (the Dec 26, 2026
+// dedup: the cards are the only button surface). A fold deletes
+// the older posts only after the survivor carries the merged
+// lines, so a failed edit loses nothing. A post whose people are
+// all done with it is deleted; when every post in a thread is
+// proven gone while people still wait on them, the announcement
+// is sent fresh and tracked as the thread's one record. A fetch
+// that fails without proving a post gone holds that thread's
+// fold for the next sweep - the Dec 12, 2026 rule from the panel
+// class fix. Runs inside the sweep, so a Mark contacted tap
+// (which ends in a sweep) clears the tap's own post in the same
+// pass. Mutates state.pings.
 async function reconcilePingPosts({ state, rows, thread, gqThread }) {
   const owner = ownerId();
   const botId = thread && thread.client && thread.client.user ? thread.client.user.id : null;
@@ -1067,39 +1116,99 @@ async function reconcilePingPosts({ state, rows, thread, gqThread }) {
 
   const target = pingTarget();
   const kept = [];
-  for (const record of state.pings) {
-    const th = threads[record.thread];
-    if (!th) { kept.push(record); continue; }
-    const remaining = remainingPingPeople(record, rows, state.contacted);
-    if (remaining.length === record.people.length) { kept.push(record); continue; }
-    const res = await safeFetchResult(th.messages.fetch(record.id), 'reminder ping post');
-    if (res.error && !res.gone) {
-      // Transient fetch failure: keep the record as it stands.
-      kept.push(record);
+  for (const name of Object.keys(threads)) {
+    const group = state.pings.filter((r) => r.thread === name);
+    if (!group.length) continue;
+    const th = threads[name];
+    if (!th) { kept.push(...group); continue; }
+    const remainings = group.map((record) => remainingPingPeople(record, rows, state.contacted));
+    // One post whose people all still stand is the standing shape
+    // already: no fetch, no edit, nothing to fold.
+    if (group.length === 1 && remainings[0].length === group[0].people.length) {
+      kept.push(group[0]);
       continue;
     }
-    if (!res.value) continue; // proven gone: the record drops with it
-    if (!remaining.length) {
-      try {
-        await res.value.delete();
-      } catch (err) {
-        console.error(`${TAG} ping post delete failed:`, err.message);
-        kept.push(record);
+    const merged = mergePingPeople(remainings);
+    if (!merged.length) {
+      // Nobody the thread's posts name still waits: every post
+      // comes down. A transient fetch failure keeps its record
+      // for the next sweep; a proven-gone post drops with it.
+      for (const record of group) {
+        const res = await safeFetchResult(th.messages.fetch(record.id), 'reminder ping post');
+        if (res.error && !res.gone) { kept.push(record); continue; }
+        if (!res.value) continue;
+        try {
+          await res.value.delete();
+        } catch (err) {
+          console.error(`${TAG} ping post delete failed:`, err.message);
+          kept.push(record);
+        }
       }
       continue;
     }
-    const content = target ? buildPingPostContent(record, remaining, target.lead) : null;
-    if (!content) { kept.push(record); continue; }
-    try {
-      await res.value.edit({
-        content,
-        components: [],
-        allowedMentions: target.allowedMentions,
-      });
-      kept.push({ ...record, people: remaining });
-    } catch (err) {
-      console.error(`${TAG} ping post edit failed:`, err.message);
-      kept.push(record);
+    // Fetch the group's posts before folding: a transient failure
+    // on any of them holds the whole fold for the next sweep, so
+    // a name is never merged onto an unverified post.
+    const fetched = new Map();
+    let held = false;
+    for (const record of group) {
+      const res = await safeFetchResult(th.messages.fetch(record.id), 'reminder ping post');
+      if (res.error && !res.gone) { held = true; break; }
+      if (res.value) fetched.set(record.id, res.value);
+    }
+    if (held) { kept.push(...group); continue; }
+    const standing = group.filter((r) => fetched.has(r.id));
+    if (!standing.length) {
+      // Every post in the thread is proven gone while people
+      // still wait on them: the announcement itself is lost, so
+      // it is sent fresh (the mention fires, as a new
+      // announcement) and tracked as the thread's one record.
+      const content = target ? buildPingPostContent({ thread: name }, merged, target.lead) : null;
+      if (!content) { kept.push(...group); continue; }
+      try {
+        const sent = await th.send({ content, allowedMentions: target.allowedMentions });
+        kept.push({ id: sent.id, thread: name, people: merged });
+      } catch (err) {
+        console.error(`${TAG} ping post resend failed:`, err.message);
+        kept.push(...group);
+      }
+      continue;
+    }
+    // The survivor is the newest standing post. It takes the
+    // merged lines first; only then do the older posts come
+    // down, so a failed edit loses nothing.
+    const survivor = standing[standing.length - 1];
+    const survivorMsg = fetched.get(survivor.id);
+    const content = target ? buildPingPostContent(survivor, merged, target.lead) : null;
+    if (!content) { kept.push(...group); continue; }
+    const carriesButtons = (survivorMsg.components || []).length > 0;
+    if (survivorMsg.content !== content || carriesButtons) {
+      try {
+        await survivorMsg.edit({
+          content,
+          components: [],
+          allowedMentions: target.allowedMentions,
+        });
+      } catch (err) {
+        console.error(`${TAG} ping post edit failed:`, err.message);
+        kept.push(...group);
+        continue;
+      }
+    }
+    kept.push({ ...survivor, people: merged });
+    for (const record of group) {
+      if (record.id === survivor.id) continue;
+      const msg = fetched.get(record.id);
+      if (!msg) continue; // proven gone above: its record drops with it
+      try {
+        await msg.delete();
+      } catch (err) {
+        // The name stands on the survivor now and on this post
+        // until the next sweep folds again; the record stays so
+        // the retry can find it.
+        console.error(`${TAG} ping post delete failed:`, err.message);
+        kept.push({ ...record, people: remainings[group.indexOf(record)] });
+      }
     }
   }
   state.pings = kept;
@@ -1792,11 +1901,18 @@ async function recordModmailContact(client, kind, userId) {
 // member's one conversation under Modmail with nothing sent
 // until staff write. The only part this module adds is the
 // post-open hook: the contacted write above, registered with
-// the door for exactly this person.
+// the door for exactly this person. The write rides the OPENED
+// outcome only (Dec 27, 2026, the owner's ruling on Grub's
+// tap): a confirm that lands on a conversation already standing
+// open writes no contacted record and the row stands - the
+// confirm's already-open answer, naming the open conversation
+// and linking its thread, is the whole result of that tap.
 async function handleModmailButton(interaction, kind, userId) {
   const { handleStartForUser } = require('../conversations/conversations');
   await handleStartForUser(interaction, userId, {
-    onOpen: () => recordModmailContact(interaction.client, kind, userId),
+    onOpen: (outcome) => (outcome === 'opened'
+      ? recordModmailContact(interaction.client, kind, userId)
+      : undefined),
   });
 }
 
@@ -1943,6 +2059,7 @@ module.exports = {
   handleModmailButton,
   pingPersonResolved,
   remainingPingPeople,
+  mergePingPeople,
   buildPingPostContent,
   parsePingPost,
   parseBarePingPost,
