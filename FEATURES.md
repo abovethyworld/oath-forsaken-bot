@@ -506,8 +506,12 @@ record `owner-controls-panel`, +
 `src/staff/website-controls.js`: seniority sync, bot status, permission check,
 apply stats, set standing, bounty, quiet roster, seniority hold,
 panel text, repost panels), Staff Hub (`src/staff/staff-hub.js`: one dashboard
-card reading every queue, including the retired Needs Attention
-math in `src/staff/needs-attention.js`). The hub post stands in
+card reading every queue, including the Needs Attention math in
+`src/staff/needs-attention.js`, which is also the wiring home:
+the name lookup, the refresh chain, the Refresh button handler,
+and the refreshed stamp live there once, and the hub and the
+retired panel each build their own from those doors (the hub
+wiring fold, Dec 27, 2026)). The hub post stands in
 Discord's new card style (Components V2): the card picture in a
 red container, the eight queue surfaces' links out front
 (Applications, CC Checklist, Reminders, Gone Quiet, WOM Sync on

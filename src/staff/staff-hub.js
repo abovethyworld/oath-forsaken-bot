@@ -64,6 +64,16 @@
 // hub post, and the tracked id rides the panel record as
 // headerPostId. The header step runs at the head of every
 // refresh, before the panel pass, in the settled panels' order.
+//
+// The wiring is shared, not copied (Dec 27, 2026 fold): the name
+// lookup, the one-at-a-time refresh chain, the staff-gated
+// Refresh button handler and the refreshed stamp live in
+// needs-attention.js, the module this card was built on, and the
+// hub builds its own from those doors; the panel record is read
+// through panel-store's recordFor door, the same read the Needs
+// Attention panel makes. What stands in this file is the hub's
+// own shape: the model, the rows, the header step and the
+// keeping rules.
 const {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -79,9 +89,9 @@ const {
 const path = require('path');
 const config = require('../config');
 const store = require('../store');
-const { postOrEdit } = require('../panel-store');
+const { postOrEdit, recordFor } = require('../panel-store');
 const { pinMessage } = require('../pin-door');
-const { isStaff, DAY_MS, messageHasPicture } = require('../utils');
+const { DAY_MS, messageHasPicture } = require('../utils');
 const { fetchCard } = require('../cards/showoff');
 const { alertHealth } = require('../bot-health');
 const na = require('./needs-attention');
@@ -338,9 +348,7 @@ function containerFor(model, guildId, lead) {
 // ---- Payloads --------------------------------------------------------------
 
 function cardPayload(model, now) {
-  const stamp = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: true,
-  }).format(new Date(now));
+  const stamp = na.etStamp(now);
   return {
     title: TEXT.title,
     verdict: model.verdict,
@@ -392,18 +400,11 @@ function renderFallback(model, { now, guildId }) {
 
 // ---- Refresh ---------------------------------------------------------------
 
-function nameLookup(client, guild) {
-  return (id) => {
-    const m = guild && guild.members && guild.members.cache && guild.members.cache.get(id);
-    if (m) return m.displayName || (m.user && m.user.username) || null;
-    const u = client && client.users && client.users.cache && client.users.cache.get(id);
-    return u ? u.globalName || u.username || null : null;
-  };
-}
-
+// The panel record is read through panel-store's recordFor door,
+// the same read the Needs Attention panel makes of its own record
+// (the hub hand-read the file here before the Dec 27, 2026 fold).
 function recordedMessageId(channelId) {
-  const all = store.loadJsonSafe(PANEL_FILE, () => ({}), (v) => isObj(v));
-  const rec = all && all[PANEL_KEY];
+  const rec = recordFor(PANEL_KEY);
   return rec && rec.channelId === channelId ? rec.messageId || null : null;
 }
 
@@ -416,17 +417,22 @@ function recordedMessageId(channelId) {
 // without the header id, so doRefresh re-asserts it after the
 // panel lands.
 function recordedHeaderPostId(channelId) {
-  const all = store.loadJsonSafe(PANEL_FILE, () => ({}), (v) => isObj(v));
-  const rec = all && all[PANEL_KEY];
+  const rec = recordFor(PANEL_KEY);
   return rec && rec.channelId === channelId ? rec.headerPostId || null : null;
 }
 
+// The one write this file still makes to the record file itself:
+// panel-store's write doors replace a whole record, and this one
+// must preserve the fields standing beside the header id (the
+// panel-store's own writes land beside it, never through here).
+// Its checks read through recordFor like every other read here;
+// the file is loaded only when the write actually happens.
 function writeHeaderPostId(channelId, headerPostId) {
   if (!headerPostId) return;
-  const all = store.loadJsonSafe(PANEL_FILE, () => ({}), (v) => isObj(v));
-  const rec = all && all[PANEL_KEY];
+  const rec = recordFor(PANEL_KEY);
   if (rec && rec.channelId !== channelId) return; // another channel's record: never write into it
   if (rec && rec.headerPostId === headerPostId) return;
+  const all = store.loadJsonSafe(PANEL_FILE, () => ({}), (v) => isObj(v));
   all[PANEL_KEY] = { ...(rec || {}), channelId, headerPostId };
   store.atomicWrite(PANEL_FILE, all);
 }
@@ -533,7 +539,7 @@ async function computeQueueRows(client, { files = na.FILES, now = Date.now(), lo
   if (!guild) return null;
   const stores = na.readStores(files);
   stores.reminderRows = await na.loadReminderRows(client, loadRows);
-  const rows = na.computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
+  const rows = na.computeCounts(stores, { guildId: guild.id, now, nameFor: na.nameLookup(client, guild) });
   rows.push(modnotesQueueRow(guild.id));
   rows.push(controlsQueueRow(guild.id));
   return rows;
@@ -636,12 +642,10 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
   }
 }
 
-let chain = Promise.resolve();
-function refresh(client, opts) {
-  const run = chain.then(() => doRefresh(client, opts));
-  chain = run.catch(() => false);
-  return run.catch(() => false);
-}
+// The refresh runs one at a time through the shared chain door
+// in needs-attention (serializeRefresh): this panel's own chain,
+// built from the same wiring the Needs Attention panel uses.
+const refresh = na.serializeRefresh(doRefresh);
 
 // The armed refresh, mirroring the Reminders panel's
 // armPanelRefresh: index.js arms it once at startup with the
@@ -730,15 +734,9 @@ function armHubRefresh(client, opts = {}) {
   }
 }
 
-async function handleStaffHubButton(interaction) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  const ok = await refresh(interaction.client);
-  await interaction.editReply(ok ? TEXT.refreshed : TEXT.refreshFailed);
-}
+// The Refresh button: the shared staff-gated handler from
+// needs-attention, built from this panel's refresh and its words.
+const handleStaffHubButton = na.refreshButtonHandler(refresh, TEXT);
 
 module.exports = {
   PANEL_KEY,
