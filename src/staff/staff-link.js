@@ -30,6 +30,18 @@ const { linkRsnQuiet, verifiedOwnerOf } = require('../rsn-links');
 const { computeOwnerMap, entryRsns, loadLinks, normName, RSN_SHAPE } = require('../membership');
 const { getStats } = require('../cards/wom');
 
+// The test-account door, read lazily the way needs-attention.js
+// reads it (the conversations engine owns the one read of the
+// canary ID). A link onto the test account still logs; the log
+// post just pings nobody (Dec 26, 2026).
+let isTestAccountDoor = null;
+function isTestAccount(userId) {
+  if (!isTestAccountDoor) {
+    try { isTestAccountDoor = require('../conversations/conversations').isTestAccount; } catch { isTestAccountDoor = () => false; }
+  }
+  return isTestAccountDoor(userId);
+}
+
 const TAG = '[staff-link]';
 
 // The checks, in the ruled order. Pure apart from the two injected
@@ -164,7 +176,10 @@ async function handleStaffLinkModal(interaction) {
   const log = interaction.guild.channels.cache.get(config.channels.joinsLeaves);
   if (log) {
     await log
-      .send({ content: `Staff link: <@${interaction.user.id}> linked **${check.rsn}** to <@${targetId}>.` })
+      .send({
+        content: `Staff link: <@${interaction.user.id}> linked **${check.rsn}** to <@${targetId}>.`,
+        allowedMentions: isTestAccount(targetId) ? { parse: [] } : { users: [interaction.user.id, targetId] },
+      })
       .catch((e) => console.error(`${TAG} mod-log post failed:`, e.message));
   } else {
     console.error(`${TAG} mod-log channel not found; the link still stands`);

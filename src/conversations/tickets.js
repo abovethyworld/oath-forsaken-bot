@@ -648,7 +648,9 @@ async function executePromotion(interaction, choice, badge = null) {
   const generalChan = guild.channels.cache.get(config.recruit?.generalChannelId || config.channels?.general);
   if (generalChan) {
     const welcomeMsg = buildPromotionWelcome(member.id);
-    await generalChan.send({ content: welcomeMsg, allowedMentions: { parse: ['users'] } }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+    // A test account's promotion welcome still posts; it just
+    // pings nobody (Dec 26, 2026), not even the account itself.
+    await generalChan.send({ content: welcomeMsg, allowedMentions: conversations.isTestAccount(member.id) ? { parse: [] } : { parse: ['users'] } }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
   }
 
   await interaction.editReply({ content: `Welcome aboard! You joined as ${t.label}. Staff will meet you in-game to add you to the clan chat.`, components: [] }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));

@@ -8,6 +8,8 @@ const assert = require('node:assert');
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
+(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
+
 const config = require('../src/config');
 const recruit = require('../src/applications/recruit');
 
@@ -41,6 +43,20 @@ test('a denial pings no role, even for a member application', () => {
   const p = recruit.decisionLogPayload({ decision: 'deny', type: 'iron', label: 'Ironman', userId: USER, decidedByTag: 'staffer' });
   assert.ok(!p.content.includes('<@&'), `no role mention: ${p.content}`);
   assert.deepStrictEqual(p.allowedMentions, { users: [USER] });
+});
+
+test('a test account approval pings nobody at all (Dec 26, 2026)', () => {
+  const CANARY = '200000000000000099';
+  const saved = process.env.AUDIT_CANARY_USER_ID;
+  process.env.AUDIT_CANARY_USER_ID = CANARY;
+  try {
+    const p = recruit.decisionLogPayload({ decision: 'approve', type: 'iron', label: 'Ironman', userId: CANARY, decidedByTag: 'staffer' });
+    assert.ok(!p.content.includes('<@&'), `no role mention stands: ${p.content}`);
+    assert.deepStrictEqual(p.allowedMentions, { parse: [] }, 'the decision post mentions nobody');
+    assert.ok(p.content.includes(`<@${CANARY}>`), 'the account is still named in the post');
+  } finally {
+    if (saved === undefined) delete process.env.AUDIT_CANARY_USER_ID; else process.env.AUDIT_CANARY_USER_ID = saved;
+  }
 });
 
 (async () => {

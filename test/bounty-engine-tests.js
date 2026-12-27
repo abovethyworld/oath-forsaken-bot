@@ -453,7 +453,7 @@ async function main() {
   assert.ok(boardPosts.get(B1).edits.length >= 1, 'the board post was stamped');
   const stampJson = JSON.stringify(boardPosts.get(B1).edits.at(-1).components || []);
   assert.ok(!stampJson.includes('bounty:claim:'), 'the stamp carries no claim button (closed form)');
-  assert.ok(boardSent.some((p) => String(p).includes('Contract complete')), 'the win line posted in the board channel');
+  assert.ok(boardSent.some((p) => String(typeof p === 'string' ? p : (p && p.content) || '').includes('Contract complete')), 'the win line posted in the board channel');
   const grantDm = users.get(MEMBER_ID).dms.at(-1);
   assert.ok(payloadText(grantDm).includes('You have been granted the title Reaper of Chaos'), 'the grant word reached the member by DM');
   assert.strictEqual(thread.locked, false, 'the conversation is NOT locked by a grant');
@@ -492,6 +492,76 @@ async function main() {
   assert.strictEqual(users.get(MEMBER2_ID).dms.length, dms2Before, 'the old road sends the member no grant DM (they stand in the thread)');
   assert.strictEqual(oldThread.locked, true, 'the old road closing grant locks its proof thread');
   assert.strictEqual(oldThread.archived, true, 'the old road closing grant archives its proof thread');
+
+  // ── The test account (Dec 26, 2026): a canary claim runs the
+  // whole road and pings NOBODY at any step - no claim ping at the
+  // open, no check ping, no win-post ping - while every real
+  // member step above pinged as ruled. This is the fault that
+  // pinged the owner and the Inquisitor for real during a live
+  // proof, pinned shut.
+  const CANARY_ID = '200000000000000099';
+  const B4 = '300000000000000004';
+  seedBounty(B4, 'Canary Target', 'PvM', 'Canary drop');
+  makeUser(CANARY_ID, 'canary');
+  const canaryMember = makeMember(CANARY_ID, 'canary', [config.roles.member]);
+  process.env.AUDIT_CANARY_USER_ID = CANARY_ID;
+  try {
+    const threadsBefore = threads.size;
+    const canaryTap = makeInteraction({ user: users.get(CANARY_ID), member: canaryMember, customId: `bounty:claim:${B4}` });
+    await bounty.handleBountyButton(canaryTap);
+    assert.strictEqual(threads.size, threadsBefore + 1, 'the canary claim still opens its conversation');
+    const canaryThread = [...threads.values()].at(-1);
+    const canaryKeys = claimKeysFor(canaryThread.id);
+    assert.strictEqual(canaryKeys.length, 1, 'the canary claim record stands');
+    const canaryKey = canaryKeys[0];
+    const mentionsOf = (p) => JSON.stringify((p && p.allowedMentions) || {});
+    for (const m of canaryThread.sent) {
+      assert.ok(!payloadText(m.payload).includes('New bounty claim.'), 'no claim ping post stands in the canary thread');
+      assert.ok(!payloadText(m.payload).includes(`<@${OWNER_ID}>`), 'the owner is never mentioned in the canary thread');
+      assert.ok(!payloadText(m.payload).includes(`<@&${INQUISITOR_ID}>`), 'the Inquisitor role is never mentioned in the canary thread');
+      assert.ok(!mentionsOf(m.payload).includes(OWNER_ID), 'no allowedMentions names the owner in the canary thread');
+      assert.ok(!mentionsOf(m.payload).includes(INQUISITOR_ID), 'no allowedMentions names the Inquisitor role in the canary thread');
+    }
+    assert.ok(users.get(CANARY_ID).dms.some((d) => payloadText(d).includes('You are claiming **Canary Target**')), 'the claim DM still reaches the canary');
+
+    const canaryDone = makeInteraction({ user: users.get(STAFF_ID), member: staffMember, customId: `bounty:done:${canaryKey}`, channel: canaryThread });
+    await bounty.handleBountyButton(canaryDone);
+    assert.ok(canaryThread.sent.some((m) => payloadText(m.payload).includes('Proof check for **Canary Target**')), 'the canary check verdict still posts in the thread');
+    assert.ok(!canaryThread.sent.some((m) => payloadText(m.payload).includes('Proof check posted for')), 'no check ping posts for the canary claim');
+
+    const canaryGrant = makeInteraction({ user: users.get(STAFF_ID), member: staffMember, customId: `bounty:grant:${canaryKey}`, channel: canaryThread });
+    await bounty.handleBountyButton(canaryGrant);
+    const canaryConfirm = makeInteraction({ user: users.get(STAFF_ID), member: staffMember, customId: `bounty:grantconfirm:${canaryKey}`, channel: canaryThread });
+    await bounty.handleBountyButton(canaryConfirm);
+    assert.strictEqual(bountyState().claims[canaryKey].status, 'granted', 'the canary claim grants');
+    const canaryWin = boardSent.find((p) => p && typeof p === 'object' && String(p.content || '').includes('Canary Target'));
+    assert.ok(canaryWin, 'the win line still posts for the canary win');
+    assert.ok(!(canaryWin.allowedMentions.users || []).includes(CANARY_ID), 'the win post does not ping the canary');
+
+    // The old road under the canary: check ping and grant note
+    // both stand down.
+    const B5 = '300000000000000005';
+    seedBounty(B5, 'Canary Old Road', 'Skilling', 'Old canary drop');
+    const canaryOldThread = makeThread(PARENT_ID);
+    canaryOldThread.id = '400000000000000002';
+    threads.set(canaryOldThread.id, canaryOldThread);
+    const st2 = bountyState();
+    st2.claims[canaryOldThread.id] = { bountyId: B5, claimerId: CANARY_ID, status: 'pending', createdAt: now - 40000 };
+    mem.set('bounties.json', st2);
+    const canaryOldDone = makeInteraction({ user: users.get(CANARY_ID), member: canaryMember, customId: `bounty:done:${canaryOldThread.id}`, channel: canaryOldThread });
+    await bounty.handleBountyButton(canaryOldDone);
+    assert.ok(!canaryOldThread.sent.some((m) => m.payload.content && m.payload.content.includes('Proof check posted for')), 'the old road check ping stands down for the canary');
+    const canaryOldGrant = makeInteraction({ user: users.get(STAFF_ID), member: staffMember, customId: `bounty:grant:${canaryOldThread.id}`, channel: canaryOldThread });
+    await bounty.handleBountyButton(canaryOldGrant);
+    const canaryOldConfirm = makeInteraction({ user: users.get(STAFF_ID), member: staffMember, customId: `bounty:grantconfirm:${canaryOldThread.id}`, channel: canaryOldThread });
+    await bounty.handleBountyButton(canaryOldConfirm);
+    assert.strictEqual(bountyState().claims[canaryOldThread.id].status, 'granted', 'the canary old-road claim grants');
+    const canaryNote = canaryOldThread.sent.find((m) => sentText(m).includes('has been granted the title'));
+    assert.ok(canaryNote, 'the old road grant note still posts for the canary');
+    assert.deepStrictEqual(canaryNote.payload.allowedMentions, { parse: [] }, 'the old road grant note pings nobody for the canary');
+  } finally {
+    delete process.env.AUDIT_CANARY_USER_ID;
+  }
 
   // ── The member gate and the duplicate gate still stand.
   const guestMember = makeMember('200000000000000009', 'guest', []);

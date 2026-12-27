@@ -261,6 +261,34 @@ async function resolveMember(guild, userId) {
 // callers. A corrupt links file quarantines and alerts there
 // instead of reading as "nobody is linked".
 const rsnLinks = require('./rsn-links');
+
+// The test-account door, read lazily the way needs-attention.js
+// reads it (the conversations engine owns the one read of the
+// canary ID). A test account's entry still files and stands on
+// the panel; its filing just never pings the CC Updaters
+// (Dec 26, 2026: test runs ping nobody, on any path).
+let isTestAccountDoor = null;
+function isTestAccount(userId) {
+  if (!isTestAccountDoor) {
+    try { isTestAccountDoor = require('./conversations/conversations').isTestAccount; } catch { isTestAccountDoor = () => false; }
+  }
+  return isTestAccountDoor(userId);
+}
+
+// The Discord user a filed RSN belongs to, through the link
+// store, or null when the name is unlinked. The fold is the
+// store's own (rsnKey), so the lookup can never disagree with
+// the links themselves.
+function userIdForRsn(rsn) {
+  const key = rsnKey(rsn);
+  if (!key) return null;
+  const links = loadLinks();
+  for (const [userId, rec] of Object.entries(links || {})) {
+    const names = rec && Array.isArray(rec.rsns) ? rec.rsns : (rec && rec.rsn ? [rec.rsn] : []);
+    if (names.some((n) => rsnKey(n) === key)) return userId;
+  }
+  return null;
+}
 function loadLinks() { return rsnLinks.loadLinksSafe(); }
 function activeRsnOf(userId, links) { return rsnLinks.activeRsnOf(userId, links); }
 // RSN key for RSN-entry dedupe; the shared name fold.
@@ -916,6 +944,9 @@ async function addEntry(guild, userId, oldRank, newRank, filed, opts = {}) {
   // { ping: false } (Dec 22, 2026): a rank-up entry waits on the
   // panel like any other, it just does not ping for attention.
   if (opts && opts.ping === false) return;
+  // A test account's entry files the same way and pings nobody
+  // (Dec 26, 2026).
+  if (isTestAccount(userId)) return;
   try {
     const channel = await getChecklistThread(guild);
     if (channel) {
@@ -953,6 +984,10 @@ async function addRsEntry(guild, rsn, oldRank, newRank) {
   data.entries.push(entry);
   save(data);
   await refreshChecklist(guild);
+  // An RSN entry for the test account's own name files without a
+  // ping (Dec 26, 2026), resolved through the link store.
+  const rsnOwnerId = userIdForRsn(rsn);
+  if (rsnOwnerId && isTestAccount(rsnOwnerId)) return;
   try {
     const channel = await getChecklistThread(guild);
     if (channel) {
@@ -1043,6 +1078,14 @@ async function addEntriesBatch(guild, items) {
   if (!added.length) return handled;
   save(data);
   await refreshChecklist(guild);
+  // A batch whose every new entry belongs to the test account
+  // (by user ID, or by an RSN the link store ties to it) files
+  // without the batch ping (Dec 26, 2026). A batch carrying any
+  // real member's entry pings for them as it always has.
+  const itemIsCanary = (it) => (it.userId
+    ? isTestAccount(it.userId)
+    : (() => { const o = userIdForRsn(it.rsn); return Boolean(o) && isTestAccount(o); })());
+  if (added.every(itemIsCanary)) return handled;
   try {
     const channel = await getChecklistThread(guild);
     if (channel) {

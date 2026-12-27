@@ -198,6 +198,20 @@ const { getOriginalJoinDate } = require('../join-dates');
 const staffCard = require('../staff/staff-card');
 const panelHeader = require('../staff/panel-header');
 
+// The test-account door, read lazily the way needs-attention.js
+// reads it (the conversations engine owns the one read of the
+// canary ID). The test account is never a row here (Dec 26, 2026):
+// a test row crossing a stage would ping the owner for a test, the
+// same fault as the modmail counts carrying it. Out of the rows,
+// it is out of the panel, the counts and every grouped ping.
+let isTestAccountDoor = null;
+function isTestAccount(userId) {
+  if (!isTestAccountDoor) {
+    try { isTestAccountDoor = require('../conversations/conversations').isTestAccount; } catch { isTestAccountDoor = () => false; }
+  }
+  return isTestAccountDoor(userId);
+}
+
 const TAG = '[reminder-panel]';
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'reminder-panel.json');
 const PANEL_THREAD_NAME = 'Reminders';
@@ -374,7 +388,7 @@ function computeGoneQuiet({ sections, membership, joinMsFor, rsnFor, rsnsFor, no
   const rows = [];
   for (const [section, standing] of GONE_QUIET_SECTIONS) {
     for (const e of (sections && sections[section]) || []) {
-      if (!e || excluded.has(e.userId)) continue;
+      if (!e || excluded.has(e.userId) || isTestAccount(e.userId)) continue;
       let days = null;
       let spell = null;
       if (e.lastActive) {
@@ -484,7 +498,7 @@ function computeRows({ members, membership, joinDateFor, rsnFor, rsnsFor, now })
   const notApplied = [];
   const guests = [];
   for (const m of members || []) {
-    if (!m || m.bot || excluded.has(m.id)) continue;
+    if (!m || m.bot || excluded.has(m.id) || isTestAccount(m.id)) continue;
     const rec = records[m.id];
     const roleIds = m.roleIds instanceof Set ? m.roleIds : new Set(m.roleIds || []);
     const name = displayNameOf(m);

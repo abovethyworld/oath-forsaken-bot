@@ -42,6 +42,18 @@ const { isOpenApplication } = require('./application-open');
 const { setStatedBadge, syncModeRoles, BADGES } = require('../teams');
 const { addRsn, setActiveRsn, verifiedOwnerOf, otherLinkHolderOf } = require('../rsn-links');
 
+// The test-account door, read lazily the way needs-attention.js
+// reads it (the conversations engine owns the one read of the
+// canary ID; a load-time require here could circle). A test
+// account's application pings nobody, ever (Dec 26, 2026).
+let isTestAccountDoor = null;
+function isTestAccount(userId) {
+  if (!isTestAccountDoor) {
+    try { isTestAccountDoor = require('../conversations/conversations').isTestAccount; } catch { isTestAccountDoor = () => false; }
+  }
+  return isTestAccountDoor(userId);
+}
+
 // In-progress decision locks: userId -> true. Prevents double-decision races
 // when two staff click approve/deny on the same application simultaneously.
 const decisionLocks = new Set();
@@ -721,11 +733,15 @@ async function finalizeApplication(interaction, p) {
     await require('./app-tags').applyApplicationTag(thread, 'new');
     // Staff ping on new applications: the Doorman role mention
     // notifies whoever holds door duty (the first staff role is
-    // the fallback when no ping role is configured).
+    // the fallback when no ping role is configured). A test
+    // account's application posts the same line with no ping at
+    // all (Dec 26, 2026): the words stand, nobody is notified.
     const pingRoleId = config.tickets.applyPingRoleId || config.roles.staff[0];
     await thread.send({
       content: `<@&${pingRoleId}> New ${t.label} application from ${interaction.user}.`,
-      allowedMentions: { users: [interaction.user.id], roles: [pingRoleId] },
+      allowedMentions: isTestAccount(interaction.user.id)
+        ? { parse: [] }
+        : { users: [interaction.user.id], roles: [pingRoleId] },
     }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
     // Skills card in the thread as soon as the application lands
     // (Nov 28, 2026: at submit, not on approval). Silent on
@@ -1146,6 +1162,9 @@ function acceptPingRoleId() {
 
 function decisionLogPayload({ decision, type, label, userId, decidedByTag }) {
   const text = `Application **${decision}d** (${label || type}): <@${userId}> by ${decidedByTag}`;
+  // A test account's decision posts the same line with no ping
+  // (Dec 26, 2026): no Inquisitor role, not even the account itself.
+  if (isTestAccount(userId)) return { content: text, allowedMentions: { parse: [] } };
   const roleId = decision === 'approve' && type !== 'guest' ? acceptPingRoleId() : null;
   if (!roleId) return { content: text, allowedMentions: { users: [userId] } };
   return { content: `<@&${roleId}> ${text}`, allowedMentions: { users: [userId], roles: [roleId] } };
@@ -1326,7 +1345,9 @@ async function handleDecision(interaction) {
         } else {
           welcomeMsg = buildInitiateWelcome(target.id, linkedNames);
         }
-        await generalChan.send({ content: welcomeMsg, allowedMentions: { parse: ['users'] } }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
+        // A test account's welcome still posts; it just pings
+        // nobody (Dec 26, 2026), not even the account itself.
+        await generalChan.send({ content: welcomeMsg, allowedMentions: isTestAccount(userId) ? { parse: [] } : { parse: ['users'] } }).catch((e) => console.error("[recruit.js] Non-fatal error:", e.message));
         // The new member's own copy of the first steps, once, at
         // approval. A closed DM never blocks the approval: the
         // public welcome above already carries the same lines.

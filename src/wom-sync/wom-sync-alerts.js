@@ -68,6 +68,19 @@ const { safeFetch, safeFetchResult, needChannel, isStaff, deleteThreadNotificati
 const { normName, entryRsns, loadLinks } = require('../membership');
 const { isOpenApplication } = require('../applications/application-open');
 const staffCard = require('../staff/staff-card');
+
+// The test-account door, read lazily the way needs-attention.js
+// reads it (the conversations engine owns the one read of the
+// canary ID). A case about the test account still stands on the
+// panel; its ping post just carries no role ping (Dec 26, 2026:
+// test runs ping nobody, on any path).
+let isTestAccountDoor = null;
+function isTestAccount(userId) {
+  if (!isTestAccountDoor) {
+    try { isTestAccountDoor = require('../conversations/conversations').isTestAccount; } catch { isTestAccountDoor = () => false; }
+  }
+  return isTestAccountDoor(userId);
+}
 const panelHeader = require('../staff/panel-header');
 const { loadSettled, settleRsns } = require('./sync-settled');
 const { loadDeparted, saveDeparted, recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('../leavers/departed');
@@ -279,8 +292,24 @@ function buildPayload(files, built) {
   };
 }
 
+// The Discord user a case is about: the userId field where the
+// case carries one, else the ID its key embeds (applicant, remove,
+// missing and rename keys all carry it as the second segment).
+// The unknown kind names WOM players with no Discord user at all
+// and returns null.
+function caseSubjectId(c) {
+  if (!c) return null;
+  if (c.userId) return String(c.userId);
+  const m = /^[^:]+:(\d{17,20})(?::|$)/.exec(String(c.key || ''));
+  return m ? m[1] : null;
+}
+
 // The ping for one new case: the configured ping role only, nobody else.
 function buildPingPayload(c) {
+  const subjectId = caseSubjectId(c);
+  if (subjectId && isTestAccount(subjectId)) {
+    return { content: c.text || c.line, allowedMentions: { parse: [] } };
+  }
   if (!PING_ROLE_ID) return { content: c.text || c.line, allowedMentions: { parse: [] } };
   return {
     content: TEXT.ping(`<@&${PING_ROLE_ID}>`, c.text || c.line),

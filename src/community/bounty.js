@@ -189,7 +189,13 @@ function newClaimKey(threadId, bountyId) {
 // (passed to openConversation as its override, so no staff-role
 // ping fires beside it); a claim joining a standing conversation
 // posts the same payload itself.
-function claimPingPayload() {
+// A claim by the test account pings NOBODY (owner ruling, Dec 26,
+// 2026, after a test claim pinged the owner and the Inquisitor for
+// real): the exclusion is the conversation engine's one door, the
+// same door the modmail paths read, and a canary claim builds no
+// ping payload at all - the claim itself still opens and stands.
+function claimPingPayload(claimerId) {
+  if (claimerId && conversations().isTestAccount(claimerId)) return null;
   const pingUserId = claimPingUserId();
   const pingRoleId = claimPingRoleId();
   const parts = [];
@@ -874,7 +880,7 @@ async function handleClaim(interaction, bountyId) {
     // joining a standing conversation posts the same line itself
     // below. The engine sends no generic opening DM on this door:
     // the claim DM further down names the contract and its proof.
-    const pingPayload = claimPingPayload();
+    const pingPayload = claimPingPayload(interaction.user.id);
     const res = await conversations().openConversation(interaction.client, interaction.user, {
       door: 'bounty',
       kind: 'bounty',
@@ -1107,12 +1113,18 @@ async function handleGrant(interaction, key) {
             close: true,
           }).catch(() => false);
           if (chan && chan.isTextBased()) {
+            // The winners are named in the post; a test account
+            // among them is named without a ping (Dec 26, 2026):
+            // its mention stays in the words but out of
+            // allowedMentions, so it notifies nobody.
             await chan
-              .send(
-                bounty.winLine
-                  ? `🩸 ${bounty.winLine} ${names} ${winnersNow === 1 ? 'takes' : 'take'} the title. A new contract will be nailed to the board soon.`
-                  : `🩸 Contract complete. **${bounty.target}** goes to ${names}. A new contract will be nailed to the board soon.`
-              )
+              .send({
+                content:
+                  bounty.winLine
+                    ? `🩸 ${bounty.winLine} ${names} ${winnersNow === 1 ? 'takes' : 'take'} the title. A new contract will be nailed to the board soon.`
+                    : `🩸 Contract complete. **${bounty.target}** goes to ${names}. A new contract will be nailed to the board soon.`,
+                allowedMentions: { users: bounty.winnerIds.map(String).filter((id) => !conversations().isTestAccount(id)) },
+              })
               .catch(() => {});
           }
         }
@@ -1155,7 +1167,11 @@ async function handleGrant(interaction, key) {
           ? `👑 Bounty Confirmed! <@${winner.id}> takes the final winner slot on this contract.`
           : `👑 Bounty Confirmed! <@${winner.id}> is a winner on this contract. ${cap - winnersNow} slot${cap - winnersNow === 1 ? '' : 's'} left. The title stays with the first winner.`;
       }
-      await thread.send(note).catch(() => {});
+      // A test account's grant note names it without a ping
+      // (Dec 26, 2026); a real winner's note pings as it always has.
+      await thread
+        .send(conversations().isTestAccount(winner.id) ? { content: note, allowedMentions: { parse: [] } } : note)
+        .catch(() => {});
       if (closesContract) {
         await thread.setLocked(true).catch(() => {});
         await thread.setArchived(true).catch(() => {});
@@ -1257,8 +1273,10 @@ async function recordClaimCheck(key, status) {
 // The proof-check ping (rulings 2026-11-24 and Dec 16, 2026): the
 // owner and the Inquisitor role are told in the claim's thread that
 // a check has landed. A plain thread post: an interaction reply
-// does not reliably notify.
-async function postCheckPing(thread, bounty) {
+// does not reliably notify. A test account's claim posts no check
+// ping either (Dec 26, 2026): the verdict itself still posts.
+async function postCheckPing(thread, bounty, claimerId) {
+  if (claimerId && conversations().isTestAccount(claimerId)) return;
   const pingUserId = claimPingUserId();
   const pingRoleId = claimPingRoleId();
   if ((!pingUserId && !pingRoleId) || !thread) return;
@@ -1306,7 +1324,7 @@ async function handleDone(interaction, key) {
     await recordClaimCheck(key, status);
     await interaction.editReply({ content: text }).catch(() => {});
     if (interaction.channel && interaction.channel.isThread()) {
-      await postCheckPing(interaction.channel, bounty);
+      await postCheckPing(interaction.channel, bounty, claim.claimerId);
     }
     return;
   }
@@ -1316,7 +1334,7 @@ async function handleDone(interaction, key) {
   const thread = await interaction.guild.channels.fetch(threadId).catch(() => null);
   if (thread && thread.isThread()) {
     await thread.send({ content: `Proof check for **${bounty.target}**:\n${text}`, allowedMentions: { parse: [] } }).catch(() => {});
-    await postCheckPing(thread, bounty);
+    await postCheckPing(thread, bounty, claim.claimerId);
   }
   await dmClaimer(interaction.client, claim.claimerId, text);
   await syncClaimCard(interaction.client, threadId).catch(() => {});
@@ -1477,8 +1495,13 @@ async function sweepExpiredBounties(client) {
                 }
                 const thread = await client.channels.fetch(claimThreadId(claimKey, c)).catch(() => null);
                 if (thread && thread.isThread()) {
+                  // The last call names the claimer; a test
+                  // account's last call carries no ping (Dec 26,
+                  // 2026), a real claimer's pings as it always has.
                   await thread
-                    .send(`<@${c.claimerId}> Last call: this contract closes in under 48 hours. Press Done - Check My Proof if you have the proof.`)
+                    .send(conversations().isTestAccount(c.claimerId)
+                      ? { content: `<@${c.claimerId}> Last call: this contract closes in under 48 hours. Press Done - Check My Proof if you have the proof.`, allowedMentions: { parse: [] } }
+                      : `<@${c.claimerId}> Last call: this contract closes in under 48 hours. Press Done - Check My Proof if you have the proof.`)
                     .catch(() => {});
                 }
               }

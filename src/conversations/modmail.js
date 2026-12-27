@@ -1033,7 +1033,11 @@ async function openConversationInner(client, user, openedBy, opts = {}) {
   }
   if (openedBy === 'user') {
     const owner = ownerId();
-    if (owner) {
+    // A test account's open on this lane pings nobody either
+    // (Dec 26, 2026): the exclusion is the engine's one door, the
+    // same one this file's counts read. The conversation still
+    // opens and the opening DM below still goes to the member.
+    if (owner && !conversations.isTestAccount(user.id)) {
       // Owner user ping + Doorman role ping in the same message
       // (owner ruling, Dec 11, 2026, superseding the Dec 10
       // owner-only ping). The staff holders were added as thread

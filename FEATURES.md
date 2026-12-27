@@ -21,6 +21,17 @@ as live must be live.
   `src/bot-health.js`: every automatic job records its state to
   `data/job-status.json`; a job past twice its period alerts Bot
   Health. Alerts ping nobody.
+- **The test account pings nobody** - the permission-audit canary
+  (`AUDIT_CANARY_USER_ID`, read only through the conversation
+  engine's `isTestAccount` door) stands outside every ping path:
+  a bounty claim or proof check, a conversation open on any lane
+  (the engine's open door suppresses even a caller-supplied
+  opening ping for it), an application and its decision, a CC
+  checklist filing, a WOM Sync case, a reminder or gone-quiet row
+  (it never becomes one), a welcome post, a staff-link log post
+  under it notifies no one (owner ruling, Dec 26, 2026, after a
+  bounty test claim pinged the owner and the Inquisitor for
+  real). Real members' pings are unchanged on every path.
 - **Data store** - `src/store.js`: every `data/*.json` file is loaded
   and saved through here.
 - **Event bus** - `src/events.js` (Stage 6): branches announce what

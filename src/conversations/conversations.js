@@ -847,7 +847,16 @@ async function openInner(client, user, { door, kind, openedBy, guild, skipRevive
   if (!hasPingOverride && !isTestAccount(user.id) && !openingPingRoleIds().length) {
     await alertHealth(client, 'conversations-ping-config-missing', `Conversations: no staff role is available for the opening ping for <@${user.id}> (user ${user.id}), so it named no staff role. The conversation is open.`).catch(() => {});
   }
-  const ping = hasPingOverride ? openingPing : buildOpeningPing({ kind: rec.kind, userId: user.id });
+  // An override never outruns the test-account exclusion (Dec 26,
+  // 2026, the class ruling after a bounty test claim's override
+  // pinged the owner and the Inquisitor for real): a test-account
+  // open posts no ping, whichever door brought the conversation in
+  // and whatever ping the caller supplied. The caller's own payload
+  // builders carry the same check; this is the door enforcing it
+  // for every caller, present and future.
+  const ping = hasPingOverride
+    ? (isTestAccount(user.id) ? { content: '', allowedMentions: { parse: [] } } : openingPing)
+    : buildOpeningPing({ kind: rec.kind, userId: user.id });
   // Nothing to post (a test-account open, or no staff roles, and
   // no card, a DM or staff door): the design or the config-missing
   // alert above already covers it.

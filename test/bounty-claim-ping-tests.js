@@ -38,6 +38,23 @@ function main() {
   assert.deepStrictEqual(ping.allowedMentions.users, ['100000000000000007'], 'allowedMentions carries the owner');
   assert.deepStrictEqual(ping.allowedMentions.roles, ['1558578613404696596'], 'allowedMentions carries the role');
 
+  // The test account's claim builds NO ping payload (owner
+  // ruling, Dec 26, 2026, after a test claim pinged the owner and
+  // the Inquisitor for real): the exclusion is the conversation
+  // engine's one door. A real member's claim payload is unchanged,
+  // and a caller that names no claimer gets the payload as before.
+  const CANARY_ID = '200000000000000099';
+  const savedCanary = process.env.AUDIT_CANARY_USER_ID;
+  process.env.AUDIT_CANARY_USER_ID = CANARY_ID;
+  try {
+    assert.strictEqual(bounty._internals.claimPingPayload(CANARY_ID), null, 'a test-account claim builds no claim ping');
+    const realPing = bounty._internals.claimPingPayload('200000000000000001');
+    assert.ok(realPing && realPing.content.includes('New bounty claim.'), 'a real member claim still builds the claim ping');
+    assert.ok(bounty._internals.claimPingPayload(), 'a claimer-less call still builds the payload');
+  } finally {
+    if (savedCanary === undefined) delete process.env.AUDIT_CANARY_USER_ID; else process.env.AUDIT_CANARY_USER_ID = savedCanary;
+  }
+
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'community', 'bounty.js'), 'utf8');
   // The claim opens on the conversations engine, and the claim
   // ping rides as the opening-ping override (so the engine's

@@ -72,6 +72,18 @@ const { safeFetch, buildPromotionWelcome, bottomRankEntry, rankShortName, heldRa
 const { addEntry: addCcEntry } = require('../cc-checklist');
 const { getRsnEntry, normRsnName } = require('../rsn-links'); // the link store's door directly, not the teams re-export shim
 const { loadSettled, isUserSettled } = require('../wom-sync/sync-settled');
+
+// The test-account door, read lazily the way needs-attention.js
+// reads it (the conversations engine owns the one read of the
+// canary ID). A test account's promotion welcome pings nobody,
+// ever (Dec 26, 2026).
+let isTestAccountDoor = null;
+function isTestAccount(userId) {
+  if (!isTestAccountDoor) {
+    try { isTestAccountDoor = require('../conversations/conversations').isTestAccount; } catch { isTestAccountDoor = () => false; }
+  }
+  return isTestAccountDoor(userId);
+}
 const panel = require('../ranks/role-sync-panel');
 
 const SNAPSHOT_FILE = path.join(__dirname, '..', '..', 'data', 'plugin-sync', 'roles-snapshot.json');
@@ -198,7 +210,7 @@ async function postWelcome(client, guild, userId) {
   try {
     await channel.send({
       content: buildPromotionWelcome(userId),
-      allowedMentions: { parse: ['users'] },
+      allowedMentions: isTestAccount(userId) ? { parse: [] } : { parse: ['users'] },
     });
     return true;
   } catch (err) {
