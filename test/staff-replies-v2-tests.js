@@ -2,7 +2,9 @@
 // 2026, Surface 8 of the card-style run): Member 360, RSN Lookup,
 // and the /note replies. Every embed those modules answered with
 // now stands as a Components V2 container in the house red frame
-// carrying the same words; RSN Lookup, the one standing post of
+// carrying the same words; Member 360's card became the drawn
+// picture on Dec 27, 2026 (its case below stubs the card service
+// both ways). RSN Lookup, the one standing post of
 // the three, converts a pre-style post once (deleted, replaced,
 // pin carried, record repointed) and edits a converted post in
 // place. Run with: node test/staff-replies-v2-tests.js
@@ -72,20 +74,32 @@ function richReaders() {
 }
 
 // ─── Member 360 ─────────────────────────────────────────────────────
-test('member 360 card: new style, name as heading, mention with no raw ID text, every field in order, both buttons', () => {
+// The card is the drawn picture since Dec 27, 2026: the payload
+// carries the picture file and a media gallery in the same red
+// container, the buttons live under it. The card service is
+// stubbed both ways: answering, the picture stands and the
+// renderer was handed the embed's fields word for word; silent,
+// the container carries those same words as text, never blank.
+test('member 360 card: drawn picture over the same fields, both buttons; the same words as text when the card service is silent', async () => {
   const data = m360.buildCardData(TARGET, richReaders());
-  const payload = m360.cardPayload(data, 'memberone#0003');
-  const c = containerOf(payload);
-  const texts = textsOf(c);
-  assert.strictEqual(texts[0], `## Member 360: memberone#0003\n<@${TARGET}>`);
-  assert.ok(!texts.join('\n').includes(`ID ${TARGET}`), 'the raw ID number never stands as text');
-  assert.deepStrictEqual(texts.slice(1).map((t) => t.split('\n')[0]),
-    ['**Standing**', '**RSNs**', '**Rank and time in clan**', '**Notes**', '**Past modmails**', '**Status**', '**Activity**']);
-  // Every field value is the embed's, word for word.
   const embed = m360.cardEmbed(data, 'memberone#0003').toJSON();
-  embed.fields.forEach((f, i) => {
-    assert.strictEqual(texts[i + 1], `**${f.name}**\n${f.value}`, `field ${f.name} carried word for word`);
-  });
+  const showoff = require('../src/cards/showoff');
+  const realFetch = showoff.fetchCard;
+  let seen = null;
+  showoff.fetchCard = async (route, body) => { seen = { route, body }; return Buffer.from([137, 80, 78, 71]); };
+  const payload = await m360.cardPayload(data, 'memberone#0003');
+  const c = containerOf(payload);
+  assert.strictEqual(seen.route, '/member-360');
+  assert.strictEqual(seen.body.name, 'memberone#0003');
+  assert.deepStrictEqual(seen.body.fields,
+    embed.fields.map((f) => ({ label: f.name, value: f.value })),
+    'the renderer is handed every field, word for word');
+  assert.strictEqual(payload.files.length, 1, 'the picture file rides on the payload');
+  assert.strictEqual(payload.files[0].name, 'member-360.png');
+  const gallery = c.components.find((x) => x.type === 12);
+  assert.ok(gallery, 'the picture stands in a media gallery');
+  assert.strictEqual(gallery.items[0].media.url, 'attachment://member-360.png');
+  assert.deepStrictEqual(textsOf(c), [], 'no text form stands when the picture does');
   const rows = rowsOf(c);
   assert.strictEqual(rows.length, 1, 'one button row, after the divider');
   assert.ok(c.components.some((x) => x.type === 14), 'a divider stands over the buttons');
@@ -94,6 +108,23 @@ test('member 360 card: new style, name as heading, mention with no raw ID text, 
     [`m360:mm:${TARGET}`, 'Start modmail', 1],
   ]);
   assert.deepStrictEqual(payload.allowedMentions, { parse: [] });
+  showoff.fetchCard = async () => null;
+  const down = await m360.cardPayload(data, 'memberone#0003');
+  const dc = containerOf(down);
+  assert.deepStrictEqual(down.files, []);
+  const texts = textsOf(dc);
+  assert.strictEqual(texts[0], `## Member 360: memberone#0003\n<@${TARGET}>`);
+  assert.ok(!texts.join('\n').includes(`ID ${TARGET}`), 'the raw ID number never stands as text');
+  assert.deepStrictEqual(texts.slice(1).map((t) => t.split('\n')[0]),
+    ['**Standing**', '**RSNs**', '**Rank and time in clan**', '**Notes**', '**Past modmails**', '**Status**', '**Activity**']);
+  embed.fields.forEach((f, i) => {
+    assert.strictEqual(texts[i + 1], `**${f.name}**\n${f.value}`, `field ${f.name} carried word for word`);
+  });
+  assert.deepStrictEqual(rowsOf(dc)[0].components.map((b) => [b.custom_id, b.label, b.style]), [
+    [`m360:notes:${TARGET}`, 'View notes', 2],
+    [`m360:mm:${TARGET}`, 'Start modmail', 1],
+  ]);
+  showoff.fetchCard = realFetch;
 });
 
 test('member 360 picker: new style, the prompt words, the native user select', () => {

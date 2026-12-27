@@ -80,6 +80,10 @@ Stdlib + Pillow. Binds 127.0.0.1:8902; nginx proxies /api/cards/ to it.
                                (the rank band drawn into a finished
                                profile card picture; the bot computes
                                the band facts, this only draws)
+  POST /api/cards/member-360  {name, fields: [{label, value}]}
+                               (the Member 360 staff card; the bot
+                               assembles the seven fields from its
+                               stores, this only draws)
 
 Every response is a PNG. Bad input gets a 400 JSON error.
 """
@@ -5052,6 +5056,54 @@ BLOCK_BG = (19, 24, 42)
 BLOCK_EDGE = (46, 56, 88)
 
 
+def render_member_360(data):
+    """Member 360 (Dec 27, 2026: the drawn form of the staff 360
+    card, ruled an improvement on the draft and sent the same day).
+    The person's name in its own block, then one label-over-value
+    block per field in the panel shape: the label small and grey,
+    the value in serif under it, and a value's own lines standing
+    as separate lines inside its block (the RSNs). The bot
+    assembles the seven fields from the same live record the text
+    form read (src/staff/member-360.js buildCardData); this only
+    draws. No raw Discord ID stands in the picture (the staff card
+    rule): the name carries the card. Payload: {name, fields:
+    [{label, value}]}."""
+    cw = W - 2 * MARGIN
+    name = str(data.get("name") or "")
+    probe = base_canvas(height=10, panel=False)[1]
+    val_f = _serif(27)
+    blocks = []
+    for f in data.get("fields") or []:
+        if not isinstance(f, dict):
+            continue
+        lines = []
+        for part in str(f.get("value") or "").split("\n"):
+            lines += _wrap(probe, part, val_f, cw - 32, lines=99)
+        blocks.append((str(f.get("label") or ""), lines,
+                       16 + 28 + 8 + len(lines) * 34 + 14))
+    name_h = 16 + 44 + 14
+    top = 118 + 64 + 26
+    height = top + name_h + 12 + sum(h + 12 for _, _, h in blocks) + 40
+    img, draw = base_canvas(height=height, panel=False)
+    draw.text((MARGIN, 118), "Member 360", font=_display(64), fill=RED_HI)
+    y = top
+    draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + name_h], radius=8,
+                           fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
+    draw.text((MARGIN + 16, y + 13), name, font=_sans(44, True), fill=BONE)
+    y += name_h + 12
+    lab_f = _sans(26, True)
+    for label, lines, h in blocks:
+        draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + h], radius=8,
+                               fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
+        draw.text((MARGIN + 16, y + 12), label, font=lab_f, fill=DIM)
+        ly = y + 16 + 28 + 6
+        for ln in lines:
+            draw.text((MARGIN + 16, ly), ln, font=val_f, fill=BONE)
+            ly += 34
+        y += h + 12
+    return to_png(img)
+
+
 _rank_icon_cache = {}
 
 
@@ -7292,6 +7344,7 @@ ROUTES = {
     "/api/cards/wrapped-slide": render_wrapped_slide,
     "/api/cards/staff-hub": render_staff_hub,
     "/api/cards/staff-panel": render_staff_hub,
+    "/api/cards/member-360": render_member_360,
     "/api/cards/board": render_board,
     "/api/cards/activity": render_activity,
     "/api/cards/quiet-roster": render_quiet_roster,
