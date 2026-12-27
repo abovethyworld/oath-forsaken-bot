@@ -117,6 +117,23 @@
 // numbered "Mark contacted N" labels are gone from the cards and
 // the grouped pings alike: one button shape for the whole module.
 //
+// Start Modmail buttons (Dec 27, 2026, owner order "Build the
+// reminder modmail button"): under the named Mark contacted row,
+// each card carries a second row of "Start Modmail" buttons in
+// the same person order, so a row's message door stands directly
+// under the person it opens for - no lookup, no picker. The tap
+// runs the conversations engine's staff-start door
+// (handleStartForUser) exactly as that door stands: the door's
+// own staff gate answers (any staff holder, the Modmail panel
+// Start door's test - NOT this panel's owner-only Mark contacted
+// gate), the confirm card names the person, and the confirm
+// opens or joins their one conversation under Modmail with
+// nothing sent until staff write. When the open lands, the
+// door's post-open hook records the same contacted write a Mark
+// contacted tap performs, at the stage or mark current at that
+// moment, so the row clears until the next stage the same way;
+// a cancelled confirm opens nothing and records nothing.
+//
 // Ping post clearing (Dec 25, 2026, owner report "Does not delete
 // message when I remove one off"): a grouped ping post is a
 // worklist for one announcement, and it now lives only as long as
@@ -231,7 +248,7 @@ const HEADER_ART = {
 };
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
 const HOUSE_RED = 0xA31621; // the hub's frame red (card-style run, Surface 1)
-const STYLE_VERSION = 15; // in the panel signature: a restyle re-renders once (15: the hub cards renderer restyle, Dec 27, 2026; 14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
+const STYLE_VERSION = 16; // in the panel signature: a restyle re-renders once (16: the Start Modmail button row under each card's named buttons, Dec 27, 2026; 15: the hub cards renderer restyle, Dec 27, 2026; 14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const PER_PAGE = 5; // the CC Rank Checklist panel's page size
 const NOT_APPLIED_STAGES = [1, 3, 7];
@@ -257,6 +274,7 @@ const TEXT = {
   goneQuietPingItem: (name, standing, mark) => `${name} (${standing}, ${mark} days quiet)`,
   contactedNote: (at) => ` · contacted <t:${Math.floor(at / 1000)}:R>`,
   contactButtonLabel: 'Mark Contacted',
+  modmailButtonLabel: 'Start Modmail',
   ownerOnly: 'These reminder buttons are for the clan owner only.',
   marked: (name) => `Marked ${name} as contacted.`,
   gone: 'They are not on the reminders list anymore. Nothing was recorded.',
@@ -616,6 +634,10 @@ function contactButtonId(kind, userId) {
   return `remind:contact:${kind}:${userId}`;
 }
 
+function modmailButtonId(kind, userId) {
+  return `remind:modmail:${kind}:${userId}`;
+}
+
 // One button per person, in the order given ([{ kind, userId,
 // name }]), packed five to a row up to Discord's cap. The button
 // is NAMED: the person's name is the label (Dec 24, 2026, owner
@@ -638,6 +660,29 @@ function buildContactRows(people) {
         .setLabel(p.name ? String(p.name).slice(0, 80) : TEXT.contactButtonLabel)
         .setStyle(ButtonStyle.Secondary)
         .setEmoji('✅'));
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+// The Start Modmail row (Dec 27, 2026): one button per person in
+// the same order as the named Mark contacted row above it, the
+// uniform label the Modmail panel's own Start button carries,
+// grey like every button since the colour ruling. The button in
+// position N opens the conversation of the person whose named
+// button stands in position N of the row above. Pure, the same
+// packing as buildContactRows.
+function buildModmailRows(people) {
+  const rows = [];
+  const list = (people || []).slice(0, MAX_CONTACT_BUTTONS);
+  for (let i = 0; i < list.length; i += 5) {
+    const row = new ActionRowBuilder();
+    for (const p of list.slice(i, i + 5)) {
+      row.addComponents(new ButtonBuilder()
+        .setCustomId(modmailButtonId(p.kind, p.userId))
+        .setLabel(TEXT.modmailButtonLabel)
+        .setStyle(ButtonStyle.Secondary));
     }
     rows.push(row);
   }
@@ -1151,17 +1196,18 @@ function panelPage(rows, page) {
 
 // One card's component rows for one page (Dec 24, 2026, the
 // split): a NAMED button per entry on the page (the person's name
-// is the label; the tap runs their Mark contacted), plus - when
-// the card's list runs past one page - the checklist's Prev /
-// Next row, each end disabled on its own page. The page buttons
-// carry the card's view name ('reminders' or 'gq'), so a turn
-// moves only that card's stored page. Pure: callers pass the
-// card's view rows and its stored page.
+// is the label; the tap runs their Mark contacted), the Start
+// Modmail row under it in the same person order (Dec 27, 2026),
+// plus - when the card's list runs past one page - the
+// checklist's Prev / Next row, each end disabled on its own page.
+// The page buttons carry the card's view name ('reminders' or
+// 'gq'), so a turn moves only that card's stored page. Pure:
+// callers pass the card's view rows and its stored page.
 function buildPanelRows(rows, page, view = 'reminders') {
   const pg = panelPage(rows, page);
   const entries = [...pg.notApplied, ...pg.guests, ...pg.goneQuiet]
     .map((e) => ({ kind: e.kind, userId: e.userId, name: buttonNameOf(e.row) }));
-  const out = buildContactRows(entries);
+  const out = [...buildContactRows(entries), ...buildModmailRows(entries)];
   if (pg.totalPages > 1) {
     const nav = new ActionRowBuilder();
     nav.addComponents(
@@ -1692,6 +1738,50 @@ async function handlePageButton(interaction, view, dir) {
   }
 }
 
+// The contacted write a landed Start Modmail open performs
+// (Dec 27, 2026): the same record a Mark contacted tap writes,
+// taken from the rows as they stand when the open lands - the
+// person's current stage, or for a Gone quiet row the current
+// mark and the row's spell - then a normal sweep so the handled
+// row comes off its card. A person no longer on the list when
+// the open lands records nothing: there is no row to clear, and
+// the conversation stands either way.
+async function recordModmailContact(client, kind, userId) {
+  const loaded = await loadRows(client);
+  if (!loaded) return;
+  const list = kind === 'na' ? loaded.rows.notApplied : kind === 'guest' ? loaded.rows.guests : loaded.rows.goneQuiet;
+  const row = list.find((r) => r.userId === userId);
+  if (!row) return;
+  const state = loadState();
+  state.contacted = kind === 'gq'
+    ? recordContact(state.contacted, kind, userId, row.mark, Date.now(), row.spell)
+    : recordContact(state.contacted, kind, userId, row.stage, Date.now());
+  saveState(state);
+  try {
+    await sweepReminders(client);
+  } catch (err) {
+    console.error(`${TAG} post-modmail sweep failed:`, err.message);
+  }
+}
+
+// "Start modmail" tap (customId remind:modmail:<kind>:<userId>),
+// from either card. The conversations engine's staff-start door
+// does the whole open from here: its own staff gate answers
+// (handleStartForUser's canUse - any staff holder, the test the
+// Modmail panel's Start door uses; this panel's owner-only Mark
+// contacted gate does NOT apply to this button), its confirm
+// card names the person, and its confirm opens or joins the
+// member's one conversation under Modmail with nothing sent
+// until staff write. The only part this module adds is the
+// post-open hook: the contacted write above, registered with
+// the door for exactly this person.
+async function handleModmailButton(interaction, kind, userId) {
+  const { handleStartForUser } = require('../conversations/conversations');
+  await handleStartForUser(interaction, userId, {
+    onOpen: () => recordModmailContact(interaction.client, kind, userId),
+  });
+}
+
 // "Mark contacted" tap (customId remind:contact:<kind>:<userId>),
 // from a grouped ping or the standing panel. Owner only. Records
 // the person's current stage as handled - for a Gone quiet row
@@ -1708,6 +1798,13 @@ async function handleReminderButton(interaction) {
     else if ((parts[2] === 'reminders' || parts[2] === 'gq') && (parts[3] === 'prev' || parts[3] === 'next')) {
       await handlePageButton(interaction, parts[2], parts[3]);
     }
+    return;
+  }
+  if (parts[1] === 'modmail') {
+    const kind = parts[2];
+    const userId = parts[3];
+    if ((kind !== 'na' && kind !== 'guest' && kind !== 'gq') || !/^\d+$/.test(userId || '')) return;
+    await handleModmailButton(interaction, kind, userId);
     return;
   }
   if (parts[1] !== 'contact') return;
@@ -1820,7 +1917,11 @@ module.exports = {
   canMarkContact,
   pingTarget,
   contactButtonId,
+  modmailButtonId,
   buildContactRows,
+  buildModmailRows,
+  recordModmailContact,
+  handleModmailButton,
   pingPersonResolved,
   remainingPingPeople,
   buildPingPostContent,

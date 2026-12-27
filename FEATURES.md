@@ -464,7 +464,14 @@ message with its own page and signature, and the Staff Hub's
 Reminders and Gone Quiet buttons jump to their own card. Every person on either card carries a
 named button (their name is the label) that runs their Mark
 contacted; a name handled at its current stage or quiet mark
-leaves its card until the next stage or mark. Both card posts stand
+leaves its card until the next stage or mark. Under the named
+row, each card carries a Start Modmail row in the same person
+order (Dec 27, 2026): the tap runs the conversations engine's
+staff-start door for that person (its own staff gate, its
+confirm card, the thread under Modmail, nothing sent at open),
+and a landed open records the same contacted write through the
+door's post-open hook, so messaging a person from their row
+clears the row the way a Mark contacted tap does. Both card posts stand
 in Discord's new card style (Components V2): the card picture in a
 red container, the same words as container text when the card
 service is down, and the same named buttons under a divider; a

@@ -70,16 +70,23 @@ test('reminders card payload: picture in the gallery slot, divider, the same nam
   assert.strictEqual(c.components[1].type, 14, 'a divider under the picture');
   assert.deepStrictEqual(rowButtons(c), expectedButtons(ROWS, 0, 'reminders'), 'every button stands, in order');
   const labels = rowButtons(c).map((b) => b[1]);
-  assert.deepStrictEqual(labels, ['Alex', 'Blair', 'Casey'], 'the buttons carry the person names');
+  assert.deepStrictEqual(labels, ['Alex', 'Blair', 'Casey', 'Start Modmail', 'Start Modmail', 'Start Modmail'],
+    'the named contact row stands first, the Start Modmail row under it in the same person order');
   const ids = rowButtons(c).map((b) => b[0]);
-  assert.deepStrictEqual(ids, ['remind:contact:na:111', 'remind:contact:na:222', 'remind:contact:guest:333'], 'the contact ids are unchanged');
+  assert.deepStrictEqual(ids, [
+    'remind:contact:na:111', 'remind:contact:na:222', 'remind:contact:guest:333',
+    'remind:modmail:na:111', 'remind:modmail:na:222', 'remind:modmail:guest:333',
+  ], 'the contact ids are unchanged; each person gains their modmail id in the same position');
 });
 
 test('gone quiet card payload: its own picture name, its own named button', () => {
   const payload = panel.buildPayload('gq', [{ name: 'gone-quiet.png' }], panel.buildPanelRows(GQ_ROWS, 0, 'gq'), panel.buildGoneQuietEmbed(GQ_ROWS, {}, 0));
   const c = containerOf(payload);
   assert.strictEqual(c.components[0].items[0].media.url, 'attachment://gone-quiet.png');
-  assert.deepStrictEqual(rowButtons(c), [['remind:contact:gq:444', 'Devon', 2]], 'the quiet button stands with its name');
+  assert.deepStrictEqual(rowButtons(c), [
+    ['remind:contact:gq:444', 'Devon', 2],
+    ['remind:modmail:gq:444', 'Start Modmail', 2],
+  ], 'the quiet button stands with its name, its Start Modmail under it');
 });
 
 test('reminders text fallback: every word of the embed stands as container text', () => {

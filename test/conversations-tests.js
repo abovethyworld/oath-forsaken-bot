@@ -1401,6 +1401,78 @@ test('start door: the confirm button opens the thread, sends the member nothing,
   assert.strictEqual(m.sent.length, 1, 'the member got nothing more');
 });
 
+function forUserTap(world, displayName) {
+  const calls = { reply: [] };
+  return {
+    calls, user: STAFFER, member: staffMember(), guild: startGuild(world, displayName), client: world.client,
+    reply: async (p) => { calls.reply.push(p); },
+  };
+}
+
+test('start door: a post-open hook registered by a naming door runs when the open lands, not before', async () => {
+  const m = makeUser('300000000000000054', 'fake-rue');
+  const w = makeWorld({ users: [m] });
+  let ran = 0;
+  const i = forUserTap(w, 'Rue Display');
+  await conversations.handleStartForUser(i, m.id, { onOpen: async () => { ran++; } });
+  assert.strictEqual(i.calls.reply.length, 1, 'the confirm card answers as usual');
+  assert.strictEqual(ran, 0, 'the hook waits for the confirm');
+  const c = confirmTap(w, m.id, 'Rue Display');
+  await modmail.handleModmailButton(c);
+  assert.ok(w.threads.get('thread1'), 'the thread opened');
+  assert.strictEqual(ran, 1, 'the hook ran once, on the open');
+  // One-shot: a later confirm press (the already-open answer)
+  // without a fresh registration runs nothing.
+  const again = confirmTap(w, m.id, 'Rue Display');
+  await modmail.handleModmailButton(again);
+  assert.strictEqual(ran, 1, 'the spent hook does not run again');
+});
+
+test('start door: a hook runs on the already-open outcome too, and a cancel runs none', async () => {
+  const m = makeUser('300000000000000055', 'fake-sal');
+  const w = makeWorld({ users: [m] });
+  // Open the conversation with no hook in play.
+  const first = confirmTap(w, m.id, 'Sal Display');
+  await modmail.handleModmailButton(first);
+  assert.ok(w.threads.get('thread1'), 'the conversation stands open');
+  // A naming door registers a hook and the staff member confirms:
+  // the answer is the already-open line, and the hook still runs.
+  let ran = 0;
+  const i = forUserTap(w, 'Sal Display');
+  await conversations.handleStartForUser(i, m.id, { onOpen: async () => { ran++; } });
+  const c = confirmTap(w, m.id, 'Sal Display');
+  await modmail.handleModmailButton(c);
+  assert.ok(contText(c.calls.editReply[0]).includes('already has an open conversation'));
+  assert.strictEqual(ran, 1, 'the hook ran on the join outcome');
+  // A hook registered and then cancelled never runs.
+  let ranCancelled = 0;
+  const i2 = forUserTap(w, 'Sal Display');
+  await conversations.handleStartForUser(i2, m.id, { onOpen: async () => { ranCancelled++; } });
+  const cancelCalls = { reply: [], update: [] };
+  const cancel = {
+    calls: cancelCalls, customId: 'modmail:cancel',
+    user: STAFFER, member: staffMember(), guild: w.guild, client: w.client,
+    reply: async (p) => { cancelCalls.reply.push(p); },
+    update: async (p) => { cancelCalls.update.push(p); },
+  };
+  await modmail.handleModmailButton(cancel);
+  assert.strictEqual(ranCancelled, 0, 'a cancelled start runs no hook');
+});
+
+test('start door: a throwing hook never breaks the confirm answer', async () => {
+  const m = makeUser('300000000000000056', 'fake-teo');
+  const w = makeWorld({ users: [m] });
+  const i = forUserTap(w, 'Teo Display');
+  await conversations.handleStartForUser(i, m.id, {
+    onOpen: async () => { throw new Error('hook boom'); },
+  });
+  const c = confirmTap(w, m.id, 'Teo Display');
+  await modmail.handleModmailButton(c);
+  assert.ok(w.threads.get('thread1'), 'the thread opened');
+  assert.ok(partsOf(c.calls.editReply[0]).join(' ').includes('Modmail started with **fake-teo**'),
+    'the started card still answered');
+});
+
 test('start door: cancel closes the pop-up on a plain line and opens nothing', async () => {
   const m = makeUser('300000000000000053', 'fake-pim');
   const w = makeWorld({ users: [m] });

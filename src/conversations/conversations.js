@@ -1660,11 +1660,61 @@ async function handleStartSelect(interaction) {
   return handleStartForUser(interaction, targetId);
 }
 
+// One-shot post-open hooks (Dec 27, 2026): a door that starts a
+// conversation on behalf of another surface may register what
+// runs when the open lands — the Reminders panel's Start Modmail
+// button records its contacted write that way, so the record
+// waits for a real open instead of landing on a tap that staff
+// might cancel. A hook is keyed by the staff member and the
+// person they picked, registered only after this door's own
+// staff gate and member fetch pass, and consumed by the confirm
+// step below on an opened or already-open outcome — never on a
+// failed open. A hook nobody confirms inside the TTL is pruned
+// on the next registration; the confirm card's Cancel carries no
+// target id, so a cancelled hook simply ages out, and if the
+// same staff member later confirms a start for the same person
+// through any door, the registered write runs then — which is
+// the outcome the hook exists to record.
+const pendingStartHooks = new Map();
+const START_HOOK_TTL_MS = 10 * 60 * 1000;
+
+function registerStartHook(staffId, targetId, fn) {
+  const now = Date.now();
+  for (const [key, hook] of pendingStartHooks) {
+    if (now - hook.at > START_HOOK_TTL_MS) pendingStartHooks.delete(key);
+  }
+  pendingStartHooks.set(`${staffId}:${targetId}`, { fn, at: now });
+}
+
+function takeStartHook(staffId, targetId) {
+  const key = `${staffId}:${targetId}`;
+  const hook = pendingStartHooks.get(key);
+  if (!hook) return null;
+  pendingStartHooks.delete(key);
+  return Date.now() - hook.at <= START_HOOK_TTL_MS ? hook.fn : null;
+}
+
+// Run a registered hook after the confirm's own answer has
+// landed: a hook's failure is logged, never allowed to break
+// the answer staff are reading.
+async function runStartHook(interaction, targetId) {
+  const fn = takeStartHook(interaction.user.id, targetId);
+  if (!fn) return;
+  try {
+    await fn();
+  } catch (err) {
+    console.error(`${TAG} start hook failed for ${targetId}:`, err.message);
+  }
+}
+
 // The same landing for a caller that already holds the person:
 // the note recall card's Message button (Dec 26, 2026) names its
 // member directly instead of picking from a menu. The answer is
 // the confirm card either way — never a thread from one press.
-async function handleStartForUser(interaction, targetId) {
+// `opts.onOpen` registers a post-open hook (above) for this
+// start; callers that pass none get the door exactly as it
+// stood.
+async function handleStartForUser(interaction, targetId, opts = {}) {
   const m = mm();
   if (!canUse(interaction)) {
     await interaction.reply({ content: m.TEXT.staffOnly, ephemeral: true });
@@ -1675,6 +1725,9 @@ async function handleStartForUser(interaction, targetId) {
   if (!member) {
     await interaction.reply({ content: m.TEXT.badUser, ephemeral: true });
     return;
+  }
+  if (opts && typeof opts.onOpen === 'function' && interaction.user) {
+    registerStartHook(interaction.user.id, targetId, opts.onOpen);
   }
   await interaction.reply(startConfirmPayload(member));
 }
@@ -1721,15 +1774,18 @@ async function handleStartConfirm(interaction) {
   const out = await openForStaffStart(interaction, member);
   if (out.kind === 'existing') {
     await interaction.editReply(startLinePayload(TEXT.startAlreadyOpen(member.user.username, out.threadId)));
+    await runStartHook(interaction, userId);
     return;
   }
   if (out.kind === 'failed') {
+    takeStartHook(interaction.user.id, userId);
     await interaction.editReply({ ...m.buildStartedCardPayload({ username: member.user.username, failed: true, sentFirst: false }) });
     return;
   }
   await interaction.editReply({
     ...m.buildStartedCardPayload({ username: member.user.username, threadId: out.thread.id, sentFirst: false, mirror: null }),
   });
+  await runStartHook(interaction, userId);
 }
 
 // The confirm card's Cancel: the card closes on a plain line and
