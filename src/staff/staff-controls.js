@@ -7,6 +7,11 @@
 //  - Bounty pool sync: bounty-sync.syncBountyPool
 //  - Link an RSN: opens the staff-link flow (stafflink:open, routed to
 //    src/staff/staff-link.js; this module adds only the button)
+//  - RSN Lookup (restored Dec 27, 2026 at the owner's word): a Link
+//    button to the lookup thread (src/staff/rsn-lookup.js), the hub's
+//    jump shape. The owner ruled Dec 26, 2026 that the lookup lives
+//    in Staff Controls and off the hub; the button is the door, the
+//    lookup itself stays in its own thread.
 //  - Calendar sync: event-calendar.syncCalendar
 //  - Notes: opens the staff-notes picker (src/staff/notes.js
 //    openNotesPicker; this module adds only the button). The owner ruled
@@ -44,7 +49,7 @@
 //
 // The new card style (Dec 24, 2026, Surface 2 of the card-style
 // run): the post stands as a Components V2 message. The same card
-// picture sits in a red container; under a divider, the same eight
+// picture sits in a red container; under a divider, the same nine
 // buttons. When the card service is down, the fallback is the same
 // words as container text, never an old-style embed. A pre-style
 // post cannot take the new style by edit (Discord sets the style
@@ -86,6 +91,11 @@ const TAG = '[staff-controls]';
 const THREAD_NAME = 'Staff Controls';
 const HOUSE_RED = 0xA31621; // the hub's frame red (Surface 1)
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'staff-controls-panel.json');
+// The RSN Lookup module's own state file (src/staff/rsn-lookup.js):
+// read here through the store's plain snapshot read, the same read
+// this module's own state uses. This panel only looks; the file
+// belongs to the lookup module and is never written from here.
+const LOOKUP_STATE_FILE = path.join(__dirname, '..', '..', 'data', 'rsn-lookup.json');
 const HEADER_ART_FILE = path.join(__dirname, '..', '..', 'assets', 'staff-controls', 'Staff-Controls-Header-v1.png');
 const HEADER_ART_NAME = 'Staff-Controls-Header-v1.png';
 
@@ -98,6 +108,7 @@ const TEXT = {
   lines: [
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
     'Link an RSN - Links a RuneScape name to a member\'s Discord. Their active RSN stays the same.',
+    'RSN Lookup - Opens the lookup thread: type a name or an RSN there and the bot answers whose it is.',
     'Calendar sync - Re-reads the clan Google Calendar and refreshes the Event Calendar post.',
     'Notes - Add or read staff notes on a member.',
     'Comp roster - Rebuilds the competition roster and sends the current files.',
@@ -108,6 +119,7 @@ const TEXT = {
   buttons: {
     pool: 'Reload bounties',
     link: 'Link an RSN',
+    lookup: 'RSN Lookup',
     calendar: 'Calendar sync',
     notes: 'Notes',
     comproster: 'Comp roster',
@@ -171,13 +183,32 @@ function buildEmbed() {
     .setDescription(TEXT.lines.join('\n\n'));
 }
 
-function buildButtons() {
+// The RSN Lookup jump target: the lookup thread itself when the
+// lookup module has recorded one, else the hub channel the thread
+// lives under (config.rsnLookup.parentChannelId, the same config
+// the lookup module reads). Link buttons carry a URL only: no
+// handler, nothing posted, no ping (the hub's jump shape).
+function lookupUrl(guildId) {
+  const gid = guildId || config.guildId;
+  if (!gid) return null;
+  const raw = require('../store').loadJsonPlain(LOOKUP_STATE_FILE, () => null);
+  const threadId = raw && typeof raw === 'object' ? raw.threadId : null;
+  const target = threadId || (config.rsnLookup || {}).parentChannelId;
+  if (!target) return null;
+  return `https://discord.com/channels/${gid}/${target}`;
+}
+
+function buildButtons(guildId) {
   const btn = (id, label, style) => new ButtonBuilder()
     .setCustomId(id).setLabel(label).setStyle(style);
+  const lookupBtn = new ButtonBuilder()
+    .setStyle(ButtonStyle.Link).setLabel(TEXT.buttons.lookup)
+    .setURL(lookupUrl(guildId) || `https://discord.com/channels/${guildId || config.guildId}`);
   return [
     new ActionRowBuilder().addComponents(
       btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Primary),
       btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Danger),
+      lookupBtn,
       btn('sctl:calendar', TEXT.buttons.calendar, ButtonStyle.Primary),
       btn('sctl:notes', TEXT.buttons.notes, ButtonStyle.Primary),
     ),
@@ -336,7 +367,7 @@ async function doRefresh(guild) {
       recordHeaderPostId: (id) => { const f = loadState(); f.headerPostId = id; saveState(f); },
     });
     if (header.unknown) return false;
-    const components = buildButtons();
+    const components = buildButtons(guild && guild.id);
     // The card form (Dec 19, 2026): the same tool list as a
     // picture, the buttons under it unchanged.
     const files = await staffCard.cardFiles('staff-controls.png', staffCard.controlsCard({
@@ -431,6 +462,7 @@ module.exports = {
   panelPostUrl,
   buildEmbed,
   buildButtons,
+  lookupUrl,
   buildPayload,
   resolveThread,
   refresh,

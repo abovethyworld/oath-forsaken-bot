@@ -62,7 +62,7 @@ function rowIds(containerJson) {
     .flatMap((row) => row.components.map((b) => [b.custom_id, b.label]));
 }
 
-test('Staff Controls card payload: picture in the gallery slot, divider, the eight buttons in order', () => {
+test('Staff Controls card payload: picture in the gallery slot, divider, the nine buttons in order', () => {
   const files = [{ name: 'staff-controls.png' }];
   const payload = staffControls.buildPayload(files, staffControls.buildButtons());
   assert.strictEqual(payload.files, files, 'the card picture rides as the file');
@@ -73,10 +73,30 @@ test('Staff Controls card payload: picture in the gallery slot, divider, the eig
   assert.strictEqual(c.components[1].type, 14, 'a divider under the picture');
   assert.deepStrictEqual(rowIds(c), [
     ['sctl:pool', 'Reload bounties'], ['stafflink:open', 'Link an RSN'],
+    [undefined, 'RSN Lookup'],
     ['sctl:calendar', 'Calendar sync'], ['sctl:notes', 'Notes'],
     ['sctl:comproster', 'Comp roster'], ['sctl:forceunlink', 'Force unlink'],
     ['m360:open', 'Member 360'], ['sctl:transcripts', 'Find a transcript'],
   ]);
+});
+
+test('Staff Controls RSN Lookup button: a link to the lookup thread, the hub channel until one is recorded', () => {
+  const firstRow = (rows) => rows[0].toJSON().components;
+  // No lookup state recorded: the link lands on the channel the
+  // lookup thread lives under (config.rsnLookup.parentChannelId).
+  let lookup = firstRow(staffControls.buildButtons())[2];
+  assert.strictEqual(lookup.style, 5, 'the lookup button is a link button');
+  assert.strictEqual(lookup.label, 'RSN Lookup');
+  assert.strictEqual(lookup.url, `https://discord.com/channels/${config.guildId}/${config.rsnLookup.parentChannelId}`, 'no recorded thread: the hub channel');
+  assert.strictEqual(staffControls.lookupUrl(), lookup.url, 'the exported door agrees');
+  // A recorded thread: the link lands on the thread itself.
+  stateFixtures['rsn-lookup.json'] = { threadId: 'LOOKUP1', messageId: 'LM1' };
+  try {
+    lookup = firstRow(staffControls.buildButtons())[2];
+    assert.strictEqual(lookup.url, `https://discord.com/channels/${config.guildId}/LOOKUP1`, 'the recorded lookup thread');
+  } finally {
+    delete stateFixtures['rsn-lookup.json'];
+  }
 });
 
 test('Staff Controls text fallback: every word of the embed stands as container text', () => {
@@ -88,7 +108,7 @@ test('Staff Controls text fallback: every word of the embed stands as container 
   const embed = staffControls.buildEmbed().toJSON();
   assert.strictEqual(text.content, `## ${embed.title}\n\n${embed.description}`, 'the words are the embed words, unchanged');
   assert.strictEqual(c.components[1].type, 14, 'a divider under the words');
-  assert.strictEqual(rowIds(c).length, 8, 'the eight buttons still stand');
+  assert.strictEqual(rowIds(c).length, 9, 'the nine buttons still stand');
 });
 
 test('Owner Controls card payload: picture in the gallery slot, divider, the ten buttons in order', () => {

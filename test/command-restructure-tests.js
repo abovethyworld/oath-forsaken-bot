@@ -32,6 +32,13 @@ test('staff controls carry comp roster + force unlink buttons and lines', () => 
   const text = sc.buildEmbed().data.description;
   assert.ok(text.includes('Comp roster - '), 'comp roster line');
   assert.ok(text.includes('Force unlink - Clears an RSN link for a member.'), 'force unlink line reuses the staff-help wording');
+  assert.ok(text.includes('RSN Lookup - '), 'rsn lookup line (restored Dec 27, 2026)');
+  const lookupBtn = sc.buildButtons()
+    .flatMap((r) => r.components.map((b) => b.toJSON()))
+    .find((b) => b.label === 'RSN Lookup');
+  assert.ok(lookupBtn, 'rsn lookup button stands');
+  assert.strictEqual(lookupBtn.style, 5, 'the rsn lookup button is a link button');
+  assert.ok(lookupBtn.url.includes('/channels/'), 'the link button carries a channel jump');
 });
 
 test('owner controls carry seniority hold + panel text buttons and lines', () => {

@@ -395,6 +395,8 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
     '',
     "Link an RSN - Links a RuneScape name to a member's Discord. Their active RSN stays the same.",
     '',
+    'RSN Lookup - Opens the lookup thread: type a name or an RSN there and the bot answers whose it is.',
+    '',
     'Calendar sync - Re-reads the clan Google Calendar and refreshes the Event Calendar post.',
     '',
     'Notes - Add or read staff notes on a member.',
@@ -411,7 +413,8 @@ test('Staff Controls panel: exact copy, buttons and styles', () => {
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
   assert.strictEqual(rows.length, 2);
   assert.deepStrictEqual(rows[0].components.map((c) => [c.custom_id, c.label, c.style]),
-    [['sctl:pool', 'Reload bounties', 1], ['stafflink:open', 'Link an RSN', 4], ['sctl:calendar', 'Calendar sync', 1], ['sctl:notes', 'Notes', 1]]);
+    [['sctl:pool', 'Reload bounties', 1], ['stafflink:open', 'Link an RSN', 4], [undefined, 'RSN Lookup', 5], ['sctl:calendar', 'Calendar sync', 1], ['sctl:notes', 'Notes', 1]]);
+  assert.ok(rows[0].components[2].url.includes('/channels/'), 'the RSN Lookup button is a channel jump link');
   assert.deepStrictEqual(rows[1].components.map((c) => [c.custom_id, c.label, c.style]),
     [['sctl:comproster', 'Comp roster', 1], ['sctl:forceunlink', 'Force unlink', 4], ['m360:open', 'Member 360', 1], ['sctl:transcripts', 'Find a transcript', 1]]);
 });

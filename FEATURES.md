@@ -499,8 +499,9 @@ shared door's entry stands in section 11.
 ### 11. Staff surfaces
 Panels: Staff Controls (`src/staff/staff-controls.js`, panel record
 `staff-controls-panel`: bounty reload, RSN link,
-calendar sync, notes, comp roster, force unlink, Member 360,
-transcript finder), Owner Controls (`src/staff/owner-controls.js`, panel
+RSN lookup jump (a Link button to the lookup thread, restored
+Dec 27, 2026), calendar sync, notes, comp roster, force unlink,
+Member 360, transcript finder), Owner Controls (`src/staff/owner-controls.js`, panel
 record `owner-controls-panel`, +
 `src/staff/website-controls.js`: seniority sync, bot status, permission check,
 apply stats, set standing, bounty, quiet roster, seniority hold,
