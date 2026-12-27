@@ -576,7 +576,18 @@ deletes its pin notice in the same pass.
 The Staff Hub's second row carries a Mod and Notes link button to
 the dashboard post (its stored id read at render time, the
 channel as the fallback), sequenced after the dashboard's boot
-step; the hub's rows and counts are untouched by it.
+step; the hub's rows and counts are untouched by it. The second
+row also carries an RSN Lookup link and a Staff Controls link,
+last before Refresh, each read through its own module's door
+(`lookupPostUrl` on the lookup module, `panelPostUrl` on the
+controls module: the panel post once its ids are stored, the
+thread until then, the parent channel as the fallback); the
+card's RSN Lookup and Staff Controls rows carry no count, only
+their plain lines ("type a name or an RSN"; the controls panel's
+lead, "the jobs staff run most, one tap each"), and never feed
+the verdict. Rows and buttons both build from the one ordered
+surface list in `staff-hub.js` (QUEUE_ORDER). Nine surfaces plus
+Refresh make ten buttons, so the two rows split five and five.
 
 ### 12. Community extras
 Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,

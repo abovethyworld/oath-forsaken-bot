@@ -35,7 +35,8 @@ const MEMBERS = new Map([
 ]);
 require.cache[gcPath] = { id: gcPath, filename: gcPath, loaded: true, exports: { getMembers: async () => MEMBERS } };
 
-const { findMatches, replyFor, handleLookupMessage, handleThreadUpdate, buildResultEmbed } = require('../src/staff/rsn-lookup');
+const { findMatches, replyFor, handleLookupMessage, handleThreadUpdate, buildResultEmbed, lookupPostUrl } = require('../src/staff/rsn-lookup');
+const botConfig = require('../src/config');
 const byId = {};
 for (const [id, m] of MEMBERS) byId[id] = { username: m.user.username, displayName: m.displayName };
 
@@ -186,6 +187,16 @@ test('handleThreadUpdate unarchives the stored thread and ignores others', async
   await handleThreadUpdate(th('T1', true), th('T1', false));
   assert.deepStrictEqual(calls, [['T1', false]]);
   await handleThreadUpdate(null, { id: 'T1', archived: true, setArchived: async () => { throw new Error('boom'); } }); // never throws
+});
+
+test('lookupPostUrl: the panel post once its ids are stored, the thread before, the parent channel without a thread', () => {
+  STATE = { threadId: 'T1', messageId: 'M9' };
+  assert.strictEqual(lookupPostUrl('G1'), 'https://discord.com/channels/G1/T1/M9');
+  STATE = { threadId: 'T1', messageId: null };
+  assert.strictEqual(lookupPostUrl('G1'), 'https://discord.com/channels/G1/T1');
+  STATE = { threadId: null, messageId: null };
+  assert.strictEqual(lookupPostUrl('G1'), `https://discord.com/channels/G1/${botConfig.rsnLookup.parentChannelId}`);
+  STATE = { threadId: 'T1', messageId: null };
 });
 
 (async () => {

@@ -585,6 +585,9 @@ function cardRowFor(row) {
 
 function plainLineFor(row) {
   if (!row.available) return { name: row.name, status: 'unavailable' };
+  // A plain row (the hub's RSN Lookup row): no count at all,
+  // only its ready line in the panel's own words.
+  if (row.plainText) return { name: row.name, status: row.plainText };
   // A standing count (the hub's Mod and Notes row): the
   // notes-on-file total, in the dashboard's own words.
   if (row.standing) return { name: row.name, status: `${row.count} note${row.count === 1 ? '' : 's'} on file` };

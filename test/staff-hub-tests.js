@@ -129,16 +129,17 @@ async function runTests() {
     assert.strictEqual(rows.length, 2, 'two rows of buttons, no third row for Refresh alone');
     const frontLinks = rows[0].components.filter((c) => c.type === 2 && c.style === 5);
     assert.deepStrictEqual(frontLinks.map((l) => l.label),
-      ['Applications', 'CC Checklist', 'Reminders', 'Gone Quiet'], 'the everyday queues lead, in their standing order');
+      ['Applications', 'CC Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync'],
+      'the everyday queues lead the front row, WOM Sync beside them since the rows split five and five');
     assert.deepStrictEqual(frontLinks.map((l) => l.url),
-      ['https://x/1', 'https://x/2', 'https://x/5', 'https://x/6'], 'front links land where they land today');
+      ['https://x/1', 'https://x/2', 'https://x/5', 'https://x/6', 'https://x/3'], 'front links land where they land today');
     const secondLinks = rows[1].components.filter((c) => c.type === 2 && c.style === 5);
-    assert.deepStrictEqual(secondLinks.map((l) => l.label), ['WOM Sync', 'Modmail', 'Mod and Notes'],
-      'the two less-used queues sit together on the second row, the Mod and Notes link beside them');
+    assert.deepStrictEqual(secondLinks.map((l) => l.label), ['Modmail', 'Mod and Notes'],
+      'Modmail and the Mod and Notes link sit together on the second row');
     assert.deepStrictEqual(secondLinks.map((l) => l.url),
-      ['https://x/3', `https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`,
+      [`https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`,
         `https://discord.com/channels/${GUILD}/${config.channels.modLog}`],
-      'WOM Sync keeps its destination; the Modmail link lands on the Modmail channel itself (Dec 26, 2026); '
+      'the Modmail link lands on the Modmail channel itself (Dec 26, 2026); '
       + 'Mod and Notes lands on the channel until a dashboard post id is stored');
     const controls = rows.flatMap((r) => r.components).filter((c) => c.type === 2 && c.style !== 5);
     assert.deepStrictEqual(controls.map((c) => c.custom_id), ['hub:refresh'],
@@ -147,7 +148,7 @@ async function runTests() {
       'Refresh rides at the end of the second row');
     const everyLink = [...frontLinks, ...secondLinks];
     assert.strictEqual(everyLink.length, 7, 'all six queues land from the hub in one tap, plus the Mod and Notes jump');
-    assert.strictEqual(frontLinks.length + 1, 5, 'the front row is unchanged: the four everyday queues only');
+    assert.strictEqual(frontLinks.length, 5, 'the front row holds five: a Discord row holds no more');
     const flat = rows.flatMap((r) => r.components);
     assert.strictEqual(flat.filter((c) => c.type === 3).length, 0, 'no pickers on the dashboard');
     assert.ok(!flat.some((c) => String(c.custom_id || '').startsWith('remind:')), 'no Mark contacted on the hub');
@@ -161,7 +162,7 @@ async function runTests() {
     assert.strictEqual(hub.handleStaffHubOverflow, undefined, 'the menu handler is gone');
     assert.strictEqual(hub.menuComponentsFor, undefined, 'the menu list builder is gone');
     assert.strictEqual(hub.TEXT.more, undefined, 'the menu words are gone');
-    ok('dashboard: six links out front in two rows, Refresh last, no More queues menu anywhere');
+    ok('dashboard: links out front in two rows of five, Refresh last, no More queues menu anywhere');
   }
 
   // ---- 6b. Mod and Notes link: the dashboard post once its id is stored -----
@@ -489,24 +490,67 @@ async function runTests() {
     // order regardless.
     const rows = queueRows();
     rows.push({ key: 'modnotes', name: 'Mod and Notes', button: 'Mod and Notes', available: true, standing: true, count: 8, oldestLabel: null, oldestAt: null, waited: null, url: 'https://x/7' });
+    rows.push({ key: 'rsn', name: 'RSN Lookup', button: 'RSN Lookup', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'type a name or an RSN', url: 'https://x/8' });
+    rows.push({ key: 'controls', name: 'Staff Controls', button: 'Staff Controls', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'the jobs staff run most, one tap each', url: 'https://x/9' });
     const model = hub.buildModel({ queueRows: rows, now: NOW });
     const entries = model.sections[0].groups[0].entries;
     assert.deepStrictEqual(entries.map((e) => e.name),
-      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes'],
-      'the card rows stand in the one surface order, Mod and Notes included');
+      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes', 'RSN Lookup', 'Staff Controls'],
+      'the card rows stand in the one surface order, Mod and Notes, RSN Lookup and Staff Controls included');
     assert.deepStrictEqual(hub.QUEUE_ORDER,
-      ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes'],
+      ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'rsn', 'controls'],
       'the one ordered list of surfaces');
     const notesEntry = entries.find((e) => e.name === 'Mod and Notes');
     assert.strictEqual(notesEntry.countText, '8 notes on file', 'the Mod and Notes row carries the notes-on-file count');
-    assert.strictEqual(model.verdict, hub.TEXT.verdict(13), 'the standing count never feeds the verdict total');
-    const btns = hub.buttonRowsFor(model, GUILD)
-      .flatMap((r) => r.toJSON().components)
+    const rsnEntry = entries.find((e) => e.name === 'RSN Lookup');
+    assert.deepStrictEqual(rsnEntry, { name: 'RSN Lookup', countText: 'type a name or an RSN', calm: true },
+      'the RSN Lookup row carries no count, only its ready line');
+    const controlsEntry = entries.find((e) => e.name === 'Staff Controls');
+    assert.deepStrictEqual(controlsEntry, { name: 'Staff Controls', countText: 'the jobs staff run most, one tap each', calm: true },
+      'the Staff Controls row carries no count, only the panel lead as its plain line');
+    assert.strictEqual(model.verdict, hub.TEXT.verdict(13), 'the standing count and the plain rows never feed the verdict total');
+    const btnRows = hub.buttonRowsFor(model, GUILD).map((r) => r.toJSON());
+    const btns = btnRows
+      .flatMap((r) => r.components)
       .map((b) => b.label);
     assert.deepStrictEqual(btns,
-      ['Applications', 'CC Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes', 'Refresh'],
+      ['Applications', 'CC Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes', 'RSN Lookup', 'Staff Controls', 'Refresh'],
       'the buttons stand in the same order as the rows, Refresh last');
-    ok('one list: card rows and buttons share the surface order, Mod and Notes row present with its count');
+    assert.strictEqual(btnRows[0].components.length, 5, 'the front row holds five, the Discord row limit');
+    const secondRow = btnRows[1].components;
+    assert.strictEqual(secondRow.length, 5, 'the second row holds four links beside Refresh, at the Discord row limit');
+    assert.strictEqual(secondRow[2].url, 'https://x/8', 'the RSN Lookup button lands where its row points');
+    assert.strictEqual(secondRow[3].url, 'https://x/9', 'the Staff Controls button lands where its row points');
+    assert.strictEqual(secondRow[4].custom_id, 'hub:refresh', 'Refresh still rides last');
+    ok('one list: card rows and buttons share the surface order, Mod and Notes row present with its count, RSN Lookup and Staff Controls last with no count');
+  }
+
+  // ---- 13b. the RSN Lookup row builder: the lookup module's own door ---------
+  {
+    const row = hub.rsnQueueRow(GUILD);
+    assert.strictEqual(row.key, 'rsn');
+    assert.strictEqual(row.count, null, 'the row carries no count');
+    assert.strictEqual(row.plainText, hub.TEXT.rsnReady, 'the row carries its ready line');
+    assert.strictEqual(row.url,
+      `https://discord.com/channels/${GUILD}/${config.rsnLookup.parentChannelId}`,
+      'with no lookup thread stored, the button falls back to the parent channel');
+    assert.strictEqual(row.url, require('../src/staff/rsn-lookup').lookupPostUrl(GUILD),
+      'the row reads its destination through the lookup module door');
+    ok('rsn row: no count, ready line, destination through the lookup module door');
+  }
+
+  // ---- 13c. the Staff Controls row builder: the panel module's own door ------
+  {
+    const row = hub.controlsQueueRow(GUILD);
+    assert.strictEqual(row.key, 'controls');
+    assert.strictEqual(row.count, null, 'the row carries no count');
+    assert.strictEqual(row.plainText, hub.TEXT.controlsReady, 'the row carries the panel lead as its plain line');
+    assert.strictEqual(row.url,
+      `https://discord.com/channels/${GUILD}/${config.staffControls.parentChannelId}`,
+      'with no panel post stored, the button falls back to the parent channel');
+    assert.strictEqual(row.url, require('../src/staff/staff-controls').panelPostUrl(GUILD),
+      'the row reads its destination through the panel module door');
+    ok('controls row: no count, panel lead line, destination through the panel module door');
   }
 
   console.log(`\nstaff-hub-tests: ${passed} groups passed`);

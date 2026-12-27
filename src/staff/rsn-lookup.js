@@ -23,6 +23,22 @@ function saveState(state) {
   store.atomicWrite(STATE_FILE, { threadId: state.threadId || null, messageId: state.messageId || null });
 }
 
+// The Staff Hub's RSN Lookup jump reads its destination through
+// this door (the Mod and Notes dashboardPostUrl shape): the panel
+// post itself once its ids are stored, the thread until then,
+// the parent channel as the last fallback.
+function lookupPostUrl(guildId) {
+  const state = loadState();
+  if (state.threadId) {
+    return state.messageId
+      ? `https://discord.com/channels/${guildId}/${state.threadId}/${state.messageId}`
+      : `https://discord.com/channels/${guildId}/${state.threadId}`;
+  }
+  return PARENT_ID
+    ? `https://discord.com/channels/${guildId}/${PARENT_ID}`
+    : `https://discord.com/channels/${guildId}`;
+}
+
 // The link store is read through its door (src/rsn-links.js): the
 // B20 policy (quarantine + Bot Health alert on a corrupt file)
 // lives there, not in a local copy.
@@ -352,4 +368,4 @@ async function handleThreadUpdate(oldThread, newThread) {
   }
 }
 
-module.exports = { ensureLookupThread, handleLookupMessage, handleThreadUpdate, findMatches, replyFor, buildPanelEmbed, buildResultEmbed, buildPanelPayload, buildResultPayload, refreshPanel };
+module.exports = { ensureLookupThread, handleLookupMessage, handleThreadUpdate, findMatches, replyFor, buildPanelEmbed, buildResultEmbed, buildPanelPayload, buildResultPayload, refreshPanel, lookupPostUrl };

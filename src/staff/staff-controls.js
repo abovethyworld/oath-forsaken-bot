@@ -130,6 +130,23 @@ function saveState(state) {
   });
 }
 
+// The Staff Hub's Staff Controls jump reads its destination
+// through this door (the Mod and Notes dashboardPostUrl shape):
+// the panel post itself once its ids are stored, the thread
+// until then, the parent channel as the last fallback.
+function panelPostUrl(guildId) {
+  const state = loadState();
+  if (state.threadId) {
+    return state.messageId
+      ? `https://discord.com/channels/${guildId}/${state.threadId}/${state.messageId}`
+      : `https://discord.com/channels/${guildId}/${state.threadId}`;
+  }
+  const parentId = config.staffControls && config.staffControls.parentChannelId;
+  return parentId
+    ? `https://discord.com/channels/${guildId}/${parentId}`
+    : `https://discord.com/channels/${guildId}`;
+}
+
 // ---- Rendering ----------------------------------------------------------
 function buildEmbed() {
   return new EmbedBuilder()
@@ -387,6 +404,7 @@ module.exports = {
   TEXT,
   loadState,
   saveState,
+  panelPostUrl,
   buildEmbed,
   buildButtons,
   buildPayload,
