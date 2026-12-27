@@ -72,18 +72,15 @@ const {
   ContainerBuilder,
   EmbedBuilder,
   MessageFlags,
-  ModalBuilder,
   SeparatorBuilder,
   TextDisplayBuilder,
-  TextInputBuilder,
-  TextInputStyle,
 } = require('discord.js');
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config');
 const { atomicWrite, loadJsonSafe, loadJsonPlain, storeExists } = require('../store');
 const { alertHealth } = require('../bot-health');
-const { isStaff, deleteThreadNotification, ZAMORAK_RED, labelForTextInput } = require('../utils');
+const { isStaff, deleteThreadNotification, ZAMORAK_RED } = require('../utils');
 
 const TAG = '[conversations]';
 const STORE_FILE = path.join(__dirname, '..', '..', 'data', 'conversations.json');
@@ -932,7 +929,8 @@ async function handleDm(message, opts = {}) {
 // left with nothing after its held lines relays nothing (its
 // attachments included: a // message is a staff note). The rule runs
 // on every engine door that carries a staff message to the member:
-// thread messages and the staff Start modal's first message.
+// thread messages and (dormant since Dec 26, 2026) the staff Start
+// form's first message.
 // =====================================================================
 const NOTE_PREFIX = '//';
 function isHeldLine(line) {
@@ -1368,9 +1366,45 @@ async function handleConversationButton(interaction) {
 
 // =====================================================================
 // STAFF START DOOR (Modmail panel's Start button -> modmail:pick ->
-// modal modmail:start:<id>; Member 360's m360:mm:<id> lands here too).
-// Same custom ids as before so live panels keep working.
+// a confirm card naming the pick -> modmail:confirm:<id> opens the
+// thread; Member 360's m360:mm:<id> lands here too). Same custom ids
+// as before so live panels keep working.
+//
+// The first-message form that used to follow the pick is gone at
+// the owner's word (Dec 26, 2026): an optional form should not stand
+// between staff and the thread, so the pick now ends in one confirm
+// step and staff type in the thread. handleStartModal below stays
+// in place dormant (nothing shows its modal any more); the open
+// half both doors share lives in openForStaffStart.
 // =====================================================================
+
+// One line standing in the card style, for answers that replace a
+// card-style message (a V2 message can only be edited into another
+// V2 payload).
+function startLinePayload(text) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
+  return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: { parse: [] } };
+}
+
+// The confirm card: the picked person named, the owner's question,
+// and the two buttons. Built in the picker pop-up's own shape so
+// the flow reads as one surface.
+function startConfirmPayload(member) {
+  const m = mm();
+  const name = member.displayName || member.user.username;
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${m.TEXT.panelTitle}`));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(m.TEXT.startConfirm(name)));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`modmail:confirm:${member.id}`).setLabel(m.TEXT.startConfirmYes).setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('modmail:cancel').setLabel('Cancel').setStyle(ButtonStyle.Secondary),
+  ));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${m.TEXT.panelFooter}`));
+  return { flags: MessageFlags.IsComponentsV2, components: [container], ephemeral: true, allowedMentions: { parse: [] } };
+}
+
 async function handleStartSelect(interaction) {
   const m = mm();
   if (!canUse(interaction)) {
@@ -1379,19 +1413,84 @@ async function handleStartSelect(interaction) {
   }
   const targetId = interaction.values && interaction.values[0];
   if (!targetId) return;
-  const msgInput = new TextInputBuilder()
-    .setCustomId('message')
-    .setLabel(m.TEXT.messageLabel)
-    .setStyle(TextInputStyle.Paragraph)
-    .setRequired(false)
-    .setMaxLength(1900);
-  const modal = new ModalBuilder()
-    .setCustomId(`modmail:start:${targetId}`)
-    .setTitle(m.TEXT.modalTitle)
-    .addLabelComponents(labelForTextInput(msgInput));
-  await interaction.showModal(modal);
+  let member = null;
+  try { member = await interaction.guild.members.fetch(targetId); } catch { member = null; }
+  if (!member) {
+    await interaction.reply({ content: m.TEXT.badUser, ephemeral: true });
+    return;
+  }
+  await interaction.reply(startConfirmPayload(member));
 }
 
+// The open half of a staff start, shared by the confirm button and
+// the dormant form below: one lane, one open, and the outcome named
+// as a kind so each door renders its own answer. A failed open
+// alerts Bot Health here, as it did on the form's path.
+async function openForStaffStart(interaction, member) {
+  const userId = member.id;
+  const res = await memberLane(userId, () => openConversation(interaction.client, member.user, {
+    door: 'staff', openedBy: 'staff', guild: interaction.guild,
+  }));
+  if (res.existing) return { kind: 'existing', threadId: res.existing.threadId };
+  if (!res.thread) {
+    await alertHealth(interaction.client, `conversations-open-failed:${userId}`, `Conversations: a staff-started conversation could not be opened for <@${userId}> (user ${userId}). Nothing was sent to the member.`).catch(() => {});
+    return { kind: 'failed' };
+  }
+  if (!res.fresh) return { kind: 'existing', threadId: res.thread.id };
+  return { kind: 'opened', thread: res.thread, rec: res.rec };
+}
+
+// The confirm button (modmail:confirm:<id>, routed here through the
+// modmail button door): open the conversation with nothing typed
+// and nothing relayed. Staff type in the thread, as they do today.
+async function handleStartConfirm(interaction) {
+  const m = mm();
+  if (!canUse(interaction)) {
+    await interaction.reply({ content: m.TEXT.staffOnly, ephemeral: true });
+    return;
+  }
+  const userId = interaction.customId.split(':')[2];
+  if (!userId) {
+    await interaction.reply({ content: 'Something went wrong. Try again.', ephemeral: true });
+    return;
+  }
+  let member = null;
+  try { member = await interaction.guild.members.fetch(userId); } catch { member = null; }
+  if (!member) {
+    await interaction.reply({ content: m.TEXT.badUser, ephemeral: true });
+    return;
+  }
+  await interaction.deferUpdate();
+  const out = await openForStaffStart(interaction, member);
+  if (out.kind === 'existing') {
+    await interaction.editReply(startLinePayload(TEXT.startAlreadyOpen(member.user.username, out.threadId)));
+    return;
+  }
+  if (out.kind === 'failed') {
+    await interaction.editReply({ ...m.buildStartedCardPayload({ username: member.user.username, failed: true, sentFirst: false }) });
+    return;
+  }
+  await interaction.editReply({
+    ...m.buildStartedCardPayload({ username: member.user.username, threadId: out.thread.id, sentFirst: false, mirror: null }),
+  });
+}
+
+// The confirm card's Cancel: the card closes on a plain line and
+// nothing opens.
+async function handleStartCancel(interaction) {
+  const m = mm();
+  if (!canUse(interaction)) {
+    await interaction.reply({ content: m.TEXT.staffOnly, ephemeral: true });
+    return;
+  }
+  await interaction.update(startLinePayload(m.TEXT.startCancelled));
+}
+
+// DORMANT (Dec 26, 2026): the first-message form's submit handler.
+// Nothing shows the form any more (the pick answers with the
+// confirm card above), so no live route can reach this. It stays in
+// place, unedited in behaviour, under the house rule: archive,
+// never delete.
 async function handleStartModal(interaction) {
   const m = mm();
   if (!canUse(interaction)) {
@@ -1411,22 +1510,16 @@ async function handleStartModal(interaction) {
     return;
   }
   await interaction.deferReply({ ephemeral: true });
-  const res = await memberLane(userId, () => openConversation(interaction.client, member.user, {
-    door: 'staff', openedBy: 'staff', guild: interaction.guild,
-  }));
-  if (res.existing) {
-    await interaction.editReply({ content: TEXT.startAlreadyOpen(member.user.username, res.existing.threadId) });
+  const out = await openForStaffStart(interaction, member);
+  if (out.kind === 'existing') {
+    await interaction.editReply({ content: TEXT.startAlreadyOpen(member.user.username, out.threadId) });
     return;
   }
-  if (!res.thread) {
-    await alertHealth(interaction.client, `conversations-open-failed:${userId}`, `Conversations: a staff-started conversation could not be opened for <@${userId}> (user ${userId}). Nothing was sent to the member.`).catch(() => {});
+  if (out.kind === 'failed') {
     await interaction.editReply({ ...m.buildStartedCardPayload({ username: member.user.username, failed: true, sentFirst: false }) });
     return;
   }
-  if (!res.fresh) {
-    await interaction.editReply({ content: TEXT.startAlreadyOpen(member.user.username, res.thread.id) });
-    return;
-  }
+  const res = { thread: out.thread, rec: out.rec };
   // The "//" rule applies here too (fix pass, Dec 20, 2026): only the
   // first message's visible lines reach the member; the whole message,
   // held lines included, is mirrored into the staff-only thread.
@@ -1499,6 +1592,9 @@ module.exports = {
   dmAuthorFor,
   headerRow,
   handleStartSelect,
+  handleStartConfirm,
+  handleStartCancel,
+  startConfirmPayload,
   handleStartModal,
   closeFromButton,
   showNotes,

@@ -1,7 +1,8 @@
 // Tests for Member 360 (src/staff/member-360.js, Dec 19, 2026): the pure
 // card builder against fixture readers, the staff gate on every
 // handler, and the card's two buttons carrying the picked ID into
-// the notes view and the modmail start modal.
+// the notes view and the modmail start door (the confirm card
+// naming the person since Dec 26, 2026; no form opens).
 // Run with: node test/member-360-tests.js
 // Stubs only: in-memory JSON store in place of the data files, fake
 // guild/interactions. No Discord, no real data/ writes.
@@ -186,7 +187,10 @@ function fakeMember(user, staff, roleIds = []) {
 const target = fakeMember(TARGET, false);
 const guild = {
   id: 'guild1',
-  members: { cache: new Map([[TARGET.id, target]]), fetch: async () => { throw new Error('unknown'); } },
+  members: {
+    cache: new Map([[TARGET.id, target]]),
+    fetch: async (id) => { if (String(id) === TARGET.id) return target; throw new Error('unknown'); },
+  },
   channels: { cache: new Map(), fetch: async () => null },
 };
 const client = { users: { fetch: async (id) => ({ id, tag: id === TARGET.id ? TARGET.tag : `u${id}` }) } };
@@ -297,16 +301,20 @@ async function runHandlers() {
     ok('View notes routes to the notes view with the picked ID (note:act:view:<id>)');
   }
   {
-    // Start modmail -> the conversation engine's staff start modal.
+    // Start modmail -> the conversation engine's start door: the
+    // confirm card naming this person, and no form (Dec 26, 2026).
     const i = ix({ user: STAFF, staff: true, customId: `m360:mm:${TARGET.id}` });
     await m360.handleMember360Button(i);
-    assert.strictEqual(i.modals.length, 1);
-    assert.strictEqual(i.modals[0].toJSON().custom_id, `modmail:start:${TARGET.id}`);
+    assert.strictEqual(i.modals.length, 0, 'no form opens');
+    assert.strictEqual(i.replies.length, 1, 'one answer: the confirm card');
+    assert.ok(contText(i.replies[0]).includes('Are you sure you want to message **memberone**?'), 'the confirm names the person');
+    assert.deepStrictEqual(contRows(i.replies[0])[0].components.map((c) => c.custom_id),
+      [`modmail:confirm:${TARGET.id}`, 'modmail:cancel'], 'the confirm and cancel buttons');
     // A malformed ID opens nothing.
     const bad = ix({ user: STAFF, staff: true, customId: 'm360:mm:abc' });
     await m360.handleMember360Button(bad);
     assert.strictEqual(bad.modals.length + bad.replies.length, 0);
-    ok('Start modmail opens the modmail start modal for the picked ID (modmail:start:<id>)');
+    ok('Start modmail answers with the confirm card naming the picked person (modmail:confirm:<id>), no form');
   }
   {
     // Merge session 2 (Dec 20, 2026): the history count reads the

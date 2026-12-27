@@ -76,12 +76,15 @@
 // the cards"): staff never type a name or an ID. The Start button
 // answers with an ephemeral pop-up CARD - a house-style embed like
 // the lookup/profile cards, with Discord's own member picker
-// (UserSelectMenu) attached; the pick opens a modal holding ONLY
-// the optional first message, and the confirmation answers as a
-// card too. Every answer and error in the flow is an ephemeral
-// pop-up in place - the flow itself posts nothing publicly (the
-// thread it opens is the product). The panel picker is the only
-// start door. The removed /modmail slash handler and the name/RSN
+// (UserSelectMenu) attached. The pick used to open a modal holding
+// the optional first message; at the owner's word (Dec 26, 2026)
+// the form is gone and the pick answers with a confirm card naming
+// the member instead, and the confirm opens the thread (the live
+// door is the conversation engine's start door in
+// conversations.js). Every answer and error in the flow is an
+// ephemeral pop-up in place - the flow itself posts nothing
+// publicly (the thread it opens is the product). The panel picker
+// is the only start door. The removed /modmail slash handler and the name/RSN
 // text resolver were archived on Dec 19, 2026 (modmail pass
 // session 2, class 17) in src/modmail-archive.js - kept for the
 // record per the archive-don't-delete rule, wired to nothing.
@@ -168,9 +171,15 @@ const TEXT = {
   staffStarted: 'Staff-started',
   closeButton: 'Close',
   modalTitle: 'Start modmail',
-  pickBody: 'Pick a member below. You can add a first message, then the thread opens under Contact Staff.',
+  pickBody: 'Pick a member below. You confirm the pick, then the thread opens under Contact Staff.',
   pickPlaceholder: 'Pick a member',
   messageLabel: 'First message (optional)',
+  // The confirm step that replaced the first-message form at the
+  // owner's word (Dec 26, 2026): the pick ends in this question,
+  // naming the person, and the confirm opens the thread.
+  startConfirm: (name) => `Are you sure you want to message **${name}**? The modmail thread opens, and you type in it. Nothing is sent to them until you do.`,
+  startConfirmYes: 'Yes, message them',
+  startCancelled: 'Cancelled. No modmail was opened.',
   staffOnly: 'Only staff can use modmail.',
   // Staff pick members with Discord's picker and never type an ID
   // (the typed-ID door is gone), so this names what actually
@@ -1663,10 +1672,19 @@ async function handleModmailButton(interaction) {
     return;
   }
   if (action === 'start') {
-    // Person first, typing optional: the picker pop-up comes up in
-    // place; the first-message modal follows the pick.
+    // Person first: the picker pop-up comes up in place; the
+    // confirm card naming the pick follows it (Dec 26, 2026: the
+    // first-message form that used to follow the pick is gone).
     await interaction.reply(pickerPayload());
     return;
+  }
+  if (action === 'confirm' && userId) {
+    // The confirm step's Yes button: the conversation engine owns
+    // the open; this door only routes the button there.
+    return conversations.handleStartConfirm(interaction);
+  }
+  if (action === 'cancel') {
+    return conversations.handleStartCancel(interaction);
   }
   if (action === 'close' && userId) {
     const here = interaction.channel && typeof interaction.channel.isThread === 'function' && interaction.channel.isThread()
@@ -1719,6 +1737,14 @@ async function handleModmailButton(interaction) {
   }
 }
 
+// DORMANT (Dec 26, 2026): this module's own picker answer and the
+// modal handler below it are the legacy lane's copies and no live
+// route reaches them - index.js sends the modmail:pick select and
+// every modmail modal submit to the conversation engine's start
+// door (handleStartSelect / handleStartModal in conversations.js),
+// and that door no longer shows a form at all. Kept in place under
+// the house rule: archive, never delete.
+//
 // The picker pop-up's answer: the member is already chosen, so the
 // only typing left is the optional first message - a modal holding
 // just that one field, the picked ID riding in its customId.

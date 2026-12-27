@@ -13,8 +13,9 @@
 //     -> the card, with two buttons:
 //          m360:notes:<id> -> the notes module's own View path
 //                             (note:act:view:<id>, src/staff/notes.js)
-//          m360:mm:<id>    -> the conversation engine's staff start modal
-//                             (handleStartSelect, src/conversations/conversations.js)
+//          m360:mm:<id>    -> the conversation engine's staff start door
+//                             (handleStartSelect, src/conversations/conversations.js):
+//                             the confirm card naming this person
 //
 // The card is assembled by buildCardData(userId, readers): pure, so
 // tests drive it with fixture readers. Each field calls only its
@@ -465,8 +466,9 @@ async function handleMember360Button(interaction) {
     return handleNoteButton(asInteraction(interaction, { customId: `note:act:view:${userId}` }));
   }
   if (action === 'mm') {
-    // The conversation engine's staff start modal (the pick step of
-    // the Start modmail door), with this person already picked.
+    // The conversation engine's staff start door (the pick step of
+    // the Start modmail flow), with this person already picked: it
+    // answers with the confirm card naming them (Dec 26, 2026).
     const { handleStartSelect } = require('../conversations/conversations');
     return handleStartSelect(asInteraction(interaction, { customId: 'modmail:pick', values: [userId] }));
   }

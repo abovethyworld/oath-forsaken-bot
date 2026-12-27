@@ -311,7 +311,12 @@ modmails (the link lands on the longest-waiting conversation's
 thread, the Contact Staff channel when none are waiting). A
 store-change refresh off the same door the hub uses — either
 conversation store or either transcript log — keeps it current,
-debounced and signature-guarded.
+debounced and signature-guarded. The Start modmail flow lost its
+first-message form at the owner's word (Dec 26, 2026): the pick
+now answers with a confirm card naming the member ("Are you sure
+you want to message this person?"), the confirm opens the thread
+with nothing sent, and staff type in the thread. The form's submit
+handler stays in the engine dormant; nothing shows the form.
 
 ### 8. Leavers and restores
 Files: `src/leavers/leaver-cleanup.js`, `src/leavers/departed.js`, `src/leavers/standing-reconcile.js`,

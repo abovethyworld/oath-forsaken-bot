@@ -1190,6 +1190,110 @@ test('staff-opened with a first message: the line rides with it; a second start 
 });
 
 // ════════════════════════════════════════════════════════════════
+// 8b. Staff start door: the confirm step (Dec 26, 2026). The
+// first-message form is gone at the owner's word: the pick answers
+// with a confirm card naming the person, the confirm opens the
+// thread with nothing sent, and staff type in the thread.
+// ════════════════════════════════════════════════════════════════
+function startGuild(world, displayName) {
+  return {
+    ...world.guild,
+    members: {
+      cache: world.guild.members.cache,
+      fetch: async (id) => ({ ...(await world.guild.members.fetch(id)), displayName }),
+    },
+  };
+}
+function pickTap(world, targetId, displayName, member = staffMember()) {
+  const calls = { reply: [], modal: [] };
+  return {
+    calls, customId: 'modmail:pick', values: [targetId],
+    user: STAFFER, member, guild: startGuild(world, displayName), client: world.client,
+    reply: async (p) => { calls.reply.push(p); },
+    showModal: async (p) => { calls.modal.push(p); },
+  };
+}
+function confirmTap(world, targetId, displayName) {
+  const calls = { reply: [], editReply: [], update: [], deferUpdate: 0 };
+  return {
+    calls, customId: `modmail:confirm:${targetId}`,
+    user: STAFFER, member: staffMember(), guild: startGuild(world, displayName), client: world.client,
+    reply: async (p) => { calls.reply.push(p); },
+    deferUpdate: async () => { calls.deferUpdate++; },
+    editReply: async (p) => { calls.editReply.push(p); },
+    update: async (p) => { calls.update.push(p); },
+  };
+}
+
+test('start door: the pick answers with a confirm card naming the person, and no form opens', async () => {
+  const m = makeUser('300000000000000051', 'fake-nia');
+  const w = makeWorld({ users: [m] });
+  const i = pickTap(w, m.id, 'Nia Display');
+  await conversations.handleStartSelect(i);
+  assert.strictEqual(i.calls.modal.length, 0, 'no form opens on the pick');
+  assert.strictEqual(i.calls.reply.length, 1, 'one answer: the confirm card');
+  const p = i.calls.reply[0];
+  assert.strictEqual(p.ephemeral, true);
+  assert.ok(contText(p).includes('Are you sure you want to message **Nia Display**?'), 'the confirm names the picked person by their server display name');
+  assert.deepStrictEqual(rowsOf(p)[0].components.map((c) => c.custom_id), [`modmail:confirm:${m.id}`, 'modmail:cancel'], 'the two buttons: confirm carrying the pick, and cancel');
+  assert.strictEqual(w.parentCreated.length, 0, 'nothing opened yet');
+  // A member who has left gets the plain not-found line, never a card.
+  const gone = pickTap(w, '300000000000000099', 'Ghost');
+  await conversations.handleStartSelect(gone);
+  assert.strictEqual(gone.calls.reply[0].content, modmail.TEXT.badUser);
+  assert.strictEqual(gone.calls.modal.length, 0);
+  // A non-staff pick is refused before any of it.
+  const ns = pickTap(w, m.id, 'Nia Display', plainMember(STAFFER.id));
+  await conversations.handleStartSelect(ns);
+  assert.strictEqual(ns.calls.reply[0].content, modmail.TEXT.staffOnly);
+  assert.strictEqual(ns.calls.modal.length, 0);
+});
+
+test('start door: the confirm button opens the thread, sends the member nothing, and staff type in the thread', async () => {
+  const m = makeUser('300000000000000052', 'fake-ole');
+  const w = makeWorld({ users: [m] });
+  const i = confirmTap(w, m.id, 'Ole Display');
+  // Through the modmail button door, the way a real press lands.
+  await modmail.handleModmailButton(i);
+  assert.strictEqual(i.calls.deferUpdate, 1, 'the confirm card is the message that gets edited');
+  const t = w.threads.get('thread1');
+  assert.ok(t && t.parentId === CONTACT_ID, 'the thread opened');
+  assert.strictEqual(m.sent.length, 0, 'nothing was sent to the member at open: no first message exists any more');
+  assert.strictEqual(convStore()[t.id].door, 'staff');
+  assert.ok(partsOf(i.calls.editReply[0]).join(' ').includes('Modmail started with **fake-ole**'), 'the started card answers on the confirm card');
+  // Staff type in the thread as they do today: the first line
+  // carries the signed staff-opened line, once.
+  await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'hello from staff'));
+  assert.strictEqual(m.sent.length, 1);
+  assert.strictEqual(partsOf(m.sent[0])[0], SIGNED.staffOpened);
+  assert.strictEqual(partsOf(m.sent[0])[2], 'hello from staff');
+  // A second confirm press opens nothing new and names the open one.
+  const again = confirmTap(w, m.id, 'Ole Display');
+  await modmail.handleModmailButton(again);
+  assert.strictEqual(w.parentCreated.length, 1, 'no second thread');
+  assert.ok(contText(again.calls.editReply[0]).includes(`**fake-ole** already has an open conversation: <#${t.id}>`));
+  assert.strictEqual(m.sent.length, 1, 'the member got nothing more');
+});
+
+test('start door: cancel closes the pop-up on a plain line and opens nothing', async () => {
+  const m = makeUser('300000000000000053', 'fake-pim');
+  const w = makeWorld({ users: [m] });
+  const calls = { reply: [], update: [] };
+  const i = {
+    calls, customId: 'modmail:cancel',
+    user: STAFFER, member: staffMember(), guild: w.guild, client: w.client,
+    reply: async (p) => { calls.reply.push(p); },
+    update: async (p) => { calls.update.push(p); },
+  };
+  await modmail.handleModmailButton(i);
+  assert.strictEqual(calls.update.length, 1, 'the confirm card itself is updated');
+  assert.strictEqual(contText(calls.update[0]), modmail.TEXT.startCancelled);
+  assert.strictEqual(rowsOf(calls.update[0]).length, 0, 'no buttons stand after cancel');
+  assert.strictEqual(w.parentCreated.length, 0, 'nothing opened');
+  assert.strictEqual(m.sent.length, 0, 'the member heard nothing');
+});
+
+// ════════════════════════════════════════════════════════════════
 // 9. Stale records: archived is not stale; only unknown-channel clears
 // ════════════════════════════════════════════════════════════════
 test('an auto-archived thread with an open record is unarchived and reused (DM and panel)', async () => {
