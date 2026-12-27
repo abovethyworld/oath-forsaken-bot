@@ -830,12 +830,14 @@ function sec(name) {
     const indexSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
     const buttonsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'buttons.js'), 'utf8');
 
-    // The Link an RSN button now lives on the Staff Controls panel:
-    // Danger, the exact label and customId, routed to this module.
+    // The Link an RSN button lived on the Staff Controls panel
+    // until Dec 26, 2026, when the owner ordered it off ("remove
+    // link rsn from staff hub": the hub itself carries no such
+    // button, so the panel's came off). The panel must not carry
+    // it; the flow itself stands, routed as the checks below pin.
     const SC = require(path.join(__dirname, '..', 'src', 'staff', 'staff-controls.js'));
     const panelJson = JSON.stringify(SC.buildButtons().map((r) => r.toJSON()));
-    ok('stafflink: Staff Controls button is labelled Link an RSN', panelJson.includes('"label":"Link an RSN"') && panelJson.includes('stafflink:open'), panelJson);
-    ok('stafflink: Staff Controls button is Danger', panelJson.includes('"style":4'), panelJson);
+    ok('stafflink: Staff Controls panel no longer carries the Link an RSN button', !panelJson.includes('stafflink:open') && !panelJson.includes('"label":"Link an RSN"'), panelJson);
     ok('stafflink: button routed in buttons.js', buttonsSrc.includes("kind === 'stafflink'"));
     ok('stafflink: user select and modal routed in index.js',
       indexSrc2.includes('stafflink:member') && indexSrc2.includes("modalKind === 'stafflink'"));
