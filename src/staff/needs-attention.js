@@ -590,15 +590,23 @@ function plainLineFor(row) {
   return { name: row.name, status: `${row.count} waiting${oldest ? `. Oldest: ${oldest}` : ''}` };
 }
 
+// The refreshed stamp both staff cards carry ("4:05 PM"), in
+// Eastern time. One home here: the Staff Hub's card payload reads
+// it through this door too, so the two cards can never drift onto
+// different clocks or formats.
+function etStamp(now = Date.now()) {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: true,
+  }).format(new Date(now));
+}
+
 // Card payload for a set of rows: the rendered picture plus the
 // same buttons. The refreshed stamp is plain text (a picture
 // cannot show a live relative timestamp). Throws when the card
 // service does not answer; the caller falls back to the embed.
 async function renderCard(rows, { now = Date.now(), guildId = config.guildId, fetchCard = null } = {}) {
   const get = typeof fetchCard === 'function' ? fetchCard : require('../cards/showoff').fetchCard;
-  const stamp = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', hour12: true,
-  }).format(new Date(now));
+  const stamp = etStamp(now);
   const png = await get('/needs-attention', {
     title: TEXT.title,
     // no intro or foot line on the picture: they only explain the buttons
@@ -635,6 +643,9 @@ function recordedMessageId(channelId) {
 
 // Display names for user ids, from what the bot already has cached:
 // the guild member's display name, else the cached user's name.
+// The one home for this lookup: the Staff Hub reads names through
+// this door too (it was built on this module's shape), so a name
+// can never render one way on the panel and another on the hub.
 function nameLookup(client, guild) {
   return (id) => {
     const m = guild && guild.members && guild.members.cache && guild.members.cache.get(id);
@@ -699,24 +710,41 @@ async function doRefresh(client, { files = FILES, now = Date.now(), loadRows = n
 }
 
 // One refresh at a time, so the boot ensure, the timer and a Refresh
-// tap can never post the panel twice.
-let chain = Promise.resolve();
-function refresh(client, opts) {
-  const run = chain.then(() => doRefresh(client, opts));
-  chain = run.catch(() => false);
-  return run.catch(() => false);
+// tap can never post the panel twice. The chain is shared wiring:
+// serializeRefresh wraps a panel's doRefresh in the one-at-a-time
+// chain, and every caller builds its OWN chain from it (the Staff
+// Hub builds its refresh from this same door), so two panels never
+// share one chain and neither can post twice.
+function serializeRefresh(doRefreshFn) {
+  let chain = Promise.resolve();
+  return function refresh(client, opts) {
+    const run = chain.then(() => doRefreshFn(client, opts));
+    chain = run.catch(() => false);
+    return run.catch(() => false);
+  };
 }
 
+const refresh = serializeRefresh(doRefresh);
+
 // ---- Button --------------------------------------------------------------
-async function handleNeedsAttentionButton(interaction) {
-  if (!isStaff(interaction)) {
-    await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
-    return;
-  }
-  await interaction.deferReply({ ephemeral: true });
-  const ok = await refresh(interaction.client);
-  await interaction.editReply(ok ? TEXT.refreshed : TEXT.refreshFailed);
+// The staff-gated Refresh button both panels carry: a non-staff tap
+// is refused ephemerally, a staff tap defers privately and answers
+// with the panel's own words. One home here; each panel builds its
+// handler from its own refresh and its own TEXT (the Staff Hub's
+// handler is built from this same door).
+function refreshButtonHandler(refreshFn, text) {
+  return async function handleRefreshButton(interaction) {
+    if (!isStaff(interaction)) {
+      await interaction.reply({ content: text.staffOnly, ephemeral: true });
+      return;
+    }
+    await interaction.deferReply({ ephemeral: true });
+    const ok = await refreshFn(interaction.client);
+    await interaction.editReply(ok ? text.refreshed : text.refreshFailed);
+  };
 }
+
+const handleNeedsAttentionButton = refreshButtonHandler(refresh, TEXT);
 
 module.exports = {
   PANEL_KEY,
@@ -739,4 +767,8 @@ module.exports = {
   homeChannelId,
   refresh,
   handleNeedsAttentionButton,
+  nameLookup,
+  etStamp,
+  serializeRefresh,
+  refreshButtonHandler,
 };
