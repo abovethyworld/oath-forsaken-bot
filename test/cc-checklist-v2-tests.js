@@ -130,6 +130,7 @@ test('paging: six entries put Prev and Next on the nav row, disabled at the edge
 // ---- One-time conversion ----------------------------------------------
 
 function fakeThread(msgs, log) {
+  let seq = 0;
   return {
     id: 'CCT1',
     messages: {
@@ -139,7 +140,10 @@ function fakeThread(msgs, log) {
       },
     },
     send: async (payload) => {
-      const mid = `NEW-${msgs.size + 1}`;
+      // Ids only ever grow (Discord's shape): a size-based id is
+      // reused once a post is deleted, and the header + panel pair
+      // would collide on it.
+      const mid = `NEW-${++seq}`;
       const m = {
         id: mid,
         pinned: false,
@@ -172,14 +176,20 @@ test('conversion: a pinned pre-style post is deleted once, replaced, re-pinned, 
   cardUp = true;
   assert.strictEqual(await cc.refreshChecklist(guild), true);
   assert.deepStrictEqual(log.deleted, ['OLD-1'], 'the pre-style post is deleted');
-  assert.strictEqual(log.sent.length, 1, 'the checklist post lands alone (Dec 25, 2026: no how-to pair)');
-  assert.strictEqual(log.sent[0][1].flags, MessageFlags.IsComponentsV2, 'the new post stands in the new style');
-  assert.deepStrictEqual(log.pins, [log.sent[0][0]], 'the pin carries to the new post');
-  assert.strictEqual(disk.messageId, log.sent[0][0], 'the panel record points at the new post');
+  // The header set (Dec 26, 2026): the first pass also posts the
+  // header from the shipped art, above the panel; the checklist
+  // still lands as the only panel post (Dec 25, 2026: no how-to
+  // pair).
+  assert.strictEqual(log.sent.length, 2, 'the header and the checklist land in the pass');
+  assert.strictEqual(log.sent[0][1].files[0].name, cc.HEADER_ART_NAME, 'the first post is the header');
+  assert.strictEqual(log.sent[1][1].flags, MessageFlags.IsComponentsV2, 'the new post stands in the new style');
+  assert.deepStrictEqual(log.pins, [log.sent[0][0], log.sent[1][0]], 'the header and the new post are both pinned');
+  assert.strictEqual(disk.messageId, log.sent[1][0], 'the panel record points at the new post');
+  assert.strictEqual(disk.headerPostId, log.sent[0][0], 'the record tracks the header post');
   assert.strictEqual(disk.howToMessageId, null, 'the record tracks no how-to');
 
   assert.strictEqual(await cc.refreshChecklist(guild), true);
-  assert.strictEqual(log.sent.length, 1, 'the converted post is not replaced again');
+  assert.strictEqual(log.sent.length, 2, 'the converted post is not replaced again');
   assert.deepStrictEqual(log.deleted, ['OLD-1'], 'nothing else is ever deleted');
   assert.strictEqual(log.edits.length, 1, 'the second refresh edits in place');
   assert.strictEqual(log.edits[0][1].flags, MessageFlags.IsComponentsV2, 'the edit stays in the new style');
@@ -202,12 +212,15 @@ test('conversion with the card service down: the replacement still stands in the
   try {
     assert.strictEqual(await cc.refreshChecklist(guild), true);
     assert.deepStrictEqual(log.deleted, ['OLD-2']);
-    assert.strictEqual(log.sent.length, 1, 'the checklist lands alone even with the card service down');
+    assert.strictEqual(log.sent.length, 2, 'the header and the checklist land even with the card service down');
     assert.strictEqual(disk.howToMessageId, null, 'the record tracks no how-to');
-    assert.strictEqual(log.sent[0][1].flags, MessageFlags.IsComponentsV2, 'the fallback replacement is new-style too');
-    assert.deepStrictEqual(log.sent[0][1].files, [], 'the fallback carries no picture');
-    assert.deepStrictEqual(log.pins, [], 'an unpinned post gains no pin');
-    const c = containerOf(log.sent[0][1]);
+    assert.strictEqual(log.sent[1][1].flags, MessageFlags.IsComponentsV2, 'the fallback replacement is new-style too');
+    assert.deepStrictEqual(log.sent[1][1].files, [], 'the fallback carries no picture');
+    // The header posted in the same pass, so the pair stands
+    // pinned in order (the settled panels' shape); a conversion
+    // with the header already standing keeps the old pin state.
+    assert.deepStrictEqual(log.pins, [log.sent[0][0], log.sent[1][0]], 'the header and the fresh panel are both pinned');
+    const c = containerOf(log.sent[1][1]);
     assert.ok(c.components[0].content.includes('All caught up.'), 'the empty words stand in the frame');
   } finally {
     cardUp = true;

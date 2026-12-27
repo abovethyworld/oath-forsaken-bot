@@ -68,6 +68,7 @@ const { safeFetch, safeFetchResult, needChannel, isStaff, deleteThreadNotificati
 const { normName, entryRsns, loadLinks } = require('../membership');
 const { isOpenApplication } = require('../applications/application-open');
 const staffCard = require('../staff/staff-card');
+const panelHeader = require('../staff/panel-header');
 const { loadSettled, settleRsns } = require('./sync-settled');
 const { loadDeparted, saveDeparted, recordDeparture, clearDeparture, womIdsFromLinkEntry } = require('../leavers/departed');
 const wom = require('../cards/wom');
@@ -79,6 +80,13 @@ const SNAPSHOT_FILE = path.join(__dirname, '..', '..', 'data', 'plugin-sync', 'r
 const APPROVAL_AGE_MS = DAY_MS;
 const SWEEP_HOUR_UTC = 14;
 const PANEL_THREAD_NAME = 'WOM Sync';
+// The header set (Dec 26, 2026): the panel's thread carries the
+// header picture above the panel, kept by the shared door in
+// src/staff/panel-header.js the way the settled panels (Modmail,
+// Mod-And-Notes) keep theirs. The post id rides the panel state
+// as headerPostId beside messageId.
+const HEADER_ART_FILE = path.join(__dirname, '..', '..', 'assets', 'wom-sync', 'Wom-Sync-Header-v1.png');
+const HEADER_ART_NAME = 'Wom-Sync-Header-v1.png';
 const PER_PAGE = 5; // same page size as the CC Rank Checklist panel
 const PANEL_TITLE = '⛧ WOM Sync Check ⛧';
 
@@ -633,7 +641,7 @@ function computeSweep({ membership, links, groupNames, groupIds, inGuild, nameOf
 function emptyState() {
   return {
     sent: {}, messageId: null, sig: null, threadId: null, cases: [], pings: {},
-    appCases: {}, page: 0, cleanedOld: false, ccDropped: false,
+    appCases: {}, page: 0, cleanedOld: false, ccDropped: false, headerPostId: null,
   };
 }
 
@@ -654,6 +662,7 @@ function loadState() {
     out.page = Number.isInteger(raw.page) && raw.page > 0 ? raw.page : 0;
     out.cleanedOld = raw.cleanedOld === true;
     out.ccDropped = raw.ccDropped === true;
+    out.headerPostId = typeof raw.headerPostId === 'string' ? raw.headerPostId : null;
   } catch { /* first run or unreadable: start empty */ }
   return out;
 }
@@ -671,6 +680,7 @@ function saveState(state) {
     page: state.page || 0,
     cleanedOld: !!state.cleanedOld,
     ccDropped: !!state.ccDropped,
+    headerPostId: state.headerPostId || null,
   });
 }
 
@@ -958,6 +968,26 @@ async function updatePanel(client, state, cases, { force = false } = {}) {
   await runMigrations(client, state);
   const channel = await findPanelThread(client, state);
   if (!channel || typeof channel.send !== 'function') return null;
+  // The header (the header set, Dec 26, 2026): the shared door
+  // keeps the header post standing pinned above the panel before
+  // the panel is touched. A transient header read skips the whole
+  // pass, the same shape as a transient panel fetch below:
+  // nothing changed, so the caller's pings stay owed. A header
+  // that (re)posted in this pass, or a panel found standing above
+  // its header, re-posts the panel under the header through the
+  // conversion branch below; the panel keeps its own pin state
+  // either way (it stands unpinned; only the header is pinned).
+  const header = await panelHeader.ensurePanelHeader({
+    channel,
+    botId: client.user ? client.user.id : null,
+    tag: '[wom-sync]',
+    artFile: HEADER_ART_FILE,
+    artName: HEADER_ART_NAME,
+    headerPostId: state.headerPostId || null,
+    panelPostId: state.messageId || null,
+    recordHeaderPostId: (id) => { state.headerPostId = id; },
+  });
+  if (header.unknown) return null;
   const list = orderCases(cases);
   const keys = new Set(list.map((c) => c.key));
   pruneState(state, keys);
@@ -994,14 +1024,19 @@ async function updatePanel(client, state, cases, { force = false } = {}) {
       state.messageId = posted.id;
       state.sig = sig;
       action = 'posted';
-    } else if (msg.flags && typeof msg.flags.has === 'function'
-      && !msg.flags.has(MessageFlags.IsComponentsV2)) {
+    } else if ((msg.flags && typeof msg.flags.has === 'function'
+      && !msg.flags.has(MessageFlags.IsComponentsV2))
+      || header.posted || panelHeader.headerBelowPanel(header.msg, msg)) {
       // Conversion (Dec 24, 2026): a pre-style post cannot take the
       // new card style by edit, so the first refresh that finds one
       // deletes it and the fresh post below takes its place and its
       // pin. A message whose flags cannot be read is left to the
       // plain edit path. A failed delete posts nothing: the next
-      // refresh retries rather than duplicating the panel.
+      // refresh retries rather than duplicating the panel. The
+      // header set (Dec 26, 2026) folds its own re-post into the
+      // same branch: a header that posted in this pass, or a panel
+      // standing above its header, takes the delete-and-repost
+      // path so the panel lands under the header.
       const pinNew = !!msg.pinned;
       try {
         await msg.delete();
@@ -1584,6 +1619,8 @@ module.exports = {
   HEADINGS,
   PING_ROLE_ID,
   PANEL_THREAD_NAME,
+  HEADER_ART_FILE,
+  HEADER_ART_NAME,
   PER_PAGE,
   buildPanelPayload,
   buildPayload,

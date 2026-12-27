@@ -7,6 +7,10 @@ assets/*
 !assets/cc-rank-sheet.png
 !assets/modnotes/
 !assets/modmail/
+!assets/cc-checklist/
+!assets/reminders/
+!assets/gone-quiet/
+!assets/wom-sync/
 deploy
 tools
 docs

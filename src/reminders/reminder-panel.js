@@ -196,6 +196,7 @@ const { needChannel, deleteThreadNotification, safeFetchResult, ZAMORAK_RED, DAY
 const { markerRoleId } = require('./not-in-clan');
 const { getOriginalJoinDate } = require('../join-dates');
 const staffCard = require('../staff/staff-card');
+const panelHeader = require('../staff/panel-header');
 
 const TAG = '[reminder-panel]';
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'reminder-panel.json');
@@ -203,6 +204,15 @@ const PANEL_THREAD_NAME = 'Reminders';
 const GONE_QUIET_THREAD_NAME = 'Gone Quiet';
 const PANEL_TITLE = '⛧ Reminders ⛧';
 const GONE_QUIET_TITLE = '⛧ Gone Quiet ⛧';
+// The header set (Dec 26, 2026): each card's thread carries the
+// header picture above the card, kept by the shared door in
+// src/staff/panel-header.js the way the settled panels (Modmail,
+// Mod-And-Notes) keep theirs. The post ids ride the panel state
+// (headerPostId / headerPostIdGq) beside the card post ids.
+const HEADER_ART = {
+  reminders: { file: path.join(__dirname, '..', '..', 'assets', 'reminders', 'Reminders-Header-v1.png'), name: 'Reminders-Header-v1.png' },
+  gq: { file: path.join(__dirname, '..', '..', 'assets', 'gone-quiet', 'Gone-Quiet-Header-v1.png'), name: 'Gone-Quiet-Header-v1.png' },
+};
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
 const HOUSE_RED = 0xA31621; // the hub's frame red (card-style run, Surface 1)
 const STYLE_VERSION = 14; // in the panel signature: a restyle re-renders once (14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
@@ -1047,6 +1057,10 @@ function loadState() {
       messageIdGq: raw.messageIdGq || null,
       sigGq: raw.sigGq || null,
       pageGq: Number.isFinite(raw.pageGq) ? raw.pageGq : 0,
+      // The two header posts' ids (the header set, Dec 26, 2026),
+      // one per card's thread, kept by the shared header door.
+      headerPostId: raw.headerPostId || null,
+      headerPostIdGq: raw.headerPostIdGq || null,
       pinged: raw.pinged && typeof raw.pinged === 'object' ? raw.pinged : {},
       contacted: raw.contacted && typeof raw.contacted === 'object' ? raw.contacted : {},
       goneQuiet: raw.goneQuiet && typeof raw.goneQuiet === 'object' ? raw.goneQuiet : {},
@@ -1059,6 +1073,7 @@ function loadState() {
   return {
     threadId: null, threadIdGq: null, messageId: null, sig: null, page: 0,
     messageIdGq: null, sigGq: null, pageGq: 0,
+    headerPostId: null, headerPostIdGq: null,
     pinged: {}, contacted: {}, goneQuiet: {}, pings: [],
   };
 }
@@ -1074,6 +1089,8 @@ function saveState(state) {
     messageIdGq: state.messageIdGq || null,
     sigGq: state.sigGq || null,
     pageGq: Number.isFinite(state.pageGq) ? state.pageGq : 0,
+    headerPostId: state.headerPostId || null,
+    headerPostIdGq: state.headerPostIdGq || null,
     pinged: state.pinged || {},
     contacted: state.contacted || {},
     goneQuiet: state.goneQuiet || {},
@@ -1255,8 +1272,8 @@ async function findGoneQuietThread(client, state) {
 // Per-card state keys (Dec 24, 2026, the split): each card reads
 // and writes only its own message id, signature and page.
 const VIEW_STATE = {
-  reminders: { messageId: 'messageId', sig: 'sig', page: 'page' },
-  gq: { messageId: 'messageIdGq', sig: 'sigGq', page: 'pageGq' },
+  reminders: { messageId: 'messageId', sig: 'sig', page: 'page', headerPostId: 'headerPostId' },
+  gq: { messageId: 'messageIdGq', sig: 'sigGq', page: 'pageGq', headerPostId: 'headerPostIdGq' },
 };
 
 // The new card style (Dec 24, 2026, Surface 4 of the card-style
@@ -1315,6 +1332,27 @@ async function updateViewPanel(thread, state, view, rows, contacted) {
     : await staffCard.cardFiles('reminders.png', staffCard.reminderCard(rows, contacted, Date.now(), pg.page));
   const sig = JSON.stringify({ v: STYLE_VERSION, view, page: pg.page, rows, contacted: contacted || {}, card: !!files });
   const payload = buildPayload(view, files, components, embed);
+  // The header (the header set, Dec 26, 2026): the shared door
+  // keeps this view's header post standing pinned above the card
+  // before the card is touched. A transient header read skips the
+  // whole pass, the same shape as a transient card fetch below:
+  // nothing posts on a guess. A header that (re)posted in this
+  // pass, or a card found standing above its header, re-posts
+  // the card under the header through the conversion branch; the
+  // card keeps its own pin state either way (these cards stand
+  // unpinned; only the header is pinned).
+  const art = HEADER_ART[view];
+  const header = await panelHeader.ensurePanelHeader({
+    channel: thread,
+    botId: thread.client && thread.client.user ? thread.client.user.id : null,
+    tag: TAG,
+    artFile: art.file,
+    artName: art.name,
+    headerPostId: state[keys.headerPostId] || null,
+    panelPostId: state[keys.messageId] || null,
+    recordHeaderPostId: (id) => { state[keys.headerPostId] = id; },
+  });
+  if (header.unknown) return sig;
   if (state[keys.messageId]) {
     const res = await safeFetchResult(thread.messages.fetch(state[keys.messageId]), 'reminder panel');
     if (res.error && !res.gone) {
@@ -1333,8 +1371,13 @@ async function updateViewPanel(thread, state, view, rows, contacted) {
       // refresh retries rather than duplicating the card. The
       // conversion check runs before the signature check, so a
       // failed conversion retries even when the sig already moved.
-      if (res.value.flags && typeof res.value.flags.has === 'function'
-        && !res.value.flags.has(MessageFlags.IsComponentsV2)) {
+      // The header set (Dec 26, 2026) folds its own re-post into
+      // the same branch: a header that posted in this pass, or a
+      // card standing above its header, takes the delete-and-
+      // repost path so the card lands under the header.
+      if ((res.value.flags && typeof res.value.flags.has === 'function'
+        && !res.value.flags.has(MessageFlags.IsComponentsV2))
+        || header.posted || panelHeader.headerBelowPanel(header.msg, res.value)) {
         const pinNew = !!res.value.pinned;
         try {
           await res.value.delete();
@@ -1761,6 +1804,7 @@ module.exports = {
   goneQuietViewOf,
   buttonNameOf,
   GONE_QUIET_TITLE,
+  HEADER_ART,
   buildGoneQuietEmbed,
   buildPayload,
   takeDownMovedGoneQuietCard,

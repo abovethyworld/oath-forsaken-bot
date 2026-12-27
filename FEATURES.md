@@ -394,7 +394,12 @@ the role watch). Daily sweep (the `wom-sync-sweep` job, with the
 `role-watch-sweep` running alongside it) plus join/leave triggers.
 Four case kinds: missing, rename, removal, applicant. Staff settle
 cases on the panel; settled names live in `sync-settled.json`. The
-bot never edits the WOM group.
+bot never edits the WOM group. The panel's thread carries a header
+post of its own (the header set, Dec 26, 2026): the art ships as
+`assets/wom-sync/Wom-Sync-Header-v1.png` (1200x360, the house
+frame), the shared door in `src/staff/panel-header.js` keeps it
+pinned above the panel, and the tracked id rides the panel state
+as `headerPostId`. The shared door's entry stands in section 11.
 
 ### 10. Reminders
 Files: `src/reminders/reminder-panel.js`, `src/reminders/not-in-clan.js`. Three tracked groups
@@ -434,6 +439,15 @@ restated list, because the cards are the only button surface;
 the reconcile's edits are content-only and strip any buttons an
 older adopted post still carries, and bare posts adopt by
 matching their printed lines back to the live rows.
+Each card's thread carries a header post of its own (the header
+set, Dec 26, 2026): the art ships as
+`assets/reminders/Reminders-Header-v1.png` and
+`assets/gone-quiet/Gone-Quiet-Header-v1.png` (1200x360, the house
+frame), the shared door in `src/staff/panel-header.js` keeps each
+pinned above its card, and the tracked ids ride the panel state
+as `headerPostId` and `headerPostIdGq`. The cards keep their own
+pin state (they stand unpinned; only the headers pin). The
+shared door's entry stands in section 11.
 
 ### 11. Staff surfaces
 Panels: Staff Controls (`src/staff/staff-controls.js`, panel record
@@ -468,7 +482,24 @@ Dec 24, 2026 was retired the next night (standing information
 with no staff action on it does not stand in a working thread),
 and every refresh takes a standing how-to down - the tracked id
 or any copy recognised by its frozen words - and clears the
-record's howToMessageId; no pass posts one again. The winner
+record's howToMessageId; no pass posts one again.
+Above the checklist stands a header post of its own (the header
+set, Dec 26, 2026), the same shape the Modmail panel and the
+Mod-And-Notes dashboard settled: the art ships in the repo
+(`assets/cc-checklist/CC-Checklist-Header-v1.png`, 1200x360, the
+house frame) and the tracked id rides the checklist record as
+`headerPostId` beside `messageId`. The four panels that gained
+headers in the set (the checklist, Reminders, Gone Quiet, WOM
+Sync) keep them through one shared door,
+`src/staff/panel-header.js`: a standing header is adopted
+untouched (re-pinned if its pin came off), a missing one is
+posted from the shipped art and pinned, only a 10008 proves a
+tracked header gone (a transient read error skips the pass, so
+nothing posts on a guess), and a header that had to be posted —
+or a panel found standing above its header — re-posts the panel
+under the header. The two settled panels keep their own copies
+of the door. Every pin the door makes deletes its pin notice in
+the same pass. The winner
 role sync in `src/competitions/champions.js` posts nothing
 either: its grants and removals are the bot's own record-keeping
 and live in the comp records, not in the checklist thread.

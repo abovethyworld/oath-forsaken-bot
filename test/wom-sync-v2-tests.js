@@ -190,10 +190,15 @@ test('updatePanel: a pre-style post is deleted once, the new post takes its plac
   assert.strictEqual(action, 'posted');
   assert.strictEqual(stored.deleted, true, 'the old post is deleted');
   assert.strictEqual(stored.edits.length, 0, 'the old post is never edited into the style');
-  assert.strictEqual(sent.length, 1, 'exactly one new post');
-  assert.strictEqual(state.messageId, sent[0].id, 'the panel record points at the new post');
-  assert.strictEqual(sent[0].pinCalled, true, 'the pin carries to the new post');
-  const c = containerOf(sent[0].payload);
+  // The header set (Dec 26, 2026): the header posts from the
+  // shipped art in the same pass, above the panel.
+  assert.strictEqual(sent.length, 2, 'the header and exactly one new panel post');
+  assert.strictEqual(sent[0].payload.files[0].name, womSync.HEADER_ART_NAME, 'the first post is the header');
+  assert.strictEqual(state.headerPostId, sent[0].id, 'the record tracks the header post');
+  assert.strictEqual(sent[0].pinCalled, true, 'the header is pinned');
+  assert.strictEqual(state.messageId, sent[1].id, 'the panel record points at the new post');
+  assert.strictEqual(sent[1].pinCalled, true, 'the pin carries to the new post');
+  const c = containerOf(sent[1].payload);
   assert.strictEqual(c.components[0].items[0].media.url, 'attachment://wom-sync.png', 'the new post carries the card picture');
   assert.deepStrictEqual(rowButtons(c), expectedButtons(CASES, 0), 'the new post carries every button');
 });
@@ -202,8 +207,9 @@ test('updatePanel: a pre-style post with no pin posts the replacement unpinned',
   const stored = fakeMessage({ id: 'ws-old', v2: false, pinned: false });
   const { client, state, sent } = fakePanel({ stored });
   await womSync.updatePanel(client, state, CASES);
-  assert.strictEqual(sent.length, 1);
-  assert.ok(!sent[0].pinCalled, 'no pin is invented');
+  assert.strictEqual(sent.length, 2, 'the header and the replacement land');
+  assert.ok(!sent[1].pinCalled, 'no pin is invented for the panel');
+  assert.strictEqual(sent[0].pinCalled, true, 'the header itself is pinned');
 });
 
 test('updatePanel: a converted post edits in place on change and stays silent when nothing changed', async () => {
@@ -211,16 +217,16 @@ test('updatePanel: a converted post edits in place on change and stays silent wh
   const { client, state, sent } = fakePanel({});
   const first = await womSync.updatePanel(client, state, CASES);
   assert.strictEqual(first, 'posted', 'the first pass posts the panel');
-  const posted = sent[0];
+  const posted = sent[1]; // sent[0] is the header, posted in the same pass
   const second = await womSync.updatePanel(client, state, CASES);
   assert.strictEqual(second, 'silent', 'an unchanged panel does not re-render');
   assert.strictEqual(posted.edits.length, 0, 'no edit when nothing changed');
-  assert.strictEqual(sent.length, 1, 'no second post');
+  assert.strictEqual(sent.length, 2, 'no second panel post');
   const fewer = CASES.slice(0, 2);
   const third = await womSync.updatePanel(client, state, fewer);
   assert.strictEqual(third, 'edited', 'a changed list edits the standing post');
   assert.strictEqual(posted.edits.length, 1, 'the edit lands on the same post');
-  assert.strictEqual(sent.length, 1, 'still one post');
+  assert.strictEqual(sent.length, 2, 'still the header and one panel post');
   containerOf(posted.edits[0]);
 });
 
@@ -229,8 +235,8 @@ test('updatePanel: the card-service-down pass posts the words as text, never an 
   try {
     const { client, state, sent } = fakePanel({});
     await womSync.updatePanel(client, state, CASES);
-    assert.strictEqual(sent.length, 1);
-    const c = containerOf(sent[0].payload);
+    assert.strictEqual(sent.length, 2, 'the header and the text panel land');
+    const c = containerOf(sent[1].payload);
     assert.strictEqual(c.components[0].type, 10, 'the words stand as text');
     assert.ok(c.components[0].content.includes('Wolf (Wolf). Remove from the group by hand.'), 'the case rows stand');
   } finally {

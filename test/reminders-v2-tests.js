@@ -134,6 +134,7 @@ test('paging: six rows on the reminders card put Prev and Next on the nav row, d
 
 function fakeThread(log) {
   const msgs = new Map();
+  let seq = 0;
   return {
     msgs,
     messages: {
@@ -143,7 +144,10 @@ function fakeThread(log) {
       },
     },
     send: async (payload) => {
-      const mid = `NEW-${msgs.size + 1}`;
+      // Ids only ever grow (Discord's shape): a size-based id is
+      // reused once a post is deleted, and the header + card pair
+      // would collide on it.
+      const mid = `NEW-${++seq}`;
       const m = {
         id: mid,
         pinned: false,
@@ -179,13 +183,17 @@ test('conversion: a pinned pre-style reminders post is deleted once, replaced, r
   cardUp = true;
   const sig = await panel.updatePanel(thread, state, ROWS, {});
   assert.deepStrictEqual(log.deleted, ['OLD-R'], 'the pre-style post is deleted');
-  assert.strictEqual(log.sent.length, 1, 'one new post lands');
-  assert.strictEqual(log.sent[0][1].flags, MessageFlags.IsComponentsV2, 'the new post stands in the new style');
-  assert.deepStrictEqual(log.pins, [log.sent[0][0]], 'the pin carries to the new post');
-  assert.strictEqual(state.messageId, log.sent[0][0], 'the panel record points at the new post');
+  // The header set (Dec 26, 2026): the header posts from the
+  // shipped art in the same pass, above the card.
+  assert.strictEqual(log.sent.length, 2, 'the header and one new card land');
+  assert.strictEqual(log.sent[0][1].files[0].name, panel.HEADER_ART.reminders.name, 'the first post is the header');
+  assert.strictEqual(log.sent[1][1].flags, MessageFlags.IsComponentsV2, 'the new post stands in the new style');
+  assert.deepStrictEqual(log.pins, [log.sent[0][0], log.sent[1][0]], 'the header pins and the pin carries to the new post');
+  assert.strictEqual(state.messageId, log.sent[1][0], 'the panel record points at the new post');
+  assert.strictEqual(state.headerPostId, log.sent[0][0], 'the record tracks the header post');
   state.sig = sig;
   await panel.updatePanel(thread, state, ROWS, {});
-  assert.strictEqual(log.sent.length, 1, 'the converted post is not replaced again');
+  assert.strictEqual(log.sent.length, 2, 'the converted post is not replaced again');
   assert.strictEqual(log.edits.length, 0, 'an unchanged card is not edited (the sig guard holds)');
   const changed = { ...ROWS, guests: [] };
   await panel.updatePanel(thread, state, changed, {});
@@ -203,11 +211,13 @@ test('conversion: the gone quiet post is replaced the same way, with no pin gain
   cardUp = true;
   await panel.updateGoneQuietPanel(thread, state, GQ_ROWS, {});
   assert.deepStrictEqual(log.deleted, ['OLD-G']);
-  assert.strictEqual(log.sent.length, 1);
-  assert.strictEqual(log.sent[0][1].flags, MessageFlags.IsComponentsV2);
-  assert.deepStrictEqual(log.pins, [], 'an unpinned post gains no pin');
-  assert.strictEqual(state.messageIdGq, log.sent[0][0], 'the quiet record points at the new post');
-  const c = containerOf(log.sent[0][1]);
+  assert.strictEqual(log.sent.length, 2, 'the header and the new card land');
+  assert.strictEqual(log.sent[0][1].files[0].name, panel.HEADER_ART.gq.name, 'the first post is the header');
+  assert.strictEqual(log.sent[1][1].flags, MessageFlags.IsComponentsV2);
+  assert.deepStrictEqual(log.pins, [log.sent[0][0]], 'the card gains no pin; the header pins');
+  assert.strictEqual(state.messageIdGq, log.sent[1][0], 'the quiet record points at the new post');
+  assert.strictEqual(state.headerPostIdGq, log.sent[0][0], 'the record tracks the header post');
+  const c = containerOf(log.sent[1][1]);
   assert.strictEqual(c.components[0].items[0].media.url, 'attachment://gone-quiet.png');
 });
 
@@ -221,10 +231,10 @@ test('conversion with the card service down: the replacement still stands in the
   cardUp = false;
   try {
     await panel.updateGoneQuietPanel(thread, state, EMPTY, {});
-    assert.strictEqual(log.sent.length, 1);
-    assert.strictEqual(log.sent[0][1].flags, MessageFlags.IsComponentsV2, 'the fallback replacement is new-style too');
-    assert.deepStrictEqual(log.sent[0][1].files, [], 'the fallback carries no picture');
-    const c = containerOf(log.sent[0][1]);
+    assert.strictEqual(log.sent.length, 2, 'the header and the fallback card land');
+    assert.strictEqual(log.sent[1][1].flags, MessageFlags.IsComponentsV2, 'the fallback replacement is new-style too');
+    assert.deepStrictEqual(log.sent[1][1].files, [], 'the fallback carries no picture');
+    const c = containerOf(log.sent[1][1]);
     assert.ok(c.components[0].content.includes('Nobody is on the quiet list.'), 'the empty words stand in the frame');
     assert.strictEqual(c.components.length, 1, 'the empty fallback carries no buttons');
   } finally {
@@ -241,7 +251,11 @@ test('conversion: a failed delete posts nothing and keeps the recorded id', asyn
   const state = { messageId: 'OLD-F', sig: 'old', page: 0 };
   cardUp = true;
   await panel.updatePanel(thread, state, ROWS, {});
-  assert.strictEqual(log.sent.length, 0, 'no duplicate post lands');
+  // The header still posts and is recorded (it is a kept post in
+  // its own right); no duplicate CARD lands.
+  assert.strictEqual(log.sent.length, 1, 'only the header lands; no duplicate card post');
+  assert.strictEqual(log.sent[0][1].files[0].name, panel.HEADER_ART.reminders.name, 'the one post is the header');
+  assert.strictEqual(state.headerPostId, log.sent[0][0], 'the header post is recorded');
   assert.strictEqual(state.messageId, 'OLD-F', 'the recorded id is kept for the next refresh');
 });
 

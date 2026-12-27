@@ -30,6 +30,7 @@ const { safeFetch, safeFetchResult, ZAMORAK_RED, isStaff, staffRankOf, isOwner, 
 const { atomicWrite } = require('./store');
 const { isActionable, buildGoneIndex } = require('./actionable');
 const staffCard = require('./staff/staff-card');
+const panelHeader = require('./staff/panel-header');
 const womGroup = require('./wom-group');
 
 // ---- Fire-time guard (Dec 9, 2026, stale-state batch) ----------------
@@ -66,6 +67,16 @@ async function guardAllows(guild, target, newRank, gone) {
 // the style at creation), so the first refresh after the conversion
 // deletes the old post and the new post takes its place and its pin.
 const HOUSE_RED = 0xA31621; // the hub's frame red (Surface 1)
+
+// The header picture that stands pinned above the panel (Dec 26,
+// 2026, the owner's header set): shipped as a repo asset and kept
+// standing by refreshChecklist through the shared header door
+// (src/staff/panel-header.js). Its post id rides this module's own
+// store as headerPostId, beside messageId. No post stands yet, so
+// there is no config seed: the door posts from the art on its
+// first pass.
+const HEADER_ART_FILE = path.join(__dirname, '..', 'assets', 'cc-checklist', 'CC-Checklist-Header-v1.png');
+const HEADER_ART_NAME = 'CC-Checklist-Header-v1.png';
 
 // All IDs from config.json — no hardcoded IDs in this file.
 const CC = config.ccChecklist || {};
@@ -756,6 +767,27 @@ async function refreshChecklist(guild) {
   await removeHowToPosts(channel);
   const data = load();
 
+  // The header post is ensured before the panel pass (the settled
+  // panels' order): adopted untouched when it stands, posted from
+  // the shipped art when it is missing, pinned either way. A
+  // transient header fetch ends the pass with nothing posted, the
+  // modmail panel's rule, so a rough pass never stacks a duplicate
+  // of either post. When the header had to be posted it lands
+  // below the standing panel, so the panel re-posts under it
+  // below; the same re-post is owed when the standing header is
+  // newer than the panel post.
+  const header = await panelHeader.ensurePanelHeader({
+    channel,
+    botId: guild && guild.client && guild.client.user && guild.client.user.id,
+    tag: 'cc-checklist',
+    artFile: HEADER_ART_FILE,
+    artName: HEADER_ART_NAME,
+    headerPostId: data.headerPostId || null,
+    panelPostId: data.messageId || null,
+    recordHeaderPostId: (id) => { const f = load(); f.headerPostId = id; save(f); },
+  });
+  if (header.unknown) return false;
+
   // Clamp the saved page into range so a stale page value cannot render a blank panel
   const totalPages = Math.ceil(data.entries.length / PER_PAGE);
   const page = Math.min(Math.max(0, data.page || 0), Math.max(0, totalPages - 1));
@@ -778,19 +810,23 @@ async function refreshChecklist(guild) {
         // place and its pin. A message whose flags cannot be read
         // is left to the plain edit path. A failed delete posts
         // nothing: the next refresh retries rather than duplicating
-        // the panel.
-        if (res.value.flags && typeof res.value.flags.has === 'function'
-          && !res.value.flags.has(MessageFlags.IsComponentsV2)) {
-          pinNew = !!res.value.pinned;
-          try {
-            await res.value.delete();
-          } catch (err) {
-            console.error('[cc-checklist] old post delete failed:', err.message);
-            return false;
-          }
-        } else {
+        // the panel. The header ordering rule rides the same
+        // re-post: a header posted this pass, or standing below
+        // the panel, puts the fresh panel under the header (and
+        // pins it, so the pair stands pinned in order).
+        const preStyle = res.value.flags && typeof res.value.flags.has === 'function'
+          && !res.value.flags.has(MessageFlags.IsComponentsV2);
+        const outOfOrder = panelHeader.headerBelowPanel(header.msg, res.value);
+        if (!preStyle && !header.posted && !outOfOrder) {
           await res.value.edit(payload).catch((e) => console.error("[cc-checklist.js] Non-fatal error:", e.message));
           return true;
+        }
+        pinNew = (header.posted || outOfOrder) ? true : !!res.value.pinned;
+        try {
+          await res.value.delete();
+        } catch (err) {
+          console.error('[cc-checklist] old post delete failed:', err.message);
+          return false;
         }
       }
     }
@@ -804,8 +840,13 @@ async function refreshChecklist(guild) {
     fresh.messageId = msg.id;
     fresh.howToMessageId = null;
     save(fresh);
-    if (pinNew && typeof msg.pin === 'function') {
-      await msg.pin().catch((e) => console.error('[cc-checklist] pin failed:', e.message));
+    if (pinNew) {
+      // The pin goes through the shared header door's pin, so the
+      // pin notice it causes is deleted in the same pass (the
+      // settled panels' habit; the bot-wide pin watcher is the
+      // backstop, not the plan).
+      await panelHeader.pinAndCleanPinNotice(channel, msg,
+        guild && guild.client && guild.client.user && guild.client.user.id, 'cc-checklist');
     }
     return true;
   } catch (err) {
@@ -1619,4 +1660,4 @@ async function handleCcButton(interaction) {
 // button already refreshes this panel (refreshChecklist).
 const commands = [];
 
-module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, reconcileStaffHolds, isLadderGrant, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, targetDisplayOf, groupAccountListOf, filedRsnOf, caseIdentityOf, listTextOf, buildCard, buildButtons, buildEmbed, buildPayload, buildHowToPayload, isHowToMessage, HOWTO_TITLE, HOWTO_COLOR, HOWTO_DESCRIPTION };
+module.exports = { load, loadSnapshot, commands, handleCcButton, addEntry, addRsEntry, addEntriesBatch, dropWomEntries, refreshChecklist, reconcileEntryResolution, removeEntriesForUser, closeGrantEntriesForUser, closeRemoveEntriesForUser, updateOpenEntryRank, reconcileStaffHolds, isLadderGrant, closeEntriesForOffGroup, isTitleRemoval, cleanupBatchPosts, newRankDisplay, targetDisplayOf, groupAccountListOf, filedRsnOf, caseIdentityOf, listTextOf, buildCard, buildButtons, buildEmbed, buildPayload, buildHowToPayload, isHowToMessage, HOWTO_TITLE, HOWTO_COLOR, HOWTO_DESCRIPTION, HEADER_ART_FILE, HEADER_ART_NAME };

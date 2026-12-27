@@ -7,6 +7,12 @@
 // standing how-to down - tracked or recognised by its frozen
 // words - while leaving every other post alone. The frozen
 // words stay pinned because the take-down matches on them.
+// The header set (Dec 26, 2026) adds one more kept post to the
+// thread: the header picture stands pinned above the checklist,
+// tracked as headerPostId. These tests count it as its own post
+// (pairInThread's headers); the checklist is still the only
+// panel post, and a standing header is seeded wherever a
+// scenario starts from the settled state.
 // Run with: node test/cc-checklist-pair-tests.js
 // Stubs only: in-memory store, fake thread, no Discord, no card
 // service, no writes to data/.
@@ -56,6 +62,7 @@ function makeThread() {
   function makeMsg(id, payload, opts = {}) {
     const m = {
       id: String(id),
+      payload,
       pinned: !!opts.pinned,
       embeds: (payload && payload.embeds ? payload.embeds : []).map((e) => (typeof e.toJSON === 'function' ? e.toJSON() : e)),
       flags: {
@@ -99,13 +106,26 @@ function makeThread() {
   return t;
 }
 
+function isHeaderPost(m) {
+  return !!(m.payload && Array.isArray(m.payload.files)
+    && m.payload.files.some((f) => f && f.name === cc.HEADER_ART_NAME));
+}
+
 function pairInThread(t) {
   const all = [...t._msgs.values()];
   return {
     checklists: all.filter((m) => m.flags.has(MessageFlags.IsComponentsV2)),
     howTos: all.filter((m) => cc.isHowToMessage(m)),
+    headers: all.filter(isHeaderPost),
     all,
   };
+}
+
+// Seed the standing header a settled thread starts from, and
+// point the record at it, so a scenario measures the panel pass
+// and not the header's first post.
+function seedHeader(t, id = '1998') {
+  return t._seed(id, { files: [{ name: cc.HEADER_ART_NAME }] }, { pinned: true });
 }
 
 const ENTRY = { id: 'rsn:zezima:SOTW Winner:100', rsn: 'Zezima', rsnKey: 'zezima', oldRank: 'None', newRank: 'SOTW Winner', at: 100, held: false };
@@ -136,12 +156,18 @@ test('creation: the checklist lands alone and the record tracks no how-to', asyn
   disk = { entries: [ENTRY], messageId: null, page: 0 };
   assert.strictEqual(await cc.refreshChecklist(guild), true);
   const { sent } = thread._log;
-  assert.strictEqual(sent.length, 1, 'one post lands in the pass');
-  assert.strictEqual(sent[0][1].flags, MessageFlags.IsComponentsV2, 'the post is the checklist');
-  assert.strictEqual(disk.messageId, sent[0][0]);
+  // The header posts first, above the panel (the header set,
+  // Dec 26, 2026); the checklist is still the only panel post.
+  assert.strictEqual(sent.length, 2, 'the header and the checklist land in the pass');
+  assert.ok(isHeaderPost({ payload: sent[0][1] }), 'the first post is the header');
+  assert.strictEqual(sent[1][1].flags, MessageFlags.IsComponentsV2, 'the second post is the checklist');
+  assert.strictEqual(disk.messageId, sent[1][0]);
+  assert.strictEqual(disk.headerPostId, sent[0][0], 'the record tracks the header post');
   assert.strictEqual(disk.howToMessageId, null, 'the record tracks no how-to');
   const pair = pairInThread(thread);
-  assert.strictEqual(pair.all.length, 1, 'the thread holds exactly the checklist');
+  assert.strictEqual(pair.all.length, 2, 'the thread holds the header and the checklist');
+  assert.strictEqual(pair.headers.length, 1, 'one header stands');
+  assert.strictEqual(pair.checklists.length, 1, 'one checklist stands');
   assert.strictEqual(pair.howTos.length, 0, 'no how-to stands');
 });
 
@@ -149,7 +175,8 @@ test('edit in place: a refresh takes a standing tracked how-to down and edits th
   thread = makeThread();
   const checklist = thread._seed('2000', { flags: MessageFlags.IsComponentsV2 }, { cv2: true });
   thread._seed('2001', cc.buildHowToPayload());
-  disk = { entries: [], messageId: checklist.id, howToMessageId: '2001', page: 0 };
+  seedHeader(thread);
+  disk = { entries: [], messageId: checklist.id, howToMessageId: '2001', headerPostId: '1998', page: 0 };
   assert.strictEqual(await cc.refreshChecklist(guild), true);
   assert.strictEqual(thread._log.sent.length, 0, 'no new post lands');
   assert.deepStrictEqual(thread._log.deleted, ['2001'], 'the tracked how-to is deleted');
@@ -163,7 +190,8 @@ test('an untracked standing how-to is recognised by its words and taken down', a
   const checklist = thread._seed('2000', { flags: MessageFlags.IsComponentsV2 }, { cv2: true });
   thread._seed('2001', cc.buildHowToPayload());
   thread._seed('1999', { content: 'an older post' });
-  disk = { entries: [], messageId: checklist.id, page: 0 };
+  seedHeader(thread);
+  disk = { entries: [], messageId: checklist.id, headerPostId: '1998', page: 0 };
   assert.strictEqual(await cc.refreshChecklist(guild), true);
   assert.strictEqual(thread._log.sent.length, 0, 'nothing is posted');
   assert.deepStrictEqual(thread._log.deleted, ['2001'], 'the untracked how-to copy came down');
@@ -175,7 +203,8 @@ test('a different post under the checklist is left alone', async () => {
   thread = makeThread();
   const checklist = thread._seed('2100', { flags: MessageFlags.IsComponentsV2 }, { cv2: true });
   thread._seed('2101', { embeds: [{ title: 'Something else', description: 'not the how-to', color: 123 }] });
-  disk = { entries: [], messageId: checklist.id, page: 0 };
+  seedHeader(thread);
+  disk = { entries: [], messageId: checklist.id, headerPostId: '1998', page: 0 };
   assert.strictEqual(await cc.refreshChecklist(guild), true);
   assert.deepStrictEqual(thread._log.deleted, [], 'nothing is taken down');
   assert.strictEqual(thread._log.sent.length, 0, 'nothing is posted');
@@ -190,9 +219,11 @@ test('replace: the old checklist and a standing how-to come down, one checklist 
   assert.strictEqual(await cc.refreshChecklist(guild), true);
   assert.deepStrictEqual([...thread._log.deleted].sort(), ['3000', '3001'], 'the old checklist and the how-to are taken down');
   let pair = pairInThread(thread);
-  assert.strictEqual(pair.all.length, 1, 'exactly one post stands');
+  assert.strictEqual(pair.all.length, 2, 'the header and the new checklist stand');
   assert.strictEqual(pair.howTos.length, 0, 'no how-to stands');
-  assert.strictEqual(pair.all[0].id, disk.messageId, 'the standing post is the new checklist');
+  assert.strictEqual(pair.headers.length, 1, 'one header stands');
+  assert.strictEqual(pair.headers[0].id, disk.headerPostId, 'the standing header is the tracked one');
+  assert.strictEqual(pair.checklists[0].id, disk.messageId, 'the standing checklist is the new one');
   assert.strictEqual(disk.howToMessageId, null, 'the record tracks no how-to');
 
   // Second replace pass: flip the standing checklist back to a
@@ -202,10 +233,10 @@ test('replace: the old checklist and a standing how-to come down, one checklist 
   const firstId = disk.messageId;
   assert.strictEqual(await cc.refreshChecklist(guild), true);
   pair = pairInThread(thread);
-  assert.strictEqual(pair.all.length, 1, 'still exactly one post after the second replace');
+  assert.strictEqual(pair.all.length, 2, 'still the header and one checklist after the second replace');
   assert.strictEqual(pair.howTos.length, 0, 'no how-to ever lands');
   assert.ok(!pair.all.some((m) => m.id === firstId), 'the first checklist is gone');
-  assert.strictEqual(pair.all[0].id, disk.messageId);
+  assert.strictEqual(pair.checklists[0].id, disk.messageId);
 });
 
 test('a how-to that appears by hand is taken down on the next pass and never restored', async () => {
@@ -230,10 +261,10 @@ test('checklist deleted by hand: recovery lands the checklist alone, and a stand
   thread._msgs.delete(oldId); // the checklist is deleted by hand
   assert.strictEqual(await cc.refreshChecklist(guild), true);
   const pair = pairInThread(thread);
-  assert.strictEqual(pair.all.length, 1, 'exactly one post stands');
+  assert.strictEqual(pair.all.length, 2, 'the header and the recovered checklist stand');
   assert.strictEqual(pair.howTos.length, 0, 'the how-to is gone');
   assert.ok(thread._log.deleted.includes('6001'), 'the how-to came down in the recovery pass');
-  assert.strictEqual(pair.all[0].id, disk.messageId, 'the new checklist stands');
+  assert.strictEqual(pair.checklists[0].id, disk.messageId, 'the new checklist stands');
   assert.notStrictEqual(disk.messageId, oldId, 'the record points at the new post');
 });
 
@@ -245,8 +276,8 @@ test('an untracked standing how-to with no checklist yet: the first refresh take
   const pair = pairInThread(thread);
   assert.strictEqual(pair.howTos.length, 0, 'no how-to stands');
   assert.ok(thread._log.deleted.includes('4001'), 'the untracked copy came down');
-  assert.strictEqual(pair.all.length, 1, 'only the checklist stands');
-  assert.strictEqual(pair.all[0].id, disk.messageId);
+  assert.strictEqual(pair.all.length, 2, 'the header and the checklist stand');
+  assert.strictEqual(pair.checklists[0].id, disk.messageId);
 });
 
 (async () => {
