@@ -50,6 +50,17 @@
 // post cannot take the new style by edit (Discord sets the style
 // at creation), so the first refresh after the conversion deletes
 // the old post and the new post takes its place and its pin.
+//
+// Above the panel stands a header post of its own (the header
+// set, Dec 26, 2026): the leaping minotaur from the owner's
+// sheet in the house frame, shipped as
+// assets/staff-controls/Staff-Controls-Header-v1.png and kept
+// through the shared door in src/staff/panel-header.js —
+// adopted untouched when it stands, posted from the shipped
+// art when it is missing, pinned either way, its id carried in
+// the panel record as headerPostId. When the header had to be
+// posted, or stands below the panel, the panel re-posts under
+// it carrying its own pin state, the reminders door's shape.
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -69,11 +80,14 @@ const config = require('../config');
 const { atomicWrite } = require('../store');
 const { ZAMORAK_RED, fetchChannelById, isStaff, safeFetch, safeFetchResult, deleteThreadNotification } = require('../utils');
 const staffCard = require('./staff-card');
+const panelHeader = require('./panel-header');
 
 const TAG = '[staff-controls]';
 const THREAD_NAME = 'Staff Controls';
 const HOUSE_RED = 0xA31621; // the hub's frame red (Surface 1)
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'staff-controls-panel.json');
+const HEADER_ART_FILE = path.join(__dirname, '..', 'assets', 'staff-controls', 'Staff-Controls-Header-v1.png');
+const HEADER_ART_NAME = 'Staff-Controls-Header-v1.png';
 
 // =====================================================================
 // PANEL TEXT. Every string the panel and its replies show lives in
@@ -116,9 +130,10 @@ function loadState() {
       threadId: raw.threadId || null,
       messageId: raw.messageId || null,
       channelId: raw.channelId || null,
+      headerPostId: raw.headerPostId || null,
     };
   }
-  return { threadId: null, messageId: null, channelId: null };
+  return { threadId: null, messageId: null, channelId: null, headerPostId: null };
 }
 
 function saveState(state) {
@@ -127,6 +142,7 @@ function saveState(state) {
     threadId: state.threadId || null,
     messageId: state.messageId || null,
     channelId: state.channelId || null,
+    headerPostId: state.headerPostId || null,
   });
 }
 
@@ -263,7 +279,7 @@ function buildPayload(files, rows) {
 }
 
 // ---- Refresh ----------------------------------------------------------------
-async function editOrPost(thread, state, payload) {
+async function editOrPost(thread, state, payload, header) {
   let pinNew = false;
   if (state.messageId) {
     // Only a proven-gone message (10008) earns a fresh post
@@ -277,17 +293,24 @@ async function editOrPost(thread, state, payload) {
       // pin. A message whose flags cannot be read is left to the
       // plain edit path. A failed delete posts nothing: the next
       // refresh retries rather than duplicating the panel.
-      if (msg.flags && typeof msg.flags.has === 'function'
-        && !msg.flags.has(MessageFlags.IsComponentsV2)) {
-        pinNew = !!msg.pinned;
-        try {
-          await msg.delete();
-        } catch (err) {
-          console.error(`${TAG} old post delete failed:`, err.message);
-          return;
-        }
-      } else {
+      const preStyle = msg.flags && typeof msg.flags.has === 'function'
+        && !msg.flags.has(MessageFlags.IsComponentsV2);
+      // The header ordering rule (the shared door's shape): a
+      // header posted this pass lands below the standing panel,
+      // and a standing header newer than the panel post sits
+      // below it too — either way the panel re-posts under the
+      // header, carrying its own pin state the way the reminders
+      // door carries it.
+      const outOfOrder = header ? panelHeader.headerBelowPanel(header.msg, msg) : false;
+      if (!preStyle && !(header && header.posted) && !outOfOrder) {
         await msg.edit(payload);
+        return;
+      }
+      pinNew = !!msg.pinned;
+      try {
+        await msg.delete();
+      } catch (err) {
+        console.error(`${TAG} old post delete failed:`, err.message);
         return;
       }
     } else if (!gone) return; // transient: keep the recorded panel, post nothing
@@ -312,6 +335,24 @@ async function doRefresh(guild) {
     // itself as the channel: its message id means nothing in the
     // thread, so the first refresh here posts fresh.
     if (state.channelId && state.channelId !== thread.id) state.messageId = null;
+    // The header post is ensured before the panel pass (the
+    // settled panels' order, through the shared door in
+    // src/staff/panel-header.js): adopted untouched when it
+    // stands, posted from the shipped art when it is missing,
+    // pinned either way. A transient header fetch ends the pass
+    // with nothing posted, so a rough pass never stacks a
+    // duplicate of either post.
+    const header = await panelHeader.ensurePanelHeader({
+      channel: thread,
+      botId: guild && guild.client && guild.client.user && guild.client.user.id,
+      tag: 'staff-controls',
+      artFile: HEADER_ART_FILE,
+      artName: HEADER_ART_NAME,
+      headerPostId: state.headerPostId || null,
+      panelPostId: state.messageId || null,
+      recordHeaderPostId: (id) => { const f = loadState(); f.headerPostId = id; saveState(f); },
+    });
+    if (header.unknown) return false;
     const components = buildButtons();
     // The card form (Dec 19, 2026): the same tool list as a
     // picture, the buttons under it unchanged.
@@ -325,7 +366,7 @@ async function doRefresh(guild) {
     if (thread.isThread && thread.isThread() && thread.archived) {
       await thread.setArchived(false);
     }
-    await editOrPost(thread, state, payload);
+    await editOrPost(thread, state, payload, header);
     return true;
   } catch (err) {
     console.error(`${TAG} refresh failed:`, err.message);

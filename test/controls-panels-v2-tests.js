@@ -2,6 +2,11 @@
 // (Dec 24, 2026, Surface 2 of the card-style run): both panel posts
 // stand as Components V2 containers, and a pre-style post is
 // replaced once at the first refresh, never edited into the style.
+// The Staff Controls header step rides the same file (Dec 26,
+// 2026, the header set): the header posts from the shipped art
+// ahead of the panel, the panel re-posts under a header that had
+// to be posted, and a transient header fetch leaves the panel
+// alone that pass.
 // Run with: node test/controls-panels-v2-tests.js
 // Stubs only: no Discord, no card service, no writes to data/ (the
 // store's write door and snapshot read are replaced in the cache
@@ -133,7 +138,7 @@ function fakeThread(id, msgs, log) {
       },
     },
     send: async (payload) => {
-      const mid = `NEW-${msgs.size + 1}`;
+      const mid = `NEW-${log.sent.length + 1}`;
       const m = {
         id: mid,
         pinned: false,
@@ -182,18 +187,80 @@ test('Staff Controls conversion: a pinned pre-style post is deleted once, replac
   try {
     assert.strictEqual(await staffControls.refresh(fakeGuild(thread)), true);
     assert.deepStrictEqual(log.deleted, ['OLD-S'], 'the pre-style post is deleted');
-    assert.strictEqual(log.sent.length, 1, 'one new post lands');
-    assert.strictEqual(log.sent[0][1].flags, MessageFlags.IsComponentsV2, 'the new post stands in the new style');
-    assert.deepStrictEqual(log.pins, [log.sent[0][0]], 'the pin carries to the new post');
+    assert.strictEqual(log.sent.length, 2, 'the header lands first, then the panel under it');
+    assert.strictEqual(log.sent[0][1].files[0].name, 'Staff-Controls-Header-v1.png', 'the first post is the header, from the shipped art');
+    assert.strictEqual(log.sent[1][1].flags, MessageFlags.IsComponentsV2, 'the new panel post stands in the new style');
+    assert.deepStrictEqual(log.pins, [log.sent[0][0], log.sent[1][0]], 'the header pins, and the panel pin carries to the new post');
+    const headerWrite = writes.filter(([f]) => f.endsWith('staff-controls-panel.json')).find(([, d]) => d.headerPostId);
+    assert.strictEqual(headerWrite[1].headerPostId, log.sent[0][0], 'the panel record carries the header id the moment it lands');
     const saved = writes.filter(([f]) => f.endsWith('staff-controls-panel.json')).pop();
-    assert.strictEqual(saved[1].messageId, log.sent[0][0], 'the panel record points at the new post');
-    stateFixtures['staff-controls-panel.json'] = { threadId: 'SCT1', messageId: log.sent[0][0], channelId: 'SCT1' };
+    assert.strictEqual(saved[1].messageId, log.sent[1][0], 'the panel record points at the new post');
+    stateFixtures['staff-controls-panel.json'] = { threadId: 'SCT1', messageId: log.sent[1][0], channelId: 'SCT1', headerPostId: log.sent[0][0] };
 
     assert.strictEqual(await staffControls.refresh(fakeGuild(thread)), true);
-    assert.strictEqual(log.sent.length, 1, 'the converted post is not replaced again');
+    assert.strictEqual(log.sent.length, 2, 'the standing header is adopted and the converted post is not replaced again');
     assert.deepStrictEqual(log.deleted, ['OLD-S'], 'nothing else is ever deleted');
     assert.strictEqual(log.edits.length, 1, 'the second refresh edits in place');
     assert.strictEqual(log.edits[0][1].flags, MessageFlags.IsComponentsV2, 'the edit stays in the new style');
+  } finally {
+    delete stateFixtures['staff-controls-panel.json'];
+  }
+});
+
+test('Staff Controls header: the panel re-posts under a header that had to be posted, carrying its own pin state', async () => {
+  const log = { sent: [], edits: [], deleted: [], pins: [] };
+  const msgs = new Map();
+  const thread = fakeThread('SCT2', msgs, log);
+  const panel = {
+    id: 'PANEL-O',
+    pinned: false,
+    createdTimestamp: 100,
+    flags: { has: (f) => f === MessageFlags.IsComponentsV2 },
+    pin: async () => { log.pins.push('PANEL-O'); },
+    edit: async (p) => { log.edits.push(['PANEL-O', p]); return panel; },
+    delete: async () => { log.deleted.push('PANEL-O'); msgs.delete('PANEL-O'); },
+  };
+  msgs.set('PANEL-O', panel);
+  stateFixtures['staff-controls-panel.json'] = { threadId: 'SCT2', messageId: 'PANEL-O', channelId: 'SCT2' };
+  cardUp = true;
+  try {
+    assert.strictEqual(await staffControls.refresh(fakeGuild(thread)), true);
+    assert.strictEqual(log.sent.length, 2, 'the header lands, then the panel re-posts under it');
+    assert.strictEqual(log.sent[0][1].files[0].name, 'Staff-Controls-Header-v1.png', 'the first post is the header');
+    assert.deepStrictEqual(log.deleted, ['PANEL-O'], 'the out-of-order panel post is deleted once');
+    assert.strictEqual(log.edits.length, 0, 'the panel never edits in place on the header pass');
+    assert.deepStrictEqual(log.pins, [log.sent[0][0]], 'only the header pins; the unpinned panel stays unpinned');
+    const saved = writes.filter(([f]) => f.endsWith('staff-controls-panel.json')).pop();
+    assert.strictEqual(saved[1].messageId, log.sent[1][0], 'the panel record points at the re-posted panel');
+  } finally {
+    delete stateFixtures['staff-controls-panel.json'];
+  }
+});
+
+test('Staff Controls header: a transient header fetch leaves the panel alone that pass', async () => {
+  const log = { sent: [], edits: [], deleted: [], pins: [] };
+  const msgs = new Map();
+  const thread = fakeThread('SCT3', msgs, log);
+  thread.messages.fetch = async (mid) => {
+    if (mid === 'HDR-T') throw Object.assign(new Error('a rough moment'), { code: 500 });
+    if (msgs.has(mid)) return msgs.get(mid);
+    throw Object.assign(new Error('Unknown Message'), { code: 10008 });
+  };
+  const panel = {
+    id: 'PANEL-T',
+    pinned: false,
+    flags: { has: (f) => f === MessageFlags.IsComponentsV2 },
+    pin: async () => {},
+    edit: async (p) => { log.edits.push(['PANEL-T', p]); return panel; },
+    delete: async () => { log.deleted.push('PANEL-T'); },
+  };
+  msgs.set('PANEL-T', panel);
+  stateFixtures['staff-controls-panel.json'] = { threadId: 'SCT3', messageId: 'PANEL-T', channelId: 'SCT3', headerPostId: 'HDR-T' };
+  try {
+    assert.strictEqual(await staffControls.refresh(fakeGuild(thread)), false, 'the pass ends with nothing posted');
+    assert.strictEqual(log.sent.length, 0, 'no header and no panel post lands');
+    assert.strictEqual(log.edits.length, 0, 'the panel is not edited either');
+    assert.deepStrictEqual(log.deleted, [], 'nothing is deleted');
   } finally {
     delete stateFixtures['staff-controls-panel.json'];
   }

@@ -512,6 +512,14 @@ Owner Controls panel posts stand in the new card style too: the
 same card picture in a red container, the same words as container
 text when the card service is down, and the same buttons under a
 divider; a pre-style post is replaced once at the first refresh.
+Above the Staff Controls panel stands a header post of its own
+(the header set, Dec 26, 2026): the art ships as
+`assets/staff-controls/Staff-Controls-Header-v1.png` (1200x360, the
+house frame, the leaping minotaur from the owner's sheet), the
+shared door in `src/staff/panel-header.js` keeps it standing
+pinned above the panel post, and the panel record carries its id
+as `headerPostId`. The shared door's entry stands in this section
+with the other panels' headers.
 The CC Rank Checklist panel post (`src/cc-checklist.js`) stands in
 the new card style the same way: the checklist card picture in a
 red container, the checklist words as container text when the card

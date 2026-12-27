@@ -13,6 +13,7 @@ assets/*
 !assets/wom-sync/
 !assets/rsn-lookup/
 !assets/staff-hub/
+!assets/staff-controls/
 deploy
 tools
 docs

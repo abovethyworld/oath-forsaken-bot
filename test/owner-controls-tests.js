@@ -548,13 +548,18 @@ test('Staff Controls refresh creates its thread under Bot-Commands-Staff and pos
   };
   const ok = await realStaffRefresh(guild);
   assert.strictEqual(ok, true);
-  assert.strictEqual(made.length, 1);
-  assert.strictEqual(made[0].embeds, undefined);
-  assert.strictEqual(made[0].flags, require('discord.js').MessageFlags.IsComponentsV2);
-  const scContainer = made[0].components[0].toJSON();
+  assert.strictEqual(made.length, 2, 'the header lands in the new thread first, then the panel under it');
+  assert.strictEqual(made[0].files[0].name, 'Staff-Controls-Header-v1.png', 'the first post is the header, from the shipped art');
+  assert.strictEqual(made[1].embeds, undefined);
+  assert.strictEqual(made[1].flags, require('discord.js').MessageFlags.IsComponentsV2);
+  const scContainer = made[1].components[0].toJSON();
   assert.ok(scContainer.components[0].content.includes('⛧ Staff Controls ⛧'));
+  const headerWrite = writes.filter(([f]) => f.endsWith('staff-controls-panel.json')).find(([, d]) => d.headerPostId);
+  assert.strictEqual(headerWrite[1].headerPostId, 'SMSG1', 'the panel record carries the header id the moment it lands');
   const last = writes.filter(([f]) => f.endsWith('staff-controls-panel.json')).pop();
-  assert.deepStrictEqual(last[1], { threadId: 'ST1', messageId: 'SMSG1', channelId: 'ST1' });
+  assert.strictEqual(last[1].threadId, 'ST1');
+  assert.strictEqual(last[1].messageId, 'SMSG1');
+  assert.strictEqual(last[1].channelId, 'ST1');
 });
 test('the control panels register no slash commands (setup commands retired)', () => {
   // /setup-owner-controls and /setup-staff-controls were retired in
