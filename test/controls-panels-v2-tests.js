@@ -237,6 +237,18 @@ test('Staff Controls header: the panel re-posts under a header that had to be po
   }
 });
 
+test('Staff Controls header: the shipped art stands at the path the door reads', () => {
+  // The door's art path is resolved from src/staff/, two levels
+  // up to the repo root's assets/ (the first ship's drive found
+  // a one-level path stat-failing live, Dec 26, 2026): the file
+  // must exist where the door looks for it.
+  const fs = require('node:fs');
+  const artPath = path.join(__dirname, '..', 'assets', 'staff-controls', 'Staff-Controls-Header-v1.png');
+  assert.ok(fs.existsSync(artPath), 'the header art ships at the door\u2019s path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'staff', 'staff-controls.js'), 'utf8');
+  assert.ok(src.includes("path.join(__dirname, '..', '..', 'assets', 'staff-controls', 'Staff-Controls-Header-v1.png')"), 'the door resolves the art two levels up, from src/staff/');
+});
+
 test('Staff Controls header: a transient header fetch leaves the panel alone that pass', async () => {
   const log = { sent: [], edits: [], deleted: [], pins: [] };
   const msgs = new Map();

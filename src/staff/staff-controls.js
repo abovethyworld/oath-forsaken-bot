@@ -86,7 +86,7 @@ const TAG = '[staff-controls]';
 const THREAD_NAME = 'Staff Controls';
 const HOUSE_RED = 0xA31621; // the hub's frame red (Surface 1)
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'staff-controls-panel.json');
-const HEADER_ART_FILE = path.join(__dirname, '..', 'assets', 'staff-controls', 'Staff-Controls-Header-v1.png');
+const HEADER_ART_FILE = path.join(__dirname, '..', '..', 'assets', 'staff-controls', 'Staff-Controls-Header-v1.png');
 const HEADER_ART_NAME = 'Staff-Controls-Header-v1.png';
 
 // =====================================================================
