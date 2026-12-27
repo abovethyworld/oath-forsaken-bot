@@ -535,6 +535,158 @@ def _featured_icon(path):
     return im
 
 
+def _e1_meas():
+    from PIL import Image
+    return _ID.Draw(Image.new("RGB", (4, 4)))
+
+
+def _e1_fit(text, font, width):
+    """Text cut with an ellipsis to fit width; never shrinks the font."""
+    d = _e1_meas()
+    if d.textlength(text, font=font) <= width:
+        return text
+    while len(text) > 1 and d.textlength(text + "…", font=font) > width:
+        text = text[:-1]
+    return text.rstrip() + "…"
+
+
+def _e1_wrap(text, font, width, max_lines=2):
+    d = _e1_meas()
+    words, lines, cur = str(text).split(), [], ""
+    for wd in words:
+        t = (cur + " " + wd).strip()
+        if cur and d.textlength(t, font=font) > width:
+            lines.append(cur)
+            cur = wd
+        else:
+            cur = t
+    if cur:
+        lines.append(cur)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines - 1] + [" ".join(lines[max_lines - 1:])]
+    return [_e1_fit(ln, font, width) for ln in lines]
+
+
+def _e1_qty(qty, room):
+    """Stack count text and game colour; short form (100K, 12M)
+    when the full number will not fit in room px."""
+    qty = int(qty)
+    col = ((255, 255, 0) if qty < 100000
+           else (255, 255, 255) if qty < 10000000 else (0, 255, 128))
+    full = "{:,}".format(qty)
+    f = _sans(25, True)
+    if _e1_meas().textlength(full, font=f) <= room and qty < 100000:
+        return full, col
+    if qty >= 10000000:
+        return "{}M".format(qty // 1000000), col
+    return "{}K".format(qty // 1000), col
+
+
+def _e1_tile_plan(tiles, tw):
+    """Stacked stat tiles: value, label (up to two lines at 25px),
+    optional clan-rank line. Returns (laid-out tiles, common height)."""
+    lf = _sans(25)
+    laid = []
+    for value, label, sub in tiles:
+        lines = _e1_wrap(label, lf, tw - 16)
+        laid.append((value, lines, sub))
+    most = max(len(t[1]) for t in laid)
+    has_sub = any(t[2] for t in laid)
+    return laid, 66 + most * 30 + (32 if has_sub else 0) + 12
+
+
+def _e1_tiles_draw(draw, x, y, tw, gap, laid, h):
+    lf, d = _sans(25), _e1_meas()
+    for i, (value, lines, sub) in enumerate(laid):
+        tx = x + i * (tw + gap)
+        draw.rectangle([tx, y, tx + tw, y + h], fill=PANEL, outline=LINE)
+        draw.rectangle([tx, y, tx + tw, y + 4], fill=RED)
+        vs = 48
+        while vs > 30 and d.textlength(value, font=_serif(vs, True)) > tw - 16:
+            vs -= 3
+        vf = _serif(vs, True)
+        draw.text((tx + (tw - d.textlength(value, font=vf)) / 2, y + 10),
+                  value, font=vf, fill=BONE)
+        ly = y + 66
+        for ln in lines:
+            draw.text((tx + (tw - d.textlength(ln, font=lf)) / 2, ly), ln,
+                      font=lf, fill=DIM)
+            ly += 30
+        if sub:
+            sa, sb = sub[0].capitalize(), sub[1]
+            fa, fb = _sans(25), _sans(25, True)
+            if d.textlength(sa, font=fa) + d.textlength(sb, font=fb) > tw - 12:
+                sa = "Rank "
+            sw = d.textlength(sa, font=fa) + d.textlength(sb, font=fb)
+            sx = tx + (tw - sw) / 2
+            sy = y + h - 12 - 28
+            draw.text((sx, sy), sa, font=fa, fill=DIM)
+            draw.text((sx + d.textlength(sa, font=fa), sy), sb, font=fb,
+                      fill=BONE)
+
+
+def _e1_strip(img, draw, x, y, items):
+    """Collection-log strip for the kill-count card: ten to a row,
+    every label and stack count at 25px. Returns the y below it."""
+    per_row = 10
+    cell = CONTENT_W / per_row
+    odraw = _ID.Draw(img, "RGBA")
+    labelled = any(it.get("score") is not None or it.get("pct") is not None
+                   for it in items)
+    pitch = 114 if labelled else 76
+    d = _e1_meas()
+    yy = y
+    for start in range(0, len(items), per_row):
+        for i, item in enumerate(items[start:start + per_row]):
+            cx = x + cell * i + cell / 2
+            has = bool(item.get("has"))
+            score = item.get("score")
+            pw, ph = 66, 56
+            px, py = int(cx - pw / 2), yy + 12
+            if score is not None:
+                fill = _score_rgb(score)
+                x0, x1 = int(cx - cell / 2 + 2), int(cx + cell / 2 - 2)
+                odraw.rounded_rectangle([x0, yy + 2, x1, yy + pitch - 6],
+                                        radius=9, fill=fill + (165,),
+                                        outline=fill + (255,), width=3)
+            if has:
+                odraw.rounded_rectangle([px, py, px + pw, py + ph], radius=6,
+                                        fill=PLATE + (255,),
+                                        outline=OWNED_EDGE + (255,), width=2)
+                _paste_item_icon(img, draw, int(cx), py + ph // 2, 44,
+                                 item.get("icon"))
+            else:
+                odraw.rounded_rectangle([px, py, px + pw, py + ph], radius=6,
+                                        fill=DARK_PLATE + (255,),
+                                        outline=DARK_EDGE + (255,), width=1)
+                dim = _dim_icon(item.get("icon"), 44)
+                if dim is not None:
+                    img.paste(dim, (int(cx - 22), py + ph // 2 - 22), dim)
+            qty = item.get("qty") or 0
+            if has and int(qty) > 1:
+                q, qc = _e1_qty(qty, pw - 6)
+                draw.text((px + 5, py - 1), q, font=_sans(25, True),
+                          fill=(0, 0, 0))
+                draw.text((px + 4, py - 2), q, font=_sans(25, True), fill=qc)
+            txt = col = None
+            if score is not None:
+                n = int(score)
+                txt, col = ("{}{}".format(n, _ordinal(n)),
+                            _score_rgb(score, text=True))
+            elif item.get("pct") is not None:
+                pct = item["pct"]
+                col = (LUCK_GREEN if has and pct < 50
+                       else RED_HI if not has and pct >= 75
+                       else BONE if has else DIM)
+                txt = "{}%".format(int(pct))
+            if txt:
+                lf = _sans(25, True)
+                draw.text((int(cx - d.textlength(txt, font=lf) / 2),
+                           yy + 12 + ph + 4), txt, font=lf, fill=col)
+        yy += pitch
+    return yy
+
+
 def render_kc(data):
     from PIL import Image
     clog = data.get("clog") or None
@@ -544,23 +696,6 @@ def render_kc(data):
     # Full-strip items carry a "has" flag (Draft 4 shape); the
     # older obtained-only shape keeps the compact strip.
     full = bool(items) and "has" in items[0]
-    height = H
-    if clog and full:
-        rows = (len(items) + 9) // 10
-        height = (536 + rows * 92 + (34 if luck else 0)
-                  + 30 * len(pets)
-                  + (26 if any(it.get("pct") is not None for it in items)
-                     else 0)
-                  + 56)
-    img, draw = base_canvas(height=height)
-    big_name(img, draw, str(data["rsn"]), badge=_badge_img(data.get("badge")))
-    subject(draw, str(data["boss"]))
-    icon_file = FEATURED_ICONS.get(str(data.get("metric") or ""))
-    if icon_file:
-        path = os.path.join(ASSETS, icon_file)
-        if os.path.exists(path):
-            icon = _featured_icon(path)
-            img.paste(icon, (600, 96), icon)
     entries = [e for e in data.get("entries") or [] if e.get("label")][:3]
     tiles = [(str(e["value"]), str(e["label"]),
               ("CLAN RANK ", "#{:,}".format(int(e["rank"])))
@@ -584,70 +719,126 @@ def render_kc(data):
         tiles.append(("{}%".format(round(100 * kc_value / clan_total)),
                       "Of clan total", None))
     tiles = tiles[:4]
-    tile_y, tile_h = (322, 112) if clog else (330, 118)
+    tile_y, gap = 322, 14
+    laid, th, tw = [], 0, 0
     if tiles:
-        tw = (CONTENT_W - (len(tiles) - 1) * 14) // len(tiles)
-        for i, (value, label, sub) in enumerate(tiles):
-            tile(draw, MARGIN + i * (tw + 14), tile_y, tw, tile_h,
-                 value, label, sub)
+        tw = (CONTENT_W - (len(tiles) - 1) * gap) // len(tiles)
+        laid, th = _e1_tile_plan(tiles, tw)
+    y = tile_y + th + 22
+    total_y = y
+    if clan_total:
+        y += 44
+    # Collection log block: header, strip, luck, pets, legend.
+    head_y = strip_y = 0
+    pct_legend = False
+    if clog:
+        head_y = y + 4
+        strip_y = head_y + 40
+        if full:
+            labelled = any(it.get("score") is not None
+                           or it.get("pct") is not None for it in items)
+            rows = (len(items) + 9) // 10
+            y = strip_y + rows * (114 if labelled else 76) + 4
+            if luck:
+                y += 38
+            y += 38 * len(pets)
+            pct_legend = (any(it.get("pct") is not None for it in items)
+                          and not any(it.get("score") is not None
+                                      for it in items))
+            if pct_legend:
+                y += 38
+        else:
+            y = strip_y + 100
+    height = max(y + 30, 420) if (clog or tiles) else H
+    img, draw = base_canvas(height=height)
+    big_name(img, draw, str(data["rsn"]), badge=_badge_img(data.get("badge")))
+    subject(draw, str(data["boss"]))
+    icon_file = FEATURED_ICONS.get(str(data.get("metric") or ""))
+    if icon_file:
+        path = os.path.join(ASSETS, icon_file)
+        if os.path.exists(path):
+            icon = _featured_icon(path)
+            img.paste(icon, (600, 96), icon)
+    if laid:
+        _e1_tiles_draw(draw, MARGIN, tile_y, tw, gap, laid, th)
     if clan_total:
         member_count = int(data.get("members") or 0)
-        draw.text((MARGIN, 458 if clog else 486),
+        draw.text((MARGIN, total_y),
                   "Clan total  {:,} KC across {} member{}".format(
                       int(clan_total), member_count,
                       "" if member_count == 1 else "s"),
-                  font=_serif(25 if clog else 27), fill=DIM)
+                  font=_serif(27), fill=DIM)
     if clog:
         # The boss's collection log strip: what this player has from it.
         label = "COLLECTION LOG  {:,} / {:,}".format(
             int(clog.get("obtained") or 0), int(clog.get("total") or 0))
-        draw.text((MARGIN, 500), label, font=_sans(19, True), fill=DIM)
+        draw.text((MARGIN, head_y), label, font=_sans(25, True), fill=DIM)
         items = clog.get("items") or []
         if full:
-            y = _full_strip(img, draw, MARGIN, 536, items)
+            yy = _e1_strip(img, draw, MARGIN, strip_y, items)
             if luck:
-                _luck_line(draw, MARGIN, y + 4, luck)
-                y += 34
+                wf, tf = _sans(25, True), _sans(25)
+                head = "Luck: {}".format(luck.get("word") or "")
+                draw.text((MARGIN, yy), head, font=wf, fill=BONE)
+                if luck.get("dry"):
+                    hx = MARGIN + draw.textlength(head, font=wf)
+                    tail = _e1_fit("  ·  Driest item: {}".format(luck["dry"]),
+                                   tf, CONTENT_W - (hx - MARGIN))
+                    draw.text((hx, yy), tail, font=tf, fill=DIM)
+                yy += 38
             for pet in pets:
-                draw.text((MARGIN, y + 5), "PET", font=_sans(14, True),
-                          fill=DIM)
+                draw.text((MARGIN, yy), "PET", font=_sans(25, True), fill=DIM)
                 if pet.get("icon"):
-                    _paste_item_icon(img, draw, MARGIN + 84, y + 15, 30,
+                    _paste_item_icon(img, draw, MARGIN + 100, yy + 15, 32,
                                      pet["icon"])
-                draw.text((MARGIN + 110, y + 6),
-                          str(pet.get("name") or ""), font=_sans(16),
-                          fill=BONE)
-                y += 30
-            if (any(it.get("pct") is not None for it in items)
-                    and not any(it.get("score") is not None
-                                for it in items)):
-                draw.text((MARGIN, y + 6),
-                          "% = share of players who have the item by"
-                          " this KC. Green: dropped early. Red: dry.",
-                          font=_sans(13), fill=DIM)
+                draw.text((MARGIN + 128, yy), _e1_fit(
+                    str(pet.get("name") or ""), _sans(25),
+                    CONTENT_W - 128), font=_sans(25), fill=BONE)
+                yy += 38
+            if pct_legend:
+                draw.text((MARGIN, yy), _e1_fit(
+                    "% of players with it by this KC · green early, red dry",
+                    _sans(25), CONTENT_W), font=_sans(25), fill=DIM)
             return to_png(img)
         shown = items[:9]
         x = MARGIN
         for item in shown:
-            _paste_item_icon(img, draw, x + 26, 554, 52, item.get("icon"))
+            _paste_item_icon(img, draw, x + 30, strip_y + 30, 52,
+                             item.get("icon"))
             qty = item.get("qty") or 1
             if qty and int(qty) > 1:
-                text = "x{:,}".format(int(qty))
-                lf = _sans(15)
-                draw.text((x + 26 - draw.textlength(text, font=lf) / 2, 584),
-                          text, font=lf, fill=BONE)
-            x += 72
+                text, qc = _e1_qty(qty, 66)
+                lf = _sans(25, True)
+                draw.text((x + 30 - draw.textlength(text, font=lf) / 2,
+                           strip_y + 62), text, font=lf, fill=BONE)
+            x += 78
         if len(items) > len(shown):
-            draw.text((x + 4, 540), "+{} more".format(len(items) - len(shown)),
-                      font=_sans(19), fill=DIM)
-    else:
-        metric = str(data.get("metric") or "")
-        if metric:
-            draw.text((MARGIN, 564),
-                      "oathforsaken.cc/bosses/{}.html".format(
-                          metric.replace("_", "-")),
-                      font=_sans(21), fill=DIM)
+            draw.text((x + 4, strip_y + 16),
+                      "+{} more".format(len(items) - len(shown)),
+                      font=_sans(25), fill=DIM)
     return to_png(img)
+
+
+def _e1_prog_row(draw, y, label, val, pct, col, show_pct=True):
+    """One completion row: label left, value and percent right at the
+    row size, the bar directly under. Returns the next row's y."""
+    lf, vf, pf = _serif(25), _serif(25, True), _sans(25, True)
+    draw.text((MARGIN, y), label, font=lf, fill=DIM)
+    right = MARGIN + CONTENT_W
+    if show_pct:
+        ptxt = "{}%".format(pct)
+        right -= draw.textlength(ptxt, font=pf)
+        draw.text((right, y + 2), ptxt, font=pf, fill=col)
+        right -= 18
+    draw.text((right - draw.textlength(val, font=vf), y), val, font=vf,
+              fill=BONE)
+    track = (30, 38, 62)
+    draw.rectangle([MARGIN, y + 38, MARGIN + CONTENT_W, y + 50], fill=track)
+    if pct:
+        draw.rectangle([MARGIN, y + 38,
+                        MARGIN + int(CONTENT_W * pct / 100), y + 50],
+                       fill=col)
+    return y + 70
 
 
 def render_clog_total(data):
@@ -655,63 +846,49 @@ def render_clog_total(data):
     frac = obtained / total if total else 0
     tabs = (data.get("tabs") or [])[:5]
     one_away = (data.get("oneAway") or [])[:8]
-    bars_y = 486
-    away_y = bars_y + len(tabs) * 74 + 16
+    bars_y = 504
+    away_y = bars_y + len(tabs) * 70 + 8
     away_rows = (len(one_away) + 1) // 2
     if one_away:
-        height = away_y + 34 + away_rows * 50 + 26
+        height = away_y + 40 + away_rows * 56 + 30
     else:
-        height = bars_y + len(tabs) * 74 + 30
+        height = bars_y + len(tabs) * 70 + 20
     img, draw = base_canvas(height=height)
     big_name(img, draw, str(data["rsn"]), badge=_badge_img(data.get("badge")))
     subject(draw, "Collection log")
     draw.text((MARGIN, 316), "{:,} / {:,}".format(obtained, total),
               font=_serif(64, True), fill=BONE)
     if data.get("rank"):
-        tile(draw, MARGIN + CONTENT_W - 168, 300, 168, 100,
-             "#{:,}".format(int(data["rank"])), "Clan rank")
-    bar(draw, MARGIN, 402, CONTENT_W, frac, color=rarity_color(frac * 100))
-    draw.text((MARGIN, 434), "{:.1f}% complete".format(frac * 100),
-              font=_sans(22), fill=DIM)
-    track = (30, 38, 62)
+        laid, th = _e1_tile_plan([("#{:,}".format(int(data["rank"])),
+                                   "Clan rank", None)], 190)
+        _e1_tiles_draw(draw, MARGIN + CONTENT_W - 190, 298, 190, 0, laid, th)
+    bar(draw, MARGIN, 424, CONTENT_W, frac, color=rarity_color(frac * 100))
+    draw.text((MARGIN, 456), "{:.1f}% complete".format(frac * 100),
+              font=_sans(25), fill=DIM)
     y = bars_y
     for t in tabs:
         o, tt = int(t["obtained"]), int(t["total"])
         pct = int(round(100 * o / tt)) if tt else 0
-        col = rarity_color(pct)
-        draw.text((MARGIN, y), str(t["name"]), font=_serif(25), fill=DIM)
-        val = "{:,} / {:,}".format(o, tt)
-        vf = _serif(25, True)
-        tw = draw.textlength(val, font=vf)
-        draw.text((MARGIN + CONTENT_W - tw, y), val, font=vf, fill=BONE)
-        draw.rectangle([MARGIN, y + 36, MARGIN + CONTENT_W, y + 48], fill=track)
-        if pct:
-            draw.rectangle([MARGIN, y + 36,
-                            MARGIN + int(CONTENT_W * pct / 100), y + 48],
-                           fill=col)
-        pf = _sans(18, True)
-        ptxt = "{}%".format(pct)
-        pw = draw.textlength(ptxt, font=pf)
-        draw.text((MARGIN + CONTENT_W - pw, y + 50), ptxt, font=pf, fill=col)
-        y += 74
+        y = _e1_prog_row(draw, y, str(t["name"]), "{:,} / {:,}".format(o, tt),
+                         pct, rarity_color(pct))
     if one_away:
         odraw = _ID.Draw(img, "RGBA")
-        draw.text((MARGIN, away_y), "ONE ITEM AWAY", font=_sans(20, True), fill=DIM)
+        draw.text((MARGIN, away_y), "ONE ITEM AWAY", font=_sans(25, True),
+                  fill=DIM)
         chip_w = (CONTENT_W - 12) // 2
+        nf, ff = _serif(25), _serif(25)
         for i, p in enumerate(one_away):
             cx = MARGIN + (i % 2) * (chip_w + 12)
-            cy = away_y + 34 + (i // 2) * 50
-            odraw.rounded_rectangle([cx, cy, cx + chip_w, cy + 40], radius=8,
-                                    fill=PANEL + (255,), outline=LINE + (255,), width=1)
-            name = str(p["name"])
-            nf = _serif(21)
-            while draw.textlength(name, font=nf) > chip_w - 92 and nf.size > 14:
-                nf = _serif(nf.size - 1)
-            draw.text((cx + 12, cy + 9), name, font=nf, fill=BONE)
+            cy = away_y + 40 + (i // 2) * 56
+            odraw.rounded_rectangle([cx, cy, cx + chip_w, cy + 46], radius=8,
+                                    fill=PANEL + (255,), outline=LINE + (255,),
+                                    width=1)
             ftxt = "{:,}/{:,}".format(int(p["obtained"]), int(p["total"]))
-            ff = _serif(20)
             fw = draw.textlength(ftxt, font=ff)
-            draw.text((cx + chip_w - 12 - fw, cy + 10), ftxt, font=ff, fill=DIM)
+            name = _e1_fit(str(p["name"]), nf, chip_w - 36 - fw)
+            draw.text((cx + 12, cy + 8), name, font=nf, fill=BONE)
+            draw.text((cx + chip_w - 12 - fw, cy + 8), ftxt, font=ff,
+                      fill=DIM)
     return to_png(img)
 
 
@@ -719,10 +896,11 @@ def render_clog_page(data):
     from PIL import Image, ImageDraw
     items = (data.get("items") or [])[:250]
     per_row = 7
-    cell_w, cell_h = 148, 146
+    scored = any(it.get("score") is not None for it in items)
+    cell_w, cell_h = 148, (164 if scored else 120)
     grid_w = per_row * cell_w
     rows = max(1, (len(items) + per_row - 1) // per_row)
-    height = 330 + rows * cell_h + 36
+    height = 348 + rows * cell_h + 30
     img, draw = base_canvas(height=height, panel=False)
     big_name(img, draw, str(data["rsn"]), badge=_badge_img(data.get("badge")))
     subject(draw, str(data["page"]), y=210)
@@ -742,13 +920,13 @@ def render_clog_page(data):
     for idx, item in enumerate(items):
         col, row = idx % per_row, idx // per_row
         cx = grid_x + col * cell_w + cell_w // 2
-        cy = 330 + row * cell_h + 54
+        cy = 348 + row * cell_h + 54
         raw = item.get("icon")
         qty = int(item.get("qty") or 0)
         score = item.get("score")
         if score is not None:
             fill = _score_rgb(int(score))
-            odraw.rounded_rectangle([cx - 57, cy - 64, cx + 57, cy + 69],
+            odraw.rounded_rectangle([cx - 57, cy - 64, cx + 57, cy + 88],
                                     radius=10, fill=fill + (165,),
                                     outline=fill + (255,), width=3)
         if qty > 0:
@@ -788,18 +966,15 @@ def render_clog_page(data):
             draw.text((cx - draw.textlength(q, font=_serif(36, True)) / 2,
                        cy - 22), q, font=_serif(36, True), fill=DIM)
         if qty > 1:
-            label = "{:,}".format(qty)
-            lf = _sans(16, True)
-            col = ((255, 255, 0) if qty < 100000
-                   else (255, 255, 255) if qty < 10000000
-                   else (0, 255, 128))
-            draw.text((cx - 39, cy - 46), label, font=lf, fill=(0, 0, 0))
-            draw.text((cx - 40, cy - 47), label, font=lf, fill=col)
+            label, qcol = _e1_qty(qty, 92)
+            lf = _sans(25, True)
+            draw.text((cx - 45, cy - 49), label, font=lf, fill=(0, 0, 0))
+            draw.text((cx - 46, cy - 50), label, font=lf, fill=qcol)
         if score is not None:
             n = int(score)
             txt = "{}{}".format(n, _ordinal(n))
-            lf = _sans(16, True)
-            draw.text((cx - draw.textlength(txt, font=lf) / 2, cy + 52),
+            lf = _sans(25, True)
+            draw.text((cx - draw.textlength(txt, font=lf) / 2, cy + 54),
                       txt, font=lf, fill=_score_rgb(n, text=True))
     return to_png(img)
 
@@ -819,7 +994,7 @@ def render_leaderboard(data):
     pages = int(data.get("pages") or 1)
     page_size = int(data.get("pageSize") or max(1, len(rows)))
     gap_rows = sum(1 for r in rows if r.get("gap"))
-    height = 286 + len(rows) * 68 + gap_rows * 30 + (34 if pages > 1 else 0) + 26
+    height = 286 + len(rows) * 72 + gap_rows * 32 + (38 if pages > 1 else 0) + 26
     img, draw = base_canvas(height=height, panel=False)
     draw.text((MARGIN, 96), "Leaderboard", font=_display(66), fill=BONE)
     title = str(data.get("title") or "")
@@ -855,10 +1030,10 @@ def render_leaderboard(data):
                 img.paste(icon, (nx, y + 3), icon)
                 nx += icon.width + 10
         name = str(r.get("name") or "")
-        draw.text((nx, y), name, font=_serif(32), fill=ncol)
+        draw.text((nx, y - 2), name, font=_serif(37), fill=ncol)
         if mine:
-            tx = nx + draw.textlength(name, font=_serif(32)) + 16
-            draw.text((tx, y + 5), "you", font=_serif(26), fill=DIM)
+            tx = nx + draw.textlength(name, font=_serif(37)) + 16
+            draw.text((tx, y + 6), "you", font=_serif(26), fill=DIM)
         val = str(r.get("valueText") or "")
         vx = W - MARGIN - draw.textlength(val, font=_serif(32, True))
         draw.text((vx, y), val, font=_serif(32, True), fill=ncol)
@@ -871,16 +1046,16 @@ def render_leaderboard(data):
             draw.text((vx - 26 - draw.textlength(lv, font=_serif(32, True)), y),
                       lv, font=_serif(32, True), fill=RED_HI)
         _frac = float(r.get("frac") or 0)
-        bar(draw, 150, y + 44, W - MARGIN - 150, _frac, h=10,
+        bar(draw, 150, y + 48, W - MARGIN - 150, _frac, h=10,
             color=rarity_color(_frac * 100))
-        y += 68
+        y += 72
         if r.get("gap"):
-            draw.text((150, y - 8), str(r["gap"]), font=_serif(24), fill=DIM)
-            y += 30
+            draw.text((150, y - 8), str(r["gap"]), font=_serif(25), fill=DIM)
+            y += 32
     if pages > 1:
         foot = "Page {} of {}".format(page + 1, pages)
-        draw.text(((W - draw.textlength(foot, font=_serif(24))) / 2, height - 40),
-                  foot, font=_serif(24), fill=DIM)
+        draw.text(((W - draw.textlength(foot, font=_serif(25))) / 2, height - 40),
+                  foot, font=_serif(25), fill=DIM)
     return to_png(img)
 
 
@@ -889,7 +1064,7 @@ def render_pb_notice(data):
     big_name(img, draw, str(data["rsn"]), badge=_badge_img(data.get("badge")))
     subject(draw, "Personal bests", y=210)
     draw.text((MARGIN, 306), "This feature works when our clan plugin is live.",
-              font=_serif(27), fill=BONE)
+              font=_serif(30), fill=BONE)
     return to_png(img)
 
 
@@ -1047,10 +1222,45 @@ def fmt_date(iso):
         return None
 
 
+def _e2_tile(draw, x, y, w, h, value, label, sub=None):
+    """Stat tile at the card floor: value large, label and the
+    optional sub line (a (text, bold-text) pair) at 25px."""
+    draw.rectangle([x, y, x + w, y + h], fill=PANEL, outline=LINE)
+    draw.rectangle([x, y, x + w, y + 4], fill=RED)
+    vs = 44
+    while vs > 24 and draw.textlength(value, font=_serif(vs, True)) > w - 16:
+        vs -= 2
+    vf = _serif(vs, True)
+    off = 0 if sub else max(0, (h - 112) // 2)
+    draw.text((x + (w - draw.textlength(value, font=vf)) / 2, y + 12 + off),
+              value, font=vf, fill=BONE)
+    lf = _sans(25)
+    lab = label.upper()
+    ly = y + 12 + 54 + off
+    draw.text((x + (w - draw.textlength(lab, font=lf)) / 2, ly),
+              lab, font=lf, fill=DIM)
+    if sub:
+        sa, sb = sub
+        fa, fb = _sans(25), _sans(25, True)
+        sw = draw.textlength(sa, font=fa) + draw.textlength(sb, font=fb)
+        sx = x + (w - sw) / 2
+        draw.text((sx, ly + 32), sa, font=fa, fill=DIM)
+        draw.text((sx + draw.textlength(sa, font=fa), ly + 32), sb,
+                  font=fb, fill=BONE)
+
+
 def render_pb(data):
-    img, draw = base_canvas()
+    rows_all = data.get("rows") or []
+    single = data.get("mode") == "single"
+    n_rows = 0 if single else len(rows_all[:8])
+    extra = 0 if single else len(rows_all) - n_rows
+    if single:
+        height = 664
+    else:
+        height = max(H, 306 + n_rows * 46 + (40 if extra > 0 else 0) + 52)
+    img, draw = base_canvas(height=height)
     big_name(img, draw, str(data["rsn"]), badge=_badge_img(data.get("badge")))
-    if data.get("mode") == "single":
+    if single:
         subject(draw, str(data.get("boss") or "Personal best"))
         draw.text((MARGIN, 316), str(data.get("time") or "-"),
                   font=_serif(84, True), fill=BONE)
@@ -1063,28 +1273,35 @@ def render_pb(data):
         if tiles:
             tw = (CONTENT_W - (len(tiles) - 1) * 14) // len(tiles)
             for i, (value, label) in enumerate(tiles):
-                tile(draw, MARGIN + i * (tw + 14), 448, tw, 104, value, label)
-        draw.text((MARGIN, 574), "Member-reported, synced by the clan plugin.",
-                  font=_sans(20), fill=DIM)
+                _e2_tile(draw, MARGIN + i * (tw + 14), 448, tw, 112, value,
+                         label)
+        draw.text((MARGIN, 596), "Member-reported, synced by the clan plugin.",
+                  font=_sans(25), fill=DIM)
     else:
         subject(draw, "Personal bests")
-        rows = (data.get("rows") or [])[:8]
+        rows = rows_all[:8]
         y = 306
-        for r in rows:
+        for idx, r in enumerate(rows):
             name = str(r.get("boss") or "")
-            while draw.textlength(name, font=_serif(29)) > 430 and len(name) > 4:
-                name = name[:-1]
-            draw.text((MARGIN, y), name, font=_serif(29), fill=BONE)
             val = str(r.get("time") or "-")
-            draw.text((740 - draw.textlength(val, font=_serif(29, True)), y),
-                      val, font=_serif(29, True), fill=BONE)
-            y += 40
-        extra = len(data.get("rows") or []) - len(rows)
+            vf = _serif(32, True)
+            nf = _serif(32)
+            lim = CONTENT_W - draw.textlength(val, font=vf) - 24
+            while draw.textlength(name, font=nf) > lim and len(name) > 4:
+                name = name[:-1]
+            draw.text((MARGIN, y), name, font=nf, fill=BONE)
+            draw.text((MARGIN + CONTENT_W - draw.textlength(val, font=vf), y),
+                      val, font=vf, fill=BONE)
+            if idx < len(rows) - 1:
+                draw.line([MARGIN, y + 43, MARGIN + CONTENT_W, y + 43],
+                          fill=(42, 51, 80), width=1)
+            y += 46
         if extra > 0:
-            draw.text((MARGIN, y + 4), "+{} more".format(extra),
-                      font=_sans(20), fill=DIM)
-        draw.text((MARGIN, 574), "Member-reported, synced by the clan plugin.",
-                  font=_sans(20), fill=DIM)
+            draw.text((MARGIN, y + 2), "+{} more".format(extra),
+                      font=_sans(25), fill=DIM)
+            y += 40
+        draw.text((MARGIN, y + 8), "Member-reported, synced by the clan plugin.",
+                  font=_sans(25), fill=DIM)
     return to_png(img)
 
 
@@ -1092,18 +1309,32 @@ GOLD = (201, 168, 106)
 
 
 def render_skills(data):
-    """Full-width card (no mascot panel): the 24-skill grid needs the
-    room. Header carries the totals; each cell is name, level, XP,
-    with 99s picked out in gold. When the player has skilling boss
-    KC, a strip of those counts runs under the grid and the card
-    grows taller to fit it."""
+    """Full-width card (no mascot panel). Header carries the totals;
+    the 24 skills run as a 4-column grid of wide cells, each with
+    the icon, name and level on one line and the XP under it, all at
+    the 25px floor. 99s are picked out in gold. Skilling boss KC
+    runs below the grid in two columns."""
     bosses = [b for b in (data.get("skillingBosses") or [])
               if isinstance(b.get("kc"), (int, float)) and b["kc"] > 0]
-    height = 724 if bosses else H
-    img, draw = base_canvas(height=height, panel=False)
+    skills = (data.get("skills") or [])[:24]
+    cols, gap = 4, 10
+    cell_w = (W - 2 * MARGIN - (cols - 1) * gap) // cols
+    cell_h = 86
+    grid_y = 256
+    rows_n = (len(skills) + cols - 1) // cols
+    grid_end = grid_y + rows_n * (cell_h + gap) - gap
+    bcols = 2
+    brow_h = 60
+    b_rows = (len(bosses) + bcols - 1) // bcols
+    height = grid_end + 24
+    if bosses:
+        height += 40 + b_rows * (brow_h + gap) - gap + 24
+    else:
+        height += 8
+    img, draw = base_canvas(height=max(height, 400), panel=False)
     name = str(data["rsn"])
     size = 72
-    while size > 36 and draw.textlength(name, font=_display(size)) > 560:
+    while size > 36 and draw.textlength(name, font=_display(size)) > 520:
         size -= 4
     draw.text((MARGIN, 92), name, font=_display(size), fill=BONE)
     _skb = _badge_img(data.get("badge"))
@@ -1117,7 +1348,6 @@ def render_skills(data):
         ("{:,}".format(int(data.get("totalXp") or 0)), "Total XP"),
         ("{:,}".format(int(data.get("combat") or 0)), "Combat"),
     ]
-    # Summary tiles sit right of the name, right-aligned as a group.
     tw = 218
     total_w = 3 * tw + 2 * 12
     sx = W - MARGIN - total_w
@@ -1125,58 +1355,57 @@ def render_skills(data):
         sub = None
         if i == 1 and data.get("rank"):
             sub = ("CLAN RANK ", "#{:,}".format(int(data["rank"])))
-        tile(draw, sx + i * (tw + 12), 92, tw, 104, value, label, sub)
-    skills = data.get("skills") or []
-    cols, gap = 8, 10
-    cell_w = (W - 2 * MARGIN - (cols - 1) * gap) // cols
-    cell_h = 118
-    grid_y = 232
-    for idx, sk in enumerate(skills[:24]):
+        _e2_tile(draw, sx + i * (tw + 12), 80, tw, 148 if data.get("rank") else 112,
+                 value, label, sub)
+    for idx, sk in enumerate(skills):
         col, row = idx % cols, idx // cols
         x = MARGIN + col * (cell_w + gap)
         y = grid_y + row * (cell_h + gap)
         draw.rectangle([x, y, x + cell_w, y + cell_h], fill=PANEL, outline=LINE)
-        label = str(sk.get("name") or "").upper()
-        lf = _sans(13)
-        while draw.textlength(label, font=lf) > cell_w - 8 and lf.size > 9:
-            lf = _sans(lf.size - 1)
-        draw.text((x + (cell_w - draw.textlength(label, font=lf)) / 2, y + 8),
-                  label, font=lf, fill=DIM)
-        icon = skill_icon(sk.get("key"), 30)
-        if icon is not None:
-            img.paste(icon, (int(x + (cell_w - 30) / 2), y + 26), icon)
         level = sk.get("level")
         val = "{:,}".format(int(level)) if isinstance(level, (int, float)) else "-"
-        vf = _serif(32, True)
-        draw.text((x + (cell_w - draw.textlength(val, font=vf)) / 2, y + 58),
-                  val, font=vf, fill=GOLD if level == 99 else BONE)
+        vf = _serif(40, True)
+        vw = draw.textlength(val, font=vf)
+        draw.text((x + cell_w - 14 - vw, y + 8), val, font=vf,
+                  fill=GOLD if level == 99 else BONE)
+        icon = skill_icon(sk.get("key"), 30)
+        if icon is not None:
+            img.paste(icon, (x + 12, y + 14), icon)
+        label = str(sk.get("name") or "").title()
+        lf = _sans(25)
+        lim = cell_w - 14 - vw - 58 - 8
+        while draw.textlength(label, font=lf) > lim and lf.size > 25:
+            lf = _sans(lf.size - 1)
+        draw.text((x + 52, y + 12), label, font=lf, fill=DIM)
         xp = sk.get("xp")
         if isinstance(xp, (int, float)):
-            text = "{:,} xp".format(int(xp))
-            xf = _sans(12)
-            draw.text((x + (cell_w - draw.textlength(text, font=xf)) / 2,
-                       y + cell_h - 20), text, font=xf, fill=DIM)
+            draw.text((x + 14, y + cell_h - 34), "{:,} xp".format(int(xp)),
+                      font=_sans(25), fill=DIM)
     if bosses:
-        draw.text((MARGIN, 622), "SKILLING BOSSES", font=_sans(15, True),
+        by = grid_end + 24
+        draw.text((MARGIN, by), "SKILLING BOSSES", font=_sans(25, True),
                   fill=DIM)
-        bw = (W - 2 * MARGIN - (len(bosses) - 1) * gap) // len(bosses)
+        by += 40
+        bw = (W - 2 * MARGIN - (bcols - 1) * gap) // bcols
         for i, b in enumerate(bosses):
-            x = MARGIN + i * (bw + gap)
-            draw.rectangle([x, 646, x + bw, 646 + 58], fill=PANEL, outline=LINE)
+            x = MARGIN + (i % bcols) * (bw + gap)
+            y = by + (i // bcols) * (brow_h + gap)
+            draw.rectangle([x, y, x + bw, y + brow_h], fill=PANEL, outline=LINE)
             icon = boss_icon(b.get("key"), 30)
             label_x = x + 14
             if icon is not None:
-                img.paste(icon, (x + 12, 646 + 14), icon)
+                img.paste(icon, (x + 12, y + 15), icon)
                 label_x = x + 52
-            label = str(b.get("name") or "").upper()
-            lf = _sans(13)
-            while draw.textlength(label, font=lf) > bw - (label_x - x) - 76 and lf.size > 9:
-                lf = _sans(lf.size - 1)
-            draw.text((label_x, 646 + 20), label, font=lf, fill=DIM)
             val = "{:,}".format(int(b["kc"]))
-            vf = _serif(26, True)
-            draw.text((x + bw - 14 - draw.textlength(val, font=vf), 646 + 14),
-                      val, font=vf, fill=BONE)
+            vf = _serif(34, True)
+            vw = draw.textlength(val, font=vf)
+            draw.text((x + bw - 14 - vw, y + 10), val, font=vf, fill=BONE)
+            label = str(b.get("name") or "")
+            lf = _sans(25)
+            while (draw.textlength(label, font=lf)
+                   > bw - (label_x - x) - vw - 28 and len(label) > 4):
+                label = label[:-1]
+            draw.text((label_x, y + 16), label, font=lf, fill=DIM)
     return to_png(img)
 
 
@@ -1219,51 +1448,190 @@ def _win_triangle(draw, x, cy, pointing, s=1.0):
         draw.polygon([(x, cy - h), (x, cy + h), (x - w, cy)], fill=GOLD)
 
 
+def _E3_names(img, draw, data, y, size=66):
+    """Versus header shared by the compare cards: both person names
+    in the display face, the biggest and brightest thing on the card,
+    game-mode badges beside them, a red VS between."""
+    a_name = str(data["a"]["rsn"])
+    b_name = str(data["b"]["rsn"])
+    fa = _shrink(a_name, _display, size, 420)
+    fb = _shrink(b_name, _display, size, 420)
+    draw.text((MARGIN, y), a_name, font=fa, fill=BONE)
+    bw = draw.textlength(b_name, font=fb)
+    draw.text((W - MARGIN - bw, y), b_name, font=fb, fill=BONE)
+    bh = int(size * 0.8)
+    by = y + int(size * 0.2)
+    ab = _badge_img((data.get("a") or {}).get("badge"))
+    if ab is not None:
+        _paste_badge(img, ab, MARGIN + draw.textlength(a_name, font=fa) + 14, by, bh)
+    bb = _badge_img((data.get("b") or {}).get("badge"))
+    if bb is not None:
+        wpx = round(bb.width * (bh / bb.height))
+        _paste_badge(img, bb, W - MARGIN - bw - wpx - 14, by, bh)
+    vf = _sans(34, True)
+    draw.text(((W - draw.textlength("VS", font=vf)) / 2, y + int(size * 0.3)),
+              "VS", font=vf, fill=RED_HI)
+    return y + int(size * 1.2)
+
+
+def _E3_strip_geom(items, width):
+    n = len(items)
+    per = min(10, max(n, 1))
+    scored = any(it.get("score") is not None or it.get("pct") is not None
+                 for it in items)
+    cell = min(120.0 if scored else 92.0, width / per)
+    pitch = 112 if scored else 78
+    return per, cell, pitch
+
+
+def _E3_strip(img, draw, x, y, items, width=W - 2 * MARGIN):
+    """Icon strip for the compare cards: owned items on a log plate,
+    missing ones as dark silhouettes, the luck score (or percent) under
+    each at the 25px floor in a tinted box. Rows fill the card width.
+    Returns the y below the strip."""
+    per, cell, pitch = _E3_strip_geom(items, width)
+    odraw = _ID.Draw(img, "RGBA")
+    yy = y
+    for start in range(0, len(items), per):
+        for i, item in enumerate(items[start:start + per]):
+            cx = x + cell * i + cell / 2
+            has = bool(item.get("has"))
+            score = item.get("score")
+            pw, ph = 80, 58
+            px, py = int(cx - pw / 2), yy + 8
+            if score is not None:
+                fill = _score_rgb(score)
+                x0, x1 = int(cx - cell / 2 + 3), int(cx + cell / 2 - 3)
+                odraw.rounded_rectangle([x0, yy + 2, x1, yy + pitch - 8],
+                                        radius=9, fill=fill + (165,))
+                odraw.rounded_rectangle([x0, yy + 2, x1, yy + pitch - 8],
+                                        radius=9, outline=fill + (255,), width=3)
+            if has:
+                odraw.rounded_rectangle([px, py, px + pw, py + ph], radius=6,
+                                        fill=PLATE + (255,),
+                                        outline=OWNED_EDGE + (255,), width=2)
+                _paste_item_icon(img, draw, int(cx), py + ph // 2, 44,
+                                 item.get("icon"))
+            else:
+                odraw.rounded_rectangle([px, py, px + pw, py + ph], radius=6,
+                                        fill=DARK_PLATE + (255,),
+                                        outline=DARK_EDGE + (255,), width=1)
+                dim = _dim_icon(item.get("icon"), 44)
+                if dim is not None:
+                    img.paste(dim, (int(cx - 22), py + ph // 2 - 22), dim)
+            qty = item.get("qty") or 0
+            if has and int(qty) > 1:
+                q = "{:,}".format(int(qty))
+                qf = _sans(25, True)
+                col = ((255, 255, 0) if int(qty) < 100000
+                       else (255, 255, 255) if int(qty) < 10000000
+                       else (0, 255, 128))
+                draw.text((px + 7, py + 1), q, font=qf, fill=(0, 0, 0))
+                draw.text((px + 5, py - 1), q, font=qf, fill=col)
+            label = None
+            if score is not None:
+                n = int(score)
+                label, lcol = "{}{}".format(n, _ordinal(n)), _score_rgb(score, text=True)
+            elif item.get("pct") is not None:
+                pct = item["pct"]
+                label = "{}%".format(int(pct))
+                lcol = (LUCK_GREEN if has and pct < 50
+                        else RED_HI if (not has and pct >= 75)
+                        else BONE if has else DIM)
+            if label:
+                lf = _sans(25, True)
+                draw.text((int(cx - draw.textlength(label, font=lf) / 2), yy + 68),
+                          label, font=lf, fill=lcol)
+        yy += pitch
+    return yy
+
+
+def _E3_luck(draw, x, y, luck, width):
+    """'Luck: word · Driest item: ...' at row size; the tail drops to
+    its own line when it will not fit beside the word. Returns the
+    y below."""
+    word = str(luck.get("word") or "")
+    wcol = (LUCK_GREEN if word == "lucky"
+            else RED_HI if word in ("dry", "unlucky") else BONE)
+    hf, wf, tf = _sans(25), _sans(25, True), _sans(25)
+    draw.text((x, y), "Luck: ", font=hf, fill=DIM)
+    wx = x + draw.textlength("Luck: ", font=hf)
+    draw.text((wx, y), word, font=wf, fill=wcol)
+    y2 = y + 34
+    dry = luck.get("dry")
+    if dry:
+        sep = "   ·   "
+        tail = "Driest item: {}".format(dry)
+        ex = wx + draw.textlength(word, font=wf)
+        if ex + draw.textlength(sep + tail, font=tf) - x <= width:
+            draw.text((ex, y), sep, font=tf, fill=DIM)
+            draw.text((ex + draw.textlength(sep, font=tf), y), tail, font=tf, fill=DIM)
+        else:
+            draw.text((x, y + 34), tail, font=tf, fill=DIM)
+            y2 += 34
+    return y2
+
+
+def _E3_pets(img, draw, x, y, pets, width):
+    """PET row: label, then each pet's icon and name (gold when owned),
+    wrapping at the card width. Returns the y below."""
+    lf, pf = _sans(25, True), _sans(25)
+    draw.text((x, y), "PET", font=lf, fill=DIM)
+    cx = x + draw.textlength("PET", font=lf) + 22
+    for pet in pets:
+        nm = str(pet.get("name") or "")
+        need = (36 if pet.get("icon") else 0) + draw.textlength(nm, font=pf)
+        if cx + need > x + width and cx > x + 100:
+            y += 40
+            cx = x
+        if pet.get("icon"):
+            _paste_item_icon(img, draw, int(cx + 15), y + 16, 32, pet["icon"])
+            cx += 36
+        draw.text((cx, y), nm, font=pf, fill=GOLD if pet.get("has") else DIM)
+        cx += draw.textlength(nm, font=pf) + 30
+    return y + 40
+
+
 def render_compare(data):
     """Versus card: two names, metric rows, the winner of each
     row in gold with a triangle beside it and the losing value
     dimmed, and a tally line. Rows arrive pre-formatted from
     the bot: [{label, aText, bText, winner: a|b|tie}]."""
     rows = data.get("rows") or []
-    height = 218 + len(rows) * 62 + 96
+    tally = str(data.get("tally") or "")
+    pitch = 68
+    y0 = 214
+    height = y0 + len(rows) * pitch + (68 if tally else 16) + 14
     img, draw = base_canvas(height=height, panel=False)
-    a_name = str(data["a"]["rsn"])
-    b_name = str(data["b"]["rsn"])
-    fa = _shrink(a_name, _display, 54, 470)
-    fb = _shrink(b_name, _display, 54, 470)
-    draw.text((MARGIN, 96), a_name, font=fa, fill=BONE)
-    bw = draw.textlength(b_name, font=fb)
-    draw.text((W - MARGIN - bw, 96), b_name, font=fb, fill=BONE)
-    _cmp_name_badges(img, draw, a_name, fa, b_name, fb, data, 96)
-    vs = "VS"
-    vf = _sans(26, True)
-    draw.text(((W - draw.textlength(vs, font=vf)) / 2, 116), vs, font=vf,
-              fill=RED_HI)
-    y = 218
+    _E3_names(img, draw, data, 100)
+    ca, cb = 470, 730
+    y = y0
     for row in rows:
         label = str(row.get("label") or "").upper()
-        lf = _sans(15, True)
-        draw.text(((W - draw.textlength(label, font=lf)) / 2, y + 8),
+        lf = _sans(25, True)
+        if draw.textlength(label, font=lf) > cb - ca - 16:
+            lf = _sans(25)
+        draw.text(((W - draw.textlength(label, font=lf)) / 2, y + 9),
                   label, font=lf, fill=DIM)
         winner = row.get("winner")
-        vf2 = _serif(30, True)
+        vf2 = _serif(36, True)
         a_text, b_text = str(row.get("aText") or "-"), str(row.get("bText") or "-")
         a_fill = GOLD if winner == "a" else (FAINT if winner == "b" else BONE)
         b_fill = GOLD if winner == "b" else (FAINT if winner == "a" else BONE)
         a_w = draw.textlength(a_text, font=vf2)
-        draw.text((500 - a_w, y), a_text, font=vf2, fill=a_fill)
-        draw.text((700, y), b_text, font=vf2, fill=b_fill)
+        draw.text((ca - a_w, y), a_text, font=vf2, fill=a_fill)
+        draw.text((cb, y), b_text, font=vf2, fill=b_fill)
         if winner == "a":
-            _win_triangle(draw, 500 - a_w - 27, y + 17, "right")
+            _win_triangle(draw, ca - a_w - 28, y + 22, "right", 1.1)
         elif winner == "b":
-            _win_triangle(draw, 700 + draw.textlength(b_text, font=vf2) + 27, y + 17, "left")
-        y += 62
+            _win_triangle(draw, cb + draw.textlength(b_text, font=vf2) + 28,
+                          y + 22, "left", 1.1)
+        y += pitch
         if row is not rows[-1]:
             draw.line([MARGIN, y - 14, W - MARGIN, y - 14], fill=LINE)
-    tally = str(data.get("tally") or "")
     if tally:
-        tf = _sans(19, True)
-        draw.text(((W - draw.textlength(tally, font=tf)) / 2, y + 16),
+        tf = _sans(30, True)
+        draw.text(((W - draw.textlength(tally, font=tf)) / 2, y + 6),
                   tally, font=tf, fill=BONE)
     return to_png(img)
 
@@ -1421,110 +1789,93 @@ def render_compare_boss(data):
     gold, and the gap as the fact line. Each side may carry a clog
     strip ({obtained, total, items}) and a luck line ({word, dry});
     the card grows to fit them."""
-    def strip_h(p):
-        clog = p.get("clog")
-        if not clog:
-            return 0
-        n = len(clog.get("items") or [])
-        return (24 + ((n + 9) // 10) * 92) if n else 0
+    CW = W - 2 * MARGIN
 
-    def extra(p):
-        return (strip_h(p) + (30 if p.get("luck") else 0)
-                + (26 if p.get("cols") else 0)
-                + (30 if p.get("pets") else 0))
+    def build(height):
+        img, draw = base_canvas(height=height, panel=False)
+        icon = boss_icon(data.get("metric"), 96)
+        if icon is not None:
+            img.paste(icon, (W - MARGIN - 96, 108), icon)
+        draw.text((MARGIN, 114), "HEAD TO HEAD", font=_sans(25, True), fill=DIM)
+        boss = str(data["boss"])
+        size = 60
+        while size > 30 and draw.textlength(boss, font=_display(size)) > CW - 130:
+            size -= 2
+        draw.text((MARGIN, 146), boss, font=_display(size), fill=RED_HI)
+        y = 244
+        for n, side in enumerate(("a", "b")):
+            p = data[side]
+            name = str(p["rsn"])
+            nf = _shrink(name, _display, 56, 620)
+            leader = data.get("leader") == side
+            draw.text((MARGIN, y), name, font=nf, fill=BONE)
+            _bb = _badge_img(p.get("badge"))
+            if _bb is not None:
+                _paste_badge(img, _bb, MARGIN + draw.textlength(name, font=nf) + 14,
+                             y + 12, 44)
+            kc = p.get("kc")
+            val = "{:,}".format(int(kc)) if isinstance(kc, (int, float)) else "-"
+            vf = _serif(46, True)
+            vw = draw.textlength(val, font=vf)
+            draw.text((W - MARGIN - vw, y + 8), val, font=vf,
+                      fill=GOLD if leader else BONE)
+            if leader:
+                _win_triangle(draw, W - MARGIN - vw - 28, y + 34, "right", 1.3)
+            y += 76
+            rank = p.get("rank")
+            cols = p.get("cols")
+            if isinstance(rank, int):
+                draw.text((MARGIN, y), "Clan rank #{}".format(rank),
+                          font=_sans(25), fill=DIM)
+            if cols:
+                parts = []
+                for c in cols:
+                    v = c.get("kc")
+                    cv = "{:,}".format(int(v)) if isinstance(v, (int, float)) else "-"
+                    parts.append("{} {}".format(str(c.get("label") or "").upper(), cv))
+                ct = "  ·  ".join(parts)
+                cf = _sans(25, True)
+                draw.text((W - MARGIN - draw.textlength(ct, font=cf), y), ct,
+                          font=cf, fill=DIM)
+            if isinstance(rank, int) or cols:
+                y += 42
+            clog = p.get("clog")
+            if clog:
+                draw.text((MARGIN, y), "COLLECTION LOG {:,} / {:,}".format(
+                    int(clog.get("obtained") or 0), int(clog.get("total") or 0)),
+                    font=_sans(25, True), fill=DIM)
+                y += 38
+                y = _E3_strip(img, draw, MARGIN, y, clog.get("items") or [], CW)
+                y += 4
+            if p.get("luck"):
+                y = _E3_luck(draw, MARGIN, y, p["luck"], CW)
+                y += 4
+            if p.get("pets"):
+                y = _E3_pets(img, draw, MARGIN, y, p["pets"], CW)
+            if n == 0:
+                y += 6
+                draw.line([MARGIN, y, W - MARGIN, y], fill=LINE)
+                y += 26
+        items_all = [it for s in ("a", "b")
+                     for it in ((data[s].get("clog") or {}).get("items") or [])]
+        if (any(it.get("pct") is not None for it in items_all)
+                and not any(it.get("score") is not None for it in items_all)):
+            y += 6
+            lg = ["% = share of players who have the item by this KC.",
+                  "Green: dropped early.  Red: dry."]
+            for ln in lg:
+                draw.text((MARGIN, y), ln, font=_sans(25), fill=DIM)
+                y += 34
+        note = str(data.get("note") or "")
+        if note:
+            y += 14
+            draw.text((MARGIN, y), note, font=_sans(30, True), fill=BONE)
+            y += 40
+        return to_png(img), y
 
-    any_pct = any(
-        it.get("pct") is not None
-        for side in ("a", "b")
-        for it in ((data[side].get("clog") or {}).get("items") or []))
-    any_score = any(
-        it.get("score") is not None
-        for side in ("a", "b")
-        for it in ((data[side].get("clog") or {}).get("items") or []))
-    height = max(H, 340 + 96 * 2 + extra(data["a"]) + extra(data["b"])
-                 + 98 + (26 if (any_pct and not any_score) else 0))
-    img, draw = base_canvas(height=height)
-    icon = boss_icon(data.get("metric"), 96)
-    if icon is not None:
-        img.paste(icon, (MARGIN + CONTENT_W - 96, 96), icon)
-    boss = str(data["boss"])
-    size = 64
-    while size > 30 and draw.textlength(boss, font=_display(size)) > 660:
-        size -= 2
-    draw.text((MARGIN, 236), boss, font=_display(size), fill=BONE)
-    draw.text((MARGIN, 168), "HEAD TO HEAD", font=_sans(15, True),
-              fill=RED_HI)
-    y = 340
-    for side in ("a", "b"):
-        p = data[side]
-        name = str(p["rsn"])
-        nf = _shrink(name, lambda s: _serif(s, True), 36, 380)
-        leader = data.get("leader") == side
-        draw.text((MARGIN, y), name, font=nf,
-                  fill=GOLD if leader else BONE)
-        _bb = _badge_img(p.get("badge"))
-        if _bb is not None:
-            _paste_badge(img, _bb, MARGIN + draw.textlength(name, font=nf) + 12, y + 1, 34)
-        kc = p.get("kc")
-        val = "{:,}".format(int(kc)) if isinstance(kc, (int, float)) else "-"
-        vf = _serif(38, True)
-        draw.text(((MARGIN + CONTENT_W) - draw.textlength(val, font=vf), y - 2), val,
-                  font=vf, fill=GOLD if leader else BONE)
-        rank = p.get("rank")
-        if isinstance(rank, int):
-            draw.text((MARGIN, y + 48), "Clan rank #{}".format(rank),
-                      font=_sans(15), fill=DIM)
-        cols = p.get("cols")
-        if cols:
-            parts = []
-            for c in cols:
-                v = c.get("kc")
-                val = "{:,}".format(int(v)) if isinstance(v, (int, float)) else "-"
-                parts.append("{} {}".format(str(c.get("label") or "").upper(), val))
-            draw.text((MARGIN, y + 72), " · ".join(parts),
-                      font=_sans(16, True), fill=DIM)
-        yy = y + 78 + (26 if cols else 0)
-        clog = p.get("clog")
-        if clog:
-            draw.text((MARGIN, yy), "COLLECTION LOG {:,} / {:,}".format(
-                int(clog.get("obtained") or 0), int(clog.get("total") or 0)),
-                font=_sans(15, True), fill=DIM)
-            yy = _full_strip(img, draw, MARGIN, yy + 24,
-                             clog.get("items") or [])
-        if p.get("luck"):
-            _luck_line(draw, MARGIN, yy + 4, p["luck"])
-            yy += 30
-        pets = p.get("pets")
-        if pets:
-            draw.text((MARGIN, yy + 5), "PET", font=_sans(14, True), fill=DIM)
-            x = MARGIN + 48
-            pf = _sans(15)
-            for pet in pets:
-                if pet.get("icon"):
-                    _paste_item_icon(img, draw, x + 14, yy + 15, 28,
-                                     pet["icon"])
-                nx = x + 34
-                nm = str(pet.get("name") or "")
-                has = bool(pet.get("has"))
-                draw.text((nx, yy + 5), nm, font=pf,
-                          fill=GOLD if has else DIM)
-                name_w = draw.textlength(nm, font=pf)
-                x = nx + name_w + 30
-            yy += 30
-        y += 96 + extra(p)
-    if any_pct and not any_score:
-        draw.text((MARGIN, y + 2),
-                  "% = share of players who have the item by this KC."
-                  "  Green: dropped early.  Red: dry.",
-                  font=_sans(13), fill=DIM)
-        y += 26
-    note = str(data.get("note") or "")
-    note_y = 556 if height == H else y + 12
-    if note:
-        draw.text((MARGIN, note_y), note, font=_sans(17), fill=DIM)
-    draw.text((MARGIN, note_y + 36), "oathforsaken.cc/bosses", font=_sans(14),
-              fill=DIM)
-    return to_png(img)
+    _, end = build(3000)
+    png, _ = build(end + 24)
+    return png
 
 
 def render_compare_boss_base(data):
@@ -1533,25 +1884,23 @@ def render_compare_boss_base(data):
     pair's top bosses by combined KC."""
     rows = data.get("rows") or []
     top = data.get("top") or []
-    height = 326 + len(rows) * 48 + 30 + 34 + len(top) * 54 + 58
-    img, draw = base_canvas(height=height)
-    draw.text((MARGIN, 168), "HEAD TO HEAD", font=_sans(15, True),
-              fill=RED_HI)
-    draw.text((MARGIN, 196), "Bosses", font=_display(64), fill=BONE)
-    a_col = MARGIN + CONTENT_W - 260
-    b_col = MARGIN + CONTENT_W
-    hf = _sans(14, True)
+    CW = W - 2 * MARGIN
+    height = 318 + len(rows) * 54 + 52 + (46 if top else 0) + len(top) * 58 + 36
+    img, draw = base_canvas(height=height, panel=False)
+    draw.text((MARGIN, 114), "HEAD TO HEAD", font=_sans(25, True), fill=DIM)
+    draw.text((MARGIN, 144), "Bosses", font=_display(60), fill=RED_HI)
+    a_col = W - MARGIN - 330
+    b_col = W - MARGIN
     for rsn, right in ((str(data["a"]["rsn"]), a_col),
                        (str(data["b"]["rsn"]), b_col)):
-        f = _shrink(rsn, lambda s: _sans(s, True), 14, 170)
-        draw.text((right - draw.textlength(rsn, font=f), 292), rsn,
-                  font=f, fill=DIM)
-    y = 326
-    lf = _sans(19)
-    vf = _serif(32, True)
-    for row in rows:
-        draw.text((MARGIN, y + 4), str(row.get("label") or ""), font=lf,
-                  fill=BONE)
+        f = _shrink(rsn, _display, 44, 310)
+        draw.text((right - draw.textlength(rsn, font=f), 228), rsn,
+                  font=f, fill=BONE)
+    y = 304
+    lf = _sans(28)
+    vf = _serif(36, True)
+
+    def vals(row, y):
         winner = row.get("winner")
         for text, right, side in ((str(row.get("aText") or "-"), a_col, "a"),
                                   (str(row.get("bText") or "-"), b_col, "b")):
@@ -1559,29 +1908,22 @@ def render_compare_boss_base(data):
             fill = GOLD if winner == side else (FAINT if winner in ("a", "b") else BONE)
             draw.text((right - tw, y), text, font=vf, fill=fill)
             if winner == side:
-                _win_triangle(draw, right - tw - 25, y + 19, "right")
-        y += 48
-    y += 8
-    draw.line([MARGIN, y, MARGIN + CONTENT_W, y], fill=LINE)
-    y += 22
-    draw.text((MARGIN, y), "TOP BOSSES", font=_sans(15, True), fill=DIM)
-    y += 34
-    nf = _sans(21)
-    rf = _serif(30, True)
-    for row in top:
-        draw.text((MARGIN, y), str(row.get("name") or ""), font=nf, fill=BONE)
-        winner = row.get("winner")
-        for text, right, side in ((str(row.get("aText") or "-"), a_col, "a"),
-                                  (str(row.get("bText") or "-"), b_col, "b")):
-            tw = draw.textlength(text, font=rf)
-            fill = GOLD if winner == side else (FAINT if winner in ("a", "b") else BONE)
-            draw.text((right - tw, y - 4), text, font=rf, fill=fill)
-            if winner == side:
-                _win_triangle(draw, right - tw - 25, y + 12, "right")
+                _win_triangle(draw, right - tw - 26, y + 22, "right", 1.1)
+
+    for row in rows:
+        draw.text((MARGIN, y + 7), str(row.get("label") or ""), font=lf, fill=BONE)
+        vals(row, y)
         y += 54
-    draw.text((MARGIN, y + 12),
-              "Pick a boss to see its collection log and luck.",
-              font=_sans(16), fill=DIM)
+    y += 10
+    draw.line([MARGIN, y, W - MARGIN, y], fill=LINE)
+    y += 22
+    if top:
+        draw.text((MARGIN, y), "TOP BOSSES", font=_sans(25, True), fill=DIM)
+        y += 46
+    for row in top:
+        draw.text((MARGIN, y + 7), str(row.get("name") or ""), font=lf, fill=BONE)
+        vals(row, y)
+        y += 58
     return to_png(img)
 
 
@@ -1590,157 +1932,130 @@ def render_compare_skill(data):
     then each player's collection log sections for that skill
     (mapped pages, e.g. Forestry for Woodcutting), each with an
     optional luck line for scored pages."""
-    def section_h(s):
-        diffs = s.get("diffs") or []
-        if not diffs:
-            h = 40
-        else:
-            h = 40
-            for key in ("aHas", "bHas"):
-                n = sum(1 for d in diffs if d.get(key))
-                if n:
-                    h += 26 + ((n + 9) // 10) * 92
-        if s.get("shared") and diffs:
-            h += 26
-        if s.get("luckLine"):
-            h += 26
-        return h + 16
-
-    secs = data.get("sections") or []
-    if data.get("noSections"):
-        sec_total = 0
-    elif not secs:
-        sec_total = 30
-    else:
-        sec_total = sum(section_h(s) for s in secs)
-
-    pets = data.get("pets") or []
-    pet_h = 30 * len(pets)
-    height = 448 + pet_h + sec_total + 36
-    img, draw = base_canvas(height=height, panel=False)
+    CW = W - 2 * MARGIN
     a_name = str(data["a"]["rsn"])
     b_name = str(data["b"]["rsn"])
-    fa = _shrink(a_name, _display, 50, 440)
-    fb = _shrink(b_name, _display, 50, 440)
-    draw.text((MARGIN, 84), a_name, font=fa, fill=BONE)
-    bw = draw.textlength(b_name, font=fb)
-    draw.text((W - MARGIN - bw, 84), b_name, font=fb, fill=BONE)
-    _cmp_name_badges(img, draw, a_name, fa, b_name, fb, data, 84)
-    vsf = _display(30)
-    draw.text(((W - draw.textlength("VS", font=vsf)) / 2, 100), "VS",
-              font=vsf, fill=RED_HI)
-    title = str(data.get("skillName") or "").upper()
-    tf = _display(46)
-    icon = skill_icon(data.get("skillKey"), 54)
-    tw = draw.textlength(title, font=tf)
-    gx = (W - (tw + (64 if icon is not None else 0))) / 2
-    if icon is not None:
-        img.paste(icon, (int(gx), 168), icon)
-        gx += 64
-    draw.text((gx, 172), title, font=tf, fill=BONE)
-    big = _serif(72, True)
-    mid = W / 2
-    for p, is_a in ((data["a"], True), (data["b"], False)):
-        lvl = p.get("level")
-        txt = "{:,}".format(int(lvl)) if isinstance(lvl, (int, float)) else "-"
-        lead = data.get("leader") == ("a" if is_a else "b")
-        other_lead = data.get("leader") in ("a", "b") and not lead
-        fill = GOLD if lead else (FAINT if other_lead else BONE)
-        tw = draw.textlength(txt, font=big)
-        if is_a:
-            draw.text((mid - 190 - tw, 246), txt, font=big, fill=fill)
+    secs = data.get("sections") or []
+    pets = data.get("pets") or []
+    tf_sec, cf = _sans(28, True), _sans(25)
+
+    def counts(s):
+        return "{} {:,} / {:,}  ·  {} {:,} / {:,}".format(
+            a_name, int(s.get("aGot") or 0), int(s.get("total") or 0),
+            b_name, int(s.get("bGot") or 0), int(s.get("total") or 0))
+
+    def build(height):
+        img, draw = base_canvas(height=height, panel=False)
+        _E3_names(img, draw, data, 100)
+        title = str(data.get("skillName") or "").upper()
+        tf = _display(46)
+        icon = skill_icon(data.get("skillKey"), 54)
+        tw = draw.textlength(title, font=tf)
+        gx = (W - (tw + (64 if icon is not None else 0))) / 2
+        if icon is not None:
+            img.paste(icon, (int(gx), 196), icon)
+            gx += 64
+        draw.text((gx, 200), title, font=tf, fill=RED_HI)
+        big = _serif(72, True)
+        mid = W / 2
+        for p, is_a in ((data["a"], True), (data["b"], False)):
+            lvl = p.get("level")
+            txt = "{:,}".format(int(lvl)) if isinstance(lvl, (int, float)) else "-"
+            lead = data.get("leader") == ("a" if is_a else "b")
+            other_lead = data.get("leader") in ("a", "b") and not lead
+            fill = GOLD if lead else (FAINT if other_lead else BONE)
+            tw = draw.textlength(txt, font=big)
+            edge = mid - 170 if is_a else mid + 170
+            lx = edge - tw if is_a else edge
+            draw.text((lx, 268), txt, font=big, fill=fill)
             if lead:
-                _win_triangle(draw, mid - 190 - tw - 36, 286, "right", 1.6)
-        else:
-            draw.text((mid + 190, 246), txt, font=big, fill=fill)
-            if lead:
-                _win_triangle(draw, mid + 190 + tw + 36, 286, "left", 1.6)
-        xp = p.get("xp")
-        xtxt = "{:,} xp".format(int(xp)) if isinstance(xp, (int, float)) else ""
-        xf = _sans(20)
-        if is_a:
-            draw.text((mid - 190 - draw.textlength(xtxt, font=xf), 332), xtxt,
-                      font=xf, fill=DIM)
-        else:
-            draw.text((mid + 190, 332), xtxt, font=xf, fill=DIM)
-        rk = p.get("rank")
-        if rk:
-            ra, rb = "CLAN RANK ", "#{:,}".format(int(rk))
-            rfa, rfb = _sans(18), _sans(18, True)
-            rw = draw.textlength(ra, font=rfa) + draw.textlength(rb, font=rfb)
-            if is_a:
-                sx = mid - 190 - rw
-                draw.text((sx, 360), ra, font=rfa, fill=DIM)
-                draw.text((sx + draw.textlength(ra, font=rfa), 360),
-                          rb, font=rfb, fill=BONE)
-            else:
-                draw.text((mid + 190, 360), ra, font=rfa, fill=DIM)
-                draw.text((mid + 190 + draw.textlength(ra, font=rfa), 360),
-                          rb, font=rfb, fill=BONE)
-    note = str(data.get("note") or "")
-    if note:
-        nf2 = _sans(18, True)
-        draw.text(((W - draw.textlength(note, font=nf2)) / 2, 372), note,
-                  font=nf2, fill=DIM)
-    draw.line([MARGIN, 424, W - MARGIN, 424], fill=LINE)
-    py = 430
-    pf2 = _sans(16, True)
-    for pet in pets:
-        if pet.get("icon"):
-            _paste_item_icon(img, draw, MARGIN + 13, py + 12, 26,
-                             pet["icon"])
-        tx = MARGIN + 34
-        t1 = "{}: ".format(str(pet.get("name") or "Pet"))
-        draw.text((tx, py + 3), t1, font=pf2, fill=DIM)
-        tx += draw.textlength(t1, font=pf2)
-        owners = []
-        if pet.get("aHas"):
-            owners.append(a_name)
-        if pet.get("bHas"):
-            owners.append(b_name)
-        who = " and ".join(owners) if owners else "Neither"
-        draw.text((tx, py + 3), who, font=pf2, fill=BONE)
-        py += 30
-    y = 448 + pet_h
-    if data.get("noSections"):
-        pass
-    elif not secs:
-        draw.text((MARGIN, y), "No collection log synced",
-                  font=_sans(16, True), fill=DIM)
-        y += 30
-    else:
-        cf = _sans(15, True)
+                if is_a:
+                    _win_triangle(draw, edge - tw - 36, 308, "right", 1.6)
+                else:
+                    _win_triangle(draw, edge + tw + 36, 308, "left", 1.6)
+            xp = p.get("xp")
+            xtxt = "{:,} xp".format(int(xp)) if isinstance(xp, (int, float)) else ""
+            xf = _sans(26)
+            draw.text((edge - draw.textlength(xtxt, font=xf) if is_a else edge, 356),
+                      xtxt, font=xf, fill=DIM)
+            rk = p.get("rank")
+            if rk:
+                ra, rb = "CLAN RANK ", "#{:,}".format(int(rk))
+                rfa, rfb = _sans(26), _sans(26, True)
+                rw = draw.textlength(ra, font=rfa) + draw.textlength(rb, font=rfb)
+                sx = edge - rw if is_a else edge
+                draw.text((sx, 392), ra, font=rfa, fill=DIM)
+                draw.text((sx + draw.textlength(ra, font=rfa), 392), rb,
+                          font=rfb, fill=BONE)
+        y = 434
+        note = str(data.get("note") or "")
+        if note:
+            nf2 = _sans(28, True)
+            draw.text(((W - draw.textlength(note, font=nf2)) / 2, y), note,
+                      font=nf2, fill=BONE)
+            y += 46
+        below = bool(pets) or not data.get("noSections")
+        if not below:
+            return to_png(img), y
+        draw.line([MARGIN, y, W - MARGIN, y], fill=LINE)
+        y += 20
+        pf2 = _sans(25, True)
+        for pet in pets:
+            if pet.get("icon"):
+                _paste_item_icon(img, draw, MARGIN + 15, y + 16, 32, pet["icon"])
+            tx = MARGIN + 40
+            t1 = "{}: ".format(str(pet.get("name") or "Pet"))
+            draw.text((tx, y), t1, font=pf2, fill=DIM)
+            tx += draw.textlength(t1, font=pf2)
+            owners = []
+            if pet.get("aHas"):
+                owners.append(a_name)
+            if pet.get("bHas"):
+                owners.append(b_name)
+            draw.text((tx, y), " and ".join(owners) if owners else "Neither",
+                      font=pf2, fill=BONE)
+            y += 38
+        if data.get("noSections"):
+            return to_png(img), y
+        if not secs:
+            draw.text((MARGIN, y), "No collection log synced",
+                      font=_sans(25, True), fill=DIM)
+            return to_png(img), y + 38
         for s in secs:
-            draw.text((MARGIN, y), str(s.get("title") or ""),
-                      font=_sans(18, True), fill=BONE)
-            ct = "{} {:,} / {:,}  ·  {} {:,} / {:,}".format(
-                a_name, int(s.get("aGot") or 0), int(s.get("total") or 0),
-                b_name, int(s.get("bGot") or 0), int(s.get("total") or 0))
-            draw.text((W - MARGIN - draw.textlength(ct, font=cf), y + 2),
-                      ct, font=cf, fill=DIM)
-            y += 40
+            draw.text((MARGIN, y), str(s.get("title") or ""), font=tf_sec, fill=BONE)
+            ct = counts(s)
+            cw_ = draw.textlength(ct, font=cf)
+            if MARGIN + draw.textlength(str(s.get("title") or ""), font=tf_sec) + 30 + cw_ <= W - MARGIN:
+                draw.text((W - MARGIN - cw_, y + 3), ct, font=cf, fill=DIM)
+                y += 44
+            else:
+                y += 40
+                draw.text((MARGIN, y), ct, font=cf, fill=DIM)
+                y += 38
             diffs = s.get("diffs") or []
             for key, who in (("aHas", a_name), ("bHas", b_name)):
                 own = [d for d in diffs if d.get(key)]
                 if not own:
                     continue
                 draw.text((MARGIN, y), "Only {}".format(who),
-                          font=_sans(15, True), fill=DIM)
-                y += 26
-                tiles = [{"icon": d.get("icon"), "has": True}
-                         for d in own]
-                y = _full_strip(img, draw, MARGIN, y, tiles)
+                          font=_sans(25, True), fill=DIM)
+                y += 36
+                tiles = [{"icon": d.get("icon"), "has": True} for d in own]
+                y = _E3_strip(img, draw, MARGIN, y, tiles, CW)
             if s.get("shared") and diffs:
-                draw.text((MARGIN, y),
-                          "{:,} items both have".format(int(s["shared"])),
-                          font=_sans(14), fill=DIM)
-                y += 26
+                draw.text((MARGIN, y), "{:,} items both have".format(int(s["shared"])),
+                          font=_sans(25), fill=DIM)
+                y += 36
             if s.get("luckLine"):
-                draw.text((MARGIN, y), str(s["luckLine"]),
-                          font=_sans(14, True), fill=DIM)
-                y += 26
-            y += 16
-    return to_png(img)
+                draw.text((MARGIN, y), str(s["luckLine"]), font=_sans(25, True),
+                          fill=DIM)
+                y += 36
+            y += 14
+        return to_png(img), y
+
+    _, end = build(3000)
+    png, _ = build(end + 22)
+    return png
 
 
 def _abbr_xp(n):
@@ -1755,35 +2070,28 @@ def _abbr_xp(n):
 def render_compare_skills(data):
     """Skills diff grid: each cell shows both levels, the leader's in
     gold, and the gap (levels, or XP when levels tie)."""
-    img, draw = base_canvas(panel=False)
-    a_name = str(data["a"]["rsn"])
-    b_name = str(data["b"]["rsn"])
-    fa = _shrink(a_name, _display, 50, 440)
-    fb = _shrink(b_name, _display, 50, 440)
-    draw.text((MARGIN, 84), a_name, font=fa, fill=BONE)
-    bw = draw.textlength(b_name, font=fb)
-    draw.text((W - MARGIN - bw, 84), b_name, font=fb, fill=BONE)
-    _cmp_name_badges(img, draw, a_name, fa, b_name, fb, data, 84)
-    vs = "VS"
-    vf = _sans(24, True)
-    draw.text(((W - draw.textlength(vs, font=vf)) / 2, 100), vs, font=vf,
-              fill=RED_HI)
+    cells = (data.get("cells") or [])[:24]
     summary = str(data.get("summary") or "")
-    if summary:
-        sf = _sans(17, True)
-        draw.text(((W - draw.textlength(summary, font=sf)) / 2, 168),
-                  summary, font=sf, fill=DIM)
     focus = str(data.get("focusLine") or "")
-    if focus:
-        ff = _sans(15, True)
-        draw.text(((W - draw.textlength(focus, font=ff)) / 2, 192),
-                  focus, font=ff, fill=BONE)
-    cells = data.get("cells") or []
-    cols, gap = 8, 10
+    cols, gap = 4, 10
     cell_w = (W - 2 * MARGIN - (cols - 1) * gap) // cols
-    cell_h = 118
-    grid_y = 216
-    for idx, cell in enumerate(cells[:24]):
+    cell_h = 90
+    grid_y = 196 + (36 if summary else 0) + (36 if focus else 0) + 6
+    nrows = (len(cells) + cols - 1) // cols
+    height = grid_y + nrows * (cell_h + gap) - gap + 30
+    img, draw = base_canvas(height=height, panel=False)
+    _E3_names(img, draw, data, 100)
+    yy = 196
+    if summary:
+        sf = _sans(27, True)
+        draw.text(((W - draw.textlength(summary, font=sf)) / 2, yy), summary,
+                  font=sf, fill=DIM)
+        yy += 36
+    if focus:
+        ff = _sans(27, True)
+        draw.text(((W - draw.textlength(focus, font=ff)) / 2, yy), focus,
+                  font=ff, fill=BONE)
+    for idx, cell in enumerate(cells):
         col, row = idx % cols, idx // cols
         x = MARGIN + col * (cell_w + gap)
         y = grid_y + row * (cell_h + gap)
@@ -1793,39 +2101,34 @@ def render_compare_skills(data):
         else:
             draw.rectangle([x, y, x + cell_w, y + cell_h], fill=PANEL, outline=LINE)
         label = str(cell.get("name") or "").upper()
-        lf = _sans(13)
-        while draw.textlength(label, font=lf) > cell_w - 30 and lf.size > 9:
-            lf = _sans(lf.size - 1)
-        icon = skill_icon(cell.get("key"), 20)
-        label_w = draw.textlength(label, font=lf)
-        group_w = label_w + (24 if icon is not None else 0)
-        gx = x + (cell_w - group_w) / 2
+        lf = _sans(25)
+        icon = skill_icon(cell.get("key"), 26)
+        lx = x + 12
         if icon is not None:
-            img.paste(icon, (int(gx), y + 8), icon)
-            gx += 24
-        draw.text((gx, y + 10), label, font=lf, fill=DIM)
+            img.paste(icon, (lx, y + 8), icon)
+            lx += 34
+        draw.text((lx, y + 7), label, font=lf, fill=DIM)
         a_lvl, b_lvl = cell.get("aLevel"), cell.get("bLevel")
         a_txt = "{:,}".format(int(a_lvl)) if isinstance(a_lvl, (int, float)) else "-"
         b_txt = "{:,}".format(int(b_lvl)) if isinstance(b_lvl, (int, float)) else "-"
-        vf2 = _serif(27, True)
+        vf2 = _serif(34, True)
         sep = " / "
-        total = (draw.textlength(a_txt, font=vf2) + draw.textlength(sep, font=vf2)
-                 + draw.textlength(b_txt, font=vf2))
-        sx = x + (cell_w - total) / 2
+        sx = x + 12
+        vy = y + 42
         a_win = cell.get("winner") == "a"
         b_win = cell.get("winner") == "b"
-        draw.text((sx, y + 36), a_txt, font=vf2,
+        draw.text((sx, vy), a_txt, font=vf2,
                   fill=GOLD if a_win else (FAINT if b_win else BONE))
         sx += draw.textlength(a_txt, font=vf2)
-        draw.text((sx, y + 36), sep, font=vf2, fill=DIM)
+        draw.text((sx, vy), sep, font=vf2, fill=DIM)
         sx += draw.textlength(sep, font=vf2)
-        draw.text((sx, y + 36), b_txt, font=vf2,
+        draw.text((sx, vy), b_txt, font=vf2,
                   fill=GOLD if b_win else (FAINT if a_win else BONE))
         gap_txt = str(cell.get("gap") or "")
         if gap_txt:
-            gf = _sans(12)
-            draw.text((x + (cell_w - draw.textlength(gap_txt, font=gf)) / 2,
-                       y + cell_h - 24), gap_txt, font=gf, fill=DIM)
+            gf = _sans(25)
+            draw.text((x + cell_w - 12 - draw.textlength(gap_txt, font=gf), vy + 6),
+                      gap_txt, font=gf, fill=DIM)
     return to_png(img)
 
 
@@ -1835,136 +2138,126 @@ def render_compare_clog(data):
     has-not mark per player."""
     if data.get("mode") != "page":
         return render_compare(data)
+    CW = W - 2 * MARGIN
     page = str(data.get("page") or "Collection Log")
     a, b = data["a"], data["b"]
     grids = data.get("grids") or None
+
+    def head(draw):
+        draw.text((MARGIN, 114), "COLLECTION LOG", font=_sans(25, True), fill=DIM)
+        pf = _shrink(page, _display, 56, CW)
+        draw.text((MARGIN, 144), page, font=pf, fill=RED_HI)
+
+    def name_at(img, draw, side, y, size):
+        name = str(side["rsn"])
+        nf = _shrink(name, _display, size, 560)
+        draw.text((MARGIN, y), name, font=nf, fill=BONE)
+        _cb = _badge_img(side.get("badge"))
+        if _cb is not None:
+            _paste_badge(img, _cb, MARGIN + draw.textlength(name, font=nf) + 14,
+                         y + int(size * 0.2), int(size * 0.8))
+
     if grids:
-        # Game-style page (Nov 1, 2026): each player's
-        # whole page as an icon grid under their name, obtained
-        # count and the page's counter line, mirroring the
-        # in-game collection log panel.
+        # Game-style page: each player's whole page as an icon grid
+        # under their name, obtained count and the page's counter line.
         counters = {"a": data.get("counterA"), "b": data.get("counterB")}
 
-        def _block_h(gkey):
-            rows = (len(grids.get(gkey) or []) + 9) // 10
-            return 42 + (28 if counters.get(gkey) else 0) + rows * 92 + 30
+        def build(height):
+            img, draw = base_canvas(height=height, panel=False)
+            head(draw)
+            y = 236
+            for side, other, gkey in ((a, b, "a"), (b, a, "b")):
+                leader = (side.get("got") or 0) > (other.get("got") or 0)
+                name_at(img, draw, side, y, 48)
+                val = "Obtained: {:,} / {:,}".format(
+                    int(side.get("got") or 0), int(side.get("total") or 0))
+                vf = _sans(30, True)
+                draw.text((W - MARGIN - draw.textlength(val, font=vf), y + 12),
+                          val, font=vf, fill=GOLD if leader else BONE)
+                y += 64
+                if counters.get(gkey):
+                    draw.text((MARGIN, y), str(counters[gkey]), font=_sans(25), fill=DIM)
+                    y += 36
+                y = _E3_strip(img, draw, MARGIN, y, grids.get(gkey) or [], CW)
+                y += 20
+            return to_png(img), y
 
-        height = 232 + _block_h("a") + _block_h("b") + 16
-        img, draw = base_canvas(height=height, panel=False)
-        draw.text((MARGIN, 108), "COLLECTION LOG", font=_sans(15, True),
-                  fill=RED_HI)
-        pf = _shrink(page, _display, 52, 900)
-        draw.text((MARGIN, 136), page, font=pf, fill=BONE)
-        y = 232
-        for side, other, gkey in ((a, b, "a"), (b, a, "b")):
-            name = str(side["rsn"])
-            nf = _shrink(name, lambda s: _serif(s, True), 32, 420)
-            leader = (side.get("got") or 0) > (other.get("got") or 0)
-            draw.text((MARGIN, y), name, font=nf,
-                      fill=GOLD if leader else BONE)
-            _cb = _badge_img(side.get("badge"))
-            if _cb is not None:
-                _paste_badge(img, _cb, MARGIN + draw.textlength(name, font=nf) + 12, y + 1, 30)
-            val = "Obtained: {:,} / {:,}".format(
-                int(side.get("got") or 0), int(side.get("total") or 0))
-            vf = _sans(19, True)
-            draw.text(((MARGIN + CONTENT_W)
-                       - draw.textlength(val, font=vf), y + 8),
-                      val, font=vf, fill=GOLD if leader else BONE)
-            y += 42
-            if counters.get(gkey):
-                draw.text((MARGIN, y), str(counters[gkey]),
-                          font=_sans(16), fill=DIM)
-                y += 28
-            y = _full_strip(img, draw, MARGIN, y, grids.get(gkey) or [])
-            y += 30
-        return to_png(img)
+        _, end = build(3000)
+        return build(end + 8)[0]
     items = data.get("items") or []
     more = int(data.get("moreCount") or 0)
     pets = data.get("pets") or []
-    # When the attached pet list IS the page (All Pets), the
-    # one-line-per-pet text list becomes a 71-line wall. Grid
-    # mode instead: each player's full list as an icon strip
-    # in the clog-card language, detail rows dropped (the grid
-    # carries the scores). Small pet lists on boss pages keep
-    # the compact text list.
+    # When the attached pet list IS the page (All Pets) each player's
+    # full list is an icon strip; small pet lists keep the text list.
     grid_mode = len(pets) > 12
-    if grid_mode:
-        rows = (len(pets) + 9) // 10
-        height = 340 + (52 + rows * 92) * 2 + 30
-    else:
-        rows = (len(items) + 9) // 10
-        height = (336 + 34 * len(pets) + 24
-                  + 2 * (52 + rows * 92) + (26 if more else 0) + 40)
-    img, draw = base_canvas(height=height, panel=False)
-    draw.text((MARGIN, 108), "COLLECTION LOG", font=_sans(15, True),
-              fill=RED_HI)
-    pf = _shrink(page, _display, 52, 900)
-    draw.text((MARGIN, 136), page, font=pf, fill=BONE)
-    y = 240
-    for side, other in ((a, b), (b, a)):
-        name = str(side["rsn"])
-        nf = _shrink(name, lambda s: _serif(s, True), 32, 420)
-        leader = (side.get("got") or 0) > (other.get("got") or 0)
-        draw.text((MARGIN, y), name, font=nf, fill=GOLD if leader else BONE)
-        val = "{:,} / {:,}".format(int(side.get("got") or 0),
-                                   int(side.get("total") or 0))
-        vf = _serif(32, True)
-        draw.text(((MARGIN + CONTENT_W) - draw.textlength(val, font=vf), y),
-                  val, font=vf, fill=GOLD if leader else BONE)
-        y += 48
-    if grid_mode:
-        a_scores = {it.get("name"): it.get("aScore") for it in items}
-        b_scores = {it.get("name"): it.get("bScore") for it in items}
+
+    def build(height):
+        img, draw = base_canvas(height=height, panel=False)
+        head(draw)
+        y = 236
+        for side, other in ((a, b), (b, a)):
+            leader = (side.get("got") or 0) > (other.get("got") or 0)
+            name_at(img, draw, side, y, 48)
+            val = "{:,} / {:,}".format(int(side.get("got") or 0),
+                                       int(side.get("total") or 0))
+            vf = _serif(44, True)
+            draw.text((W - MARGIN - draw.textlength(val, font=vf), y + 8), val,
+                      font=vf, fill=GOLD if leader else BONE)
+            y += 66
+        if grid_mode:
+            a_scores = {it.get("name"): it.get("aScore") for it in items}
+            b_scores = {it.get("name"): it.get("bScore") for it in items}
+            for side_key, side in (("a", a), ("b", b)):
+                name_at(img, draw, side, y + 4, 40)
+                y += 58
+                scores = a_scores if side_key == "a" else b_scores
+                strip = [{
+                    "icon": p.get("icon"),
+                    "has": bool(p.get("aHas" if side_key == "a" else "bHas")),
+                    "score": scores.get(p.get("name")),
+                    "qty": 0,
+                } for p in pets]
+                y = _E3_strip(img, draw, MARGIN, y, strip, CW)
+                y += 16
+            return to_png(img), y
+        pf2 = _sans(25, True)
+        for pet in pets:
+            if pet.get("icon"):
+                _paste_item_icon(img, draw, MARGIN + 15, y + 16, 32, pet["icon"])
+            tx = MARGIN + 40
+            t1 = "{}: ".format(str(pet.get("name") or "Pet"))
+            draw.text((tx, y), t1, font=pf2, fill=DIM)
+            tx += draw.textlength(t1, font=pf2)
+            owners = []
+            if pet.get("aHas"):
+                owners.append(str(a["rsn"]))
+            if pet.get("bHas"):
+                owners.append(str(b["rsn"]))
+            draw.text((tx, y), " and ".join(owners) if owners else "Neither",
+                      font=pf2, fill=BONE)
+            y += 38
+        if pets:
+            draw.line([MARGIN, y + 2, W - MARGIN, y + 2], fill=LINE)
+            y += 22
         for side_key, side in (("a", a), ("b", b)):
-            draw.text((MARGIN, y + 6), str(side["rsn"]),
-                      font=_sans(17, True), fill=BONE)
-            y += 34
-            scores = a_scores if side_key == "a" else b_scores
+            name_at(img, draw, side, y, 40)
+            y += 58
             strip = [{
-                "icon": p.get("icon"),
-                "has": bool(p.get("aHas" if side_key == "a" else "bHas")),
-                "score": scores.get(p.get("name")),
+                "icon": it.get("iconB64"),
+                "has": bool(it.get("aHas" if side_key == "a" else "bHas")),
+                "score": it.get("aScore" if side_key == "a" else "bScore"),
                 "qty": 0,
-            } for p in pets]
-            y = _full_strip(img, draw, MARGIN, y, strip)
-            y += 18
-        return to_png(img)
-    pf2 = _sans(16, True)
-    for pet in pets:
-        if pet.get("icon"):
-            _paste_item_icon(img, draw, MARGIN + 13, y + 13, 26,
-                             pet["icon"])
-        tx = MARGIN + 34
-        t1 = "{}: ".format(str(pet.get("name") or "Pet"))
-        draw.text((tx, y + 4), t1, font=pf2, fill=DIM)
-        tx += draw.textlength(t1, font=pf2)
-        owners = []
-        if pet.get("aHas"):
-            owners.append(str(a["rsn"]))
-        if pet.get("bHas"):
-            owners.append(str(b["rsn"]))
-        who = " and ".join(owners) if owners else "Neither"
-        draw.text((tx, y + 4), who, font=pf2, fill=BONE)
-        y += 34
-    draw.line([MARGIN, y + 4, W - MARGIN, y + 4], fill=LINE)
-    y += 24
-    for side_key, side in (("a", a), ("b", b)):
-        draw.text((MARGIN, y + 6), str(side["rsn"]),
-                  font=_sans(17, True), fill=BONE)
-        y += 34
-        strip = [{
-            "icon": it.get("iconB64"),
-            "has": bool(it.get("aHas" if side_key == "a" else "bHas")),
-            "score": it.get("aScore" if side_key == "a" else "bScore"),
-            "qty": 0,
-        } for it in items]
-        y = _full_strip(img, draw, MARGIN, y, strip)
-        y += 18
-    if more:
-        draw.text((MARGIN, y + 6), "+{:,} more items".format(more),
-                  font=_sans(15), fill=DIM)
-    return to_png(img)
+            } for it in items]
+            y = _E3_strip(img, draw, MARGIN, y, strip, CW)
+            y += 16
+        if more:
+            draw.text((MARGIN, y), "+{:,} more items".format(more),
+                      font=_sans(25), fill=DIM)
+            y += 36
+        return to_png(img), y
+
+    _, end = build(3000)
+    return build(end + 8)[0]
 
 
 def render_dry(data):
@@ -1976,52 +2269,51 @@ def render_dry(data):
     obtained = data.get("obtained") or []
     miss_show = missing[:6]
     obt_show = obtained[:4]
-    h = 452 + 100
+    any_score = any(e.get("score") is not None
+                    for e in list(missing) + list(obtained))
+    ROW = 50
+    h = 380 + 24
     if miss_show:
-        h += 46 + len(miss_show) * 42
+        h += 18 + 40 + len(miss_show) * ROW
         if len(missing) > len(miss_show):
-            h += 26
+            h += 40
     else:
-        h += 56
+        h += 18 + 50
     if obt_show:
-        h += 46 + len(obt_show) * 42
+        h += 18 + 40 + len(obt_show) * ROW
+    if not any_score:
+        h += 44
     img, draw = base_canvas(height=max(H, h))
+    big_name(img, draw, str(data.get("rsn") or ""),
+             badge=_badge_img(data.get("badge")))
     icon = boss_icon(data.get("metric"), 96)
-    if icon is not None:
-        img.paste(icon, (MARGIN + CONTENT_W - 96, 96), icon)
-    draw.text((MARGIN, 168), "DRY CHECK", font=_sans(15, True),
-              fill=BONE)
     boss = str(data.get("boss") or "")
-    size = 64
-    while size > 30 and draw.textlength(boss, font=_display(size)) > 660:
+    icon_w = 110 if icon is not None else 0
+    size = 54
+    while size > 30 and draw.textlength(boss, font=_display(size)) > CONTENT_W - icon_w:
         size -= 2
-    draw.text((MARGIN, 236), boss, font=_display(size), fill=BONE)
-    name = str(data.get("rsn") or "")
-    _nf = _shrink(name, lambda s: _serif(s, True), 36, 380)
-    draw.text((MARGIN, 340), name,
-              font=_nf,
-              fill=BONE)
-    _db = _badge_img(data.get("badge"))
-    if _db is not None:
-        _paste_badge(img, _db, MARGIN + draw.textlength(name, font=_nf) + 12, 340, 34)
+    draw.text((MARGIN, 228), boss, font=_display(size), fill=RED_HI)
+    if icon is not None:
+        img.paste(icon, (MARGIN + CONTENT_W - 96, 214), icon)
     kc = data.get("kc")
     val = "{:,} KC".format(int(kc)) if isinstance(kc, (int, float)) else ""
     vf = _serif(38, True)
-    draw.text(((MARGIN + CONTENT_W) - draw.textlength(val, font=vf), 338),
-              val, font=vf, fill=BONE)
+    draw.text((MARGIN, 316), val, font=vf, fill=BONE)
     word = str(data.get("word") or "on pace")
     wcol = (LUCK_GREEN if word == "lucky"
             else RED_HI if word in ("dry", "unlucky") else BONE)
-    draw.text((MARGIN, 396), "Luck: {}".format(word),
-              font=_sans(20, True), fill=wcol)
-    y = 452
+    wtxt = "Luck: {}".format(word)
+    wf = _sans(30, True)
+    draw.text((MARGIN + CONTENT_W - draw.textlength(wtxt, font=wf), 322),
+              wtxt, font=wf, fill=wcol)
+    y = 380
 
     def rows(title, entries, mode):
         nonlocal y
         draw.line([MARGIN, y, MARGIN + CONTENT_W, y], fill=LINE)
-        y += 16
-        draw.text((MARGIN, y), title, font=_sans(15, True), fill=DIM)
-        y += 30
+        y += 18
+        draw.text((MARGIN, y), title, font=_sans(25, True), fill=DIM)
+        y += 40
         odraw = _ID.Draw(img, "RGBA")
         for e in entries:
             # Same owned/not-owned tiles as the clog cards:
@@ -2048,28 +2340,30 @@ def render_dry(data):
             label = str(e.get("name") or "")
             if e.get("pieces"):
                 label = "{}  ({})".format(label, e["pieces"])
-            draw.text((MARGIN + 44, y + 6), label, font=_sans(17),
-                      fill=BONE)
+            pf = _sans(25, True)
             score = e.get("score")
             pct = e.get("pct")
+            txt, col = None, BONE
             if score is not None:
                 n = int(score)
                 txt = "{}{}".format(n, _ordinal(n))
-                pf = _sans(18, True)
-                draw.text(((MARGIN + CONTENT_W)
-                           - draw.textlength(txt, font=pf), y + 6),
-                          txt, font=pf, fill=_score_rgb(score, text=True))
+                col = _score_rgb(score, text=True)
             elif pct is not None:
                 txt = "{}%".format(int(pct))
-                pf = _sans(18, True)
                 if mode == "missing":
                     col = RED_HI if pct >= 75 else BONE
                 else:
                     col = LUCK_GREEN if pct < 50 else BONE
-                draw.text(((MARGIN + CONTENT_W)
-                           - draw.textlength(txt, font=pf), y + 6),
-                          txt, font=pf, fill=col)
-            y += 42
+            lim = CONTENT_W - 54 - 16
+            if txt is not None:
+                lim -= draw.textlength(txt, font=pf)
+                draw.text((MARGIN + CONTENT_W - draw.textlength(txt, font=pf),
+                           y + 4), txt, font=pf, fill=col)
+            nf = _serif(29)
+            while draw.textlength(label, font=nf) > lim and len(label) > 4:
+                label = label[:-1]
+            draw.text((MARGIN + 54, y + 1), label, font=nf, fill=BONE)
+            y += ROW
 
     if miss_show:
         rows("STILL MISSING", miss_show, "missing")
@@ -2077,25 +2371,21 @@ def render_dry(data):
             draw.text((MARGIN, y),
                       "+{} more missing".format(len(missing)
                                                 - len(miss_show)),
-                      font=_sans(14), fill=DIM)
-            y += 26
+                      font=_sans(25), fill=DIM)
+            y += 40
     else:
         draw.line([MARGIN, y, MARGIN + CONTENT_W, y], fill=LINE)
-        y += 16
+        y += 18
         draw.text((MARGIN, y), "Nothing missing. Every scored drop"
                   " on this page is in the log.",
-                  font=_sans(16), fill=BONE)
-        y += 40
+                  font=_sans(25), fill=BONE)
+        y += 50
     if obt_show:
         rows("LUCKIEST DROPS", obt_show, "obtained")
-    any_score = any(e.get("score") is not None
-                    for e in list(missing) + list(obtained))
     if not any_score:
-        draw.text((MARGIN, y + 14),
+        draw.text((MARGIN, y + 8),
                   "% = share of players who have the item by this KC",
-                  font=_sans(13), fill=DIM)
-    draw.text((MARGIN, y + 36), "oathforsaken.cc/bosses",
-              font=_sans(14), fill=DIM)
+                  font=_sans(25), fill=DIM)
     return to_png(img)
 
 
@@ -2104,57 +2394,51 @@ def render_gains(data):
     Old Man deltas. Top skills and top bosses by gain."""
     skills = data.get("skills") or []
     bosses = data.get("bosses") or []
-    height = (500 + (34 + len(skills) * 40 if skills else 30)
-              + (34 + len(bosses) * 40 if bosses else 0) + 56)
+    height = (484 + (40 + len(skills) * 46 if skills else 36)
+              + (44 + len(bosses) * 46 if bosses else 0) + 28)
     img, draw = base_canvas(height=max(H, height))
     big_name(img, draw, str(data.get("rsn") or ""), badge=_badge_img(data.get("badge")))
     subject(draw, "Gains")
     span = data.get("spanDays") or 0
-    draw.text((MARGIN, 302),
+    draw.text((MARGIN, 294),
               "Last {} day{}".format(int(span), "" if span == 1 else "s"),
-              font=_sans(17), fill=DIM)
+              font=_sans(25), fill=DIM)
     tiles = [("+{:,}".format(int(data.get("totalXp") or 0)), "XP gained"),
              ("+{:,}".format(int(data.get("totalKc") or 0)), "KC gained")]
     tw = (CONTENT_W - 14) // 2
     for i, (value, label) in enumerate(tiles):
-        tile(draw, MARGIN + i * (tw + 14), 344, tw, 104, value, label)
-    y = 500
+        _e2_tile(draw, MARGIN + i * (tw + 14), 344, tw, 112, value, label)
+    y = 484
     if not skills and not bosses:
         draw.text((MARGIN, y), "No gains recorded in this period.",
-                  font=_sans(18), fill=BONE)
-    if skills:
-        draw.text((MARGIN, y), "TOP SKILLS", font=_sans(15, True),
-                  fill=DIM)
-        y += 30
-        for s in skills:
-            ic = skill_icon(s.get("skill"), 26)
+                  font=_sans(25), fill=BONE)
+
+    def block(title, entries, icon_fn, key_fn, val_key):
+        nonlocal y
+        draw.text((MARGIN, y), title, font=_sans(25, True), fill=DIM)
+        y += 40
+        for idx, e in enumerate(entries):
+            ic = icon_fn(key_fn(e), 30)
             if ic is not None:
-                img.paste(ic, (MARGIN + 2, y + 1), ic)
-            draw.text((MARGIN + 40, y + 4), str(s.get("name") or ""),
-                      font=_sans(17), fill=BONE)
-            txt = "+{:,}".format(int(s.get("xp") or 0))
-            tf = _sans(17, True)
-            draw.text(((MARGIN + CONTENT_W)
-                       - draw.textlength(txt, font=tf), y + 4),
-                      txt, font=tf, fill=BONE)
-            y += 40
+                img.paste(ic, (MARGIN + 2, y + 3), ic)
+            txt = "+{:,}".format(int(e.get(val_key) or 0))
+            tf = _serif(30, True)
+            draw.text((MARGIN + CONTENT_W - draw.textlength(txt, font=tf),
+                       y), txt, font=tf, fill=BONE)
+            draw.text((MARGIN + 46, y), str(e.get("name") or ""),
+                      font=_serif(30), fill=BONE)
+            if idx < len(entries) - 1:
+                draw.line([MARGIN, y + 41, MARGIN + CONTENT_W, y + 41],
+                          fill=(42, 51, 80), width=1)
+            y += 46
+
+    if skills:
+        block("TOP SKILLS", skills, skill_icon,
+              lambda e: e.get("skill"), "xp")
         y += 4
     if bosses:
-        draw.text((MARGIN, y), "TOP BOSSES", font=_sans(15, True),
-                  fill=DIM)
-        y += 30
-        for b in bosses:
-            ic = boss_icon(b.get("metric"), 26)
-            if ic is not None:
-                img.paste(ic, (MARGIN + 2, y + 1), ic)
-            draw.text((MARGIN + 40, y + 4), str(b.get("name") or ""),
-                      font=_sans(17), fill=BONE)
-            txt = "+{:,}".format(int(b.get("kc") or 0))
-            tf = _sans(17, True)
-            draw.text(((MARGIN + CONTENT_W)
-                       - draw.textlength(txt, font=tf), y + 4),
-                      txt, font=tf, fill=BONE)
-            y += 40
+        block("TOP BOSSES", bosses, boss_icon,
+              lambda e: e.get("metric"), "kc")
     return to_png(img)
 
 
@@ -2166,79 +2450,82 @@ def render_comp(data):
     status = data.get("status") or "unavailable"
     top3 = data.get("top3") or []
     past = data.get("pastWinners") or []
-    h = 470
+    h = 226
     if status == "running":
-        h += 40 + (len(top3) * 52 if top3 else 44) + 64
+        h += (60 if data.get("timeLeft") else 0)
+        h += (40 + len(top3) * 64 if top3 else 50) + 40
+        if data.get("callerLine"):
+            h += 2 * 36 + 16
     else:
-        h += 70
-    if past:
-        h += 40 + len(past) * 62
-    else:
-        h += 40
+        h += 150
+    h += 46 + (len(past) * 76 if past else 40) + 30
     img, draw = base_canvas(height=max(H, h))
+    lab = _sans(25, True)
     if status == "running":
         big_name(img, draw, str(data.get("title") or "Competition"))
+        y = 250
         tl = data.get("timeLeft")
         if tl:
-            draw.text((MARGIN, 302), str(tl), font=_sans(19), fill=DIM)
-        y = 380
+            draw.text((MARGIN, y), str(tl), font=_sans(28), fill=DIM)
+            y += 60
+        y += 10
         if top3:
-            draw.text((MARGIN, y), "TOP 3", font=_sans(15, True), fill=DIM)
-            y += 36
+            draw.text((MARGIN, y), "TOP 3", font=lab, fill=DIM)
+            y += 40
             for r in top3:
                 draw.text((MARGIN, y), "{}.".format(int(r.get("place") or 0)),
-                          font=_serif(32, True), fill=RED_HI)
-                draw.text((MARGIN + 58, y), str(r.get("rsn") or ""),
-                          font=_serif(32, True), fill=BONE)
+                          font=_serif(42, True), fill=RED_HI)
+                draw.text((MARGIN + 62, y), str(r.get("rsn") or ""),
+                          font=_serif(42, True), fill=BONE)
                 txt = str(r.get("gained") or "")
-                tf = _sans(22, True)
+                tf = _sans(30, True)
                 draw.text(((MARGIN + CONTENT_W)
-                           - draw.textlength(txt, font=tf), y + 4),
+                           - draw.textlength(txt, font=tf), y + 8),
                           txt, font=tf, fill=BONE)
-                y += 52
+                y += 64
         elif data.get("boardLine"):
             draw.text((MARGIN, y), str(data["boardLine"]),
-                      font=_sans(20), fill=BONE)
-            y += 44
+                      font=_sans(27), fill=BONE)
+            y += 50
         y += 20
         if data.get("callerLine"):
             for line in _wrap(draw, str(data["callerLine"]),
-                              _sans(21), CONTENT_W, lines=2):
-                draw.text((MARGIN, y), line, font=_sans(21), fill=BONE)
-                y += 30
-            y += 10
+                              _sans(28), CONTENT_W, lines=2):
+                draw.text((MARGIN, y), line, font=_sans(28), fill=BONE)
+                y += 36
+            y += 16
     else:
         big_name(img, draw, "Competitions")
-        y = 320
+        y = 250
         if data.get("statusLine"):
             for line in _wrap(draw, str(data["statusLine"]),
-                              _sans(22), CONTENT_W, lines=3):
-                draw.text((MARGIN, y), line, font=_sans(22), fill=BONE)
-                y += 32
+                              _sans(28), CONTENT_W, lines=3):
+                draw.text((MARGIN, y), line, font=_sans(28), fill=BONE)
+                y += 38
             y += 14
-    draw.text((MARGIN, y), "PAST WINNERS", font=_sans(15, True), fill=DIM)
-    y += 34
+    draw.text((MARGIN, y), "PAST WINNERS", font=lab, fill=DIM)
+    y += 42
     if past:
         for p in past:
             draw.text((MARGIN, y), str(p.get("winner") or ""),
-                      font=_serif(28, True), fill=BONE)
-            y += 34
+                      font=_serif(36, True), fill=BONE)
+            y += 42
             draw.text((MARGIN, y), str(p.get("title") or ""),
-                      font=_sans(17), fill=DIM)
-            y += 28
+                      font=_sans(25), fill=DIM)
+            y += 34
     elif data.get("pastWinnersLine"):
         draw.text((MARGIN, y), str(data["pastWinnersLine"]),
-                  font=_sans(18), fill=BONE)
+                  font=_sans(27), fill=BONE)
     return to_png(img)
 
 
 def render_help_banner(data):
     """/help banner: the picture above the tappable command list.
     Brand canvas and the word Help, nothing else."""
-    img, draw = base_canvas(height=400)
+    img, draw = base_canvas(height=330)
     big_name(img, draw, "Help")
-    draw.text((MARGIN, 302), "Bot commands and guides",
-              font=_sans(19), fill=DIM)
+    draw.text((MARGIN, 220), "Bot commands and guides",
+              font=_serif(34), fill=DIM)
     return to_png(img)
 
 
@@ -2445,7 +2732,7 @@ def _render_bounty_standard(data, cfg):
     posted = str(data.get("postedText") or "")
     issuer = ("By order of the Oath Forsaken, posted " + posted + "."
               if posted else "By order of the Oath Forsaken.")
-    draw.text((78, 1112), issuer, font=_serif(23), fill=(74, 58, 40),
+    draw.text((78, 1112), issuer, font=_serif(25), fill=(74, 58, 40),
               anchor="la")
     status = str(data.get("statusText") or "")
     if status:
@@ -2507,7 +2794,7 @@ def _render_bounty_extreme(data, cfg):
         draw.text((cx, fy1 + 66), title, font=tf, fill=accent, anchor="ma")
     posted = str(data.get("postedText") or "")
     if posted:
-        draw.text((cx, fy1 + 184), f"Posted {posted}.", font=_serif(24),
+        draw.text((cx, fy1 + 184), f"Posted {posted}.", font=_serif(25),
                   fill=(74, 58, 40), anchor="ma")
     status = str(data.get("statusText") or "")
     if status:
@@ -2694,13 +2981,13 @@ def render_skill(data):
 
     def section_h(s):
         items = s.get("items") or []
-        h = 40 + ((len(items) + 9) // 10) * 92
+        h = 46 + ((len(items) + 9) // 10) * 92
         if s.get("luckLine"):
-            h += 26
+            h += 36
         return h + 16
 
     sec_total = sum(section_h(s) for s in secs) if secs else 30
-    height = 470 + 72 * len(pets) + sec_total + 40
+    height = 470 + 72 * len(pets) + sec_total + 24
     img, draw = base_canvas(height=height)
     big_name(img, draw, str(data.get("rsn") or ""),
              badge=_badge_img(data.get("badge")))
@@ -2721,10 +3008,10 @@ def render_skill(data):
     if tiles:
         tw = (CONTENT_W - (len(tiles) - 1) * 14) // len(tiles)
         for i, (value, label) in enumerate(tiles):
-            tile(draw, MARGIN + i * (tw + 14), 322, tw, 112, value, label)
+            _e2_tile(draw, MARGIN + i * (tw + 14), 322, tw, 112, value, label)
     y = 470
     odraw = _ID.Draw(img, "RGBA")
-    pf = _sans(16, True)
+    pf = _sans(25, True)
     for pet in pets:
         has = bool(pet.get("has"))
         px, py = MARGIN, y + 4
@@ -2742,27 +3029,27 @@ def render_skill(data):
             dim = _dim_icon(pet.get("icon"), 40)
             if dim is not None:
                 img.paste(dim, (px + 12, py + 6), dim)
-        draw.text((MARGIN + 80, y + 22), str(pet.get("name") or "Pet"),
+        draw.text((MARGIN + 80, y + 15), str(pet.get("name") or "Pet"),
                   font=pf, fill=BONE if has else DIM)
         y += 72
     if not secs and not data.get("noSections"):
         draw.text((MARGIN, y), "No collection log synced",
-                  font=_sans(16, True), fill=DIM)
-        y += 30
-    cf = _sans(15, True)
+                  font=_sans(25, True), fill=DIM)
+        y += 36
+    cf = _sans(25, True)
     for s in secs:
         draw.text((MARGIN, y), str(s.get("title") or ""),
-                  font=_sans(18, True), fill=BONE)
+                  font=_sans(28, True), fill=BONE)
         ct = "{:,} / {:,}".format(int(s.get("got") or 0),
                                   int(s.get("total") or 0))
         draw.text((MARGIN + CONTENT_W - draw.textlength(ct, font=cf),
                    y + 2), ct, font=cf, fill=DIM)
-        y += 40
+        y += 46
         y = _full_strip(img, draw, MARGIN, y, s.get("items") or [])
         if s.get("luckLine"):
             draw.text((MARGIN, y), str(s["luckLine"]),
-                      font=_sans(14, True), fill=DIM)
-            y += 26
+                      font=_sans(25, True), fill=DIM)
+            y += 36
         y += 16
     return to_png(img)
 
@@ -2784,49 +3071,49 @@ def render_dry_list(data):
         "Minigames": "Minigame drops this account is driest on, worst first.",
         "Other": "Other drops this account is driest on, worst first.",
     }
-    row_h = 84
-    h = 336 + max(1, len(rows)) * row_h + 46
+    row_h = 98
+    h = 336 + max(1, len(rows)) * row_h + 24
     img, draw = base_canvas(height=h)
     big_name(img, draw, str(data.get("rsn") or ""),
              badge=_badge_img(data.get("badge")), word=data.get("badgeWord"))
     draw = _ID.Draw(img)
     subject(draw, subject_line)
-    draw.text((MARGIN, 292), subs.get(cat, subs["all"]),
-              font=_serif(21), fill=DIM)
+    draw.text((MARGIN, 290), subs.get(cat, subs["all"]),
+              font=_serif(25), fill=DIM)
     y = 336
     if not rows:
         draw.text((MARGIN, y + 20), "Nothing scored here yet.",
-                  font=_serif(24), fill=DIM)
+                  font=_serif(28), fill=DIM)
     for i, e in enumerate(rows):
         score = int(e.get("score") or 0)
         fill = _score_rgb(score)
         odraw = _ID.Draw(img, "RGBA")
-        odraw.rounded_rectangle([MARGIN, y + 6, MARGIN + 72, y + 74],
+        odraw.rounded_rectangle([MARGIN, y + 4, MARGIN + 80, y + 92],
                                 radius=8, fill=fill + (165,),
                                 outline=fill + (255,), width=2)
         draw = _ID.Draw(img)
-        draw.rounded_rectangle([MARGIN + 10, y + 12, MARGIN + 62, y + 52],
+        draw.rounded_rectangle([MARGIN + 14, y + 10, MARGIN + 66, y + 54],
                                radius=5, fill=DARK_PLATE, outline=DARK_EDGE, width=1)
         if e.get("icon"):
             dim = _dim_icon(e["icon"], 38)
             if dim is not None:
-                img.paste(dim, (MARGIN + 17, y + 13), dim)
+                img.paste(dim, (MARGIN + 21, y + 13), dim)
                 draw = _ID.Draw(img)
         ord_txt = "{}{}".format(score, _ordinal(score))
-        of = _sans(16, True)
-        draw.text((MARGIN + (72 - draw.textlength(ord_txt, font=of)) / 2, y + 54),
+        of = _sans(25, True)
+        draw.text((MARGIN + (80 - draw.textlength(ord_txt, font=of)) / 2, y + 58),
                   ord_txt, font=of, fill=_score_rgb(score, text=True))
         rank = "{}.".format(i + 1)
-        draw.text((MARGIN + 88, y + 10), rank, font=_serif(24, True), fill=(122, 128, 150))
-        nx = MARGIN + 88 + draw.textlength(rank + " ", font=_serif(24, True))
+        draw.text((MARGIN + 96, y + 12), rank, font=_serif(30, True), fill=(122, 128, 150))
+        nx = MARGIN + 96 + draw.textlength("10. ", font=_serif(30, True))
         iname = str(e.get("name") or "")
         rate_txt = "({})".format(e["rateText"]) if e.get("rateText") else ""
-        rate_w = draw.textlength(rate_txt, font=_serif(22)) + 10 if rate_txt else 0
-        _inf = _shrink(iname, _serif, 26, max(120, 400 - rate_w))
+        rate_w = draw.textlength(rate_txt, font=_serif(25)) + 12 if rate_txt else 0
+        _inf = _shrink(iname, _serif, 32, max(120, 330 - rate_w), floor=26)
         draw.text((nx, y + 10), iname, font=_inf, fill=BONE)
         if rate_txt:
-            draw.text((nx + draw.textlength(iname, font=_inf) + 10, y + 12),
-                      rate_txt, font=_serif(22), fill=DIM)
+            draw.text((nx + draw.textlength(iname, font=_inf) + 12, y + 15),
+                      rate_txt, font=_serif(25), fill=DIM)
         sub = str(e.get("page") or "")
         if e.get("kc"):
             kc_txt = "{:,} KC".format(int(e["kc"]))
@@ -2834,14 +3121,14 @@ def render_dry_list(data):
         if e.get("pieces"):
             sub = "{}  ·  {} pieces".format(sub, e["pieces"]) if sub else "{} pieces".format(e["pieces"])
         if sub:
-            draw.text((nx, y + 44), sub, font=_serif(20), fill=DIM)
+            draw.text((nx, y + 54), sub, font=_serif(25), fill=DIM)
         dtxt = "{}% would have this by now".format(max(0, 100 - 2 * score))
-        df = _serif(21)
-        draw.text((MARGIN + CONTENT_W - draw.textlength(dtxt, font=df), y + 26),
+        df = _serif(25)
+        draw.text((MARGIN + CONTENT_W - draw.textlength(dtxt, font=df), y + 32),
                   dtxt, font=df, fill=_score_rgb(score, text=True))
         y += row_h
         if i < len(rows) - 1:
-            draw.line([MARGIN, y - 6, MARGIN + CONTENT_W, y - 6], fill=(42, 51, 80), width=1)
+            draw.line([MARGIN, y - 3, MARGIN + CONTENT_W, y - 3], fill=(42, 51, 80), width=1)
     out = io.BytesIO()
     img.save(out, format="PNG")
     return out.getvalue()
@@ -2908,12 +3195,34 @@ def render_team_board(data):
                 out.append((cat, have))
         return out
 
-    ROW1_H, GROUP_H, PAD = 58, 118, 14
+    ROW1_H, GROUP_H, PAD = 58, 124, 14
+    cat_f, lab_f = _sans(25, True), _sans(25, True)
+    _probe = base_canvas(height=10, panel=False)[1]
+    SPEC_X0 = MARGIN + 44
+    SPEC_RIGHT = W - MARGIN
+
+    def spec_blocks(r):
+        """The member's weapon groups as side-by-side blocks that
+        flow onto a second strip only when the width runs out:
+        [[(cat, ids, block_w), ...] per strip]."""
+        strips, cur, x = [], [], SPEC_X0
+        for cat, ids in groups_for(r.get("specs")):
+            iw = [max(72, _probe.textlength(TEAM_SPEC_LABELS.get(sid, sid.upper()), font=lab_f) + 18)
+                  for sid in ids]
+            bw = max(sum(iw), _probe.textlength(cat, font=cat_f))
+            if cur and x + bw > SPEC_RIGHT:
+                strips.append(cur)
+                cur, x = [], SPEC_X0
+            cur.append((cat, ids, iw, bw))
+            x += bw + 36
+        if cur:
+            strips.append(cur)
+        return strips
 
     def member_h(r):
         if compact:
             return ROW1_H + PAD
-        return ROW1_H + len(groups_for(r.get("specs"))) * GROUP_H + PAD
+        return ROW1_H + len(spec_blocks(r)) * GROUP_H + PAD
 
     height = 236 + sum(member_h(r) for r in shown) + (52 if extra > 0 else 30)
     img, draw = base_canvas(height=height, panel=False)
@@ -2960,7 +3269,6 @@ def render_team_board(data):
     crowded = len(kc_cols) > 1 and clog_col
     kc_f = _serif(29 if crowded else 32, True)
     clog_f = _serif(25 if crowded else 27)
-    cat_f, lab_f = _sans(19, True), _sans(17, True)
 
     y = 236
     for idx, r in enumerate(shown):
@@ -2997,17 +3305,19 @@ def render_team_board(data):
                       t, font=clog_f, fill=(DIM if has else TEAM_GRAY))
         y += ROW1_H
         if not compact:
-            for cat, ids in groups_for(r.get("specs")):
-                draw.text((MARGIN + 44, y + 2), cat, font=cat_f, fill=DIM)
-                x = MARGIN + 44
-                for sid in ids:
-                    _paste_centered(img, spec_icons.get(sid), x + 30,
-                                    y + 52, 56)
-                    lab = TEAM_SPEC_LABELS.get(sid, sid.upper())
-                    lw = draw.textlength(lab, font=lab_f)
-                    lx = max(MARGIN, x + 30 - lw / 2)
-                    draw.text((lx, y + 86), lab, font=lab_f, fill=BONE)
-                    x += max(88, lw + 34)
+            for strip in spec_blocks(r):
+                x = SPEC_X0
+                for cat, ids, iw, bw in strip:
+                    draw.text((x, y), cat, font=cat_f, fill=DIM)
+                    gx = x
+                    for sid, w_ in zip(ids, iw):
+                        _paste_centered(img, spec_icons.get(sid), gx + w_ / 2,
+                                        y + 62, 52)
+                        lab = TEAM_SPEC_LABELS.get(sid, sid.upper())
+                        draw.text((gx + w_ / 2, y + 92), lab, font=lab_f, fill=BONE,
+                                  anchor="ma")
+                        gx += w_
+                    x += bw + 36
                 y += GROUP_H
         y += PAD
         if idx < len(shown) - 1:
@@ -3048,9 +3358,22 @@ def render_profile(data):
                      (int(data["n99"]), int(data["skillsTotal"]))))
     unit = data.get("luckUnit")
 
-    tiles_y = 330
-    bar_top = tiles_y + 112 + 28
-    height = bar_top + len(bars) * 74 + (134 if unit else 0) + 52
+    tiles = [(num(data.get("totalLevel")), "Total level"),
+             (num(data.get("totalXp")), "Total XP"),
+             (num(data.get("combat")), "Combat"),
+             (num(clues), "Clues completed") if has_clues
+             else (num(data.get("n99")), "Skills at 99")]
+    tiles = [(v, label) for v, label in tiles if v]
+    tiles_y, tile_h, tgap = (340 if data.get("clan") else 330), 76, 12
+    trows = (len(tiles) + 1) // 2
+    tiles_end = tiles_y + trows * tile_h + max(0, trows - 1) * tgap
+    bar_top = tiles_end + 26 if tiles else tiles_y
+    height = bar_top + len(bars) * 70
+    if unit:
+        height += 6 + 40 + 118
+    elif data.get("luckLine"):
+        height += 6 + 36
+    height += 36
     img, draw = base_canvas(height=height)
     big_name(img, draw, str(data.get("rsn") or ""), badge=_badge_img(data.get("badge")), word=data.get("badgeWord"))
     subject(draw, str(data.get("accountLabel") or "Profile"))
@@ -3059,56 +3382,51 @@ def render_profile(data):
         draw.text((MARGIN, 292), "Clan: {}".format(clan),
                   font=_serif(25), fill=DIM)
 
-    tiles = [(num(data.get("totalLevel")), "Total level"),
-             (num(data.get("totalXp")), "Total XP"),
-             (num(data.get("combat")), "Combat"),
-             (num(clues), "Clues completed") if has_clues
-             else (num(data.get("n99")), "Skills at 99")]
-    tiles = [(v, label) for v, label in tiles if v]
-    if tiles:
-        tw = (CONTENT_W - (len(tiles) - 1) * 14) // len(tiles)
-        for i, (value, label) in enumerate(tiles):
-            tile(draw, MARGIN + i * (tw + 14), tiles_y, tw, 112, value, label)
+    # Stat tiles: two to a row, value left and its label right on one
+    # line so every label stands at the row size.
+    colw = (CONTENT_W - tgap) // 2
+    for i, (value, label) in enumerate(tiles):
+        r, c = divmod(i, 2)
+        last_alone = (i == len(tiles) - 1 and len(tiles) % 2 == 1)
+        tx = MARGIN + (0 if last_alone else c * (colw + tgap))
+        tw = CONTENT_W if last_alone else colw
+        ty = tiles_y + r * (tile_h + tgap)
+        draw.rectangle([tx, ty, tx + tw, ty + tile_h], fill=PANEL,
+                       outline=LINE)
+        draw.rectangle([tx, ty, tx + tw, ty + 4], fill=RED)
+        lf = _sans(25)
+        lw = draw.textlength(label, font=lf)
+        vs = 44
+        while vs > 28 and draw.textlength(value, font=_serif(vs, True)) > tw - lw - 44:
+            vs -= 2
+        vf = _serif(vs, True)
+        draw.text((tx + 16, ty + 8 + (44 - vs) // 2 + 4), value, font=vf,
+                  fill=BONE)
+        draw.text((tx + tw - 16 - lw, ty + 30), label, font=lf, fill=DIM)
 
-    track = (30, 38, 62)
     y = bar_top
     for label, (done, total) in bars:
         pct = int(round(100 * done / total)) if total else 0
-        col = rarity_color(pct)
-        draw.text((MARGIN, y), label, font=_serif(25), fill=DIM)
         # An empty collection log at 0 / total reads as "has nothing";
         # name the website's third state instead (ruling 2026-11-21).
         nodata = label == "Collection log" and done == 0
         val = "No data yet" if nodata else "{:,} / {:,}".format(done, total)
-        vf = _serif(25, True)
-        tw = draw.textlength(val, font=vf)
-        draw.text((MARGIN + CONTENT_W - tw, y), val, font=vf, fill=BONE)
-        draw.rectangle([MARGIN, y + 36, MARGIN + CONTENT_W, y + 48],
-                       fill=track)
-        if pct:
-            draw.rectangle([MARGIN, y + 36,
-                            MARGIN + int(CONTENT_W * pct / 100), y + 48],
-                           fill=col)
-        if not nodata:
-            pf = _sans(18, True)
-            ptxt = "{}%".format(pct)
-            pw = draw.textlength(ptxt, font=pf)
-            draw.text((MARGIN + CONTENT_W - pw, y + 50), ptxt, font=pf, fill=col)
-        y += 74
+        y = _e1_prog_row(draw, y, label, val, pct, rarity_color(pct),
+                         show_pct=not nodata)
 
     if unit:
         y += 6
         draw.text((MARGIN, y), "Driest item", font=_serif(25), fill=DIM)
-        by = y + 38
+        by = y + 40
         score = int(unit.get("score") or 0)
         fill = _score_rgb(score)
         odraw = _ID.Draw(img, "RGBA")
-        box_w, box_h = 110, 108
+        box_w, box_h = 124, 118
         odraw.rounded_rectangle([MARGIN, by, MARGIN + box_w, by + box_h],
                                 radius=9, fill=fill + (165,),
                                 outline=fill + (255,), width=3)
         pw2, ph2 = 76, 62
-        px, py = MARGIN + (box_w - pw2) // 2, by + 10
+        px, py = MARGIN + (box_w - pw2) // 2, by + 9
         odraw.rounded_rectangle([px, py, px + pw2, py + ph2], radius=6,
                                 fill=DARK_PLATE + (255,),
                                 outline=DARK_EDGE + (255,), width=1)
@@ -3116,24 +3434,24 @@ def render_profile(data):
         if dim is not None:
             img.paste(dim, (MARGIN + (box_w - 52) // 2, by + 14), dim)
         txt = "{}{}".format(score, _ordinal(score))
-        lf = _sans(20, True)
+        lf = _sans(25, True)
         tw = draw.textlength(txt, font=lf)
-        draw.text((MARGIN + (box_w - tw) / 2, by + 78), txt, font=lf,
+        draw.text((MARGIN + (box_w - tw) / 2, by + 80), txt, font=lf,
                   fill=_score_rgb(score, text=True))
-        tx = MARGIN + box_w + 18
-        name = str(unit.get("name") or "")
-        nf = _serif(27)
-        while draw.textlength(name, font=nf) > CONTENT_W - box_w - 18 and nf.size > 17:
-            nf = _serif(nf.size - 1)
+        tx = MARGIN + box_w + 20
+        nf = _serif(34)
+        name = _e1_fit(str(unit.get("name") or ""), nf, CONTENT_W - box_w - 20)
         draw.text((tx, by + 16), name, font=nf, fill=BONE)
-        draw.text((tx, by + 54),
+        draw.text((tx, by + 66),
                   "{}% would have this by now".format(unit.get("dryness")),
-                  font=_serif(23), fill=_score_rgb(score, text=True))
+                  font=_serif(25), fill=_score_rgb(score, text=True))
     elif data.get("luckLine"):
-        f = _serif(24)
+        f = _serif(25)
         draw.text((MARGIN, y + 8), "Driest item:  ", font=f, fill=DIM)
         x = MARGIN + draw.textlength("Driest item:  ", font=f)
-        draw.text((x, y + 8), str(data["luckLine"]), font=f, fill=BONE)
+        draw.text((x, y + 8), _e1_fit(str(data["luckLine"]), f,
+                                      CONTENT_W - (x - MARGIN)), font=f,
+                  fill=BONE)
     return to_png(img)
 
 def render_profile_band(data):
@@ -3182,7 +3500,8 @@ def render_profile_band(data):
                   "returning the picture unbanded".format(y, nonbg),
                   file=sys.stderr)
             return to_png(img)
-    strip = int(124 * sy)
+    # No next-rank line (top rank): the strip closes up under the bar.
+    strip = int((124 if data.get("nextLine") else 92) * sy)
     out = Image.new("RGB", (w, h + strip), bg)
     out.paste(img.crop((0, 0, w, cut)), (0, 0))
     out.paste(img.crop((0, cut, w, h)), (0, cut + strip))
@@ -3223,7 +3542,7 @@ def render_profile_band(data):
 def render_clue_summary(data):
     from PIL import Image
     rows = data.get("rows") or []
-    row_h = 140
+    row_h = 156
     height = 345 + len(rows) * row_h + 16
     img, draw = base_canvas(height=height, panel=False)
     big_name(img, draw, str(data["rsn"]), badge=_badge_img(data.get("badge")))
@@ -3281,8 +3600,8 @@ def render_clue_summary(data):
             if score is not None:
                 n = int(round(float(score)))
                 txt = "{}{}".format(n, _ordinal(n))
-                lf = _sans(15, True)
-                draw.text((cx - draw.textlength(txt, font=lf) / 2, cy + 47),
+                lf = _sans(25, True)
+                draw.text((cx - draw.textlength(txt, font=lf) / 2, cy + 46),
                           txt, font=lf,
                           fill=_score_rgb(float(score), text=True))
         y += row_h
@@ -3305,7 +3624,10 @@ def render_pvm(data):
     raids = list(data.get("raids") or [])
     has_pvm = bool(bosses) or any(
         isinstance(r.get("kc"), (int, float)) and r["kc"] > 0 for r in raids)
-    height = 700 if has_pvm else 460
+    any_sub = any(r.get("sub") for r in raids)
+    bh = 132 if any_sub else 102
+    row_h = 58
+    height = (330 + len(bosses) * row_h + 46 + bh + 30) if has_pvm else 460
     img, draw = base_canvas(height=height, panel=False)
     name = str(data["rsn"])
     size = 72
@@ -3320,34 +3642,38 @@ def render_pvm(data):
     draw.text((MARGIN, 178), "PvM Card", font=_display(40), fill=RED_HI)
     if not has_pvm:
         text = "No PvM data"
-        f = _sans(26, True)
+        f = _sans(28, True)
         draw.text(((W - draw.textlength(text, font=f)) / 2, 300),
                   text, font=f, fill=DIM)
         return to_png(img)
-    draw.text((MARGIN, 240), "TOP 5 BOSSES", font=_sans(15, True), fill=DIM)
-    y = 268
+    draw.text((MARGIN, 240), "TOP 5 BOSSES", font=_sans(25, True), fill=DIM)
+    y = 282
     for i, b in enumerate(bosses):
-        icon = boss_icon(b.get("key"), 32)
+        icon = boss_icon(b.get("key"), 44)
+        tx = MARGIN
         if icon is not None:
-            img.paste(icon, (MARGIN, y + 1), icon)
-        draw.text((MARGIN + 46, y + 3),
+            img.paste(icon, (MARGIN, y), icon)
+            tx = MARGIN + 60
+        draw.text((tx, y + 4),
                   "{}. {}".format(i + 1, b.get("name") or ""),
-                  font=_sans(23, True), fill=BONE)
+                  font=_sans(32, True), fill=BONE)
         num = "{:,}".format(int(b["kc"]))
-        nf = _serif(26, True)
-        sf = _sans(15)
-        gw = draw.textlength(num, font=nf) + 4 + draw.textlength("KC", font=sf)
+        nf = _serif(38, True)
+        sf = _sans(25)
+        gw = draw.textlength(num, font=nf) + 8 + draw.textlength("KC", font=sf)
         gx = W - MARGIN - gw
-        draw.text((gx, y + 3), num, font=nf, fill=BONE)
-        draw.text((gx + draw.textlength(num, font=nf) + 4, y + 12), "KC",
+        draw.text((gx, y + 2), num, font=nf, fill=BONE)
+        draw.text((gx + draw.textlength(num, font=nf) + 8, y + 14), "KC",
                   font=sf, fill=DIM)
         if i < len(bosses) - 1:
-            draw.line([MARGIN, y + 40, W - MARGIN, y + 40], fill=LINE)
-        y += 47
-    draw.text((MARGIN, 512), "RAIDS", font=_sans(15, True), fill=DIM)
+            draw.line([MARGIN, y + 50, W - MARGIN, y + 50], fill=LINE)
+        y += row_h
+    y += 8
+    draw.text((MARGIN, y), "RAIDS", font=_sans(25, True), fill=DIM)
+    y += 40
     gap = 12
     bw = (W - 2 * MARGIN - (len(raids) - 1) * gap) // len(raids) if raids else 0
-    by, bh = 538, 100
+    by = y
     for i, r in enumerate(raids):
         x = MARGIN + i * (bw + gap)
         kc = r.get("kc")
@@ -3357,27 +3683,29 @@ def render_pvm(data):
                        fill=(13, 16, 29) if zero else PANEL, outline=LINE)
         draw.rectangle([x, by, x + bw, by + 4],
                        fill=(70, 74, 92) if zero else RED)
-        icon = boss_icon(r.get("key"), 26)
-        if icon is not None:
-            img.paste(icon, (int(x + (bw - 26) / 2), by + 8), icon)
         sub = r.get("sub")
         val = "{:,}".format(kc)
-        vf = _serif(30, True)
-        draw.text((x + (bw - draw.textlength(val, font=vf)) / 2,
-                   by + (36 if sub else 40)),
-                  val, font=vf, fill=FAINT if zero else BONE)
+        vf = _serif(38, True)
+        icon = boss_icon(r.get("key"), 34)
+        vw = draw.textlength(val, font=vf)
+        gw = vw + (44 if icon is not None else 0)
+        gx = x + (bw - gw) / 2
+        top = by + 14 + (0 if any_sub else 0)
+        if icon is not None:
+            img.paste(icon, (int(gx), top + 5), icon)
+            gx += 44
+        draw.text((gx, top), val, font=vf, fill=FAINT if zero else BONE)
         lab = str(r.get("label") or "").upper()
-        lf = _sans(12, True)
-        while draw.textlength(lab, font=lf) > bw - 8 and lf.size > 9:
-            lf = _sans(lf.size - 1)
-        draw.text((x + (bw - draw.textlength(lab, font=lf)) / 2,
-                   by + (68 if sub else 74)),
+        lf = _sans(25, True)
+        if draw.textlength(lab, font=lf) > bw - 20:
+            lf = _sans(25)
+        draw.text((x + (bw - draw.textlength(lab, font=lf)) / 2, top + 52),
                   lab, font=lf, fill=FAINT if zero else DIM)
         if sub:
-            sf2 = _sans(12)
-            s = str(sub)
-            draw.text((x + (bw - draw.textlength(s, font=sf2)) / 2, by + 84),
-                      s, font=sf2, fill=DIM)
+            sf2 = _sans(25)
+            s_ = str(sub)
+            draw.text((x + (bw - draw.textlength(s_, font=sf2)) / 2, top + 84),
+                      s_, font=sf2, fill=DIM)
     return to_png(img)
 
 
@@ -3450,17 +3778,21 @@ def render_board(data):
         if not goal["name"]:
             goal = None
 
-    cell, ch, gap, margin = 118, 132, 10, 48
+    # Cells are sized so every word on them is 25px: a label wraps
+    # to two lines at the cell width, the detail sits under it.
+    cell, gap, margin = (156, 10, 48) if cols == 7 else (176, 10, 48)
+    LH = 28  # line height at 25px
+    ch = 8 + 52 + 6 + 2 * LH + 4 + LH + 14
     grid_w = cols * cell + (cols - 1) * gap
     width = grid_w + 2 * margin
-    head = 210
+    head = 214
     goal_h = 0
     goal_lines = []
-    gf = _serif(22)
+    gf = _serif(25)
     if goal:
         goal_lines = _wrap(ImageDraw.Draw(Image.new("RGB", (1, 1))),
                            goal["line"], gf, grid_w - 40, 3)
-        goal_h = 24 + 34 + 28 * len(goal_lines) + (26 if goal["pct"] is not None else 0) + 20
+        goal_h = 16 + 30 + 46 + 32 * len(goal_lines) + (36 if goal["pct"] is not None else 0) + 16 + 20
     height = head + goal_h + rows * ch + (rows - 1) * gap + margin + 8
     img = Image.new("RGB", (width, height), BG)
     draw = ImageDraw.Draw(img)
@@ -3470,18 +3802,19 @@ def render_board(data):
     draw.text((margin + draw.textlength("OATH ", font=brand), 28),
               "FORSAKEN", font=brand, fill=RED_HI)
 
+    count = "{} of {}".format(done, total)
+    cf = _serif(34, True)
+    cw_ = draw.textlength(count, font=cf)
+    draw.text((width - margin - cw_, 24),
+              count, font=cf, fill=PALE_GOLD if total and done >= total else BONE)
     size = 64
     while size > 28 and draw.textlength(title, font=_display(size)) > width - 2 * margin:
         size -= 4
     draw.text((margin, 72), title, font=_display(size), fill=BONE)
     if rsn:
-        draw.text((margin, 72 + size + 6), rsn, font=_serif(26), fill=DIM)
+        draw.text((margin, 72 + size + 8), rsn, font=_serif(30), fill=DIM)
 
-    count = "{} of {}".format(done, total)
-    cf = _serif(30, True)
-    draw.text((width - margin - draw.textlength(count, font=cf), 28),
-              count, font=cf, fill=PALE_GOLD if total and done >= total else BONE)
-    bw, bx, by = grid_w, margin, head - 28
+    bw, bx, by = grid_w, margin, head - 26
     draw.rectangle([bx, by, bx + bw, by + 14], fill=LINE)
     frac = min(1.0, done / total) if total else 0
     draw.rectangle([bx, by, bx + round(bw * frac), by + 14],
@@ -3492,24 +3825,28 @@ def render_board(data):
         gy = head
         draw.rectangle([margin, gy, margin + grid_w, gy + goal_h - 20], fill=PANEL,
                        outline=LINE)
-        draw.text((margin + 20, gy + 14), "CURRENT GOAL", font=_sans(13), fill=DIM)
-        draw.text((margin + 20, gy + 34), goal["name"], font=_display(26), fill=BONE)
-        ty = gy + 34 + 38
+        draw.text((margin + 20, gy + 14), "CURRENT GOAL", font=_sans(25, True), fill=DIM)
+        draw.text((margin + 20, gy + 48), goal["name"], font=_display(36), fill=BONE)
+        ty = gy + 48 + 52
         for ln in goal_lines:
             draw.text((margin + 20, ty), ln, font=gf, fill=BONE)
-            ty += 28
+            ty += 32
         if goal["pct"] is not None:
             full = goal["pct"] >= 100
-            bx2, by2, bw2 = margin + 20, ty + 6, grid_w - 40 - 60
-            draw.rectangle([bx2, by2, bx2 + bw2, by2 + 10], fill=LINE)
-            draw.rectangle([bx2, by2, bx2 + round(bw2 * goal["pct"] / 100), by2 + 10],
+            ptxt = "{}%".format(goal["pct"])
+            pf = _sans(25, True)
+            pw_ = draw.textlength(ptxt, font=pf)
+            bx2, by2 = margin + 20, ty + 14
+            bw2 = grid_w - 40 - pw_ - 16
+            draw.rectangle([bx2, by2, bx2 + bw2, by2 + 12], fill=LINE)
+            draw.rectangle([bx2, by2, bx2 + round(bw2 * min(100, goal["pct"]) / 100), by2 + 12],
                            fill=PALE_GOLD if full else RED_HI)
-            draw.text((bx2 + bw2 + 12, by2 - 8), "{}%".format(goal["pct"]),
-                      font=_sans(16), fill=PALE_GOLD if full else BONE)
+            draw.text((margin + grid_w - 20 - pw_, by2 + 6), ptxt, font=pf,
+                      fill=PALE_GOLD if full else BONE, anchor="lm")
         top = head + goal_h
 
-    lf = _sans(14)
-    df = _sans(12)
+    lf = _sans(25)
+    df = _sans(25)
     for i, t in enumerate(tiles):
         x = margin + (i % cols) * (cell + gap)
         y = top + (i // cols) * (ch + gap)
@@ -3535,28 +3872,28 @@ def render_board(data):
             img.paste(icon, (x + (cell - icon.width) // 2, y + 8 + (52 - icon.height) // 2), icon)
         else:
             letter = str(t.get("letter") or t.get("label") or "?")[:1].upper()
-            lt = _display(34)
-            draw.text((x + (cell - draw.textlength(letter, font=lt)) / 2, y + 12),
-                      letter, font=lt, fill=ink)
-        ly = y + 64
-        for ln in _wrap(draw, t.get("label"), lf, cell - 10, 2):
-            draw.text((x + (cell - draw.textlength(ln, font=lf)) / 2, ly), ln, font=lf, fill=ink)
-            ly += 16
-        det = _clip(draw, str(t.get("detail") or "")[:40], df, cell - 10)
+            lt = _display(40)
+            draw.text((x + cell / 2, y + 8 + 26), letter, font=lt, fill=ink, anchor="mm")
+        ly = y + 8 + 52 + 6
+        for ln in _wrap(draw, t.get("label"), lf, cell - 8, 2):
+            draw.text((x + cell / 2, ly), ln, font=lf, fill=ink, anchor="ma")
+            ly += LH
+        det = _clip(draw, str(t.get("detail") or "")[:40], df, cell - 8)
         if det:
-            draw.text((x + (cell - draw.textlength(det, font=df)) / 2, y + 98),
-                      det, font=df, fill=DIM)
+            draw.text((x + cell / 2, y + ch - 14 - LH + 2), det, font=df,
+                      fill=DIM if ok else (120, 126, 148), anchor="ma")
         pct = _int(t.get("pct"))
         if pct > 0 and not ok:
-            by3 = y + ch - 9
-            draw.rectangle([x + 8, by3, x + cell - 8, by3 + 4], fill=LINE)
-            draw.rectangle([x + 8, by3, x + 8 + round((cell - 16) * pct / 100), by3 + 4],
+            by3 = y + ch - 10
+            draw.rectangle([x + 8, by3, x + cell - 8, by3 + 5], fill=LINE)
+            draw.rectangle([x + 8, by3, x + 8 + round((cell - 16) * min(100, pct) / 100), by3 + 5],
                            fill=PALE_GOLD if pct >= 100 else RED_HI)
         if ok:
             draw.rectangle([x, y, x + cell, y + 4], fill=RED)
 
     draw.rectangle([0, height - 8, width, height], fill=RED)
     return to_png(img)
+
 
 # ─── /activity views (Mine / Top / Server) ──────────────────────────
 # Statbot's structure in the house style (Dec 11, 2026): one
@@ -3565,7 +3902,10 @@ def render_board(data):
 # dots. The bot computes every number; this only draws.
 
 ACT_X = 64
-ACT_W = 872  # content column for activity cards (divider sits at 940)
+ACT_W = 1072  # content column for activity cards (full width, no mascot panel)
+ACT_BOOTH_H = 312  # chart panel
+ACT_BOOTH_BLOCK = ACT_BOOTH_H + 40  # panel + peak-date labels
+ACT_TILES_H = 54 + 3 * 54 + 2 * 8 + 12
 PANEL2 = (17, 24, 41)
 ROW_BG = (10, 14, 25)
 PILL_BG = (4, 6, 12)
@@ -3574,6 +3914,7 @@ CHART_GREEN = (136, 216, 130)
 CHART_VOICE = (238, 38, 66)
 CHART_GRID = (35, 44, 69)
 CONTRIB_BAR = (58, 68, 95)
+
 
 
 def _serif_italic(size):
@@ -3648,74 +3989,70 @@ def _act_speaker(draw, cx, cy, s, color):
 
 
 def _act_panel_title(draw, x, y, w, text, icon=None):
-    draw.text((x + 16, y + 13), text, font=_serif(26), fill=BONE)
+    draw.text((x + 16, y + 11), text, font=_serif(30), fill=BONE)
     if icon == "hash":
-        f = _serif(24, True)
-        draw.text((x + w - 16 - draw.textlength("#", font=f), y + 13), "#", font=f, fill=RED)
+        f = _serif(30, True)
+        draw.text((x + w - 16 - draw.textlength("#", font=f), y + 11), "#", font=f, fill=RED)
     elif icon == "voice":
-        _act_speaker(draw, x + w - 26, y + 27, 11, RED)
+        _act_speaker(draw, x + w - 26, y + 28, 12, RED)
     elif icon == "person":
-        draw.ellipse([x + w - 34, y + 14, x + w - 22, y + 26], fill=RED)
+        draw.ellipse([x + w - 34, y + 13, x + w - 22, y + 25], fill=RED)
         draw.pieslice([x + w - 38, y + 24, x + w - 18, y + 44], 180, 360, fill=RED)
     elif icon == "crown":
-        draw.polygon([(x + w - 40, y + 30), (x + w - 40, y + 16), (x + w - 33, y + 23),
+        draw.polygon([(x + w - 40, y + 32), (x + w - 40, y + 16), (x + w - 33, y + 23),
                       (x + w - 27, y + 14), (x + w - 21, y + 23), (x + w - 14, y + 16),
-                      (x + w - 14, y + 30)], fill=RED)
+                      (x + w - 14, y + 32)], fill=RED)
     elif icon == "chart":
-        draw.line([(x + w - 40, y + 32), (x + w - 31, y + 22), (x + w - 24, y + 27),
+        draw.line([(x + w - 40, y + 34), (x + w - 31, y + 24), (x + w - 24, y + 29),
                    (x + w - 15, y + 15)], fill=RED, width=3, joint="curve")
 
 
 def _act_stat_tile(draw, x, y, w, title, icon, rows):
-    """rows: [(pill, value, unit)] — the nested pill stat tile."""
-    h = 52 + len(rows) * 42 + (len(rows) - 1) * 6 + 12
+    """rows: [(pill, value, unit)] — the nested pill stat tile (every
+    word at the 25px row floor)."""
+    h = 54 + len(rows) * 54 + (len(rows) - 1) * 8 + 12
     _act_panel(draw, x, y, w, h)
     _act_panel_title(draw, x, y, w, title, icon)
-    ry = y + 52
+    ry = y + 54
+    pf = _sans(25, True)
+    vf = _serif(34, True)
+    uf = _serif_italic(25)
     for pill, value, unit in rows:
-        draw.rectangle([x + 12, ry, x + w - 12, ry + 42], fill=ROW_BG)
-        draw.rectangle([x + 12, ry, x + 15, ry + 42], fill=RED)
-        draw.rectangle([x + 15, ry, x + 73, ry + 42], fill=PILL_BG)
-        pf = _sans(18, True)
-        draw.text((x + 15 + (58 - draw.textlength(pill, font=pf)) / 2, ry + 11),
-                  pill, font=pf, fill=BONE)
-        vf = _serif(29, True)
-        draw.text((x + 88, ry + 5), value, font=vf, fill=BONE)
+        draw.rectangle([x + 12, ry, x + w - 12, ry + 54], fill=ROW_BG)
+        draw.rectangle([x + 12, ry, x + 15, ry + 54], fill=RED)
+        draw.rectangle([x + 15, ry, x + 91, ry + 54], fill=PILL_BG)
+        draw.text((x + 53, ry + 27), pill, font=pf, fill=BONE, anchor="mm")
+        base = ry + 38
+        draw.text((x + 106, base), value, font=vf, fill=BONE, anchor="ls")
         if unit:
-            uf = _serif_italic(20)
-            draw.text((x + 88 + draw.textlength(value, font=vf) + 8, ry + 13),
-                      unit, font=uf, fill=DIM)
-        ry += 48
+            draw.text((x + 106 + draw.textlength(value, font=vf) + 9, base),
+                      unit, font=uf, fill=DIM, anchor="ls")
+        ry += 62
     return h
 
 
 def _act_rank_tile(draw, x, y, w, title, icon, rows):
     """rows: [(label, value)] — wide label cell, big centred value.
-    Row height matches the stat tiles, so a rank tile and a stat
-    tile in the same row share a bottom edge."""
-    rh = 65
-    h = 52 + len(rows) * rh + (len(rows) - 1) * 8 + 12
+    Sized to the stat tiles beside it (same height)."""
+    rh = (3 * 54 + 2 * 8 - (len(rows) - 1) * 8) // max(1, len(rows))
+    h = 54 + len(rows) * rh + (len(rows) - 1) * 8 + 12
     _act_panel(draw, x, y, w, h)
     _act_panel_title(draw, x, y, w, title, icon)
-    ry = y + 52
+    ry = y + 54
+    lf = _sans(25, True)
     for label, value in rows:
         draw.rectangle([x + 12, ry, x + w - 12, ry + rh], fill=ROW_BG)
         draw.rectangle([x + 12, ry, x + 15, ry + rh], fill=RED)
-        draw.rectangle([x + 15, ry, x + 119, ry + rh], fill=PILL_BG)
-        lf = _sans(17, True)
-        draw.text((x + 15 + (104 - draw.textlength(label, font=lf)) / 2, ry + (rh - 20) // 2),
-                  label, font=lf, fill=BONE)
-        # The value shrinks to fit its cell when the tile is narrow
-        # (the Mine card's four-across row when clan chat rides
-        # along); at the usual width every value fits at 36 and
-        # nothing changes.
-        vsize = 36
+        draw.rectangle([x + 15, ry, x + 145, ry + rh], fill=PILL_BG)
+        draw.text((x + 80, ry + rh // 2), label, font=lf, fill=BONE, anchor="mm")
+        vsize = 46
         vf = _serif(vsize, True)
-        while vsize > 20 and draw.textlength(value, font=vf) > w - 131 - 8:
+        room = w - 12 - 145 - 12
+        while vsize > 25 and draw.textlength(value, font=vf) > room:
             vsize -= 2
             vf = _serif(vsize, True)
-        vx = x + 119 + (w - 131 - draw.textlength(value, font=vf)) / 2
-        draw.text((vx, ry + (rh - (vsize + 6)) // 2), value, font=vf, fill=BONE)
+        draw.text((x + 145 + room / 2 + 6, ry + rh // 2), value, font=vf,
+                  fill=BONE, anchor="mm")
         ry += rh + 8
     return h
 
@@ -3724,59 +4061,73 @@ def _act_meter_row(img, draw, x, y, w, h, frac, kind, name, value, unit,
                    avatar=None, icon_b64=None, glyph=None, paint_bg=True):
     """One ranked/list row: crimson meter behind, kind marker, name,
     value + italic unit on the right. kind: 'text' | 'voice' |
-    'emoji' | 'member'."""
+    'emoji' | 'member'. The name is the biggest thing on the row;
+    nothing is under 25px."""
     if paint_bg:
         draw.rectangle([x, y, x + w, y + h], fill=ROW_BG)
         frac = max(0.0, min(1.0, frac or 0))
         if frac > 0:
             draw.rectangle([x, y, x + round(w * frac), y + h], fill=METER)
+    cy = y + h // 2
+    # Half-width panels have no room for the word "messages" (the
+    # panel title already says it) and shorten hours to "h".
+    if w < 700:
+        if unit == "messages":
+            unit = None
+        elif unit == "hours":
+            unit = "h"
     tx = x + 14
     if kind == "text":
-        f = _serif(22, True)
-        draw.text((tx, y + (h - 26) // 2), "#", font=f, fill=DIM)
-        tx += 26
+        draw.text((tx, cy), "#", font=_serif(30, True), fill=DIM, anchor="lm")
+        tx += 30
     elif kind == "voice":
-        _act_speaker(draw, tx + 8, y + h // 2, 10, DIM)
-        tx += 28
+        _act_speaker(draw, tx + 9, cy, 11, DIM)
+        tx += 34
     elif kind == "member" and avatar is not None:
-        av = _act_avatar(avatar, 40, radius=9, border_w=2)
+        av = _act_avatar(avatar, 44, radius=9, border_w=2)
         if av is not None:
-            img.paste(av, (tx, y + (h - 40) // 2), av)
-        tx += 52
+            img.paste(av, (tx, y + (h - 44) // 2), av)
+        tx += 56
     elif kind == "emoji":
-        im = _act_icon_img(icon_b64, 34) if icon_b64 else None
+        im = _act_icon_img(icon_b64, 40) if icon_b64 else None
         if im is not None:
-            img.paste(im, (tx + (34 - im.width) // 2, y + (h - im.height) // 2), im)
+            img.paste(im, (tx + (40 - im.width) // 2, y + (h - im.height) // 2), im)
+            tx += 54
+            if glyph:
+                name = ""  # the picture is the label
+        elif glyph and _e4_glyph_ok(glyph):
+            gf = _e4_glyph_font(glyph)
+            draw.text((tx + 20, cy), glyph, font=gf, fill=BONE, anchor="mm")
+            tx += 54
+            name = ""
         elif glyph:
-            gf = _font([os.path.join(d, "DejaVuSans.ttf") for d in FONT_DIRS], 26)
-            draw.text((tx + 2, y + (h - 30) // 2), glyph, font=gf, fill=BONE)
-        tx += 46
-    if kind == "emoji" and glyph:
-        name = ""  # the glyph in the icon slot is the label
-    elif kind == "emoji" and name:
-        ef = _sans(19)
-        draw.text((tx, y + (h - 22) // 2), str(name), font=ef, fill=DIM)
-        tx += draw.textlength(str(name), font=ef) + 10
-        name = ""
-    nf = _serif(23, True)
+            # No picture and no font that can draw it: a drawn
+            # stand-in face, never a tofu box.
+            _e4_face(draw, tx + 20, cy, 17, DIM)
+            tx += 54
+            if str(name or "") == str(glyph):
+                name = ""
+        else:
+            _e4_face(draw, tx + 20, cy, 17, DIM)
+            tx += 54
+    nf = _serif(30, True)
     name = str(name or "")
-    vf = _serif(23, True)
-    unit_w = 0
-    if unit:
-        unit_w = draw.textlength(unit, font=_serif_italic(19)) + 7
+    vf = _serif(30, True)
+    uf = _serif_italic(25)
+    unit_w = (draw.textlength(unit, font=uf) + 8) if unit else 0
     val_w = draw.textlength(str(value), font=vf)
     max_name = w - (tx - x) - val_w - unit_w - 28
-    while name and draw.textlength(name, font=nf) > max_name and nf.size > 15:
+    while name and draw.textlength(name, font=nf) > max_name and nf.size > 25:
         nf = _serif(nf.size - 1, True)
     if draw.textlength(name, font=nf) > max_name:
         while name and draw.textlength(name + "…", font=nf) > max_name:
             name = name[:-1]
         name = name + "…" if name else ""
-    draw.text((tx, y + (h - 27) // 2), name, font=nf, fill=BONE)
-    draw.text((x + w - 14 - unit_w - val_w, y + (h - 27) // 2), str(value), font=vf, fill=BONE)
+    base = cy + 10
+    draw.text((tx, base), name, font=nf, fill=BONE, anchor="ls")
+    draw.text((x + w - 14 - unit_w - val_w, base), str(value), font=vf, fill=BONE, anchor="ls")
     if unit:
-        draw.text((x + w - 14 - unit_w + 7, y + (h - 24) // 2), unit,
-                  font=_serif_italic(19), fill=DIM)
+        draw.text((x + w - 14 - unit_w + 8, base), unit, font=uf, fill=DIM, anchor="ls")
 
 
 def _act_rank_row(img, draw, x, y, w, h, rank, frac, kind, name, value, unit, avatar=None):
@@ -3785,40 +4136,85 @@ def _act_rank_row(img, draw, x, y, w, h, rank, frac, kind, name, value, unit, av
     frac = max(0.0, min(1.0, frac or 0))
     if frac > 0:
         draw.rectangle([x, y, x + round(w * frac), y + h], fill=METER)
-    draw.rectangle([x + 10, y + (h - 38) // 2, x + 48, y + (h - 38) // 2 + 38], fill=RED)
-    rf = _sans(21, True)
-    rs = str(rank)
-    draw.text((x + 10 + (38 - draw.textlength(rs, font=rf)) / 2,
-               y + (h - 38) // 2 + 7), rs, font=rf, fill=(255, 255, 255))
+    sq = 42
+    sy = y + (h - sq) // 2
+    draw.rectangle([x + 8, sy, x + 8 + sq, sy + sq], fill=RED)
+    draw.text((x + 8 + sq / 2, sy + sq / 2), str(rank), font=_sans(25, True),
+              fill=(255, 255, 255), anchor="mm")
     # The rest of the row's contents, without repainting the ground.
     _act_meter_row(img, draw, x + 58, y, w - 58, h, 0, kind, name, value, unit,
                    avatar=avatar, paint_bg=False)
 
 
-def _act_list_panel(img, draw, x, y, w, title, icon, rows, slots, row_h=50, gap=7):
+def _act_list_panel(img, draw, x, y, w, title, icon, rows, slots=None, row_h=56, gap=8):
     """rows: pre-built dicts for _act_meter_row/_act_rank_row with a
-    'frac' each. Empty slots draw as empty bars (Statbot's habit:
-    the grid never collapses)."""
-    h = 52 + slots * row_h + (slots - 1) * gap + 12
+    'frac' each. Only as many rows as there are entries; a panel with
+    none says so in one row. Returns the panel height."""
+    n = max(1, len(rows))
+    h = 54 + n * row_h + (n - 1) * gap + 12
     _act_panel(draw, x, y, w, h)
     _act_panel_title(draw, x, y, w, title, icon)
-    ry = y + 52
-    for i in range(slots):
-        if i < len(rows):
-            r = rows[i]
-            if r.get("rank"):
-                _act_rank_row(img, draw, x + 12, ry, w - 24, row_h, r["rank"], r.get("frac", 0),
-                              r.get("kind", "text"), r.get("name", ""), r.get("value", ""),
-                              r.get("unit"), avatar=r.get("avatar"))
-            else:
-                _act_meter_row(img, draw, x + 12, ry, w - 24, row_h, r.get("frac", 0),
-                               r.get("kind", "text"), r.get("name", ""), r.get("value", ""),
-                               r.get("unit"), avatar=r.get("avatar"),
-                               icon_b64=r.get("icon"), glyph=r.get("glyph"))
+    ry = y + 54
+    if not rows:
+        draw.rectangle([x + 12, ry, x + w - 12, ry + row_h], fill=ROW_BG)
+        draw.text((x + 28, ry + row_h // 2 + 10), "No data yet", font=_serif(30),
+                  fill=FAINT, anchor="ls")
+        return h
+    for r in rows:
+        if r.get("rank"):
+            _act_rank_row(img, draw, x + 12, ry, w - 24, row_h, r["rank"], r.get("frac", 0),
+                          r.get("kind", "text"), r.get("name", ""), r.get("value", ""),
+                          r.get("unit"), avatar=r.get("avatar"))
         else:
-            draw.rectangle([x + 12, ry, x + w - 12, ry + row_h], fill=ROW_BG)
+            _act_meter_row(img, draw, x + 12, ry, w - 24, row_h, r.get("frac", 0),
+                           r.get("kind", "text"), r.get("name", ""), r.get("value", ""),
+                           r.get("unit"), avatar=r.get("avatar"),
+                           icon_b64=r.get("icon"), glyph=r.get("glyph"))
         ry += row_h + gap
     return h
+
+
+def _act_list_h(n, row_h=56, gap=8):
+    n = max(1, n)
+    return 54 + n * row_h + (n - 1) * gap + 12
+
+
+def _e4_glyph_font(glyph):
+    """A font that really holds `glyph`, or None. The tofu test
+    compares the glyph's mask with the font's missing-glyph mask."""
+    names = ["DejaVuSans.ttf"]
+    cands = [os.path.join(d, n) for d in FONT_DIRS for n in names]
+    cands += ["/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+              "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf"]
+    for p in cands:
+        if not os.path.exists(p):
+            continue
+        try:
+            from PIL import ImageFont
+            f = ImageFont.truetype(p, 30)
+            m = f.getmask(str(glyph))
+            miss = f.getmask("\U0010fffe")
+            if m.size == (0, 0):
+                continue
+            if m.size == miss.size and bytes(m) == bytes(miss):
+                continue
+            return f
+        except Exception:
+            continue
+    return None
+
+
+def _e4_glyph_ok(glyph):
+    return _e4_glyph_font(glyph) is not None
+
+
+def _e4_face(draw, cx, cy, r, color):
+    """A small drawn face, the stand-in for an emoji with no picture."""
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=color, width=3)
+    draw.ellipse([cx - r // 2 - 2, cy - r // 3 - 2, cx - r // 2 + 2, cy - r // 3 + 2], fill=color)
+    draw.ellipse([cx + r // 2 - 2, cy - r // 3 - 2, cx + r // 2 + 2, cy - r // 3 + 2], fill=color)
+    draw.arc([cx - r // 2 - 2, cy - r // 4, cx + r // 2 + 2, cy + r // 2 + 2], 20, 160,
+             fill=color, width=3)
 
 
 # ─── The chart booth ────────────────────────────────────────────────
@@ -3834,6 +4230,7 @@ def _act_smooth(a):
                 w += kw
         out.append(s / w if w else 0.0)
     return out
+
 
 
 def _act_monotone_tangents(ys):
@@ -3895,9 +4292,9 @@ def _act_booth(img, draw, x, y, w, data, show_m, show_v, contrib_days=None):
     hv = [float(v or 0) for v in (hours.get("v") or [])]
     days = int(data.get("periodDays") or 7)
     labels = data.get("dayLabels") or []
-    panel_h = 302
+    panel_h = ACT_BOOTH_H
     _act_panel(draw, x, y, w, panel_h)
-    draw.text((x + 16, y + 13), str(data.get("periodLabel") or ""), font=_serif(26), fill=BONE)
+    draw.text((x + 16, y + 11), str(data.get("periodLabel") or ""), font=_serif(30), fill=BONE)
 
     # Daily peaks (the legend's scale) from the raw hourly points.
     def daily_peak(vals):
@@ -3913,22 +4310,22 @@ def _act_booth(img, draw, x, y, w, data, show_m, show_v, contrib_days=None):
         chips.append((CHART_VOICE, "Voice — peak {:.1f}h/day".format(daily_peak(hv)), "dot"))
     if contrib_days:
         chips.append((CONTRIB_BAR, "Contributors", "square"))
-    lf = _sans(16, True)
+    lf = _sans(25, True)
     lx = x + w - 16
     for color, text, shape in reversed(chips):
         tw = draw.textlength(text, font=lf)
         lx -= tw
-        draw.text((lx, y + 17), text, font=lf, fill=BONE)
+        draw.text((lx, y + 13), text, font=lf, fill=BONE)
         lx -= 24
         if shape == "square":
-            draw.rectangle([lx + 4, y + 19, lx + 16, y + 31], fill=color)
+            draw.rectangle([lx + 4, y + 18, lx + 18, y + 32], fill=color)
         else:
-            draw.ellipse([lx + 4, y + 19, lx + 16, y + 31], fill=color)
-        lx -= 14
+            draw.ellipse([lx + 4, y + 18, lx + 18, y + 32], fill=color)
+        lx -= 18
 
     # Plot layer at 3x, downscaled — the round-2 recipe.
     S = 3
-    pw, ph = w - 30, 196
+    pw, ph = w - 30, 200
     layer = Image.new("RGB", (pw * S, ph * S), PANEL2)
     ld = ImageDraw.Draw(layer)
     x0, x1 = 6 * S, (pw - 6) * S
@@ -3967,10 +4364,10 @@ def _act_booth(img, draw, x, y, w, data, show_m, show_v, contrib_days=None):
                    fill=color, outline=BONE, width=2 * S)
         day_idx = min(days - 1, idx // 24)
         peak_marks.append((x + 15 + dx / S, labels[day_idx] if day_idx < len(labels) else "", color))
-    img.paste(layer.resize((pw, ph), Image.LANCZOS), (x + 15, y + 62))
+    img.paste(layer.resize((pw, ph), Image.LANCZOS), (x + 15, y + 56))
 
     # Day ticks under the plot, inside the panel.
-    tf = _sans(13)
+    tf = _sans(25)
     step = 2 if days >= 10 else 1
     for k in range(0, days, step):
         if k >= len(labels):
@@ -3979,50 +4376,49 @@ def _act_booth(img, draw, x, y, w, data, show_m, show_v, contrib_days=None):
         tx = x + 15 + (pw - 12) * k / days
         tw = draw.textlength(lab, font=tf)
         tx = min(max(tx - tw / 2, x + 6), x + w - 6 - tw)
-        draw.text((tx, y + panel_h - 34), lab, font=tf, fill=FAINT)
+        draw.text((tx, y + panel_h - 36), lab, font=tf, fill=FAINT)
     # Peak dates under the panel, in the series colours.
-    pf = _sans(14, True)
-    for px, lab, color in peak_marks:
+    pf = _sans(25, True)
+    edge = x - 1e9
+    for px, lab, color in sorted(peak_marks, key=lambda m: m[0]):
         if not lab:
             continue
         tw = draw.textlength(lab, font=pf)
         tx = min(max(px - tw / 2, x), x + w - tw)
+        tx = max(tx, edge + 14)  # two labels never overprint
         draw.text((tx, y + panel_h + 6), lab, font=pf, fill=color)
+        edge = tx + tw
     if not (show_m and hm and max(sm) > 0) and not (show_v and hv and max(sv) > 0):
         nd = "No data yet"
-        nf = _serif(24)
-        draw.text((x + (w - draw.textlength(nd, font=nf)) / 2, y + 150), nd, font=nf, fill=FAINT)
-    return panel_h + 26
+        nf = _serif(30)
+        draw.text((x + w / 2, y + 150), nd, font=nf, fill=FAINT, anchor="mm")
+    return ACT_BOOTH_BLOCK
 
 
 def _act_footer(draw, height, period_label):
-    y = height - 42
-    f = _sans(16)
-    fb = _sans(16, True)
+    """One full-size row: the lookback window and the timezone."""
+    f = _sans(25)
+    fb = _sans(25, True)
+    y = height - 8 - 22 - 36
     x = ACT_X
     draw.text((x, y), "Server Lookback:", font=fb, fill=BONE)
-    x += draw.textlength("Server Lookback:", font=fb) + 6
+    x += draw.textlength("Server Lookback:", font=fb) + 8
     draw.text((x, y), str(period_label or ""), font=f, fill=DIM)
-    x += draw.textlength(str(period_label or ""), font=f) + 6
+    x += draw.textlength(str(period_label or ""), font=f) + 10
     draw.text((x, y), "—  Timezone:", font=fb, fill=BONE)
-    x += draw.textlength("—  Timezone:", font=fb) + 6
+    x += draw.textlength("—  Timezone:", font=fb) + 8
     draw.text((x, y), "UTC", font=f, fill=DIM)
-    right = "Oath Forsaken Stats"
-    tw = draw.textlength(right, font=f)
-    rx = ACT_X + ACT_W - tw
-    draw.polygon([(rx - 22, y + 8), (rx - 15, y + 1), (rx - 8, y + 8), (rx - 15, y + 15)], fill=RED)
-    draw.text((rx, y), right, font=f, fill=DIM)
 
 
 def _act_date_chip(draw, x, y, w, tab, value):
-    draw.rectangle([x, y, x + w, y + 62], fill=PANEL2, outline=LINE)
-    tf = _sans(13, True)
-    tw = draw.textlength(tab, font=tf) + 22
+    draw.rectangle([x, y, x + w, y + 74], fill=PANEL2, outline=LINE)
+    tf = _sans(25, True)
+    tw = draw.textlength(tab, font=tf) + 26
     tx = x + (w - tw) / 2
-    draw.rectangle([tx, y - 10, tx + tw, y + 11], fill=RED)
-    draw.text((tx + 11, y - 7), tab, font=tf, fill=(255, 255, 255))
-    vf = _serif(24)
-    draw.text((x + (w - draw.textlength(value, font=vf)) / 2, y + 20), value, font=vf, fill=BONE)
+    draw.rectangle([tx, y - 17, tx + tw, y + 17], fill=RED)
+    draw.text((tx + tw / 2, y), tab, font=tf, fill=(255, 255, 255), anchor="mm")
+    vf = _serif(32)
+    draw.text((x + w / 2, y + 48), value, font=vf, fill=BONE, anchor="mm")
 
 
 def _act_emoji_rows(data):
@@ -4058,28 +4454,25 @@ def _act_cc_coverage(cc_since):
 def _act_cc_wide_tile(draw, x, y, w, cc):
     """The clan-chat stat as a full-width slim tile under the
     three-across row: the three period counts side by side, each
-    in the stat tiles' pill shape. A fourth narrow tile would
-    squeeze the Messages tile's four-digit counts past its edge;
-    the wide tile keeps every number at full size."""
-    h = 52 + 42 + 12
+    in the stat tiles' pill shape."""
+    h = 54 + 54 + 12
     _act_panel(draw, x, y, w, h)
     _act_panel_title(draw, x, y, w, "Clan chat", None)
     seg_w = (w - 24) // 3
-    vf = _serif(29, True)
-    uf = _serif_italic(20)
-    pf = _sans(18, True)
+    vf = _serif(34, True)
+    uf = _serif_italic(25)
+    pf = _sans(25, True)
     for i, (pill, key) in enumerate((("1d", "d1"), ("7d", "d7"), ("14d", "d14"))):
         sx = x + 12 + i * seg_w
-        ry = y + 52
-        draw.rectangle([sx, ry, sx + seg_w - 8, ry + 42], fill=ROW_BG)
-        draw.rectangle([sx, ry, sx + 3, ry + 42], fill=RED)
-        draw.rectangle([sx + 3, ry, sx + 61, ry + 42], fill=PILL_BG)
-        draw.text((sx + 3 + (58 - draw.textlength(pill, font=pf)) / 2, ry + 11),
-                  pill, font=pf, fill=BONE)
+        ry = y + 54
+        draw.rectangle([sx, ry, sx + seg_w - 8, ry + 54], fill=ROW_BG)
+        draw.rectangle([sx, ry, sx + 3, ry + 54], fill=RED)
+        draw.rectangle([sx + 3, ry, sx + 79, ry + 54], fill=PILL_BG)
+        draw.text((sx + 41, ry + 27), pill, font=pf, fill=BONE, anchor="mm")
         value = _act_int(cc.get(key))
-        draw.text((sx + 76, ry + 5), value, font=vf, fill=BONE)
-        draw.text((sx + 76 + draw.textlength(value, font=vf) + 8, ry + 13),
-                  "lines", font=uf, fill=DIM)
+        draw.text((sx + 94, ry + 38), value, font=vf, fill=BONE, anchor="ls")
+        draw.text((sx + 94 + draw.textlength(value, font=vf) + 9, ry + 38),
+                  "lines", font=uf, fill=DIM, anchor="ls")
     return h
 
 
@@ -4092,12 +4485,12 @@ def render_activity_mine(data):
     voice = data.get("voice") or {}
 
     cc = data.get("cc")
-    tiles_y = 348
-    tiles_h = 52 + 3 * 42 + 2 * 6 + 12
+    tiles_y = 366
+    tiles_h = ACT_TILES_H
     # With a CC stat, a wide clan-chat tile rides under the tiles
-    # row with two short note lines (last active, CC coverage)
-    # under it; without one the card keeps its exact pre-CC layout.
-    cc_block_h = (14 + 106 + 56) if cc is not None else 0
+    # row with two note lines (last active, CC coverage) under it;
+    # without one the card keeps the plain layout.
+    cc_block_h = (14 + 120 + 12 + 34 + 30 - 18 + 26) if cc is not None else 0
     top_y = tiles_y + tiles_h + 18 + cc_block_h
     top_rows = []
     for e in data.get("topText") or []:
@@ -4114,18 +4507,16 @@ def render_activity_mine(data):
             if r["kind"] == kind:
                 r["frac"] = (r["raw"] / top) if top else 0
                 r["value"] = _act_int(r["raw"]) if kind == "text" else _act_hours(r["raw"])
-    top_slots = max(1, len(top_rows))
-    top_h = 52 + top_slots * 50 + (top_slots - 1) * 7 + 12
+    top_h = _act_list_h(len(top_rows))
     emoji_y = top_y + top_h + 18
     emoji_rows = _act_emoji_rows(data)
-    emoji_slots = max(1, len(emoji_rows))
-    emoji_h = 52 + emoji_slots * 50 + (emoji_slots - 1) * 7 + 12
+    emoji_h = _act_list_h(len(emoji_rows))
     booth_y = emoji_y + emoji_h + 18
-    height = booth_y + 302 + 26 + 58
+    height = booth_y + ACT_BOOTH_BLOCK + 76
 
-    img, draw = base_canvas(height=height)
+    img, draw = base_canvas(height=height, panel=False)
     # Header: avatar, name, username line; Activity subject; date chips.
-    av = _act_avatar(data.get("avatar"), 108)
+    av = _act_avatar(data.get("avatar"), 112)
     if av is not None:
         img.paste(av, (ACT_X, 106), av)
     size = 92
@@ -4133,13 +4524,13 @@ def render_activity_mine(data):
     while size > 40 and draw.textlength(name, font=nf) > ACT_W - 150:
         size -= 6
         nf = _display(size)
-    draw.text((ACT_X + 132, 102), name, font=nf, fill=BONE)
+    draw.text((ACT_X + 136, 102), name, font=nf, fill=BONE)
     sub = "@{} · {}".format(data.get("username") or "", data.get("guildName") or "Oath Forsaken")
-    draw.text((ACT_X + 132, 202), sub, font=_sans(24), fill=DIM)
-    draw.text((ACT_X, 252), "Activity", font=_display(52), fill=RED_HI)
-    _act_date_chip(draw, ACT_X + ACT_W - 252, 262, 252, "JOINED ON",
+    draw.text((ACT_X + 136, 216), sub, font=_sans(28), fill=DIM)
+    draw.text((ACT_X, 266), "Activity", font=_display(52), fill=RED_HI)
+    _act_date_chip(draw, ACT_X + ACT_W - 300, 276, 300, "JOINED ON",
                    str(data.get("joinedLabel") or "-"))
-    _act_date_chip(draw, ACT_X + ACT_W - 520, 262, 252, "CREATED ON",
+    _act_date_chip(draw, ACT_X + ACT_W - 616, 276, 300, "CREATED ON",
                    str(data.get("createdLabel") or "-"))
 
     tw = (ACT_W - 26) // 3
@@ -4157,17 +4548,15 @@ def render_activity_mine(data):
     if cc is not None:
         cc_y = tiles_y + tiles_h + 14
         _act_cc_wide_tile(draw, ACT_X, cc_y, ACT_W, cc)
-        nf = _serif(19)
-        draw.text((ACT_X, cc_y + 106 + 12),
+        nf = _serif(25)
+        draw.text((ACT_X, cc_y + 120 + 12),
                   "Last active {}".format(data.get("lastActiveLabel") or "—"),
                   font=nf, fill=DIM)
-        draw.text((ACT_X, cc_y + 106 + 40),
+        draw.text((ACT_X, cc_y + 120 + 46),
                   _act_cc_coverage(data.get("ccSince")), font=nf, fill=DIM)
 
-    _act_list_panel(img, draw, ACT_X, top_y, ACT_W, "Top channels", "chart",
-                    top_rows, top_slots)
-    _act_list_panel(img, draw, ACT_X, emoji_y, ACT_W, "Emoji", None,
-                    emoji_rows, emoji_slots)
+    _act_list_panel(img, draw, ACT_X, top_y, ACT_W, "Top channels", "chart", top_rows)
+    _act_list_panel(img, draw, ACT_X, emoji_y, ACT_W, "Emoji", None, emoji_rows)
     _act_booth(img, draw, ACT_X, booth_y, ACT_W, data, show_m, show_v)
     _act_footer(draw, height, data.get("periodLabel"))
     return to_png(img)
@@ -4175,21 +4564,10 @@ def render_activity_mine(data):
 
 def render_activity_top(data):
     guild_name = str(data.get("guildName") or "Oath Forsaken")
-    head_y = 330
+    head_y = 336
     pw = (ACT_W - 16) // 2
-    rows_h = 52 + 5 * 52 + 4 * 7 + 12
-    height = head_y + rows_h * 2 + 16 + 58
 
-    img, draw = base_canvas(height=height)
-    size = 100
-    nf = _display(size)
-    while size > 44 and draw.textlength(guild_name, font=nf) > ACT_W:
-        size -= 6
-        nf = _display(size)
-    draw.text((ACT_X, 100), guild_name, font=nf, fill=BONE)
-    draw.text((ACT_X, 222), "Top Statistics", font=_display(52), fill=RED_HI)
-    draw.text((ACT_X, 292), "Server Lookback: {}".format(data.get("periodLabel") or ""),
-              font=_serif(23), fill=DIM)
+    img_probe = None
 
     def ranked(entries, kind, fmt, unit):
         rows = []
@@ -4206,12 +4584,26 @@ def render_activity_top(data):
     cm = ranked(data.get("channelsMsg") or [], "text", _act_int, "messages")
     mv = ranked(data.get("membersVoice") or [], "member", _act_hours, "hours")
     cv = ranked(data.get("channelsVoice") or [], "voice", _act_hours, "hours")
-    _act_list_panel(img, draw, ACT_X, head_y, pw, "Top members — Messages", "person", mm, 5, row_h=52)
-    _act_list_panel(img, draw, ACT_X + pw + 16, head_y, pw, "Top channels — Messages", "hash", cm, 5, row_h=52)
-    y2 = head_y + rows_h + 16
-    _act_list_panel(img, draw, ACT_X, y2, pw, "Top members — Voice", "voice", mv, 5, row_h=52)
-    _act_list_panel(img, draw, ACT_X + pw + 16, y2, pw, "Top channels — Voice", "voice", cv, 5, row_h=52)
-    _act_footer(draw, height, data.get("periodLabel"))
+    r1 = max(_act_list_h(len(mm)), _act_list_h(len(cm)))
+    r2 = max(_act_list_h(len(mv)), _act_list_h(len(cv)))
+    height = head_y + r1 + 16 + r2 + 40
+
+    img, draw = base_canvas(height=height, panel=False)
+    size = 100
+    nf = _display(size)
+    while size > 44 and draw.textlength(guild_name, font=nf) > ACT_W:
+        size -= 6
+        nf = _display(size)
+    draw.text((ACT_X, 100), guild_name, font=nf, fill=BONE)
+    draw.text((ACT_X, 222), "Top Statistics", font=_display(52), fill=RED_HI)
+    draw.text((ACT_X, 290),
+              "Server Lookback: {}  —  Timezone: UTC".format(data.get("periodLabel") or ""),
+              font=_serif(28), fill=DIM)
+    _act_list_panel(img, draw, ACT_X, head_y, pw, "Top members — Messages", "person", mm)
+    _act_list_panel(img, draw, ACT_X + pw + 16, head_y, pw, "Top channels — Messages", "hash", cm)
+    y2 = head_y + r1 + 16
+    _act_list_panel(img, draw, ACT_X, y2, pw, "Top members — Voice", "voice", mv)
+    _act_list_panel(img, draw, ACT_X + pw + 16, y2, pw, "Top channels — Voice", "voice", cv)
     return to_png(img)
 
 
@@ -4222,14 +4614,11 @@ def render_activity_server(data):
     contrib = data.get("contributors") or {}
 
     cc = data.get("cc")
-    tiles_y = 330
-    tiles_h = 52 + 3 * 42 + 2 * 6 + 12
-    # With CC totals, a wide clan-chat tile rides under the tiles
-    # row with two short note lines (CC speakers for the period,
-    # CC coverage) under it; a body without CC keeps the pre-CC
-    # layout exactly.
-    cc_block_h = (14 + 106 + 56) if cc is not None else 0
+    tiles_y = 316
+    tiles_h = ACT_TILES_H
+    cc_block_h = (14 + 120 + 12 + 34 + 30 - 18 + 26) if cc is not None else 0
     mid_y = tiles_y + tiles_h + 18 + cc_block_h
+
     def ranked_mixed(msg_entries, voice_entry, voice_is_member):
         rows = []
         vals = [float(e.get("value") or 0) for e in msg_entries]
@@ -4248,24 +4637,22 @@ def render_activity_server(data):
 
     mid_rows = ranked_mixed((data.get("topMembers") or [])[:3], data.get("topVoiceMember"), True)
     chan_rows = ranked_mixed((data.get("topChannels") or [])[:3], data.get("topVoiceChannel"), False)
-    mid_slots = max(1, max(len(mid_rows), len(chan_rows)))
-    mid_h = 52 + mid_slots * 50 + (mid_slots - 1) * 7 + 12
+    mid_h = max(_act_list_h(len(mid_rows)), _act_list_h(len(chan_rows)))
     emoji_y = mid_y + mid_h + 18
     emoji_rows = _act_emoji_rows(data)
-    emoji_slots = max(1, len(emoji_rows))
-    emoji_h = 52 + emoji_slots * 50 + (emoji_slots - 1) * 7 + 12
+    emoji_h = _act_list_h(len(emoji_rows))
     booth_y = emoji_y + emoji_h + 18
-    height = booth_y + 302 + 26 + 58
+    height = booth_y + ACT_BOOTH_BLOCK + 76
 
-    img, draw = base_canvas(height=height)
+    img, draw = base_canvas(height=height, panel=False)
     size = 100
     nf = _display(size)
-    while size > 44 and draw.textlength(guild_name, font=nf) > ACT_W - 280:
+    while size > 44 and draw.textlength(guild_name, font=nf) > ACT_W - 360:
         size -= 6
         nf = _display(size)
     draw.text((ACT_X, 100), guild_name, font=nf, fill=BONE)
     draw.text((ACT_X, 222), "Server Overview", font=_display(52), fill=RED_HI)
-    _act_date_chip(draw, ACT_X + ACT_W - 252, 118, 252, "CREATED ON",
+    _act_date_chip(draw, ACT_X + ACT_W - 300, 128, 300, "CREATED ON",
                    str(data.get("createdLabel") or "-"))
 
     tw = (ACT_W - 26) // 3
@@ -4288,20 +4675,17 @@ def render_activity_server(data):
         pdays = data.get("periodDays") or 7
         skey = {1: "d1", 7: "d7", 14: "d14"}.get(pdays, "d7")
         per = {1: "last 24 hours", 7: "last 7 days", 14: "last 14 days"}.get(pdays, "last 7 days")
-        nf = _serif(19)
-        draw.text((ACT_X, cc_y + 106 + 12),
+        nf = _serif(25)
+        draw.text((ACT_X, cc_y + 120 + 12),
                   "Clan chat speakers: {} in the {}".format(_act_int(speakers.get(skey)), per),
                   font=nf, fill=DIM)
-        draw.text((ACT_X, cc_y + 106 + 40),
+        draw.text((ACT_X, cc_y + 120 + 46),
                   _act_cc_coverage(data.get("ccSince")), font=nf, fill=DIM)
 
     pw = (ACT_W - 16) // 2
-    _act_list_panel(img, draw, ACT_X, mid_y, pw, "Top members", "person",
-                    mid_rows, mid_slots)
-    _act_list_panel(img, draw, ACT_X + pw + 16, mid_y, pw, "Top channels", "chart",
-                    chan_rows, mid_slots)
-    _act_list_panel(img, draw, ACT_X, emoji_y, ACT_W, "Emoji", None,
-                    emoji_rows, emoji_slots)
+    _act_list_panel(img, draw, ACT_X, mid_y, pw, "Top members", "person", mid_rows)
+    _act_list_panel(img, draw, ACT_X + pw + 16, mid_y, pw, "Top channels", "chart", chan_rows)
+    _act_list_panel(img, draw, ACT_X, emoji_y, ACT_W, "Emoji", None, emoji_rows)
     _act_booth(img, draw, ACT_X, booth_y, ACT_W, data, True, True,
                contrib_days=data.get("contribDays"))
     _act_footer(draw, height, data.get("periodLabel"))
@@ -4324,151 +4708,122 @@ def render_activity(data):
     return render_activity_legacy(data)
 
 
+QUIET_ROW_H = 108
+
+
 def _quiet_row(draw, x, y, w, h, row):
-    """One quiet-roster row: name over last-active on the left,
-    the window's message count, clan-chat count and voice hours
-    stacked on the right. Zero counts draw dim so the active rows
-    stand out; a person who has never been counted says so in red
-    where the date would go."""
-    draw.rectangle([x, y, x + w, y + h], fill=ROW_BG)
-    draw.rectangle([x, y, x + 3, y + h], fill=RED)
+    """One quiet-roster row in the staff panel look (cards-improve
+    pass, Dec 26, 2026): the name leads at the panel name size, the
+    standing and last-active line sits under it at the row size, and
+    the window's messages, clan chat and voice hours stand on the
+    right as three number-over-label cells. Zero counts draw dim so
+    the active rows stand out; a person who has never been counted
+    says so in red where the date would go."""
+    draw.rounded_rectangle([x, y, x + w, y + h], radius=8,
+                           fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
     msgs = row.get("messages") or 0
     cc = row.get("cc") or 0
     voice_s = row.get("voiceSeconds") or 0
-    vf = _serif(23, True)
-    uf = _serif_italic(19)
-
-    def right_w(value, unit):
-        return draw.textlength(str(value), font=vf) + 7 + draw.textlength(unit, font=uf)
-
-    m_val, c_val, v_val = _act_int(msgs), _act_int(cc), _act_hours(voice_s)
-    block_w = max(right_w(m_val, "messages"), right_w(c_val, "clan chat"),
-                  right_w(v_val, "hours"))
-
-    def draw_right(ry, value, unit, active):
-        color = BONE if active else DIM
-        ux = x + w - 14
-        vx = ux - draw.textlength(unit, font=uf) - 7
-        draw.text((vx - draw.textlength(str(value), font=vf), ry), str(value), font=vf, fill=color)
-        draw.text((vx + 7, ry + 3), unit, font=uf, fill=DIM)
-
-    draw_right(y + 3, m_val, "messages", msgs > 0)
-    draw_right(y + 29, c_val, "clan chat", cc > 0)
-    draw_right(y + h - 25, v_val, "hours", voice_s > 0)
-
-    name = str(row.get("name") or "Unknown member")
-    nf = _serif(23, True)
-    max_name = w - 16 - block_w - 28
-    while name and draw.textlength(name, font=nf) > max_name and nf.size > 15:
-        nf = _serif(nf.size - 1, True)
-    if draw.textlength(name, font=nf) > max_name:
-        while name and draw.textlength(name + "…", font=nf) > max_name:
-            name = name[:-1]
-        name = name + "…" if name else ""
-    draw.text((x + 16, y + 8), name, font=nf, fill=BONE)
-    # Gone Quiet rows carry the person's standing (the bot reads it
-    # from the membership record); it prefixes the last-active line.
-    # Section rows carry no standing — the panel title names it.
+    f_v = _sans(PANEL_ROW + 5, True)
+    f_l = _sans(PANEL_ROW)
+    cells = [(_act_int(msgs), "messages", msgs > 0),
+             (_act_int(cc), "clan chat", cc > 0),
+             (_act_hours(voice_s), "hours", voice_s > 0)]
+    cell_w = max(max(draw.textlength(l, font=f_l), draw.textlength(str(v), font=f_v))
+                 for v, l, _a in cells) + 26
+    cx = x + w - 14 - cell_w * len(cells)
+    for i, (v, lab, active) in enumerate(cells):
+        mx = cx + i * cell_w + cell_w / 2
+        draw.text((mx - draw.textlength(str(v), font=f_v) / 2, y + 14), str(v),
+                  font=f_v, fill=BONE if active else DIM)
+        draw.text((mx - draw.textlength(lab, font=f_l) / 2, y + 14 + 36), lab,
+                  font=f_l, fill=DIM)
+    nf = _sans(PANEL_NAME, True)
+    name = _panel_fit(draw, row.get("name") or "Unknown member", nf, w - 20 - cell_w * len(cells) - 40)
+    draw.text((x + 20, y + 15), name, font=nf, fill=BONE)
     standing = str(row.get("standing") or "")
-    prefix = "{} · ".format(standing) if standing else ""
+    prefix = "{} \u00b7 ".format(standing) if standing else ""
+    sub_w = w - 20 - cell_w * len(cells) - 40
     if row.get("never"):
-        draw.text((x + 16, y + 44), prefix + "Never active", font=_sans(16, True), fill=RED_HI)
+        draw.text((x + 20, y + 15 + 46), _panel_fit(draw, prefix + "Never active", _sans(PANEL_ROW, True), sub_w),
+                  font=_sans(PANEL_ROW, True), fill=RED_HI)
     else:
-        draw.text((x + 16, y + 44), prefix + "Last active {}".format(row.get("lastActive") or "-"),
-                  font=_sans(16), fill=DIM)
+        draw.text((x + 20, y + 15 + 46),
+                  _panel_fit(draw, prefix + "Last active {}".format(row.get("lastActive") or "-"),
+                             _sans(PANEL_ROW), sub_w),
+                  font=_sans(PANEL_ROW), fill=DIM)
 
 
 @_staff_density
 def render_quiet_roster(data):
     """Quiet roster card (Owner Controls): one view of the clan
-    roster — a section (Friends of the Clan, Guests, or Members)
-    or the Gone Quiet view across all three — quietest first, one
-    page of rows. The bot computes standing (from the
-    membership record), the window totals, and the last-active days;
-    this only draws. The coverage floors ride under the header so a
-    zero is never read as more than the store can honestly say:
-    messages reach back to the backfill floor, voice only to the
-    day tracking started, and clan chat to the relay floor — with
-    its rule spelled out, since a relay only hears a member while
-    a relay client is online."""
-    guild_name = str(data.get("guildName") or "Oath Forsaken")
+    roster, a section (Friends of the Clan, Guests, or Members)
+    or the Gone Quiet view across all three, quietest first, one
+    page of rows. The bot computes standing, the window totals and
+    the last-active days; this only draws. The coverage floors ride
+    under the header so a zero is never read as more than the store
+    can honestly say. Drawn in the staff panel look: only as many
+    rows as there are people, nothing under the row text size."""
     section_label = str(data.get("sectionLabel") or "")
     window_label = str(data.get("windowLabel") or "")
     rows = data.get("rows") or []
-    try:
-        slots = int(data.get("pageSize") or 10)
-    except (TypeError, ValueError):
-        slots = 10
-    slots = max(1, min(slots, 15))
-    row_h, gap = 78, 7
-    panel_y = 466
-    panel_h = 52 + slots * row_h + (slots - 1) * gap + 12
-    height = panel_y + panel_h + 18 + 58
-
-    img, draw = base_canvas(height=height)
-    size = 100
-    nf = _display(size)
-    while size > 44 and draw.textlength(guild_name, font=nf) > ACT_W:
-        size -= 6
-        nf = _display(size)
-    draw.text((ACT_X, 100), guild_name, font=nf, fill=BONE)
-    draw.text((ACT_X, 222), "Quiet Roster", font=_display(52), fill=RED_HI)
-    draw.text((ACT_X, 292),
-              "{}  ·  {}  ·  Page {} of {}  ·  {} people".format(
-                  section_label, window_label,
-                  data.get("page") or 1, data.get("pages") or 1,
-                  _act_int(data.get("total") or 0)),
-              font=_serif(23), fill=DIM)
-    cov = _serif(21)
+    cw = W - 2 * MARGIN
+    probe = base_canvas(height=10, panel=False)[1]
     msg_since = data.get("messagesSince")
     voice_since = data.get("voiceSince")
     cc_since = data.get("ccSince")
-    draw.text((ACT_X, 334),
-              "Messages counted since {}".format(msg_since) if msg_since
-              else "No messages counted yet",
-              font=cov, fill=DIM)
-    draw.text((ACT_X, 362),
-              "Voice counted since {} — voice before that was never tracked".format(voice_since)
-              if voice_since else "No voice counted yet",
-              font=cov, fill=DIM)
-    draw.text((ACT_X, 390),
-              "Clan chat counted since {} — relayed from the in-game clan chat".format(cc_since)
-              if cc_since else "Clan chat: no relayed lines counted yet",
-              font=cov, fill=DIM)
-    draw.text((ACT_X, 418),
-              "A clan chat zero means not heard while a relay was online — not proof of inactivity",
-              font=cov, fill=DIM)
-
-    _act_panel(draw, ACT_X, panel_y, ACT_W, panel_h)
-    _act_panel_title(draw, ACT_X, panel_y, ACT_W, section_label, "person")
-    ry = panel_y + 52
+    stats = [
+        {"value": str(msg_since) if msg_since else "none yet", "label": "messages since"},
+        {"value": str(voice_since) if voice_since else "none yet", "label": "voice since"},
+        {"value": str(cc_since) if cc_since else "none yet", "label": "clan chat since"},
+    ]
+    caveat = "A clan chat zero means not heard while a relay was online \u2014 not proof of inactivity"
+    cav_lines = _wrap(probe, caveat, _serif(PANEL_ROW), cw, lines=2)
+    BAND_H = 112
+    y0 = 196
+    h = y0 + 40 + 14 + BAND_H + 14 + len(cav_lines) * 32 + 14
+    h += 50 + (len(rows) * (QUIET_ROW_H + 10) if rows else 76)
+    height = h + 34
+    img, draw = base_canvas(height=height, panel=False)
+    draw.text((MARGIN, 118), "Quiet Roster", font=_display(56), fill=RED_HI)
+    sub = "{}  \u00b7  {} (UTC)  \u00b7  Page {} of {}  \u00b7  {} people".format(
+        section_label, window_label, data.get("page") or 1, data.get("pages") or 1,
+        _act_int(data.get("total") or 0))
+    draw.text((MARGIN, 196), _panel_fit(draw, sub, _sans(PANEL_ROW + 3, True), cw),
+              font=_sans(PANEL_ROW + 3, True), fill=BONE)
+    y = y0 + 40 + 14
+    # The coverage band: where each count starts, as number-over-label cells.
+    draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + BAND_H], radius=10,
+                           fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
+    n = len(stats)
+    f_v = _sans(PANEL_ROW + 5, True)
+    f_l = _sans(PANEL_ROW)
+    for i, st in enumerate(stats):
+        cx = MARGIN + i * cw / n
+        if i:
+            draw.line([cx, y + 18, cx, y + BAND_H - 18], fill=BLOCK_EDGE, width=2)
+        draw.text((cx + 24, y + 22), _panel_fit(draw, st["value"], f_v, cw / n - 40),
+                  font=f_v, fill=BONE)
+        draw.text((cx + 24, y + 22 + 38), st["label"], font=f_l, fill=DIM)
+    y += BAND_H + 14
+    for ln in cav_lines:
+        draw.text((MARGIN, y), ln, font=_serif(PANEL_ROW), fill=DIM)
+        y += 32
+    y += 14
+    draw.text((MARGIN, y), section_label.upper(), font=_sans(PANEL_ROW, True), fill=BONE)
+    y += 34
+    draw.line([MARGIN, y, MARGIN + cw, y], fill=RED, width=3)
+    y += 16
     if not rows:
-        draw.text((ACT_X + 28, ry + 14), str(data.get("emptyText") or "No one is in this section."),
-                  font=_serif(22), fill=DIM)
-    for i in range(slots):
-        if i < len(rows):
-            _quiet_row(draw, ACT_X + 12, ry, ACT_W - 24, row_h, rows[i])
-        else:
-            draw.rectangle([ACT_X + 12, ry, ACT_X + ACT_W - 12, ry + row_h], fill=ROW_BG)
-        ry += row_h + gap
-
-    # Footer in the activity family's shape, naming the window.
-    fy = height - 42
-    f = _sans(16)
-    fb = _sans(16, True)
-    fx = ACT_X
-    draw.text((fx, fy), "Window:", font=fb, fill=BONE)
-    fx += draw.textlength("Window:", font=fb) + 6
-    draw.text((fx, fy), window_label, font=f, fill=DIM)
-    fx += draw.textlength(window_label, font=f) + 6
-    draw.text((fx, fy), "—  Timezone:", font=fb, fill=BONE)
-    fx += draw.textlength("—  Timezone:", font=fb) + 6
-    draw.text((fx, fy), "UTC", font=f, fill=DIM)
-    right = "Oath Forsaken Stats"
-    tw = draw.textlength(right, font=f)
-    rx = ACT_X + ACT_W - tw
-    draw.polygon([(rx - 22, fy + 8), (rx - 15, fy + 1), (rx - 8, fy + 8), (rx - 15, fy + 15)], fill=RED)
-    draw.text((rx, fy), right, font=f, fill=DIM)
+        draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + 66], radius=8,
+                               fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
+        draw.text((MARGIN + 20, y + 18),
+                  _panel_fit(draw, data.get("emptyText") or "No one is in this section.",
+                             _sans(PANEL_ROW, True), cw - 40),
+                  font=_sans(PANEL_ROW, True), fill=DIM)
+    for r in rows:
+        _quiet_row(draw, MARGIN, y, cw, QUIET_ROW_H, r)
+        y += QUIET_ROW_H + 10
     return to_png(img)
 
 
@@ -4636,74 +4991,41 @@ def render_total_card(data):
 
 
 @_staff_density
+@_staff_density
 def render_needs_attention(data):
-    """Needs Attention card (staff panel trial, Dec 19, 2026):
-    the same six queues and the same words the embed panel carries,
-    drawn as a picture with a real reading hierarchy (Dec 19 rework):
-    each queue is its own block, the queue name carries the weight,
-    the count sits in a tag on the right, the oldest case sits smaller
-    underneath, and the wait gets its own red tag. The bot computes
-    the counts and the words; this only draws. Rows arrive as
-    {name, count, countText, detail, waitText} in panel order.
-    """
+    """Needs Attention card: the six queues and the same words the
+    embed panel carries, drawn as hub rows (cards-improve pass,
+    Dec 26, 2026): the queue name leads, the count sits in a tag on
+    the right, the oldest case sits under it and the wait gets its
+    own tag beside it. Nothing under the row text size and no foot
+    line. The bot computes the counts and the words; this only draws.
+    Rows arrive as {name, count, countText, detail, waitText} in
+    panel order."""
     rows = data.get("rows") or []
-    block_bg = (19, 24, 42)
-    block_edge = (46, 56, 88)
-    chip_bg = (66, 18, 30)
-    chip_tx = (255, 120, 130)
-    chip_soft_bg = (38, 44, 66)
-    name_f = _sans(26, True)
-    count_f = _sans(20, True)
-    detail_f = _serif(22)
-    cw = W - 2 * MARGIN  # no mascot on staff cards (Dec 19, 2026): full width
-    probe = base_canvas(height=10)[1]
-    laid = []
+    cw = W - 2 * MARGIN
+    probe = base_canvas(height=10, panel=False)[1]
+    entries = []
     total = 0
     for row in rows:
-        detail = str(row.get("detail") or "")
-        lines = _wrap(probe, detail, detail_f, cw - 32) if detail else []
-        h = 14 + 32 + (len(lines) * 28 + 6 if lines else 0) \
-            + (38 if row.get("waitText") else 0) + 12
-        laid.append((row, lines, h))
+        e = {"name": row.get("name"), "countText": row.get("countText"),
+             "facts": row.get("detail")}
+        if row.get("waitText"):
+            e["chip"] = {"text": row["waitText"], "tone": "overdue"}
+        if not row.get("count"):
+            e["countText"] = row.get("countText")
+        lines, h = _hub_entry_h(probe, e, cw)
+        entries.append((e, lines))
         total += h + 10
-    top = 258
-    height = top + total + 72
+    top = 244
+    height = top + total + 24
     img, draw = base_canvas(height=height, panel=False)
     draw.text((MARGIN, 118), str(data.get("title") or "Needs Attention"),
               font=_display(56), fill=RED_HI)
-    draw.text((MARGIN, 198), str(data.get("intro") or ""),
-              font=_serif(25), fill=DIM)
+    if data.get("intro"):
+        draw.text((MARGIN, 198), str(data["intro"]), font=_serif(27, True), fill=BONE)
     y = top
-    for row, lines, h in laid:
-        draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + h], radius=8,
-                               fill=block_bg, outline=block_edge, width=1)
-        draw.text((MARGIN + 16, y + 12), str(row.get("name") or ""),
-                  font=name_f, fill=BONE)
-        count_text = str(row.get("countText") or "")
-        if count_text:
-            hot = bool(row.get("count"))
-            tw = draw.textlength(count_text, font=count_f) + 22
-            bg = chip_bg if hot else chip_soft_bg
-            tx = chip_tx if hot else DIM
-            draw.rounded_rectangle([MARGIN + cw - 16 - tw, y + 13,
-                                    MARGIN + cw - 16, y + 43],
-                                   radius=15, fill=bg)
-            draw.text((MARGIN + cw - 16 - tw + 11, y + 18), count_text,
-                      font=count_f, fill=tx)
-        ly = y + 46
-        for ln in lines:
-            draw.text((MARGIN + 16, ly), ln, font=detail_f, fill=DIM)
-            ly += 28
-        if row.get("waitText"):
-            wt = str(row["waitText"])
-            tw = draw.textlength(wt, font=count_f) + 22
-            draw.rounded_rectangle([MARGIN + 16, ly + 2, MARGIN + 16 + tw,
-                                    ly + 32], radius=15, fill=chip_bg)
-            draw.text((MARGIN + 27, ly + 7), wt, font=count_f, fill=chip_tx)
-        y += h + 10
-    foot = "{}  ·  {}".format(str(data.get("refreshedText") or ""),
-                              str(data.get("footer") or ""))
-    draw.text((MARGIN, height - 58), foot, font=_sans(19), fill=FAINT)
+    for e, lines in entries:
+        y = _hub_entry(draw, MARGIN, y, cw, e, lines, img)
     return to_png(img)
 
 
@@ -4753,69 +5075,96 @@ def rank_icon(slug):
 
 
 def _rank_line_w(probe, rl):
-    f = _serif(22)
+    f = _serif(25)
     w = 0
     if rl.get("old") and rank_icon(rl.get("old")):
-        w += 30
+        w += 34
     w += probe.textlength(str(rl.get("oldName") or ""), font=f)
     w += probe.textlength(" to ", font=f)
     if rl.get("new") and rank_icon(rl.get("new")):
-        w += 30
+        w += 34
     w += probe.textlength(str(rl.get("newName") or ""), font=f)
     w += probe.textlength(str(rl.get("tail") or ""), font=f)
     return w
 
 
+# Hub rows (the Staff Hub and every staff panel that is not the
+# standing Modmail / Notes layout). Cards-improve pass, Dec 26, 2026:
+# nothing under 25, names at 34, the tags sit beside the name and
+# the detail line instead of on a line of their own.
+HUB_ROW = 25
+HUB_NAME = 34
+
+
+def _hub_chip(draw, x1, y, text, bg, tx, maxw):
+    f = _sans(HUB_ROW, True)
+    text = _panel_fit(draw, text, f, maxw - 28)
+    tw = draw.textlength(text, font=f) + 28
+    draw.rounded_rectangle([x1 - tw, y, x1, y + 40], radius=20, fill=bg)
+    draw.text((x1 - tw + 14, y + 6), text, font=f, fill=tx)
+    return tw
+
+
 def _hub_entry_h(probe, e, cw):
     if e.get("calm"):
-        return [], 56
+        return [], 66
     facts = str(e.get("facts") or "")
     rl = e.get("rankLine")
-    if isinstance(rl, dict) and _rank_line_w(probe, rl) <= cw - 32:
-        return [], 12 + 32 + 34 + (38 if e.get("chip") else 0) + 12
-    lines = _wrap(probe, facts, _serif(22), cw - 32) if facts else []
-    h = 12 + 32 + (len(lines) * 28 + 6 if lines else 0) \
-        + (38 if e.get("chip") else 0) + 12
-    return lines, h
+    chip = isinstance(e.get("chip"), dict) and e["chip"].get("text")
+    count = bool(e.get("countText"))
+    if isinstance(rl, dict) and _rank_line_w(probe, rl) <= cw - 40 - (0 if not (chip and count) else 300):
+        lines = []
+        body = 34
+    else:
+        lines = _wrap(probe, facts, _serif(HUB_ROW), cw - 40) if facts else []
+        body = len(lines) * 32
+        if chip and count:
+            body = max(body, 46)
+    return lines, 16 + 40 + (body + 4 if body else 0) + 14
 
 
 def _hub_entry(draw, x, y, w, e, lines, img=None):
     if e.get("calm"):
-        _h = 56
+        _h = 66
         draw.rounded_rectangle([x, y, x + w, y + _h], radius=8,
                                fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
         # The tick is drawn by hand: the card's sans font has no
         # check-mark glyph (it renders as a hollow box).
-        draw.line([x + 17, y + 27, x + 23, y + 34], fill=DIM, width=3)
-        draw.line([x + 23, y + 34, x + 35, y + 19], fill=DIM, width=3)
-        draw.text((x + 46, y + 14), str(e.get("name") or ""),
-                  font=_sans(24, True), fill=DIM)
+        draw.line([x + 20, y + 33, x + 27, y + 41], fill=DIM, width=3)
+        draw.line([x + 27, y + 41, x + 40, y + 24], fill=DIM, width=3)
+        cw_ = 0
         count_text = str(e.get("countText") or "")
         if count_text:
-            cf = _sans(20, True)
-            tw = draw.textlength(count_text, font=cf) + 22
-            draw.rounded_rectangle([x + w - 16 - tw, y + 13, x + w - 16, y + 43],
-                                   radius=15, fill=COUNT_CHIP_BG)
-            draw.text((x + w - 16 - tw + 11, y + 18), count_text, font=cf, fill=COUNT_CHIP_TX)
+            cw_ = _hub_chip(draw, x + w - 18, y + 13, count_text, COUNT_CHIP_BG, COUNT_CHIP_TX, w * 0.4) + 18
+        draw.text((x + 54, y + 18), _panel_fit(draw, e.get("name"), _sans(HUB_ROW, True), w - 54 - 20 - cw_),
+                  font=_sans(HUB_ROW, True), fill=DIM)
         return y + _h + 10
-    name_f = _sans(26, True)
-    count_f = _sans(20, True)
-    detail_f = _serif(22)
+    name_f = _sans(HUB_NAME, True)
+    detail_f = _serif(HUB_ROW)
     _, h = _hub_entry_h(draw, e, w)
     draw.rounded_rectangle([x, y, x + w, y + h], radius=8,
                            fill=BLOCK_BG, outline=BLOCK_EDGE, width=1)
-    draw.text((x + 16, y + 10), str(e.get("name") or ""), font=name_f, fill=BONE)
+    chip = e.get("chip") if isinstance(e.get("chip"), dict) and e["chip"].get("text") else None
     count_text = str(e.get("countText") or "")
+    right = 0
+    # Name line: the count tag when there is one, else the wait tag.
     if count_text:
-        tw = draw.textlength(count_text, font=count_f) + 22
-        draw.rounded_rectangle([x + w - 16 - tw, y + 11, x + w - 16, y + 41],
-                               radius=15, fill=COUNT_CHIP_BG)
-        draw.text((x + w - 16 - tw + 11, y + 16), count_text,
-                  font=count_f, fill=COUNT_CHIP_TX)
-    ly = y + 44
+        right = _hub_chip(draw, x + w - 18, y + 16, count_text, COUNT_CHIP_BG, COUNT_CHIP_TX, w * 0.4) + 18
+    elif chip:
+        bg, tx = TONE_CHIPS.get(str(chip.get("tone") or "none"), TONE_CHIPS["none"])
+        right = _hub_chip(draw, x + w - 18, y + 16, str(chip["text"]), bg, tx, w * 0.45) + 18
+    draw.text((x + 20, y + 15), _panel_fit(draw, e.get("name"), name_f, w - 40 - right - 16),
+              font=name_f, fill=BONE)
+    ly = y + 16 + 40 + 2
     rl = e.get("rankLine")
+    right2 = 0
+    if chip and count_text:
+        bg, tx = TONE_CHIPS.get(str(chip.get("tone") or "none"), TONE_CHIPS["none"])
+        right2 = _hub_chip(draw, x + w - 18, ly + 2, str(chip["text"]), bg, tx, w * 0.45) + 18
+    if chip and count_text:
+        ly += 4
     if isinstance(rl, dict) and img is not None and not lines:
-        sx = x + 16
+        sx = x + 20
         for key, name_key in (("old", "oldName"), ("new", "newName")):
             if key == "new":
                 draw.text((sx, ly), " to ", font=detail_f, fill=DIM)
@@ -4823,28 +5172,19 @@ def _hub_entry(draw, x, y, w, e, lines, img=None):
             icon = rank_icon(rl.get(key))
             if icon:
                 from PIL import Image
-                _ic = icon.resize((24 * _ss(), 24 * _ss()), Image.NEAREST)
+                _ic = icon.resize((28 * _ss(), 28 * _ss()), Image.NEAREST)
                 img.paste(_ic, (int(round(sx * _ss())), int(round((ly + 1) * _ss()))), _ic)
-                sx += 30
+                sx += 34
             label = str(rl.get(name_key) or "")
             draw.text((sx, ly), label, font=detail_f, fill=DIM)
             sx += int(round(draw.textlength(label, font=detail_f)))
         tail = str(rl.get("tail") or "")
         if tail:
             draw.text((sx, ly), tail, font=detail_f, fill=DIM)
-        ly += 28
     else:
         for ln in lines:
-            draw.text((x + 16, ly), ln, font=detail_f, fill=DIM)
-            ly += 28
-    chip = e.get("chip")
-    if isinstance(chip, dict) and chip.get("text"):
-        label = str(chip["text"])
-        bg, tx = TONE_CHIPS.get(str(chip.get("tone") or "none"), TONE_CHIPS["none"])
-        tw = draw.textlength(label, font=count_f) + 22
-        draw.rounded_rectangle([x + w - 16 - tw, ly + 2, x + w - 16, ly + 32],
-                               radius=15, fill=bg)
-        draw.text((x + w - 16 - tw + 11, ly + 7), label, font=count_f, fill=tx)
+            draw.text((x + 20, ly), ln, font=detail_f, fill=DIM)
+            ly += 32
     return y + h + 10
 
 
@@ -5073,7 +5413,8 @@ def render_staff_hub(data):
                 sheet = sheet.resize((tw, int(sheet.height * tw / sheet.width)))
         except Exception:
             sheet = None
-    off = (sheet.height // _ss()) if sheet is not None else 0
+    # the sheet already carries the wordmark: no empty band under it
+    off = (sheet.height // _ss() - 88) if sheet is not None else 0
     probe = base_canvas(height=10, panel=False)[1]
     # Layout pass: measure everything before fixing the height.
     top = 244 + off
@@ -5081,9 +5422,7 @@ def render_staff_hub(data):
     if hero:
         top += 132
     if data.get("startHere"):
-        top += 88
-    if data.get("legend", True):
-        top += 42  # legend row
+        top += 116
     total = 0
     laid = []
     for sec in sections:
@@ -5105,7 +5444,7 @@ def render_staff_hub(data):
         sec_h += 10
         laid.append((sec, groups, sec_h))
         total += sec_h
-    height = top + total + 72
+    height = top + total + 34
     img, draw = base_canvas(height=height, panel=False)
     if sheet is not None:
         from PIL import ImageDraw as _ID2
@@ -5132,43 +5471,21 @@ def render_staff_hub(data):
         sh = data["startHere"]
         sh_text = str(sh.get("text") or "") if isinstance(sh, dict) else str(sh)
         sh_chip = str(sh.get("chip") or "") if isinstance(sh, dict) else ""
-        draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + 76], radius=10,
+        draw.rounded_rectangle([MARGIN, y, MARGIN + cw, y + 104], radius=10,
                                fill=(43, 15, 27), outline=RED, width=2)
-        draw.text((MARGIN + 16, y + 10), "START HERE", font=_sans(19, True),
+        draw.text((MARGIN + 20, y + 12), "START HERE", font=_sans(HUB_ROW, True),
                   fill=(255, 120, 130))
-        f_b = _sans(26, True)
+        f_b = _sans(30, True)
         chip_w = 0
         if sh_chip:
-            cf = _sans(20, True)
-            chip_w = draw.textlength(sh_chip, font=cf) + 22 + 16
-        while sh_text and draw.textlength(sh_text, font=f_b) > cw - 32 - chip_w:
-            sh_text = sh_text[:-2].rstrip() + "\u2026" if len(sh_text) > 4 else ""
-        draw.text((MARGIN + 16, y + 36), sh_text, font=f_b, fill=BONE)
-        if sh_chip:
-            cf = _sans(20, True)
-            tw = draw.textlength(sh_chip, font=cf) + 22
-            draw.rounded_rectangle([MARGIN + cw - 16 - tw, y + 23, MARGIN + cw - 16, y + 53],
-                                   radius=15, fill=(66, 18, 30))
-            draw.text((MARGIN + cw - 16 - tw + 11, y + 28), sh_chip, font=cf,
-                      fill=(255, 120, 130))
-        y += 88
-    # Legend: three mini chips + what they mean. Payloads that are
-    # not wait lists (the Wrapped slides) pass legend: false and
-    # skip the row entirely.
-    if data.get("legend", True):
-        lx = MARGIN
-        f_leg = _sans(19, True)
-        for tone, word in (("today", "today"), ("days", "days"), ("overdue", "2 weeks or more")):
-            bg, tx = TONE_CHIPS[tone]
-            wch = draw.textlength(word, font=f_leg) + 22
-            draw.rounded_rectangle([lx, y + 2, lx + wch, y + 30], radius=8, fill=bg)
-            draw.text((lx + 11, y + 6), word, font=f_leg, fill=tx)
-            lx += wch + 10
-        draw.text((lx + 4, y + 4), "how long the oldest item has waited", font=_serif(21), fill=FAINT)
-        y += 42
+            chip_w = _hub_chip(draw, MARGIN + cw - 18, y + 12, sh_chip,
+                               (66, 18, 30), (255, 120, 130), cw * 0.4) + 18
+        draw.text((MARGIN + 20, y + 52), _panel_fit(draw, sh_text, f_b, cw - 40 - chip_w * 0),
+                  font=f_b, fill=BONE)
+        y += 116
     f_sec = _sans(25, True)
-    f_grp = _sans(20, True)
-    f_calm = _serif(23)
+    f_grp = _sans(25, True)
+    f_calm = _serif(25)
     for sec, groups, _sec_h in laid:
         draw.text((MARGIN, y), str(sec.get("title") or "").upper(), font=f_sec, fill=BONE)
         y += 34
@@ -5186,9 +5503,6 @@ def render_staff_hub(data):
                 y = _hub_entry(draw, MARGIN, y, cw, e, lines, img)
             y += 4
         y += 10
-    foot = "{}  \u00b7  {}".format(str(data.get("refreshedText") or ""),
-                                  str(data.get("footer") or ""))
-    draw.text((MARGIN, height - 58), foot, font=_sans(19), fill=FAINT)
     return to_png(img)
 
 
@@ -5364,27 +5678,43 @@ def _rc_surface(height, seed):
     return _recap_surface(height, (23, 26, 38), (10, 11, 17), seed, (5, 5, 8))
 
 
+def _e5_tiles_h(draw, tiles):
+    """Height _rc_tiles will draw (label lines at the 25px floor)."""
+    if not tiles:
+        return 0
+    tw = (W - 2 * MARGIN - 16 * (len(tiles) - 1)) // len(tiles)
+    f = _sans(25)
+    n = max(len(_wrap(draw, str(t.get("label") or ""), f, tw - 44, lines=2))
+            for t in tiles)
+    return 78 + 30 * max(n, 1) + 14
+
+
 def _rc_tiles(draw, y, tiles, accent, ink=None):
-    """System tiles: stone panels, accent value, quiet label."""
+    """System tiles: stone panels, accent value, quiet label.
+    E5: labels at the 25px floor in the bright bone tone (they
+    carry names), tile height follows the label lines."""
     cw = W - 2 * MARGIN
     gap = 16
     tw = (cw - gap * (len(tiles) - 1)) // len(tiles)
     f_tval = _sans(44, True)
-    f_tlab = _sans(22)
+    f_tlab = _sans(25)
     val_c = accent if ink is None else ink
-    lab_c = (203, 207, 216) if ink is None else RC_INK_SOFT
+    lab_c = (240, 238, 232) if ink is None else RC_INK
     fill = RC_PANEL if ink is None else (240, 226, 182)
     edge = RC_EDGE if ink is None else (146, 120, 74)
+    wraps = [_wrap(draw, str(t.get("label") or ""), f_tlab, tw - 44, lines=2)
+             for t in tiles]
+    th = 78 + 30 * max([len(w) for w in wraps] or [1]) + 14
     for i, t in enumerate(tiles):
         x = MARGIN + i * (tw + gap)
-        draw.rounded_rectangle([x, y, x + tw, y + 132], radius=12,
+        draw.rounded_rectangle([x, y, x + tw, y + th], radius=12,
                                fill=fill, outline=edge, width=2)
         draw.text((x + 22, y + 16), str(t.get("value") or ""), font=f_tval, fill=val_c)
         ly = y + 78
-        for line in _wrap(draw, str(t.get("label") or ""), f_tlab, tw - 44, lines=2):
+        for line in wraps[i]:
             draw.text((x + 22, ly), line, font=f_tlab, fill=lab_c)
-            ly += 26
-    return y + 132
+            ly += 30
+    return y + th
 
 
 def _rc_paste(img, im, x, y):
@@ -5479,7 +5809,7 @@ def render_wrapped_osrs(data):
         art2_bottom = 0
     content_bottom = max(text_bottom, art_bottom, art2_bottom)
     if tiles:
-        content_bottom += 30 + 132
+        content_bottom += 30 + _e5_tiles_h(probe, tiles)
     if note_lines:
         content_bottom += 26 + len(note_lines) * 38
     height = content_bottom + 96
@@ -5499,7 +5829,7 @@ def render_wrapped_osrs(data):
               fill=(146, 84, 10) if parchment else RED_HI)
     y = 118
     if kicker:
-        draw.text((MARGIN, y), kicker, font=_sans(24, True), fill=kick_c)
+        draw.text((MARGIN, y), kicker, font=_sans(25, True), fill=kick_c)
         y += 38
     y += 14
     for line in head_lines:
@@ -5548,8 +5878,8 @@ def render_wrapped_osrs(data):
             y += 38
     draw.line([(MARGIN, height - 74), (W - MARGIN, height - 74)],
               fill=(146, 120, 74) if parchment else RC_EDGE, width=2)
-    draw.text((MARGIN, height - 56), str(data.get("footer") or ""),
-              font=_sans(20), fill=RC_INK_SOFT if parchment else RC_FAINT)
+    draw.text((MARGIN, height - 58), str(data.get("footer") or ""),
+              font=_sans(25), fill=RC_INK_SOFT if parchment else RC_FAINT)
     return to_png(img)
 
 
@@ -5605,7 +5935,7 @@ def _recap_brand(draw, soft, accent):
 def _recap_footer(draw, height, text, rule, ink):
     draw.line([(MARGIN, height - 74), (W - MARGIN, height - 74)],
               fill=rule, width=2)
-    draw.text((MARGIN, height - 56), str(text or ""), font=_sans(19), fill=ink)
+    draw.text((MARGIN, height - 58), str(text or ""), font=_sans(25), fill=ink)
 
 
 def _recap_paste(img, im, x, y):
@@ -5645,7 +5975,7 @@ def render_recap_cover(data):
     _recap_brand(draw, RC_BONE, RED_HI)
     kicker = str(data.get("kicker") or "")
     if kicker:
-        draw.text((MARGIN, 102), kicker, font=_sans(24, True), fill=RC_GOLD)
+        draw.text((MARGIN, 102), kicker, font=_sans(25, True), fill=RC_GOLD)
     # The text band.
     band_top = 716
     draw.rectangle([0, band_top, W, height], fill=(12, 13, 19))
@@ -5688,7 +6018,7 @@ def render_recap_guess(data):
     y = 118
     kicker = str(data.get("kicker") or "")
     if kicker:
-        draw.text((MARGIN, y), kicker, font=_sans(24, True), fill=RC_GOLD)
+        draw.text((MARGIN, y), kicker, font=_sans(25, True), fill=RC_GOLD)
         y += 38
     y += 14
     for line in head_lines:
@@ -5739,7 +6069,7 @@ def _recap_stat(data, surface, beam, accent, hero_c, label_c):
     height += (icon_size + 24) if icon_size else 0
     height += hero_size + 16 + len(label_lines) * 44 + (len(sub_lines) * 36 if sub_lines else 0) + 10
     if tiles:
-        height += 30 + 132
+        height += 30 + _e5_tiles_h(probe, tiles)
     if note_lines:
         height += 26 + len(note_lines) * 38
     height += 96
@@ -5762,7 +6092,7 @@ def _recap_stat(data, surface, beam, accent, hero_c, label_c):
     _recap_brand(draw, RC_BONE, accent)
     y = 118
     if kicker:
-        draw.text((MARGIN, y), kicker, font=_sans(24, True), fill=accent)
+        draw.text((MARGIN, y), kicker, font=_sans(25, True), fill=accent)
         y += 38
     y += 14
     head_top = y
@@ -6517,6 +6847,28 @@ def render_recap_photo_stat(data):
     return to_png(img)
 
 
+import re
+
+
+def _e5_name_sub(draw, y, line, f_sub, bone, soft):
+    """Story sub line 'Name · 1st place' / 'Name · High Tier winner':
+    the person's name is the biggest, brightest part. Returns True
+    when it drew the line."""
+    m = re.match(r"^([^0-9]+?) \u00b7 (.+(?:winner|place))$", line)
+    if not m:
+        return False
+    nf = _recap_sans(f_sub.size + 8, 800)
+    name, tail = m.group(1), " \u00b7 " + m.group(2)
+    nw = draw.textlength(name, font=nf)
+    tw = draw.textlength(tail, font=f_sub)
+    if nw + tw > W - 2 * 40:
+        return False
+    x = (W - nw - tw) / 2
+    draw.text((x, y - 4), name, font=nf, fill=bone)
+    draw.text((x + nw, y), tail, font=f_sub, fill=soft)
+    return True
+
+
 def render_recap_story(data):
     from PIL import Image, ImageDraw
     kind = str(data.get("kind") or "")
@@ -6741,7 +7093,8 @@ def render_recap_story(data):
             _story_center(draw, y, line, f_label, STORY_BONE)
             y += 58
         for line in sub_lines:
-            _story_center(draw, y, line, f_sub, STORY_SUB)
+            if not _e5_name_sub(draw, y, line, f_sub, STORY_BONE, STORY_SUB):
+                _story_center(draw, y, line, f_sub, STORY_SUB)
             y += 52
         if second:
             y += 40
@@ -6751,7 +7104,8 @@ def render_recap_story(data):
                 _story_center(draw, y, line, f_label, STORY_BONE)
                 y += 58
             for line in ssub_lines:
-                _story_center(draw, y, line, f_sub, STORY_SUB)
+                if not _e5_name_sub(draw, y, line, f_sub, STORY_BONE, STORY_SUB):
+                    _story_center(draw, y, line, f_sub, STORY_SUB)
                 y += 52
     if tiles:
         y += 52
@@ -6826,7 +7180,7 @@ def render_wrapped_slide(data):
     tiles = [t for t in (data.get("tiles") or [])][:3]
     note = str(data.get("note") or "")
 
-    f_kick = _sans(23, True)
+    f_kick = _sans(25, True)
     f_head = _serif(52, True)
     head_lines = _wrap(probe, headline, f_head, cw, lines=3) if headline else []
     hero_font, hero_size = _wrapped_fit(probe, str(hero.get("value") or ""), cw, 240)
@@ -6837,6 +7191,11 @@ def render_wrapped_slide(data):
         f_slabel = _sans(31, True)
         f_ssub = _serif(26)
     f_note = _serif(29)
+    # E5: tile height follows the label lines (25px labels).
+    _tw = (cw - 16 * (max(1, len(tiles)) - 1)) // max(1, len(tiles))
+    _tl = max([len(_wrap(probe, str(t.get("label") or ""), _sans(25),
+                         _tw - 40, lines=2)) for t in tiles] or [1])
+    tile_h = 96 + 30 * _tl
     note_lines = _wrap(probe, note, f_note, cw, lines=3) if note else []
 
     # Measure pass.
@@ -6850,7 +7209,7 @@ def render_wrapped_slide(data):
     if second:
         y += 40 + sec_size + 14 + 42 + 36
     if tiles:
-        y += 30 + 124
+        y += 30 + tile_h
     if note_lines:
         y += 26 + len(note_lines) * 38
     height = y + 92
@@ -6906,25 +7265,25 @@ def render_wrapped_slide(data):
         tw = (cw - gap * (len(tiles) - 1)) // len(tiles)
         tile_fill = tuple(round(bot_rgb[i] + (255 - bot_rgb[i]) * 0.13) for i in range(3))
         f_tval = _sans(44, True)
-        f_tlab = _sans(20)
+        f_tlab = _sans(25)
         for i, t in enumerate(tiles):
             x = MARGIN + i * (tw + gap)
-            draw.rounded_rectangle([x, y, x + tw, y + 124], radius=16, fill=tile_fill)
+            draw.rounded_rectangle([x, y, x + tw, y + tile_h], radius=16, fill=tile_fill)
             draw.text((x + 20, y + 14), str(t.get("value") or ""), font=f_tval,
                       fill=(255, 255, 255))
             lab_lines = _wrap(draw, str(t.get("label") or ""), f_tlab, tw - 40, lines=2)
             ly = y + 72
             for line in lab_lines:
                 draw.text((x + 20, ly), line, font=f_tlab, fill=WRAPPED_SOFT)
-                ly += 24
-        y += 124
+                ly += 30
+        y += tile_h
     if note_lines:
         y += 26
         for line in note_lines:
             draw.text((MARGIN, y), line, font=f_note, fill=WRAPPED_SOFT)
             y += 38
-    draw.text((MARGIN, height - 56), str(data.get("footer") or ""),
-              font=_sans(19), fill=WRAPPED_SOFT)
+    draw.text((MARGIN, height - 62), str(data.get("footer") or ""),
+              font=_sans(25), fill=WRAPPED_SOFT)
     return to_png(img)
 
 
@@ -7232,7 +7591,7 @@ def _cp_bars(draw, bar):
 
 def _cp_kicker(draw, s, colour=_CP_SOFT):
     if s:
-        _cp_text(draw, _CP_M, 104, s, _cp_inter(6, 24), colour)
+        _cp_text(draw, _CP_M, 104, s, _cp_inter(6, 26), colour)
 
 
 def _cp_slide_cover(p):
@@ -7447,7 +7806,26 @@ def _cp_slide_toll(p):
     pale = _cp_lerp(acc, (255, 255, 255), 0.35)
     fn = _cp_inter(9, 330)
     w = _cp_text(d, _CP_M - 12, 520, n, fn, pale)
-    _cp_text(d, _CP_M + w + 30, 520, words, _cp_inter(8, 64), _CP_BONE)
+    fwd = _cp_inter(8, 64)
+    wx = _CP_M + w + 30
+    if _cp_tlen(d, words, fwd) <= 1200 - _CP_M - wx:
+        _cp_text(d, wx, 520, words, fwd, _CP_BONE)
+    else:
+        # E5: long wording stacks on two lines instead of running off.
+        toks = words.split(" ")
+        best = None
+        for k in range(1, len(toks)):
+            a, b = " ".join(toks[:k]), " ".join(toks[k:])
+            m = max(_cp_tlen(d, a, fwd), _cp_tlen(d, b, fwd))
+            if best is None or m < best[0]:
+                best = (m, a, b)
+        if best is None:
+            best = (0, words, "")
+        fwd = _cp_fit(d, best[1] if _cp_tlen(d, best[1], fwd) >= _cp_tlen(d, best[2], fwd) else best[2],
+                      8, 64, 1200 - _CP_M - wx, floor=40)
+        _cp_text(d, wx, 486, best[1], fwd, _CP_BONE)
+        if best[2]:
+            _cp_text(d, wx, 556, best[2], fwd, _CP_BONE)
     d.line([(_CP_M, 610), (1200 - _CP_M, 610)], fill=(64, 62, 60), width=2)
     who, what = str(tiles[0]["label"]).split(", ", 1)
     fw = _cp_fit(d, who, 9, 120, 1200 - 2 * _CP_M)
@@ -7456,8 +7834,11 @@ def _cp_slide_toll(p):
     t = tiles[1]
     day, _, tail = str(t["label"]).rpartition(", ")
     w = _cp_text(d, _CP_M - 4, 1070, str(t["value"]), _cp_inter(9, 150), pale)
-    _cp_text(d, _CP_M + w + 36, 1000, day + ",", _cp_inter(7, 44), _CP_BONE)
-    _cp_text(d, _CP_M + w + 36, 1060, tail, _cp_inter(5, 44), _CP_SOFT)
+    room = 1200 - _CP_M - (_CP_M + w + 36)
+    fd = _cp_fit(d, day + ",", 7, 44, room, floor=26)
+    ft = _cp_fit(d, tail, 5, 44, room, floor=26)
+    _cp_text(d, _CP_M + w + 36, 1000, day + ",", fd, _CP_BONE)
+    _cp_text(d, _CP_M + w + 36, 1060, tail, ft, _CP_SOFT)
     return to_png(img)
 
 

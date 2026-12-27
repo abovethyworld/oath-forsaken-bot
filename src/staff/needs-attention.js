@@ -623,9 +623,10 @@ async function renderCard(rows, { now = Date.now(), guildId = config.guildId, fe
   }).format(new Date(now));
   const png = await get('/needs-attention', {
     title: TEXT.title,
-    intro: TEXT.intro,
+    // no intro or foot line on the picture: they only explain the buttons
+    intro: '',
     rows: rows.map(cardRowFor),
-    footer: TEXT.footer,
+    footer: '',
     refreshedText: `Last refreshed ${stamp} ET`,
   });
   if (!png || !png.length) throw new Error('card service returned no image');

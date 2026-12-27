@@ -272,12 +272,16 @@ function controlsCard({ title, verdict, sectionTitle, lines }) {
     if (cut < 0) return { name: s };
     return { name: s.slice(0, cut).trim(), facts: s.slice(cut + 3).trim() };
   });
+  // The picture carries no verdict line: "one tap each" and
+  // "every reply is private" only explain the buttons, and staff
+  // cards explain themselves by layout (cards-improve pass). The
+  // embed path keeps its own intro text.
   return {
     title,
-    verdict,
+    verdict: '',
     sections: [{ title: sectionTitle, groups: [{ entries }] }],
     refreshedText: `${title} panel`,
-    footer: 'One tap per job.',
+    footer: '',
   };
 }
 
