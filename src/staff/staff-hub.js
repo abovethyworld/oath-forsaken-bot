@@ -38,10 +38,19 @@
 // Refresh needs no row of its own. Refresh is unchanged. A pre-style post cannot take
 // the new style by edit (Discord sets the style at creation), so
 // the first refresh after the conversion deletes the old post and
-// the panel record lands on the new one, pinned as before. When
-// the card service is down, the fallback is the same words as
-// container text, never an old-style embed: a styled post cannot
-// be edited back to an embed either.
+// the panel record lands on the new one, pinned as before.
+//
+// Images only (Dec 26, 2026, the owner's standing rule: "Don't
+// let that text card thing come back again, it should only be
+// images"): the drawn picture is the only form this post stands
+// in. When the card service is down, a standing picture post is
+// never edited into the text version - the refresh keeps the
+// picture, logs the failure, raises it in Bot Health (throttled),
+// and retries the picture on the next pass. The same-words text
+// fallback remains only for a first post, when no picture stands
+// yet; and a standing post ever found in the text shape is
+// restored to the picture by the next refresh, even one whose
+// counts have not moved (the keeping check in doRefresh).
 const {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -61,6 +70,7 @@ const { postOrEdit } = require('../panel-store');
 const { pinMessage } = require('../pin-door');
 const { isStaff, DAY_MS } = require('../utils');
 const { fetchCard } = require('../cards/showoff');
+const { alertHealth } = require('../bot-health');
 const na = require('./needs-attention');
 const modnotesDashboard = require('./modnotes-dashboard');
 
@@ -113,10 +123,29 @@ function buildModel({ queueRows, now }) {
   let total = 0;
   let anyWaiting = false;
 
+  // The card's rows stand in the one surface order (QUEUE_ORDER
+  // below), the same list the buttons are built from, so a row
+  // and its button can never drift apart or stand in different
+  // orders (Dec 26, 2026).
+  const orderedRows = [...(queueRows || [])].sort(
+    (a, b) => QUEUE_ORDER.indexOf(a.key) - QUEUE_ORDER.indexOf(b.key),
+  );
   const queueEntries = [];
-  for (const row of queueRows || []) {
+  for (const row of orderedRows) {
     if (!row.available) {
       queueEntries.push({ name: row.name, countText: 'count unavailable' });
+      continue;
+    }
+    if (row.standing) {
+      // A standing count, not a waiting queue: the Mod and Notes
+      // row carries the notes-on-file total the dashboard itself
+      // leads with. It never feeds the verdict total or START
+      // HERE - nothing is waiting on it.
+      queueEntries.push({
+        name: row.name,
+        countText: `${row.count} note${row.count === 1 ? '' : 's'} on file`,
+        calm: !row.count,
+      });
       continue;
     }
     total += row.count || 0;
@@ -160,23 +189,26 @@ function buildModel({ queueRows, now }) {
     sections: [
       { title: 'Needs Attention', groups: [{ label: null, entries: queueEntries }] },
     ],
-    queueRows: queueRows || [],
+    queueRows: orderedRows,
   };
 }
 
 // ---- Buttons ---------------------------------------------------------------
-// Under the card: all six queue jump links out front, plus
+// Under the card: every surface's jump link out front, plus
 // Refresh (Dec 24, 2026 ruling: the More queues menu goes away,
-// "Can you just show more?"). The layout, most-reached first:
-// the four everyday queues take the first row in the order the
-// front row already carried, and the two less-used queues sit
-// together on the second row, where the menu pair already sat
-// together, with Refresh at the end of that row as the one
-// control. Every link lands where its button lands today,
-// except Modmail: its link lands on the Modmail channel itself
-// (Dec 26, 2026, see modmailChannelUrl below). Nothing else
-// (dashboard only, see the header).
-const QUEUE_ORDER = ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail'];
+// "Can you just show more?"). QUEUE_ORDER is the ONE ordered
+// list of the hub's surfaces: the card's rows (buildModel) and
+// the buttons below both build from it, in this order, so a
+// surface cannot stand on the buttons without its row on the
+// card and the two can never fall out of order (Dec 26, 2026:
+// "The buttons and the card should be in order and sync", and
+// the Mod and Notes row the card was missing joins the list).
+// The layout: the first four surfaces take the front row, the
+// rest sit together on the second row with Refresh at its end
+// as the one control. Every link lands where its button lands
+// today, except Modmail: its link lands on the Modmail channel
+// itself (Dec 26, 2026, see modmailChannelUrl below).
+const QUEUE_ORDER = ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes'];
 const FRONT_ROW_COUNT = 4;
 
 // The Modmail exception (Dec 26, 2026, owner order): the hub's
@@ -204,13 +236,15 @@ function linkButtonFor(row, guildId) {
     .setURL(url);
 }
 
-// The Mod and Notes link (Dec 26, 2026, owner order): not a
-// queue — no count rides on the card for it — just a jump to the
-// dashboard post in Mod-And-Notes, the same special-case shape
-// as the Modmail channel jump above. The destination is read
-// from the dashboard module at render time: the dashboard post
-// itself once its id is stored (the dashboard's boot step runs
-// before the hub's), the channel until then.
+// The Mod and Notes link (Dec 26, 2026, owner order): a jump to
+// the dashboard post in Mod-And-Notes, the same special-case
+// shape as the Modmail channel jump above. The destination is
+// read from the dashboard module at render time: the dashboard
+// post itself once its id is stored (the dashboard's boot step
+// runs before the hub's), the channel until then. The surface
+// also carries a row on the card (the notes-on-file count, see
+// modnotesQueueRow below); only its button destination is
+// special.
 function modnotesButton(guildId) {
   return new ButtonBuilder()
     .setStyle(ButtonStyle.Link)
@@ -218,21 +252,24 @@ function modnotesButton(guildId) {
     .setURL(modnotesDashboard.dashboardPostUrl(guildId));
 }
 
-// The two rows that stand on the post: the everyday queue links,
-// then the remaining queue links beside Refresh.
+// The two rows that stand on the post: the front surfaces, then
+// the remaining surfaces beside Refresh. Every button comes
+// from the same QUEUE_ORDER list the card's rows build from;
+// the Mod and Notes button is the dashboard-door special case
+// (its destination is the dashboard post, read at render time).
 function buttonRowsFor(model, guildId) {
   const rows = model.queueRows || [];
-  const ordered = QUEUE_ORDER
-    .map((key) => rows.find((row) => row.key === key))
-    .filter(Boolean);
+  const buttonFor = (key) => (key === 'modnotes'
+    ? modnotesButton(guildId)
+    : linkButtonFor(rows.find((row) => row.key === key), guildId));
+  const present = QUEUE_ORDER.filter((key) => key === 'modnotes' || rows.some((row) => row.key === key));
   const frontRow = new ActionRowBuilder()
-    .addComponents(...ordered.slice(0, FRONT_ROW_COUNT).map((row) => linkButtonFor(row, guildId)));
+    .addComponents(...present.slice(0, FRONT_ROW_COUNT).map(buttonFor));
   const refreshBtn = new ButtonBuilder()
     .setCustomId('hub:refresh').setLabel(TEXT.refresh).setStyle(ButtonStyle.Primary);
   const secondRow = new ActionRowBuilder()
     .addComponents(
-      ...ordered.slice(FRONT_ROW_COUNT).map((row) => linkButtonFor(row, guildId)),
-      modnotesButton(guildId),
+      ...present.slice(FRONT_ROW_COUNT).map(buttonFor),
       refreshBtn,
     );
   return [frontRow, secondRow];
@@ -283,9 +320,12 @@ async function renderCard(model, { now, guildId, fetchCard: get }) {
   };
 }
 
-// Fallback when the card service is down: the same words as
-// container text (the verdict, the banner and the queue lines), so
-// the surface never breaks and never leaves the new style.
+// Fallback when the card service is down and no hub post stands
+// yet: the same words as container text (the verdict, the banner
+// and the queue lines), so a first post still lands in the new
+// style. A standing picture post is never replaced by this text
+// version (the owner's ruling, Dec 26, 2026: images only) - see
+// the render catch in doRefresh.
 function renderFallback(model, { now, guildId }) {
   const head = [`## ${TEXT.title}`, model.verdict];
   if (model.startHere) head.push(`**Start here:** ${model.startHere.text} (${model.startHere.chip})`);
@@ -336,6 +376,9 @@ const HUB_FEED_STORES = new Set([
   // The dashboard's own record: a reposted Mod-And-Notes
   // dashboard moves the hub's Mod and Notes link, nothing else.
   'modnotes-dashboard',
+  // The notes store itself: a note filed or removed moves the
+  // hub's Mod and Notes row (the notes-on-file count).
+  'staff-notes',
 ]);
 
 // The last queue rows this process rendered. A change-driven
@@ -347,15 +390,46 @@ const HUB_FEED_STORES = new Set([
 // refreshed stamp keeps its cadence.
 let lastRenderedSig = null;
 
+// Whether a message carries the card picture: a media gallery
+// (type 12) anywhere in its components. A post in the text shape
+// (an old fallback render) fails this. The same walk the Mod and
+// Notes dashboard uses for its own kept post.
+function messageHasPicture(message) {
+  const walk = (list) => (Array.isArray(list) ? list : []).some(
+    (c) => c && (c.type === 12 || walk(c.components)),
+  );
+  return walk(message && message.components);
+}
+
+// The Mod and Notes row (Dec 26, 2026): not a waiting queue - a
+// standing count, read through the dashboard's own doors
+// (loadNotesData + computeDashboard), so the number is the
+// dashboard's own lead figure, the notes-on-file total its small
+// line leads with, and the two surfaces agree by construction.
+// An unreadable notes store makes the row unavailable, never a
+// wrong zero.
+function modnotesQueueRow(guildId, now) {
+  const base = { key: 'modnotes', name: TEXT.modnotes, button: TEXT.modnotes, standing: true, oldestAt: null, oldestLabel: null, waited: null };
+  try {
+    const stats = modnotesDashboard.computeDashboard(modnotesDashboard.loadNotesData(), now);
+    return { ...base, count: stats.total, available: true, url: modnotesDashboard.dashboardPostUrl(guildId) };
+  } catch {
+    return { ...base, count: null, available: false, url: null };
+  }
+}
+
 // The one read behind the post:
 // every queue's count, oldest wait and jump link, computed the
-// Needs Attention way from the live stores.
+// Needs Attention way from the live stores, plus the Mod and
+// Notes standing row.
 async function computeQueueRows(client, { files = na.FILES, now = Date.now(), loadRows = null } = {}) {
   const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
   if (!guild) return null;
   const stores = na.readStores(files);
   stores.reminderRows = await na.loadReminderRows(client, loadRows);
-  return na.computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
+  const rows = na.computeCounts(stores, { guildId: guild.id, now, nameFor: nameLookup(client, guild) });
+  rows.push(modnotesQueueRow(guild.id, now));
+  return rows;
 }
 
 async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows = null, fetchCard: get = null, guarded = false } = {}) {
@@ -375,13 +449,40 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     // signature too: a reposted dashboard changes no queue row,
     // but the hub must still re-render to follow it.
     const sig = JSON.stringify({ rows: queueRows, modnotes: modnotesDashboard.dashboardPostUrl(guild.id) });
-    if (guarded && lastRenderedSig !== null && sig === lastRenderedSig) return true;
+    if (guarded && lastRenderedSig !== null && sig === lastRenderedSig) {
+      // Counts unchanged: normally no edit. One exception, the
+      // keeping half of the images-only ruling (Dec 26, 2026): a
+      // standing post in the text shape (an old fallback render)
+      // is restored to the picture form by this same refresh,
+      // even though nothing it counts has moved.
+      const standingId = recordedMessageId(channel.id);
+      const standing = standingId ? await channel.messages.fetch(standingId).catch(() => null) : null;
+      if (!standing || messageHasPicture(standing)) return true;
+    }
     const model = buildModel({ queueRows, now });
 
     let payload;
     try {
       payload = await renderCard(model, { now, guildId: guild.id, fetchCard: get });
     } catch (err) {
+      // Images only (the owner's ruling, Dec 26, 2026): a failed
+      // card render never replaces a standing picture post with
+      // the text version. The standing post keeps its picture,
+      // the failure is logged and raised in Bot Health
+      // (alertHealth throttles it), and lastRenderedSig stays
+      // unset so the next change-driven refresh retries the
+      // picture instead of reading the kept post as current. The
+      // text fallback remains only for a first post, when no
+      // picture stands yet (no record, or the recorded post is
+      // proven gone).
+      const standingId = recordedMessageId(channel.id);
+      const standing = standingId ? await channel.messages.fetch(standingId).catch(() => null) : null;
+      if (standing) {
+        console.error(`${TAG} card render failed, standing picture kept:`, err.message);
+        await alertHealth(client, 'staff-hub-card-down',
+          'Staff Hub: the card service did not answer, so the standing picture was kept and the text version was not posted. The next refresh retries the picture.').catch(() => {});
+        return true;
+      }
       console.error(`${TAG} card render failed, text shown instead:`, err.message);
       payload = renderFallback(model, { now, guildId: guild.id });
     }
@@ -530,6 +631,7 @@ module.exports = {
   cardPayload,
   renderCard,
   renderFallback,
+  messageHasPicture,
   refresh,
   handleStaffHubButton,
   armHubRefresh,

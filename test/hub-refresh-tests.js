@@ -7,6 +7,12 @@
 // render makes no edit; a moved count edits; a plain refresh
 // always renders), and the hub's count basis (Reminders and Gone Quiet
 // count the cards' visible view - handled names are out).
+// The waits after a poke poll on a deadline instead of sleeping a
+// fixed span: the debounce is 1.5s, and a loaded machine can land
+// its timers seconds late (the VM running this suite showed bare
+// timer stalls of ~2s while idle), so a fixed sleep measures the
+// machine, not the chain. The assertions are unchanged - the post
+// must land, and land exactly once.
 // Run with: node test/hub-refresh-tests.js
 // The store runs against a temp data dir (db.setDataDir); the
 // Discord side is a fake channel. No real data/ reads or writes.
@@ -26,6 +32,16 @@ const config = require('../src/config');
 const GUILD = config.guildId;
 const NOW = Date.UTC(2026, 11, 24, 12, 0, 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Poll until cond holds or the deadline passes; returns cond's
+// last value. Used wherever a check waits on the debounce firing.
+async function waitFor(cond, deadlineMs) {
+  const end = Date.now() + deadlineMs;
+  for (;;) {
+    if (cond()) return true;
+    if (Date.now() >= end) return cond();
+    await sleep(50);
+  }
+}
 
 let passed = 0;
 function ok(name) { passed += 1; console.log(`ok ${passed} - ${name}`); }
@@ -35,9 +51,17 @@ function fakeHub() {
   const sent = []; const edits = []; const pins = [];
   const msgs = new Map();
   let n = 0;
+  // A real message carries its components as data; the fake
+  // mirrors that (the hub's keeping check reads the shape), kept
+  // in step with the payload on every edit.
+  const shapeOf = (p) => (p.components || []).map((c) => (typeof c.toJSON === 'function' ? c.toJSON() : c));
   const makeMsg = (payload) => {
     const id = `m${++n}`;
-    const m = { id, payload, pin: async () => { pins.push(id); }, edit: async (p) => { edits.push({ id, p }); m.payload = p; return m; } };
+    const m = {
+      id, payload, components: shapeOf(payload),
+      pin: async () => { pins.push(id); },
+      edit: async (p) => { edits.push({ id, p }); m.payload = p; m.components = shapeOf(p); return m; },
+    };
     msgs.set(id, m);
     return m;
   };
@@ -94,7 +118,8 @@ async function runTests() {
     assert.deepStrictEqual([...hub.HUB_FEED_STORES].sort(), [
       'activity', 'application-stats', 'applications', 'cc-checklist',
       'conversations', 'join-dates', 'membership', 'modmail',
-      'modnotes-dashboard', 'reminder-panel', 'rsn-links', 'wom-sync-alerts',
+      'modnotes-dashboard', 'reminder-panel', 'rsn-links', 'staff-notes',
+      'wom-sync-alerts',
     ]);
     ok('feeding set: exactly the stores the hub reads, named once (modnotes-dashboard feeds only the Mod and Notes link)');
   }
@@ -109,8 +134,10 @@ async function runTests() {
     store.atomicWrite(path.join(tmp, 'cc-checklist.json'), { entries: [] });
     store.atomicWrite(path.join(tmp, 'membership.json'), {});
     store.atomicWrite(path.join(tmp, 'rsn-links.json'), {});
-    await sleep(2200);
+    await waitFor(() => sent.length >= 1, 15000);
     assert.strictEqual(sent.length, 1, 'a burst of feeding writes lands as one hub post');
+    await sleep(600);
+    assert.strictEqual(sent.length, 1, 'the burst still stands as exactly one post once it settles');
     ok('armed refresh: feeding writes re-render the hub on the debounce, other writes do not');
   }
 
@@ -223,7 +250,7 @@ async function runTests() {
       goneQuiet: [],
     };
     assert.strictEqual(await hub.checkTimeMovement(client, { now: NOW, loadRows }), true, 'a crossed stage is reported');
-    await sleep(2400);
+    await waitFor(() => sent.length + edits.length > beforeCount, 15000);
     assert.ok(sent.length + edits.length > beforeCount, 'the poke re-rendered the hub post');
     ok('time-driven check: a crossed stage or mark pokes the same guarded refresh; quiet minutes poke nothing');
   }

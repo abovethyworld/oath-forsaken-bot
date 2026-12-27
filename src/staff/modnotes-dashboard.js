@@ -89,6 +89,7 @@ const {
 const config = require('../config');
 const store = require('../store');
 const { isStaff, DAY_MS } = require('../utils');
+const { alertHealth } = require('../bot-health');
 const notes = require('./notes');
 
 // The note posts in this channel carry the notes module's house
@@ -548,6 +549,17 @@ async function ensureModnotesDashboard(client) {
         && typeof existing.createdTimestamp === 'number'
         && headerMsg.createdTimestamp > existing.createdTimestamp;
       if (!headerPosted && !outOfOrder && !(hasPicture && !isPicture)) {
+        if (!hasPicture && isPicture) {
+          // Images only (the owner's standing rule, Dec 26,
+          // 2026): the card service did not answer, so the
+          // standing picture keeps its place - the text version
+          // is never edited over it. The failure is raised in
+          // Bot Health (alertHealth throttles it); the next pass
+          // retries the picture.
+          await alertHealth(client, 'modnotes-dashboard-card-down',
+            'Mod and Notes dashboard: the card service did not answer, so the standing picture was kept and the text version was not posted. The next pass retries the picture.').catch(() => {});
+          return true;
+        }
         await existing.edit(payload);
         if (!existing.pinned) await pinAndCleanPinNotice(channel, existing, client);
         if (hasPicture && state.picture !== true) {

@@ -585,6 +585,9 @@ function cardRowFor(row) {
 
 function plainLineFor(row) {
   if (!row.available) return { name: row.name, status: 'unavailable' };
+  // A standing count (the hub's Mod and Notes row): the
+  // notes-on-file total, in the dashboard's own words.
+  if (row.standing) return { name: row.name, status: `${row.count} note${row.count === 1 ? '' : 's'} on file` };
   if (!row.count) return { name: row.name, status: 'nothing waiting' };
   const oldest = row.oldestLabel ? TEXT.oldest(row.oldestLabel, row.waited) : null;
   return { name: row.name, status: `${row.count} waiting${oldest ? `. Oldest: ${oldest}` : ''}` };

@@ -1518,6 +1518,12 @@ function panelPayload(stats) {
 // card and the two live buttons sit under it. panelPayload above
 // stays as the words' fallback for when the card service is down,
 // so the panel never goes blank. The words are the same words.
+// Images only (the owner's standing rule, Dec 26, 2026): the
+// fallback never replaces a standing picture - the ensure below
+// keeps the picture and raises the failure in Bot Health when
+// the card service does not answer; the fallback lands only
+// where no picture stands yet, and a standing text post is
+// re-posted as the picture on the next pass (the shape record).
 // The panel split (Dec 26, 2026, later the same day) gave the
 // panel its own body, count-led where the Mod-And-Notes dashboard
 // is list-led: the waiting count leads as the picture's big
@@ -1775,6 +1781,17 @@ async function ensureModmailPanel(client, stats) {
       if (!header.posted && !outOfOrder && isCardStyle(existing)) {
         const payload = await getPayload();
         const hasPicture = !!(payload.files && payload.files.length);
+        if (!hasPicture && panelIsPicture(state.panelMessageId, existing)) {
+          // Images only (the owner's standing rule, Dec 26,
+          // 2026): the card service did not answer, so the
+          // standing picture keeps its place - the text fallback
+          // is never edited over it. The failure is raised in
+          // Bot Health (alertHealth throttles it); the next pass
+          // retries the picture.
+          await alertHealth(client, 'modmail-panel-card-down',
+            'Modmail panel: the card service did not answer, so the standing picture was kept and the text version was not posted. The next pass retries the picture.').catch(() => {});
+          return true;
+        }
         if (!hasPicture || panelIsPicture(state.panelMessageId, existing)) {
           // Same shape (or the text fallback, which never forces a
           // repost): the edit lands in place.

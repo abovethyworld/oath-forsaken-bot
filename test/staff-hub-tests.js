@@ -118,7 +118,7 @@ async function runTests() {
     // The reminders queue could not count: the verdict sums the five
     // queues that could (0 + 2 + 1 + 1 + 4 = 8) and the row says so.
     assert.strictEqual(model.verdict, '8 things need a person today.');
-    assert.strictEqual(model.sections[0].groups[0].entries[4].countText, 'count unavailable');
+    assert.strictEqual(model.sections[0].groups[0].entries.find((e) => e.name === 'Reminders').countText, 'count unavailable');
     ok('failures: an uncountable queue reads plainly and stays out of the verdict');
   }
 
@@ -299,14 +299,78 @@ async function runTests() {
     const deadCard = async () => { throw new Error('card service down'); };
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows, fetchCard: deadCard }), true);
     assert.strictEqual(sent.length, 1, 'second run posts nothing new');
-    assert.strictEqual(edits.length, 1, 'it edits in place');
-    const { MessageFlags } = require('discord.js');
-    assert.strictEqual(edits[0].p.flags, MessageFlags.IsComponentsV2, 'a dead card service falls back inside the new style');
-    assert.strictEqual(edits[0].p.components.length, 1, 'the fallback is one container of words');
-    assert.deepStrictEqual(edits[0].p.files, [], 'the fallback drops the picture');
+    assert.strictEqual(edits.length, 0, 'a dead card service makes no edit: the standing picture is never replaced by text (Dec 26, 2026)');
+    assert.deepStrictEqual(pins, ['m1'], 'no re-pin either');
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + 2 * HOUR, loadRows, fetchCard: goodCard }), true);
+    assert.strictEqual(edits.length, 1, 'the next good render edits the picture in place again');
+    assert.strictEqual(edits[0].p.files[0].attachment, png, 'the restored edit carries the picture');
     assert.deepStrictEqual(pins, ['m1'], 'an edit does not re-pin');
     fs.rmSync(dir, { recursive: true, force: true });
-    ok('refresh: posts and pins once, edits in place after, card first with a text fallback');
+    ok('refresh: posts and pins once, edits in place after, and a dead card service keeps the standing picture');
+  }
+
+  // ---- 9c. keeping pass: a standing text-shaped post is restored to the picture ----
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-test-'));
+    const qfiles = {};
+    for (const k of Object.keys(na.FILES)) {
+      qfiles[k] = path.join(dir, `${k}.json`);
+      fs.writeFileSync(qfiles[k], JSON.stringify({ [GUILD]: {} }));
+    }
+    const homeId = config.staffControls.parentChannelId;
+    const sent = []; const edits = []; const pins = [];
+    const msgs = new Map();
+    let n = 0;
+    const shapeOf = (p) => (p.components || []).map((c) => (typeof c.toJSON === 'function' ? c.toJSON() : c));
+    const makeMsg = (payload) => {
+      const id = `m${++n}`;
+      const m = {
+        id, payload, components: shapeOf(payload),
+        pin: async () => { pins.push(id); },
+        edit: async (p) => { edits.push({ id, p }); m.payload = p; m.components = shapeOf(p); return m; },
+      };
+      msgs.set(id, m);
+      return m;
+    };
+    const channel = {
+      id: homeId,
+      send: async (p) => { const m = makeMsg(p); sent.push(m); return m; },
+      messages: {
+        fetch: async (id) => {
+          if (msgs.has(id)) return msgs.get(id);
+          const e = new Error('Unknown Message'); e.code = 10008; throw e;
+        },
+      },
+    };
+    const guild = { id: GUILD, members: { cache: new Map() } };
+    const client = {
+      guilds: { cache: new Map([[GUILD, guild]]) },
+      users: { cache: new Map() },
+      channels: { fetch: async (id) => (id === homeId ? channel : null) },
+    };
+    const loadRows = async () => ({ guild, members: new Map(), rows: reminderRows() });
+    const png = Buffer.from([137, 80, 78, 71]);
+    const goodCard = async () => png;
+    const deadCard = async () => { throw new Error('card service down'); };
+
+    // The card service is down at the hub's first post: the text
+    // version stands (the only fallback left).
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: deadCard }), true);
+    assert.strictEqual(sent.length, 1, 'first post lands even with the card service down');
+    assert.strictEqual(hub.messageHasPicture(sent[0]), false, 'the first post stands in the text shape');
+    // A change-driven refresh whose counts match that render
+    // would normally make no edit - but the standing post is in
+    // the text shape, so the refresh restores the picture form.
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard, guarded: true }), true);
+    assert.strictEqual(edits.length, 1, 'the keeping pass edits the text post back into the picture');
+    assert.strictEqual(edits[0].p.files[0].attachment, png, 'the restored post carries the picture');
+    assert.strictEqual(hub.messageHasPicture(msgs.get('m1')), true, 'the standing post is a picture again');
+    // Once the picture stands, an unchanged guarded refresh goes
+    // back to making no edit.
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard, guarded: true }), true);
+    assert.strictEqual(edits.length, 1, 'picture standing and counts unchanged: no further edit');
+    fs.rmSync(dir, { recursive: true, force: true });
+    ok('keeping pass: a standing text-shaped post is restored to the picture, even with unchanged counts');
   }
 
   // ---- 9b. conversion: a pre-style post is replaced once -------------------------
@@ -415,6 +479,34 @@ async function runTests() {
     const link = rows.find((r) => r.key === 'modmail').url;
     assert.strictEqual(link, `https://discord.com/channels/${GUILD}/${T}`, 'the jump goes to the engine thread');
     ok('hub: a conversation on the new engine store shows in the Modmail row, the verdict and START HERE');
+  }
+
+  // ---- 13. one list: the card rows and the buttons in the same order -------------
+  {
+    // The fixture rows arrive in the count engine's order (WOM
+    // Sync and Modmail ahead of Reminders and Gone Quiet); the
+    // card and the buttons must both stand in the one surface
+    // order regardless.
+    const rows = queueRows();
+    rows.push({ key: 'modnotes', name: 'Mod and Notes', button: 'Mod and Notes', available: true, standing: true, count: 8, oldestLabel: null, oldestAt: null, waited: null, url: 'https://x/7' });
+    const model = hub.buildModel({ queueRows: rows, now: NOW });
+    const entries = model.sections[0].groups[0].entries;
+    assert.deepStrictEqual(entries.map((e) => e.name),
+      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes'],
+      'the card rows stand in the one surface order, Mod and Notes included');
+    assert.deepStrictEqual(hub.QUEUE_ORDER,
+      ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes'],
+      'the one ordered list of surfaces');
+    const notesEntry = entries.find((e) => e.name === 'Mod and Notes');
+    assert.strictEqual(notesEntry.countText, '8 notes on file', 'the Mod and Notes row carries the notes-on-file count');
+    assert.strictEqual(model.verdict, hub.TEXT.verdict(13), 'the standing count never feeds the verdict total');
+    const btns = hub.buttonRowsFor(model, GUILD)
+      .flatMap((r) => r.toJSON().components)
+      .map((b) => b.label);
+    assert.deepStrictEqual(btns,
+      ['Applications', 'CC Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes', 'Refresh'],
+      'the buttons stand in the same order as the rows, Refresh last');
+    ok('one list: card rows and buttons share the surface order, Mod and Notes row present with its count');
   }
 
   console.log(`\nstaff-hub-tests: ${passed} groups passed`);
