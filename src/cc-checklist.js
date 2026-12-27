@@ -449,7 +449,7 @@ function buildCard(entries, page, now) {
       name: `${start + i + 1}. ${name}`,
       facts,
       rankLine,
-      chip: waited ? { text: `waiting ${waited}`, tone: staffCard.toneForAge(now - (e.at || 0) * 1000) } : null,
+      chip: waited ? { text: `Waiting ${waited}`, tone: staffCard.toneForAge(now - (e.at || 0) * 1000) } : null,
     };
   });
   const verdict = entries.length

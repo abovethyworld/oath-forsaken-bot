@@ -131,7 +131,7 @@ const TEXT = {
   title: 'Needs Attention',
   intro: 'What is waiting on staff right now. Tap a button to jump to that queue.',
   unavailable: (name) => `**${name}:** unavailable`,
-  none: (name) => `**${name}:** nothing waiting`,
+  none: (name) => `**${name}:** Nothing waiting`,
   line: (name, count, oldest) => `**${name}:** ${count} waiting${oldest ? `. Oldest: ${oldest}` : ''}`,
   oldest: (label, waited) => (waited ? `${label}, waiting ${waited}` : label),
   footer: 'Refreshes every 30 minutes, or tap Refresh.',
@@ -324,7 +324,7 @@ function countModmail(oldState, { nameFor }, engineState) {
     const who = cleanName(nameFor(userId));
     items.push({
       at: Number.isFinite(conv.openedAt) ? conv.openedAt : idTime(conv.threadId),
-      label: who ? `modmail with ${who}` : 'a modmail',
+      label: who ? `Modmail with ${who}` : 'A modmail',
       threadId: typeof conv.threadId === 'string' ? conv.threadId : null,
     });
   };
@@ -563,14 +563,14 @@ function render(rows, { now = Date.now(), guildId = config.guildId } = {}) {
 // count, the oldest case and the wait travel as separate parts so
 // the card can give each its own weight instead of one long line.
 function cardRowFor(row) {
-  if (!row.available) return { name: row.name, count: null, countText: 'count unavailable', detail: null, waitText: null };
-  if (!row.count) return { name: row.name, count: 0, countText: 'nothing waiting', detail: null, waitText: null };
+  if (!row.available) return { name: row.name, count: null, countText: 'Count unavailable', detail: null, waitText: null };
+  if (!row.count) return { name: row.name, count: 0, countText: 'Nothing waiting', detail: null, waitText: null };
   return {
     name: row.name,
     count: row.count,
     countText: `${row.count} waiting`,
     detail: row.oldestLabel ? `Oldest: ${row.oldestLabel}` : null,
-    waitText: row.waited ? `waiting ${row.waited}` : null,
+    waitText: row.waited ? `Waiting ${row.waited}` : null,
   };
 }
 
@@ -585,7 +585,7 @@ function plainLineFor(row) {
   // plain, Dec 26, 2026; the shape stays for any surface that
   // is a count by nature.)
   if (row.standing) return { name: row.name, status: `${row.count} note${row.count === 1 ? '' : 's'} on file` };
-  if (!row.count) return { name: row.name, status: 'nothing waiting' };
+  if (!row.count) return { name: row.name, status: 'Nothing waiting' };
   const oldest = row.oldestLabel ? TEXT.oldest(row.oldestLabel, row.waited) : null;
   return { name: row.name, status: `${row.count} waiting${oldest ? `. Oldest: ${oldest}` : ''}` };
 }

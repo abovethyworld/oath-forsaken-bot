@@ -177,8 +177,8 @@ const TEXT = {
   dashHeroLine: (n) => `# ${n} waiting now`,
   dashWeekShort: (opened, closed) => `Opened this week: ${opened} · Closed this week: ${closed}`,
   dashMoreWaiting: (n) => `+${n} more waiting`,
-  cardOpenedWeek: 'opened this week',
-  cardClosedWeek: 'closed this week',
+  cardOpenedWeek: 'Opened this week',
+  cardClosedWeek: 'Closed this week',
   staffStarted: 'Staff-started',
   closeButton: 'Close',
   modalTitle: 'Start modmail',
@@ -1570,7 +1570,7 @@ function panelCardData(stats) {
       name: w.name,
       sub: w.lane || undefined,
       chip: {
-        text: `waiting ${w.waited || 'under an hour'}`,
+        text: `Waiting ${w.waited || 'under an hour'}`,
         tone: staffCard.toneForAge(Date.now() - w.waitingSince),
       },
     }));

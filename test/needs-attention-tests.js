@@ -154,7 +154,7 @@ async function runTests() {
     ok('wom: every case on the panel; oldest by first ping; links the recorded panel message');
 
     assert.strictEqual(r.modmail.count, 2);
-    assert.strictEqual(r.modmail.oldestLabel, 'a modmail', 'no cached name: plain words, never the id');
+    assert.strictEqual(r.modmail.oldestLabel, 'A modmail', 'no cached name: plain words, never the id');
     assert.strictEqual(r.modmail.waited, '1 day');
     assert.strictEqual(r.modmail.url, `https://discord.com/channels/${GUILD}/${fixtures().modmail.conversations[U5].threadId}`);
     ok('modmail: every open conversation; legacy record timed from its thread; links the oldest thread');
@@ -210,7 +210,7 @@ async function runTests() {
     const r = byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor }));
     assert.strictEqual(r.modmail.count, 3, 'two old-store conversations + one engine conversation');
     assert.strictEqual(r.modmail.waited, '3 days', 'the engine conversation is the oldest');
-    assert.strictEqual(r.modmail.oldestLabel, 'modmail with Kit');
+    assert.strictEqual(r.modmail.oldestLabel, 'Modmail with Kit');
     assert.strictEqual(r.modmail.url, `https://discord.com/channels/${GUILD}/${T9}`, 'links the engine thread');
     // A corrupt engine store makes the queue unavailable, never a false count.
     f.conversations = null;
@@ -241,7 +241,7 @@ async function runTests() {
       process.env.AUDIT_CANARY_USER_ID = U3;
       const r = byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor }));
       assert.strictEqual(r.modmail.count, 1, 'the canary\u2019s legacy and engine conversations do not count');
-      assert.strictEqual(r.modmail.oldestLabel, 'a modmail', 'only the unnamed legacy conversation remains');
+      assert.strictEqual(r.modmail.oldestLabel, 'A modmail', 'only the unnamed legacy conversation remains');
       delete process.env.AUDIT_CANARY_USER_ID;
       const all = byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor }));
       assert.strictEqual(all.modmail.count, 3, 'no canary configured: every open conversation counts');
@@ -257,7 +257,7 @@ async function runTests() {
     const f = fixtures();
     delete f.modmail.conversations[U5];
     let r = byKey(na.computeCounts(f, { guildId: GUILD, now: NOW, nameFor }));
-    assert.strictEqual(r.modmail.oldestLabel, 'modmail with Kit');
+    assert.strictEqual(r.modmail.oldestLabel, 'Modmail with Kit');
     assert.strictEqual(r.modmail.waited, '6 hours');
 
     const empty = {
@@ -388,7 +388,7 @@ async function runTests() {
     const lines = embed.description.split('\n').filter((l) => /^\*\*[^*]+:\*\*/.test(l));
     assert.strictEqual(lines.length, na.QUEUES.length, 'one line per queue');
     assert.ok(lines.includes("**Applications:** 2 waiting. Oldest: Sam Iron's application, waiting 2 days"), lines.join('\n'));
-    assert.ok(lines.includes('**Modmail:** 2 waiting. Oldest: a modmail, waiting 1 day'), lines.join('\n'));
+    assert.ok(lines.includes('**Modmail:** 2 waiting. Oldest: A modmail, waiting 1 day'), lines.join('\n'));
     assert.strictEqual(lines.length, 6, 'six queues');
     assert.ok(lines.includes('**Reminders:** 3 waiting. Oldest: Kit (guest check-in), waiting 15 days'), lines.join('\n'));
     assert.ok(lines.includes('**Gone Quiet:** 2 waiting. Oldest: Ash (Member), waiting 95 days'), lines.join('\n'));
@@ -614,7 +614,7 @@ async function runTests() {
     );
     assert.deepStrictEqual(
       na.plainLineFor({ name: 'Modmail', available: true, count: 0, oldestLabel: null, waited: null }),
-      { name: 'Modmail', status: 'nothing waiting' },
+      { name: 'Modmail', status: 'Nothing waiting' },
     );
     assert.deepStrictEqual(
       na.plainLineFor({ name: 'WOM Sync', available: false, count: null, oldestLabel: null, waited: null }),
@@ -624,15 +624,15 @@ async function runTests() {
     // separate parts so the card can weight them (Dec 19 rework).
     assert.deepStrictEqual(
       na.cardRowFor({ name: 'Applications', available: true, count: 3, oldestLabel: 'Kit', waited: '2 days' }),
-      { name: 'Applications', count: 3, countText: '3 waiting', detail: 'Oldest: Kit', waitText: 'waiting 2 days' },
+      { name: 'Applications', count: 3, countText: '3 waiting', detail: 'Oldest: Kit', waitText: 'Waiting 2 days' },
     );
     assert.deepStrictEqual(
       na.cardRowFor({ name: 'Modmail', available: true, count: 0, oldestLabel: null, waited: null }),
-      { name: 'Modmail', count: 0, countText: 'nothing waiting', detail: null, waitText: null },
+      { name: 'Modmail', count: 0, countText: 'Nothing waiting', detail: null, waitText: null },
     );
     assert.deepStrictEqual(
       na.cardRowFor({ name: 'WOM Sync', available: false, count: null, oldestLabel: null, waited: null }),
-      { name: 'WOM Sync', count: null, countText: 'count unavailable', detail: null, waitText: null },
+      { name: 'WOM Sync', count: null, countText: 'Count unavailable', detail: null, waitText: null },
     );
 
     // The card payload: picture attached, no embed, same buttons.

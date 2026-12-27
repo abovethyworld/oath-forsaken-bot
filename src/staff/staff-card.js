@@ -123,7 +123,7 @@ function reminderCard(rows, contacted, now, page = 0) {
     return {
       name: `${num}. ${cleanWho(r.name, r.rsns || r.rsn)}`,
       facts: bits.length ? bits.join(', ') : null,
-      chip: { text: `day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
+      chip: { text: `Day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
     };
   });
   const guestEntries = slice.filter((e) => e.kind === 'guest').map(({ r, num }) => {
@@ -135,7 +135,7 @@ function reminderCard(rows, contacted, now, page = 0) {
     return {
       name: `${num}. ${cleanWho(r.name, r.rsns || r.rsn)}`,
       facts: bits.length ? bits.join(', ') : null,
-      chip: { text: `day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
+      chip: { text: `Day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
     };
   });
   const groups = [];
@@ -233,7 +233,7 @@ function womCard(cases, page, perPage, sent, now, headings) {
     const entry = {
       name: `${start + i + 1}. ${parts.name}`,
       facts: parts.action,
-      chip: waited ? { text: `waiting ${waited}`, tone: toneForAge(now - seenAt) } : null,
+      chip: waited ? { text: `Waiting ${waited}`, tone: toneForAge(now - seenAt) } : null,
     };
     if (!byKind.has(c.kind)) byKind.set(c.kind, []);
     byKind.get(c.kind).push(entry);

@@ -130,8 +130,8 @@ const TEXT = {
   // (one line of room).
   totalLine: (n) => `${n} note${n === 1 ? '' : 's'} on file`,
   filedWeekShort: (n) => `${n} filed this week`,
-  cardTotalLabel: (n) => `note${n === 1 ? '' : 's'} on file`,
-  cardWeekLabel: 'filed this week',
+  cardTotalLabel: (n) => `Note${n === 1 ? '' : 's'} on file`,
+  cardWeekLabel: 'Filed this week',
   cardBlocksLabel: (n) => `AutoMod block${n === 1 ? '' : 's'} this week`,
   blocksWeekShort: (n) => `${n} AutoMod block${n === 1 ? '' : 's'} this week`,
   addButton: 'Leave a note',
@@ -316,7 +316,7 @@ function dashboardCardData(stats, nameFor) {
       title: TEXT.newestTitle,
       rows: stats.newest.map(({ userId, note }) => ({
         name: name(userId),
-        side: `filed by ${note.authorTag || 'unknown'} · ${noteDayShort(note.at)}`,
+        side: `Filed by ${note.authorTag || 'unknown'} · ${noteDayShort(note.at)}`,
         sub: cardNoteText(note.text),
       })),
     }

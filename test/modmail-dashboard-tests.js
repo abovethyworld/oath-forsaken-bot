@@ -261,8 +261,8 @@ function statsOf(fx, now = NOW) {
   assert.deepStrictEqual(data.hero, { value: '3', label: 'Waiting now' },
     'the waiting count is the hero: the big number with its label');
   assert.deepStrictEqual(data.stats, [
-    { value: '4', label: 'opened this week' },
-    { value: '2', label: 'closed this week' },
+    { value: '4', label: 'Opened this week' },
+    { value: '2', label: 'Closed this week' },
   ], 'the week counts stand in the count band at full size, not in a foot line');
   for (const k of ['verdict', 'footer', 'refreshedText', 'legend']) {
     assert.strictEqual(data[k], undefined, `no ${k}: no intro, no foot line, no legend on the card`);
@@ -271,9 +271,9 @@ function statsOf(fx, now = NOW) {
   const [waiting] = data.sections;
   assert.strictEqual(waiting.title, modmail.TEXT.dashWaitingTitle);
   assert.deepStrictEqual(waiting.rows.map((e) => [e.name, e.sub, e.chip.text]), [
-    ['Third Member', 'Staff-started', 'waiting 5 days'],
-    ['Second Member', 'Report', 'waiting 2 days'],
-    ['Beloved', undefined, 'waiting 1 day'],
+    ['Third Member', 'Staff-started', 'Waiting 5 days'],
+    ['Second Member', 'Report', 'Waiting 2 days'],
+    ['Beloved', undefined, 'Waiting 1 day'],
   ], 'waiting rows: name first, lane under it, the wait as the chip');
   assert.strictEqual(waiting.rows[0].chip.tone, 'days');
   const empty = modmail.panelCardData(statsOf({

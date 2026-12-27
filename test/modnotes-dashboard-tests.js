@@ -487,11 +487,11 @@ async function runTests() {
     const row = cd.sections[0].rows[0];
     assert.strictEqual(row.name, 'Member One');
     assert.strictEqual(row.sub, 'Warned about caps in clan chat', 'the note itself on its own line');
-    assert.ok(/^filed by staffer · [A-Z][a-z]{2} \d{1,2}$/.test(row.side),
+    assert.ok(/^Filed by staffer · [A-Z][a-z]{2} \d{1,2}$/.test(row.side),
       `who filed it and the short day beside the name (got ${row.side})`);
     assert.deepStrictEqual(cd.stats, [
-      { value: '1', label: 'note on file' },
-      { value: '1', label: 'filed this week' },
+      { value: '1', label: 'Note on file' },
+      { value: '1', label: 'Filed this week' },
       { value: '0', label: 'AutoMod blocks this week' },
     ], 'the totals close the card as a full-size row');
     const emptyCd = dash.dashboardCardData(dash.computeDashboard(notes.emptyNotes(), NOW), () => null);

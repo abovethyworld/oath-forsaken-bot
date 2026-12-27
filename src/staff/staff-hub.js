@@ -6,7 +6,9 @@
 // should be just needs attention.").
 //
 // The v4 treatment (from the Dec 19, 2026 mock the owner approved):
-// a verdict line at the top ("3 things need a person today"), a
+// a verdict line at the top ("3 things need a person today" - the
+// line came off the card at the owner's word on Dec 27, 2026: the
+// rows carry the counts, so the card opens into its list), a
 // START HERE banner naming the single longest wait, wait chips
 // coloured by urgency (blue today, amber days, red two weeks or
 // more) with a plain legend, counts neutral, empty queues shrunk to
@@ -131,15 +133,12 @@ const TEXT = {
   refresh: 'Refresh',
   botCommands: 'Bot Commands',
   modnotes: 'Mod and Notes',
-  modnotesReady: 'read or file a staff note',
+  modnotesReady: 'Member Notes',
   controls: 'Staff Controls',
-  controlsReady: 'the jobs staff run most, one tap each',
+  controlsReady: 'Staff Commands',
   staffOnly: 'That button is for staff only.',
   refreshed: 'Staff Hub is up to date.',
   refreshFailed: 'Could not refresh the card right now. Try again in a bit.',
-  allClear: 'All clear. Nothing needs a person today.',
-  countsMissing: 'Some counts are unavailable right now.',
-  verdict: (n) => (n === 1 ? '1 thing needs a person today.' : `${n} things need a person today.`),
 };
 
 function isObj(v) {
@@ -175,7 +174,7 @@ function buildModel({ queueRows, now }) {
   const queueEntries = [];
   for (const row of orderedRows) {
     if (!row.available) {
-      queueEntries.push({ name: row.name, countText: 'count unavailable' });
+      queueEntries.push({ name: row.name, countText: 'Count unavailable' });
       continue;
     }
     if (row.plainText) {
@@ -204,7 +203,7 @@ function buildModel({ queueRows, now }) {
     }
     total += row.count || 0;
     if (!row.count) {
-      queueEntries.push({ name: row.name, countText: 'nothing waiting', calm: true });
+      queueEntries.push({ name: row.name, countText: 'Nothing waiting', calm: true });
       continue;
     }
     anyWaiting = true;
@@ -212,7 +211,7 @@ function buildModel({ queueRows, now }) {
       name: row.name,
       countText: row.count === 1 ? '1 waiting' : `${row.count} waiting`,
       facts: row.oldestLabel ? `Oldest: ${row.oldestLabel}` : null,
-      chip: row.waited ? { text: `waiting ${row.waited}`, tone: toneForAge(now - row.oldestAt) } : null,
+      chip: row.waited ? { text: `Waiting ${row.waited}`, tone: toneForAge(now - row.oldestAt) } : null,
     };
     queueEntries.push(entry);
     if (Number.isFinite(row.oldestAt) && row.waited) {
@@ -242,11 +241,13 @@ function buildModel({ queueRows, now }) {
   // which has no rows to mark.
   if (startHere) candidates[0].entry.lead = true;
   return {
-    // A queue that could not be read is not an empty one: never "all
-    // clear" over a missing count (Dec 21, 2026).
-    verdict: total > 0
-      ? TEXT.verdict(total)
-      : (queueRows || []).some((row) => !row.available) ? TEXT.countsMissing : TEXT.allClear,
+    // The waiting total rides the model for its readers, but no
+    // verdict line is drawn or posted from it (Dec 27, 2026, the
+    // owner's word: the "things need a person today" line came off
+    // the card; the rows carry the counts). A queue that could not
+    // be read says so on its own row ("Count unavailable"), never
+    // under an all-clear.
+    total,
     startHere,
     sections: [
       { title: 'Needs Attention', groups: [{ label: null, entries: queueEntries }] },
@@ -479,7 +480,6 @@ function cardPayload(model, now) {
   const stamp = na.etStamp(now);
   return {
     title: TEXT.title,
-    verdict: model.verdict,
     startHere: model.startHere,
     sections: model.sections,
     footer: TEXT.footer,
@@ -503,13 +503,13 @@ async function renderCard(model, { now, guildId, fetchCard: get }) {
 }
 
 // Fallback when the card service is down and no hub post stands
-// yet: the same words as container text (the verdict, the banner
-// and the queue lines), so a first post still lands in the new
+// yet: the same words as container text (the banner and the queue
+// lines), so a first post still lands in the new
 // style. A standing picture post is never replaced by this text
 // version (the owner's ruling, Dec 26, 2026: images only) - see
 // the render catch in doRefresh.
 function renderFallback(model, { now, guildId }) {
-  const head = [`## ${TEXT.title}`, model.verdict];
+  const head = [`## ${TEXT.title}`];
   if (model.startHere) head.push(`**Start here:** ${model.startHere.text} (${model.startHere.chip})`);
   const lines = [...head, ''];
   for (const row of model.queueRows || []) {
@@ -646,8 +646,9 @@ function modnotesQueueRow(guildId) {
 
 // The Staff Controls row (Dec 26, 2026): the same plain shape
 // as the Mod and Notes row - the panel leads with words and no
-// count ("The jobs staff run most, one tap each"), so the row
-// carries no count, only that lead as its plain line. Its jump
+// count ("Staff Commands", the owner's description, Dec 27,
+// 2026), so the row carries no count, only that lead as its
+// plain line. Its jump
 // destination is read through the panel module's own door at
 // render time.
 function controlsQueueRow(guildId) {
