@@ -66,6 +66,7 @@ const { onMemberLeave: onWomSyncLeave, onMemberRejoin: onWomSyncRejoin, startWom
 const { ensureReminderPanel, sweepReminders, armPanelRefresh, pokePanelRefresh } = require('./reminders/reminder-panel');
 const { ensureModmailPanel } = require('./conversations/modmail');
 const { ensureModnotesDashboard } = require('./staff/modnotes-dashboard');
+const { ensureRolesHeaders } = require('./staff/roles-headers');
 // The one conversation engine (merge session 2, Dec 20, 2026): every
 // DM and Contact Staff / Modmail thread message goes through its
 // router, which hands old-store conversations to src/conversations/modmail.js.
@@ -431,6 +432,7 @@ client.once(Events.ClientReady, async (c) => {
       });
       await step('panel:modmail', () => ensureModmailPanel(client));
       await step('panel:modnotes-dashboard', () => ensureModnotesDashboard(client));
+      await step('panel:roles-headers', () => ensureRolesHeaders(client));
       await step('staff-hub', () => refreshStaffHub());
       // Thread-notification sweep (standing rule, Dec 10, 2026): clear
       // any "started a thread" system messages (type 18 only) left in
@@ -552,6 +554,14 @@ client.once(Events.ClientReady, async (c) => {
     if (!ok) throw new Error('reminder sweep skipped: panel thread or member list unavailable');
   }, 'Reminder panel sweep failed'), 3600 * 1000);
 
+  // Roles panel pictures (Dec 26, 2026, the header set's ship): the
+  // two pictures above the Roles panels are pinned and kept by
+  // src/staff/roles-headers.js — adopted untouched, re-pinned if a
+  // pin drops, and a Bot Health entry if one is ever proven gone
+  // (the bot holds no copy to re-post). Hourly is plenty: the
+  // pictures change only by a person's hand.
+  setInterval(() => run('roles-headers', () => ensureRolesHeaders(client), 'Roles headers keep failed'), 3600 * 1000);
+
   // Comp Card (Dec 26, 2026): one live card per comp in the staff
   // hub walks the comp week — steps tick from live proof, the owner
   // is pinged only about missing steps, Friday verifies the comp
@@ -580,6 +590,7 @@ client.once(Events.ClientReady, async (c) => {
     'reminder-panel': HOUR_MS,
     'role-watch-sweep': DAY_MS,
     'comp-card': 30 * 60 * 1000,
+    'roles-headers': HOUR_MS,
   };
   const watchdog = setInterval(() => {
     const stale = jobs.staleJobs(jobStatus.readStatus(), PERIODS);

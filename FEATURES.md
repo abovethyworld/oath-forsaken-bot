@@ -499,7 +499,12 @@ nothing posts on a guess), and a header that had to be posted —
 or a panel found standing above its header — re-posts the panel
 under the header. The two settled panels keep their own copies
 of the door. Every pin the door makes deletes its pin notice in
-the same pass. The winner
+the same pass. The two Roles panel pictures (PvM and Skilling,
+ids in `config.rolesHeaders`) are kept by
+`src/staff/roles-headers.js` in the same shape — adopted
+untouched, re-pinned if a pin drops — with one difference: no
+shipped asset exists for them, so a picture proven gone raises a
+Bot Health entry instead of a re-post. The winner
 role sync in `src/competitions/champions.js` posts nothing
 either: its grants and removals are the bot's own record-keeping
 and live in the comp records, not in the checklist thread.

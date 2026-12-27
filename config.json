@@ -24,6 +24,12 @@
     "guideMessageId": "1586515065631285269",
     "headerMessageId": "1586550314536796200"
   },
+  "rolesHeaders": {
+    "pvmPictureMessageId": "1573437015456743456",
+    "pvmPanelMessageId": "1573437085740830731",
+    "skillingPictureMessageId": "1573437154288205924",
+    "skillingPanelMessageId": "1573437222970073259"
+  },
   "guildId": "1558390769746845718",
   "womGroupId": 26687,
   "rolePanels": [
