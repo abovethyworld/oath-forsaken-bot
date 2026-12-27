@@ -1,18 +1,27 @@
 // Bounty board: staff posts contracts from the bounty pool (synced from
 // the bounty sheet). No sign-up: anyone hunts, gets the drop while the
-// contract is live, and opens a proof thread with a screenshot. The bot
-// checks the timestamped feeds (plugin drops log, clan chat relay) for
-// the drop after the post date and advises; staff cross-check and
-// grant or reject. Two lanes run at once, PvM and Skilling, each with
-// its own title role: the first winner of a contract takes the lane
-// title, and a contract can allow several winners (the sheet's Winners
-// column) before it closes.
+// contract is live, and claims from the board. Since Dec 26, 2026 (the
+// owner's "Figure it out" on the bounty-as-modmail design) a claim
+// rides the conversations engine: the claim opens (or joins) the
+// member's one conversation under the Modmail channel, the member's
+// side is their DMs with the bot (an opening DM names the contract
+// and its proof, proof pictures land through the relay and run the
+// proof check on their own, staff words and the grant or reject land
+// as DM messages), and the staff side is the claim card in the
+// conversation thread, one entry per claim with its own Check Proof,
+// Grant Winnings and Reject buttons. The claim state stays here, in
+// the bounty store, one record per claim; the engine only carries
+// the conversation. Claims opened before the switch were keyed by
+// their proof thread's id and finish on that road: the old thread
+// payload and buttons below stay live for them, and the handlers
+// tell the two apart by the claim's via field ('engine' for a claim
+// opened on the engine; absent for a proof-thread claim, whose key
+// IS its thread id).
 const {
   AttachmentBuilder,
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  ChannelType,
   ContainerBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
@@ -25,10 +34,9 @@ const path = require('path');
 const config = require('../config');
 const { verifyProof, resolveRsn, dropsTrustedFor } = require('./bounty-verify');
 const { atomicWrite, loadJsonSafe } = require('../store');
-const { isStaff, ZAMORAK_RED, getRoleById, DAY_MS, HOUR_MS, deleteThreadNotification } = require('../utils');
+const { isStaff, ZAMORAK_RED, getRoleById, DAY_MS, HOUR_MS } = require('../utils');
 
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'bounties.json');
-const CLAIM_ARCHIVE_MIN = 4320; // 3 days
 // Time limit is set by threat level, not by hand.
 const DAYS_BY_THREAT = { Easy: 7, Medium: 14, Hard: 21, Extreme: 21 };
 // Clan member roles allowed to claim: Member, Friend of the Clan.
@@ -148,6 +156,180 @@ function claimPingUserId() {
 // he is away. Set bounty.claimPingRoleId in config (Inquisitor).
 function claimPingRoleId() {
   return bountyConfig().claimPingRoleId || null;
+}
+
+// =====================================================================
+// CLAIMS ON THE CONVERSATIONS ENGINE (Dec 26, 2026). A claim opened
+// on the engine carries via: 'engine', its own claim key (the button
+// ids carry the key), and a threadId pointing at the member's one
+// conversation thread. A claim opened before the switch has no via
+// and no threadId: its key IS its proof thread's id. Every handler
+// below resolves a claim by its key and reads the thread through
+// claimThreadId, so the old road and the new one share the grant,
+// reject and check machinery.
+// =====================================================================
+const conversations = () => require('../conversations/conversations');
+const modmail = () => require('../conversations/modmail');
+
+function claimThreadId(key, claim) {
+  return (claim && claim.threadId) || key;
+}
+function isEngineClaim(claim) {
+  return !!claim && claim.via === 'engine';
+}
+function newClaimKey(threadId, bountyId) {
+  return `e${threadId}x${bountyId}x${Date.now().toString(36)}`;
+}
+
+// The claim ping, one shape for both roads: the owner named with
+// "New bounty claim." and the Inquisitor role beside him (rulings
+// 2026-11-24 and Dec 16, 2026), carried in allowedMentions or
+// Discord renders the mentions without notifying anyone. On the
+// engine road this payload is the conversation's opening ping
+// (passed to openConversation as its override, so no staff-role
+// ping fires beside it); a claim joining a standing conversation
+// posts the same payload itself.
+function claimPingPayload() {
+  const pingUserId = claimPingUserId();
+  const pingRoleId = claimPingRoleId();
+  const parts = [];
+  if (pingUserId) parts.push(`<@${pingUserId}> New bounty claim.`);
+  if (pingRoleId) parts.push(`<@&${pingRoleId}>`);
+  if (!parts.length) return null;
+  return {
+    content: parts.join(' '),
+    allowedMentions: {
+      users: pingUserId ? [pingUserId] : [],
+      roles: pingRoleId ? [pingRoleId] : [],
+    },
+  };
+}
+
+// The member's opening DM for a claim: the contract named and the
+// proof it needs, in the proof thread's first post's words, with
+// the Done-button sentence reworded for DMs (a DM has no buttons;
+// the check runs when the screenshot lands). Sent as a staff
+// message through the modmail lane's own DM card builder, so a
+// claim's words look like every other staff word in the member's
+// DMs.
+function claimDmText(bounty) {
+  const pl = proofLine(bounty.proof);
+  return (
+    `You are claiming **${bounty.target}**.\n` +
+    `Send your screenshot here. The drop has to be from after the contract was posted.` +
+    (pl ? `\n${pl.replace(/\*\*/g, '')}` : '') +
+    `\nThe bot checks the clan feeds for the drop when your screenshot lands. Staff cross-check and make the final call.`
+  );
+}
+
+async function dmClaimer(client, claimerId, text) {
+  try {
+    const user = await client.users.fetch(claimerId);
+    const guild = client.guilds && client.guilds.cache
+      ? client.guilds.cache.get(config.guildId)
+      : null;
+    await user.send({
+      ...modmail().buildStaffDmPayload({ guildName: guild ? guild.name : undefined, text }),
+      allowedMentions: { parse: [] },
+    });
+    return true;
+  } catch (err) {
+    console.error('[bounty] claim DM failed:', err.message);
+    return false;
+  }
+}
+
+function checkWord(status) {
+  return status === 'proven'
+    ? 'the bot believes the proof is good'
+    : status === 'not'
+      ? 'not found'
+      : 'could not confirm';
+}
+
+// The claim card: the staff side of every claim riding one
+// conversation. One standing post per thread (its message id rides
+// on the bounty state as claimCards[threadId]), listing each open
+// claim with its contract, lane, proof and last check, and one
+// button row per claim. The buttons carry the claim KEY, never the
+// thread id: several claims can ride one thread, and each claim's
+// buttons work its own claim.
+function claimCardPayload(state, threadId) {
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent('## ⛧ Bounty Claims ⛧'));
+  const entries = Object.entries(state.claims || {}).filter(
+    ([k, c]) => c.status === 'pending' && claimThreadId(k, c) === String(threadId)
+  );
+  if (!entries.length) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent('No open claims on this conversation.'));
+    return { flags: MessageFlags.IsComponentsV2, embeds: [], components: [container], allowedMentions: { parse: [] } };
+  }
+  const rows = [];
+  for (const [key, claim] of entries) {
+    const bounty = state.bounties[claim.bountyId];
+    if (!bounty) continue;
+    const pl = proofLine(bounty.proof);
+    const check = claim.lastCheck
+      ? `\nLast check: ${checkWord(claim.lastCheck.status)}.`
+      : '\nNo proof checked yet.';
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      `**${bounty.target}** (${bountyLane(bounty)} lane)\nClaimed by <@${claim.claimerId}>` +
+      (pl ? `\n${pl.replace(/\*\*/g, '')}` : '') + check
+    ));
+    // Five rows is Discord's cap on one post. Two lanes run at
+    // once and a member holds at most one pending claim per
+    // contract, so real conversations stay well under it; a claim
+    // past the cap still stands in the list above, worked from
+    // the board side until an earlier claim settles.
+    if (rows.length < 5) {
+      rows.push(new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`bounty:done:${key}`).setLabel('Check Proof').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId(`bounty:grant:${key}`).setLabel('Grant Winnings').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(`bounty:reject:${key}`).setLabel('Reject').setStyle(ButtonStyle.Danger)
+      ));
+    }
+  }
+  if (rows.length) {
+    container.addSeparatorComponents(new SeparatorBuilder());
+    container.addActionRowComponents(...rows);
+  }
+  return { flags: MessageFlags.IsComponentsV2, embeds: [], components: [container], allowedMentions: { parse: [] } };
+}
+
+// Post the claim card into the thread, or edit the standing one.
+// Runs against the caller's in-flight state: the card's message id
+// is written onto state.claimCards and the caller's save carries
+// it. Best-effort throughout: a card that fails to post never
+// costs the claim it describes.
+async function postOrEditClaimCard(client, state, threadId) {
+  try {
+    const thread = await client.channels.fetch(threadId).catch(() => null);
+    if (!thread || typeof thread.isThread !== 'function' || !thread.isThread()) return;
+    const payload = claimCardPayload(state, threadId);
+    state.claimCards = state.claimCards || {};
+    const known = state.claimCards[String(threadId)];
+    if (known) {
+      const msg = await thread.messages.fetch(known).catch(() => null);
+      if (msg) {
+        await msg.edit(payload).catch(() => {});
+        return;
+      }
+    }
+    const sent = await thread.send(payload).catch(() => null);
+    if (sent) state.claimCards[String(threadId)] = sent.id;
+  } catch (err) {
+    console.error('[bounty] claim card sync failed:', err.message);
+  }
+}
+
+// The card sync for callers outside a state mutation: its own
+// load-mutate-save cycle through the one queue.
+async function syncClaimCard(client, threadId) {
+  await mutateBounty(async () => {
+    const state = loadState();
+    await postOrEditClaimCard(client, state, threadId);
+    saveState(state);
+  });
 }
 
 // The title role for a lane. PvM falls back to the legacy bounty role
@@ -411,6 +593,11 @@ function reviewButtons(threadId) {
 // claim words under it word for word, a divider, then the four
 // review buttons inside the frame. Mentions ride through
 // allowedMentions, never a content field beside the flag.
+// OLD ROAD (Dec 26, 2026): claims opened before the engine switch
+// carry this post at the head of their proof threads and its
+// buttons still work those claims. New claims open on the engine
+// and never build it; the builder stays for the standing threads
+// and their tests.
 function claimThreadPayload({ bounty, claimerId, pingUserId, pingRoleId, threadId }) {
   const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
   const pings = [];
@@ -636,7 +823,7 @@ async function handleClaim(interaction, bountyId) {
   );
   if (existing) {
     await interaction
-      .reply({ content: 'You already have an open proof thread. Post your proof there.', ephemeral: true })
+      .reply({ content: 'You already have an open claim on this contract. Send your proof in your DMs with the bot.', ephemeral: true })
       .catch(() => {});
     return;
   }
@@ -663,7 +850,7 @@ async function handleClaim(interaction, bountyId) {
     );
     if (dup) {
       await interaction
-        .reply({ content: 'You already have an open proof thread. Post your proof there.', ephemeral: true })
+        .reply({ content: 'You already have an open claim on this contract. Send your proof in your DMs with the bot.', ephemeral: true })
         .catch(() => {});
       return;
     }
@@ -675,81 +862,80 @@ async function handleClaim(interaction, bountyId) {
     }
 
     await interaction.deferReply({ ephemeral: true });
-    // Claim threads live in #contact-staff as standalone private threads,
-    // the same way ticket threads are made. A thread started from the
-    // board post makes Discord drop a thread-created system message in
-    // the board channel; a standalone thread does not.
-    const contactChannel = await interaction.client.channels
-      .fetch(config.tickets.panelChannelId)
-      .catch(() => null);
-    if (!contactChannel || !contactChannel.threads) {
-      await interaction.editReply({ content: 'Could not open a proof thread. Tell staff.' }).catch(() => {});
-      return;
-    }
-    const name = `Bounty Proof - ${interaction.user.displayName}`.slice(0, 100);
-    let thread;
-    try {
-      thread = await contactChannel.threads.create({
-        name,
-        autoArchiveDuration: CLAIM_ARCHIVE_MIN,
-        type: ChannelType.PrivateThread,
-        invitable: false,
-        reason: `Bounty proof by ${interaction.user.tag}`,
-      });
-      await deleteThreadNotification(contactChannel, thread);
-    } catch {
-      // No public fallback: proof must never land in a thread others can see.
-      thread = null;
-    }
-    if (!thread) {
-      await interaction.editReply({ content: 'Could not open a proof thread. Tell staff.' }).catch(() => {});
-      return;
-    }
-    await thread.members.add(interaction.user.id).catch(() => {});
-    const pingUserId = claimPingUserId();
-    if (pingUserId) {
-      await thread.members.add(pingUserId).catch(() => {});
-    } else {
+    if (!claimPingUserId()) {
       console.warn('[bounty] claim opened but FAILSAFE_PING_USER_ID is not set; the owner was not pinged');
     }
-    // Staff join the thread too (Dec 16, 2026, audit finding 3): the
-    // same ensure-staff pass tickets and modmail run at creation, so
-    // Louie and Kyle can see and work a claim without the owner.
-    await require('../conversations/tickets').ensureStaffInTicketThread(interaction.guild, thread, interaction.user.id)
-      .catch((e) => console.error('[bounty] staff thread ensure failed:', e.message));
-
-    const claim = { bountyId, claimerId: interaction.user.id, status: 'pending', createdAt: Date.now() };
-    state.claims[thread.id] = claim;
-    saveState(state);
-    try {
-      const pingRoleId = claimPingRoleId();
-      await thread.send(claimThreadPayload({
-        bounty,
-        claimerId: interaction.user.id,
-        pingUserId,
-        pingRoleId,
-        threadId: thread.id,
-      }));
-    } catch {
-      delete state.claims[thread.id];
-      saveState(state);
-      await interaction.editReply({ content: 'Could not open a proof thread. Tell staff.' }).catch(() => {});
+    // The claim rides the conversations engine (Dec 26, 2026): it
+    // opens the member's one conversation under the Modmail
+    // channel, or joins the one they already have open, and the
+    // member's side is their DMs with the bot. The claim ping
+    // (owner plus Inquisitor, nobody else) rides as the
+    // conversation's opening ping when the open is fresh; a claim
+    // joining a standing conversation posts the same line itself
+    // below. The engine sends no generic opening DM on this door:
+    // the claim DM further down names the contract and its proof.
+    const pingPayload = claimPingPayload();
+    const res = await conversations().openConversation(interaction.client, interaction.user, {
+      door: 'bounty',
+      kind: 'bounty',
+      openedBy: 'user',
+      guild: interaction.guild,
+      openingPing: pingPayload || { content: '', allowedMentions: { parse: [] } },
+    });
+    let thread = res.thread || null;
+    if (!thread && res.existing) {
+      // The member's open conversation stands on an old system
+      // (its own close path keeps it): the claim joins that thread,
+      // so the member still has exactly one conversation. The
+      // automatic picture check cannot run there (the old lane
+      // relays those DMs); staff run Check Proof on the card.
+      thread = await interaction.client.channels.fetch(res.existing.threadId).catch(() => null);
+    }
+    if (!thread) {
+      await interaction.editReply({ content: 'Could not open your claim. Tell staff.' }).catch(() => {});
       return;
     }
+    const key = newClaimKey(thread.id, bountyId);
+    const claim = {
+      bountyId,
+      claimerId: interaction.user.id,
+      status: 'pending',
+      createdAt: Date.now(),
+      threadId: String(thread.id),
+      via: 'engine',
+    };
+    state.claims[key] = claim;
+    if (!res.fresh && pingPayload) {
+      await thread.send(pingPayload).catch(() => {});
+    }
+    await postOrEditClaimCard(interaction.client, state, thread.id);
+    saveState(state);
+    const dmOk = await dmClaimer(interaction.client, interaction.user.id, claimDmText(bounty));
+    if (!dmOk) {
+      await thread
+        .send({ content: modmail().TEXT.dmNotDelivered, allowedMentions: { parse: [] } })
+        .catch(() => {});
+    }
     await refreshBoard(interaction.client, bountyId, state, {}).catch(() => {});
-    await interaction.editReply({ content: `Proof thread opened: ${thread.url}` }).catch(() => {});
+    await interaction.editReply({
+      content: dmOk
+        ? 'Claim opened. Check your DMs with the bot: send your proof screenshot there.'
+        : 'Claim opened, but the bot could not DM you. Open your DMs for this server and tell staff.',
+    }).catch(() => {});
   });
 }
 
 // Grant asks first (ruling 2026-11-21): one tap used to move the title,
-// write the winners log, and close the contract with no check.
-async function handleGrantAsk(interaction, threadId) {
+// write the winners log, and close the contract with no check. The
+// button's id carries the claim KEY (an old claim's key is its proof
+// thread's id, so the standing buttons on old threads still land here).
+async function handleGrantAsk(interaction, key) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: 'Staff only.', ephemeral: true }).catch(() => {});
     return;
   }
   const state = loadState();
-  const claim = state.claims[threadId];
+  const claim = state.claims[key];
   if (!claim || claim.status !== 'pending') {
     await interaction.reply({ content: 'Nothing to grant here.', ephemeral: true }).catch(() => {});
     return;
@@ -764,11 +950,11 @@ async function handleGrantAsk(interaction, threadId) {
   const closes = winners + 1 >= bountyCap(bounty);
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`bounty:grantconfirm:${threadId}`)
+      .setCustomId(`bounty:grantconfirm:${key}`)
       .setLabel('Yes, grant it')
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
-      .setCustomId(`bounty:grantcancel:${threadId}`)
+      .setCustomId(`bounty:grantcancel:${key}`)
       .setLabel('Cancel')
       .setStyle(ButtonStyle.Secondary)
   );
@@ -788,7 +974,7 @@ async function handleGrantCancel(interaction) {
   await interaction.update({ content: 'Cancelled.', components: [] }).catch(() => {});
 }
 
-async function handleGrantConfirm(interaction, threadId) {
+async function handleGrantConfirm(interaction, key) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: 'Staff only.', ephemeral: true }).catch(() => {});
     return;
@@ -796,7 +982,7 @@ async function handleGrantConfirm(interaction, threadId) {
   // Defer the confirm prompt; handleGrant's replies then land as edits
   // to it (see the deferred guards inside handleGrant).
   await interaction.deferUpdate().catch(() => {});
-  return handleGrant(interaction, threadId);
+  return handleGrant(interaction, key);
 }
 
 // Ephemeral answer that works whether or not the interaction was
@@ -809,18 +995,23 @@ async function sayEphemeral(interaction, content) {
   }
 }
 
-async function handleGrant(interaction, threadId) {
+async function handleGrant(interaction, key) {
   if (!isStaff(interaction)) {
     await sayEphemeral(interaction, 'Staff only.');
     return;
   }
-  return mutateBounty(async () => {
+  // Claim cards on other conversations whose claims this grant
+  // settles (superseded by a contract closing) are re-synced after
+  // the mutation saves.
+  const syncThreads = new Set();
+  await mutateBounty(async () => {
     const state = loadState();
-    const claim = state.claims[threadId];
+    const claim = state.claims[key];
     if (!claim || claim.status !== 'pending') {
       await sayEphemeral(interaction, 'Nothing to grant here.');
       return;
     }
+    const threadId = claimThreadId(key, claim);
     const bounty = state.bounties[claim.bountyId];
     if (!bounty || !bounty.active) {
       await sayEphemeral(interaction, 'This bounty is no longer active.');
@@ -899,8 +1090,11 @@ async function handleGrant(interaction, threadId) {
 
     if (closesContract) {
       bounty.active = false;
-      for (const c of Object.values(state.claims)) {
-        if (c !== claim && c.bountyId === claim.bountyId && c.status === 'pending') c.status = 'superseded';
+      for (const [k, c] of Object.entries(state.claims)) {
+        if (c !== claim && c.bountyId === claim.bountyId && c.status === 'pending') {
+          c.status = 'superseded';
+          if (isEngineClaim(c)) syncThreads.add(claimThreadId(k, c));
+        }
       }
       try {
         const chan = await guild.channels.fetch(bounty.channelId).catch(() => null);
@@ -929,7 +1123,27 @@ async function handleGrant(interaction, threadId) {
     saveState(state);
 
     const thread = await guild.channels.fetch(threadId).catch(() => null);
-    if (thread && thread.isThread()) {
+    if (isEngineClaim(claim)) {
+      // The member cannot see the conversation thread: the grant
+      // word goes to their DMs as a staff message, in the thread
+      // note's words turned to face them. The conversation itself
+      // is NOT locked or archived, even when the contract closes:
+      // it is the member's one conversation and may carry their
+      // other claims. The claim card re-syncs below.
+      let note;
+      if (isFirstWinner) {
+        note = retained
+          ? `👑 Bounty Confirmed! You keep the title ${role.name}.`
+          : `👑 Bounty Confirmed! You have been granted the title ${role.name}.`;
+        if (!closesContract) note += ` The contract stays open: ${cap - winnersNow} winner slot${cap - winnersNow === 1 ? '' : 's'} left.`;
+      } else {
+        note = closesContract
+          ? `👑 Bounty Confirmed! You take the final winner slot on this contract.`
+          : `👑 Bounty Confirmed! You are a winner on this contract. ${cap - winnersNow} slot${cap - winnersNow === 1 ? '' : 's'} left. The title stays with the first winner.`;
+      }
+      await dmClaimer(interaction.client, claim.claimerId, note);
+      syncThreads.add(threadId);
+    } else if (thread && thread.isThread()) {
       let note;
       if (isFirstWinner) {
         note = retained
@@ -949,6 +1163,9 @@ async function handleGrant(interaction, threadId) {
     }
     await interaction.editReply({ content: `Granted to ${winner.displayName}.` }).catch(() => {});
   });
+  for (const t of syncThreads) {
+    await syncClaimCard(interaction.client, t).catch(() => {});
+  }
 }
 
 
@@ -994,29 +1211,14 @@ async function fetchFeedLines(client, sinceMs) {
   return lines;
 }
 
-// The Done button: run the proof checker and post the verdict into the
-// thread as evidence. Staff still grant or reject.
-async function handleDone(interaction, threadId) {
-  const state = loadState();
-  const claim = state.claims[threadId];
-  if (!claim || claim.status !== 'pending') {
-    await interaction.reply({ content: 'Nothing to check here.', ephemeral: true }).catch(() => {});
-    return;
-  }
-  if (interaction.user.id !== claim.claimerId && !isStaff(interaction)) {
-    await interaction.reply({ content: 'Only the claimant or staff can run the check.', ephemeral: true }).catch(() => {});
-    return;
-  }
-  const bounty = state.bounties[claim.bountyId];
-  if (!bounty || !bounty.proof) {
-    await interaction
-      .reply({ content: 'This contract has no proof target. Post a screenshot and staff will judge it.', ephemeral: true })
-      .catch(() => {});
-    return;
-  }
-  await interaction.deferReply();
+// The proof check itself, one copy for the Done button, the claim
+// card's Check Proof button, and the automatic check that runs when
+// a picture lands in a claim conversation. Returns the verdict's
+// standing and its full text (header, evidence lines, and the
+// staff-final-call line), the words every road posts word for word.
+async function runProofCheck(client, claim, bounty) {
   const rsn = resolveRsn(claim.claimerId);
-  const feedLines = await fetchFeedLines(interaction.client, bounty.createdAt);
+  const feedLines = await fetchFeedLines(client, bounty.createdAt);
   const result = await verifyProof({
     rsn,
     proof: bounty.proof,
@@ -1033,36 +1235,135 @@ async function handleDone(interaction, threadId) {
       : result.status === 'not'
         ? '❌ **Proof check: not found.**'
         : '⚠️ **Proof check: could not confirm.**';
-  await interaction
-    .editReply({ content: `${header}\n${result.lines.join('\n')}\nStaff cross-check and make the final call.` })
-    .catch(() => {});
-  // Ping the owner that a proof check has landed (ruling 2026-11-24).
-  // A plain thread message: an interaction reply does not reliably
-  // notify, and he is already a member of the claim thread. The
-  // Inquisitor role is pinged alongside him (Dec 16, 2026).
-  const donePingUserId = claimPingUserId();
-  const donePingRoleId = claimPingRoleId();
-  if ((donePingUserId || donePingRoleId) && interaction.channel && interaction.channel.isThread()) {
-    await interaction.channel
-      .send({
-        content: `${donePingUserId ? `<@${donePingUserId}> ` : ''}${donePingRoleId ? `<@&${donePingRoleId}> ` : ''}Proof check posted for **${bounty.target}**.`,
-        allowedMentions: {
-          users: donePingUserId ? [donePingUserId] : [],
-          roles: donePingRoleId ? [donePingRoleId] : [],
-        },
-      })
-      .catch(() => {});
-  }
+  return {
+    status: result.status,
+    text: `${header}\n${result.lines.join('\n')}\nStaff cross-check and make the final call.`,
+  };
 }
 
-async function handleReject(interaction, threadId) {
+// Stamp a check's standing onto its claim, so the claim card can
+// show the last check without re-running it.
+async function recordClaimCheck(key, status) {
+  await mutateBounty(() => {
+    const s = loadState();
+    const c = s.claims[key];
+    if (c && c.status === 'pending') {
+      c.lastCheck = { status, at: Date.now() };
+      saveState(s);
+    }
+  });
+}
+
+// The proof-check ping (rulings 2026-11-24 and Dec 16, 2026): the
+// owner and the Inquisitor role are told in the claim's thread that
+// a check has landed. A plain thread post: an interaction reply
+// does not reliably notify.
+async function postCheckPing(thread, bounty) {
+  const pingUserId = claimPingUserId();
+  const pingRoleId = claimPingRoleId();
+  if ((!pingUserId && !pingRoleId) || !thread) return;
+  await thread
+    .send({
+      content: `${pingUserId ? `<@${pingUserId}> ` : ''}${pingRoleId ? `<@&${pingRoleId}> ` : ''}Proof check posted for **${bounty.target}**.`,
+      allowedMentions: {
+        users: pingUserId ? [pingUserId] : [],
+        roles: pingRoleId ? [pingRoleId] : [],
+      },
+    })
+    .catch(() => {});
+}
+
+// The Done button on an old proof thread, and the claim card's
+// Check Proof button on an engine claim: run the proof checker and
+// post the verdict as evidence. Staff still grant or reject. The
+// roads differ in where the verdict stands: on the old road it is
+// the presser's public reply in the proof thread, as it always was;
+// on the engine road the member cannot see the thread, so the
+// verdict stands in the thread as a post AND reaches the member as
+// a DM line.
+async function handleDone(interaction, key) {
+  const state = loadState();
+  const claim = state.claims[key];
+  if (!claim || claim.status !== 'pending') {
+    await interaction.reply({ content: 'Nothing to check here.', ephemeral: true }).catch(() => {});
+    return;
+  }
+  if (interaction.user.id !== claim.claimerId && !isStaff(interaction)) {
+    await interaction.reply({ content: 'Only the claimant or staff can run the check.', ephemeral: true }).catch(() => {});
+    return;
+  }
+  const bounty = state.bounties[claim.bountyId];
+  if (!bounty || !bounty.proof) {
+    await interaction
+      .reply({ content: 'This contract has no proof target. Post a screenshot and staff will judge it.', ephemeral: true })
+      .catch(() => {});
+    return;
+  }
+  const threadId = claimThreadId(key, claim);
+  if (!isEngineClaim(claim)) {
+    await interaction.deferReply();
+    const { status, text } = await runProofCheck(interaction.client, claim, bounty);
+    await recordClaimCheck(key, status);
+    await interaction.editReply({ content: text }).catch(() => {});
+    if (interaction.channel && interaction.channel.isThread()) {
+      await postCheckPing(interaction.channel, bounty);
+    }
+    return;
+  }
+  await interaction.deferReply({ ephemeral: true });
+  const { status, text } = await runProofCheck(interaction.client, claim, bounty);
+  await recordClaimCheck(key, status);
+  const thread = await interaction.guild.channels.fetch(threadId).catch(() => null);
+  if (thread && thread.isThread()) {
+    await thread.send({ content: `Proof check for **${bounty.target}**:\n${text}`, allowedMentions: { parse: [] } }).catch(() => {});
+    await postCheckPing(thread, bounty);
+  }
+  await dmClaimer(interaction.client, claim.claimerId, text);
+  await syncClaimCard(interaction.client, threadId).catch(() => {});
+  await interaction.editReply({ content: `Proof check posted for **${bounty.target}**.` }).catch(() => {});
+}
+
+// The automatic check (Dec 26, 2026, settled line 2): a picture
+// landing in a claim conversation runs the proof check on its own,
+// no staff press. Called by the conversations engine after a
+// member DM carrying attachments relays into the thread. Only
+// engine claims with a proof target run: a contract with no target
+// is judged by staff off the picture standing in the thread, and
+// old-road claims never reach this door (their members post in
+// proof threads, not DMs). The verdict stands in the thread as
+// evidence and reaches the member as a DM line; no extra ping
+// fires, the claim ping at the open already named the staff who
+// follow claims.
+async function onConversationPicture(client, { threadId, userId }) {
+  const state = loadState();
+  const mine = Object.entries(state.claims || {}).filter(
+    ([k, c]) => isEngineClaim(c) && c.status === 'pending'
+      && c.claimerId === String(userId) && claimThreadId(k, c) === String(threadId)
+  );
+  if (!mine.length) return;
+  const thread = await client.channels.fetch(threadId).catch(() => null);
+  for (const [key, claim] of mine) {
+    const bounty = state.bounties[claim.bountyId];
+    if (!bounty || !bounty.proof) continue;
+    const { status, text } = await runProofCheck(client, claim, bounty);
+    await recordClaimCheck(key, status);
+    if (thread && thread.isThread()) {
+      await thread.send({ content: `Proof check for **${bounty.target}** (a picture landed in the conversation):\n${text}`, allowedMentions: { parse: [] } }).catch(() => {});
+    }
+    await dmClaimer(client, claim.claimerId, text);
+  }
+  await syncClaimCard(client, threadId).catch(() => {});
+}
+
+async function handleReject(interaction, key) {
   if (!isStaff(interaction)) {
     await interaction.reply({ content: 'Staff only.', ephemeral: true }).catch(() => {});
     return;
   }
-  return mutateBounty(async () => {
+  let engineThreadId = null;
+  await mutateBounty(async () => {
     const state = loadState();
-    const claim = state.claims[threadId];
+    const claim = state.claims[key];
     if (!claim || claim.status !== 'pending') {
       await interaction.reply({ content: 'Nothing to reject here.', ephemeral: true }).catch(() => {});
       return;
@@ -1070,12 +1371,22 @@ async function handleReject(interaction, threadId) {
     claim.status = 'rejected';
     saveState(state);
     await refreshBoard(interaction.client, claim.bountyId, state, {}).catch(() => {});
-    const thread = await interaction.guild.channels.fetch(threadId).catch(() => null);
-    if (thread && thread.isThread()) {
-      await thread.send('Proof rejected. Post better proof if you have it.').catch(() => {});
+    if (isEngineClaim(claim)) {
+      // The member cannot see the thread: the reject word goes to
+      // their DMs, and the claim card re-syncs after the mutation.
+      engineThreadId = claimThreadId(key, claim);
+      await dmClaimer(interaction.client, claim.claimerId, 'Proof rejected. Send better proof here if you have it.');
+    } else {
+      const thread = await interaction.guild.channels.fetch(claimThreadId(key, claim)).catch(() => null);
+      if (thread && thread.isThread()) {
+        await thread.send('Proof rejected. Post better proof if you have it.').catch(() => {});
+      }
     }
     await interaction.reply({ content: 'Proof rejected.', ephemeral: true }).catch(() => {});
   });
+  if (engineThreadId) {
+    await syncClaimCard(interaction.client, engineThreadId).catch(() => {});
+  }
 }
 
 async function handleLock(interaction, threadId) {
@@ -1100,7 +1411,10 @@ const LAST_CALL_MS = 48 * HOUR_MS;
 // (no claims, claims that never proved, or winners before the close).
 // Idempotent across restarts: lastCallAt is stamped once.
 async function sweepExpiredBounties(client) {
-  return mutateBounty(async () => {
+  // Claim cards on conversations whose claims this sweep expires
+  // are re-synced after the mutation saves.
+  const expiredCardThreads = new Set();
+  await mutateBounty(async () => {
     const state = loadState();
     const now = Date.now();
     let changed = false;
@@ -1153,9 +1467,15 @@ async function sweepExpiredBounties(client) {
             if (confirmed) {
               b.lastCallAt = now;
               changed = true;
-              for (const [threadId, c] of Object.entries(state.claims)) {
+              for (const [claimKey, c] of Object.entries(state.claims)) {
                 if (c.bountyId !== id || c.status !== 'pending') continue;
-                const thread = await client.channels.fetch(threadId).catch(() => null);
+                if (isEngineClaim(c)) {
+                  // The member cannot see the conversation thread:
+                  // the last-call word goes by DM (Dec 26, 2026).
+                  await dmClaimer(client, c.claimerId, `Last call: the contract on **${b.target}** closes in under 48 hours. Send your proof here if you have it.`);
+                  continue;
+                }
+                const thread = await client.channels.fetch(claimThreadId(claimKey, c)).catch(() => null);
                 if (thread && thread.isThread()) {
                   await thread
                     .send(`<@${c.claimerId}> Last call: this contract closes in under 48 hours. Press Done - Check My Proof if you have the proof.`)
@@ -1176,10 +1496,11 @@ async function sweepExpiredBounties(client) {
       b.active = false;
       changed = true;
       let pendingCount = 0;
-      for (const c of Object.values(state.claims)) {
+      for (const [claimKey, c] of Object.entries(state.claims)) {
         if (c.bountyId === id && c.status === 'pending') {
           c.status = 'expired';
           pendingCount += 1;
+          if (isEngineClaim(c)) expiredCardThreads.add(claimThreadId(claimKey, c));
         }
       }
       const winners = (b.winnerIds || []).length;
@@ -1207,6 +1528,9 @@ async function sweepExpiredBounties(client) {
     }
     if (changed) saveState(state);
   });
+  for (const t of expiredCardThreads) {
+    await syncClaimCard(client, t).catch(() => {});
+  }
 }
 
 // One-time conversion of the standing board posts (Surface 14):
@@ -1258,7 +1582,11 @@ async function convertActiveBoardPosts(client) {
 }
 
 async function handleBountyButton(interaction) {
-  // customId: 'bounty:claim:<msgId>' | 'bounty:grant:<threadId>' | 'bounty:reject:<threadId>' | 'bounty:lock:<threadId>'
+  // customId: 'bounty:claim:<msgId>' opens a claim; every other
+  // action's id is the claim KEY ('bounty:grant:<key>' |
+  // 'bounty:reject:<key>' | 'bounty:done:<key>' |
+  // 'bounty:lock:<key>'). An old claim's key is its proof thread's
+  // id, so the standing buttons on old threads resolve unchanged.
   const [, action, id] = interaction.customId.split(':');
   if (action === 'claim') return handleClaim(interaction, id);
   if (action === 'done') return handleDone(interaction, id);
@@ -1269,4 +1597,4 @@ async function handleBountyButton(interaction) {
   if (action === 'lock') return handleLock(interaction, id);
 }
 
-module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract, boardPayload, claimThreadPayload, convertActiveBoardPosts, _internals: { fetchFeedLines, claimPingRoleId, claimPingUserId, bountyExpiresAt, bountyExpired, boardLines, boardPosterEdit } };
+module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract, boardPayload, claimThreadPayload, convertActiveBoardPosts, onConversationPicture, _internals: { fetchFeedLines, claimPingRoleId, claimPingUserId, bountyExpiresAt, bountyExpired, boardLines, boardPosterEdit, claimThreadId, isEngineClaim, newClaimKey, claimPingPayload, claimDmText, claimCardPayload, runProofCheck } };

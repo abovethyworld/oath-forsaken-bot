@@ -68,6 +68,18 @@
 // the bot, on every door), one record in data/conversations.json keyed by
 // the THREAD id, one close path.
 //
+// A third caller rides the same machinery (Dec 26, 2026, the
+// owner's "Figure it out" on the bounty-as-modmail design): the
+// bounty board's Claim button opens a conversation of kind
+// 'bounty' (door 'bounty') through openConversation, passing its
+// own opening ping (the claim ping: the owner and the Inquisitor
+// role, nobody else) as the openingPing override. The claim state
+// itself stays in the bounty store; the engine only carries the
+// conversation. 'bounty' is not a panel kind and has no signed
+// kind card: the bounty module posts its claim card under the
+// header and sends the member its own opening DM, so door
+// 'bounty' sends no generic opening DM either.
+//
 // Relay behaviour is modmail's, unchanged: staff lines in the thread
 // are deleted and re-posted as the staff embed (real name and
 // avatar) and DMed to the member as "Oath Forsaken Staff"; "//"
@@ -185,8 +197,8 @@ const TEXT = {
   reopenedLine: 'The member replied, so this conversation is open again.',
 };
 
-const KINDS = ['report', 'inquiry', 'claim'];
-const KIND_LABEL = { report: 'Report', inquiry: 'Inquiry', claim: 'Claim Reward' };
+const KINDS = ['report', 'inquiry', 'claim', 'bounty'];
+const KIND_LABEL = { report: 'Report', inquiry: 'Inquiry', claim: 'Claim Reward', bounty: 'Bounty Claim' };
 
 // ---- Config reads -----------------------------------------------------
 function parentChannelId() {
@@ -726,7 +738,7 @@ async function reviveClosedThread(client, rec, state) {
 // Returns { thread, rec, fresh } on success; { existing: { threadId,
 // system } } when the member already has one open on an OLD system;
 // { openFailed: true } otherwise.
-async function openConversation(client, user, { door, kind = null, openedBy, guild = null, skipRevive = false } = {}) {
+async function openConversation(client, user, { door, kind = null, openedBy, guild = null, skipRevive = false, openingPing = undefined } = {}) {
   noteClient(client);
   const g = guild || guildOf(client);
   // Cutover: an old modmail or old ticket conversation is the one
@@ -736,7 +748,7 @@ async function openConversation(client, user, { door, kind = null, openedBy, gui
   const oldTicket = await oldTicketThreadId(g, user.id);
   if (oldTicket) return { existing: { threadId: oldTicket, system: 'ticket' } };
   try {
-    return await mutate(() => openInner(client, user, { door, kind, openedBy, guild: g, skipRevive }));
+    return await mutate(() => openInner(client, user, { door, kind, openedBy, guild: g, skipRevive, openingPing }));
   } catch (err) {
     // An unexpected throw (a store write that failed) is a failed open:
     // every door already tells the person about one of those. It used
@@ -751,7 +763,7 @@ async function openConversation(client, user, { door, kind = null, openedBy, gui
 // thread that is halfway through closing (Dec 21, 2026).
 const memberLane = (userId, fn) => serial(`u:${userId}`, fn);
 
-async function openInner(client, user, { door, kind, openedBy, guild, skipRevive = false }) {
+async function openInner(client, user, { door, kind, openedBy, guild, skipRevive = false, openingPing = undefined }) {
   const state = loadStore(client);
   const current = recordForUser(state, user.id);
   if (current && isClosedRecord(current) && skipRevive) {
@@ -825,15 +837,21 @@ async function openInner(client, user, { door, kind, openedBy, guild, skipRevive
   // 1) The opening ping (the thread's first post). No staff-role
   // check around it: a missing staff-role config still opens, and
   // says so. A test-account open names nobody by design (Dec 26,
-  // 2026), so it never raises this alert.
-  if (!isTestAccount(user.id) && !openingPingRoleIds().length) {
+  // 2026), so it never raises this alert. A caller that brings its
+  // own opening ping (the bounty claim door, whose ping names the
+  // owner and the Inquisitor role only) replaces the ping whole:
+  // the config check is about the engine's own ping list, so it
+  // does not run for an override, and an empty override posts no
+  // first post at all.
+  const hasPingOverride = openingPing !== undefined;
+  if (!hasPingOverride && !isTestAccount(user.id) && !openingPingRoleIds().length) {
     await alertHealth(client, 'conversations-ping-config-missing', `Conversations: no staff role is available for the opening ping for <@${user.id}> (user ${user.id}), so it named no staff role. The conversation is open.`).catch(() => {});
   }
-  const ping = buildOpeningPing({ kind: rec.kind, userId: user.id });
+  const ping = hasPingOverride ? openingPing : buildOpeningPing({ kind: rec.kind, userId: user.id });
   // Nothing to post (a test-account open, or no staff roles, and
   // no card, a DM or staff door): the design or the config-missing
   // alert above already covers it.
-  if (ping.content || ping.components) {
+  if (ping && (ping.content || ping.components)) {
     await thread.send(ping).catch(async (err) => {
       console.error(`${TAG} opening ping failed for ${user.id}:`, err.message);
       await alertHealth(client, `conversations-ping-failed:${user.id}`, `Conversations: the opening ping for <@${user.id}> (user ${user.id}) failed to post (${err.message}). The thread is open but staff may not have been notified.`).catch(() => {});
@@ -1058,6 +1076,19 @@ async function handleDm(message, opts = {}) {
       return;
     }
     logLine(uid, thread.id, 'user', text);
+    // A picture landing in a conversation is the bounty claim
+    // check's trigger (Dec 26, 2026, the bounty-on-engine build):
+    // a member with an open claim on this conversation gets the
+    // proof check run on its own, no staff press. The bounty
+    // module reads its own store and stands down when no claim
+    // rides here. The require is lazy (the bounty family reads
+    // this module's family at load time) and the call is
+    // best-effort, so a claim-side failure never costs the
+    // member their relayed message.
+    if (embedAttachments.length) {
+      require('../community/bounty').onConversationPicture(message.client, { threadId: String(thread.id), userId: uid })
+        .catch((e) => console.error(`${TAG} bounty picture check failed:`, e.message));
+    }
   });
 }
 

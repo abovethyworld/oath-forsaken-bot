@@ -668,10 +668,21 @@ Refresh make nine buttons, so the two rows split five and four.
 ### 12. Community extras
 Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,
 `src/community/bounty-verify.js` - proof checks; expired ones are
-swept by the `bounties-sweep` job; the board post and the proof thread's first post stand in
+swept by the `bounties-sweep` job; the board post stands in
 the new card style: a Components V2 container in house red, the notify ping line as the
 frame's first text, the post's words as text, the drawn poster in the gallery or the words
-as text when the card service is down, and the buttons inside the frame), suggestions
+as text when the card service is down, and the buttons inside the frame. Claims ride the
+conversations engine since Dec 26, 2026: the board's Claim button opens (or joins) the
+member's one conversation under the Modmail channel with kind 'bounty', the claim ping
+(owner plus Inquisitor) as its opening ping, the member's side in their DMs (an opening DM
+names the contract and its proof, proof pictures land through the relay and run the proof
+check on their own, staff words and the grant or reject land as DM messages), and the claim
+card in the thread listing each open claim with its own Check Proof, Grant Winnings and
+Reject buttons; claim state stays in the bounty store, one record per claim, engine claims
+keyed apart from their thread and carrying via/threadId. Claims opened before the switch
+are keyed by their proof thread's id and finish on the old road: the proof thread's first
+post (the same card style, the four review buttons inside the frame) and its buttons stay
+live for them), suggestions
 (`src/community/suggestions.js`: the panels and each suggestion post stand in the new card
 style the same way, the title as the heading, the words as container text, the submit
 buttons inside the frame, the ✅/❌ reaction votes unchanged),
