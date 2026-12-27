@@ -1290,6 +1290,7 @@ async function dryListPayload(rsn, userId, view = 'uniques', cat = 'all') {
     rsn, cat: cardCat, badge: cardBadgeFor(rsn, st ? st.accountType : null),
     rows: (await withIcons(top)).map((e) => ({
       id: e.id, name: e.name, page: e.pool || e.page, score: e.score,
+      dryness: typeof e.dryness === 'number' ? Math.round(e.dryness * 100) : null,
       pieces: e.pieces || null, icon: e.icon,
       rateText: e.rate && Math.round(1 / e.rate) >= 2 ? `1/${Math.round(1 / e.rate)}` : null,
       kc: e.kc || null,
@@ -2029,6 +2030,10 @@ const _cardDispatcher = _cardAgent ? { dispatcher: _cardAgent } : {};
 // already computed and posts the PNG that comes back. Any failure
 // returns null and the caller falls back to the in-bot renderers, so
 // a card outage never kills a command.
+// This fetch is the card family's ONE door: every card surface
+// (activity and the quiet roster included) goes through fetchCard
+// below, so the keep-alive connection and the retry shape live in
+// exactly one place.
 async function fetchCardOnce(path, body) {
   try {
     const ctrl = new AbortController();
@@ -2197,6 +2202,16 @@ async function siteCardPayload(rsn) {
 // full-log pick rather than showing nothing. Null when
 // nothing scores, or when the driest item
 // sits under the 50% line the boss cards use.
+// Between two missing entries, the drier one carries the
+// larger would-have-it-by-now share; an even share goes to
+// the lower score, the order the picks have always used.
+function drierPick(candidate, current) {
+  if (candidate.dryness !== current.dryness) {
+    return candidate.dryness > current.dryness;
+  }
+  return candidate.score < current.score;
+}
+
 function driestItemUnit(rsn, st) {
   if (!st || st.notFound) return null;
   const counters = countersFor(st, rsn);
@@ -2214,18 +2229,23 @@ function driestItemUnit(rsn, st) {
     const rep = dryReport(counters, page.items);
     if (!rep || !rep.missing.length) continue;
     for (const m of rep.missing) {
-      if (!worstFull || m.score < worstFull.score) worstFull = m;
+      if (!worstFull || drierPick(m, worstFull)) worstFull = m;
       if (inDryView(m.cls, 'uniques')
-        && (!worstUniques || m.score < worstUniques.score)) worstUniques = m;
+        && (!worstUniques || drierPick(m, worstUniques))) worstUniques = m;
     }
   }
-  // A missing item's score is (1 - dryness) / 2 on the 0-100
-  // scale, so the dryness share inverts straight back out.
+  // The pick reads the share each missing entry carries
+  // (the share of players who would have it by now); the
+  // driest is the largest share, with the lower score
+  // breaking a tie. The share never comes back out of the
+  // score: a part-owned set scores past the halfway mark,
+  // where the old score inversion ran negative and the
+  // printed figure died at zero.
   // The Uniques pick gets first claim; the full-log pick is
   // the fallback when no legit drop clears the 50% line.
   for (const worst of [worstUniques, worstFull]) {
     if (!worst) continue;
-    const pct = Math.round(100 - 2 * worst.score);
+    const pct = Math.round(worst.dryness * 100);
     if (pct >= 50) {
       return { name: worst.name, id: worst.id, score: worst.score, dryness: pct };
     }
