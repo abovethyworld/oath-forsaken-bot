@@ -23,7 +23,7 @@ const LOOSE_OK = new Set([
   'teams.js', // the team finder itself; the RSN link store already moved to src/rsn-links.js (the re-export shim inside teams.js is the leftover bridge)
   // shared helpers
   'utils.js', 'guild-cache.js', 'panel-store.js', 'pin-door.js', 'join-dates.js',
-  'pin-notice.js', // the pin door's other half: deletes the bot's own pin notices on sight (owner's rule, Dec 26, 2026)
+  'pin-notice.js', // the pin door's other half: deletes the bot's own pin notices and thread-start posts on sight (owner's rules, Dec 26, 2026)
   'wom-limiter.js', 'refresh.js', 'thread-keepawake.js',
   'command-usage.js', 'auto-delete.js', 'profile-warm.js', 'wom-warm.js',
   'total-roles.js',

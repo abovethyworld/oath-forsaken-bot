@@ -50,13 +50,15 @@ as live must be live.
 - **Pin door and pin notices** - `src/pin-door.js`: the one door for
   pinning a standing post, so a failed pin logs and raises one Bot
   Health entry instead of failing in silence. `src/pin-notice.js`
-  carries the owner's Dec 26, 2026 rule: whenever the bot pins
+  carries the owner's Dec 26, 2026 rules: whenever the bot pins
   anything, Discord's "pinned a message to this channel" system
   post (authored by the bot, message type 6) is deleted on sight by
   a message watcher, in the same pass as the pin, so no pin notice
-  ever stands. One watcher covers every pin door, present and
-  future, because Discord authors the notice as the account that
-  pinned. A member's own pin notice names the member and stays.
+  ever stands; and the bot's "started a thread" system post
+  (message type 18) is deleted on sight the same way. One watcher
+  covers every pin door, present and future, because Discord
+  authors the notice as the account that pinned. A member's own pin
+  notice or thread-start post names the member and stays.
 - **Shared guild cache** - `src/guild-cache.js`: one shared fetch of
   the guild's members and channels (5-minute TTL, one in-flight
   fetch shared by concurrent callers) so the startup jobs and the

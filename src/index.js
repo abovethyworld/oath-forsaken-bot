@@ -759,10 +759,11 @@ client.on(Events.MessageCreate, async (message) => {
   await handleBoostMessage(message);
 });
 
-// Pin notices: when the bot pins a standing post, Discord's own
-// "pinned a message to this channel" system post is deleted on sight
-// (pin-notice.js). The owner's rule: no pin notice stands. A member's
-// own pin notice names the member and is left alone.
+// Pin notices and thread-start posts: when the bot pins a standing
+// post or starts a thread, Discord's own system post is deleted on
+// sight (pin-notice.js). The owner's rules: no pin notice stands, and
+// the bot's "started a thread" posts go the same way. A member's own
+// system posts name the member and are left alone.
 client.on(Events.MessageCreate, async (message) => {
   await handlePinNoticeMessage(message);
 });
