@@ -423,7 +423,16 @@ function main() {
   write('wom-group.json', group);
   write('lb-extras.json', { members: ['Fixture Main', 'Fixture Pal'], friends: ['Fixture Five'] });
   write('tenure.json', { users: {}, seededAt: NOW });
-  write('membership.json', {});
+  // Every fixture user is a standing member of the fixture clan:
+  // since the Dec 27, 2026 members-only ruling the ranked pool is
+  // the member claims, so the boards need the standings recorded
+  // or the fixture clan has no members at all.
+  const guildId = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8')).guildId;
+  const membership = { [guildId]: {} };
+  for (const user of USERS) {
+    membership[guildId][user.id] = { standing: 'member', at: NOW, via: 'fixture' };
+  }
+  write('membership.json', membership);
   write('seniority-holds.json', {});
   write('seniority-assigned.json', {});
   write('rank-holders.json', []);
