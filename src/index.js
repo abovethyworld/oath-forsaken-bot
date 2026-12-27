@@ -72,6 +72,7 @@ const { ensureModnotesDashboard } = require('./staff/modnotes-dashboard');
 const { handleMessage: handleConversationMessage, handleStartModal, handleStartSelect } = require('./conversations/conversations');
 const { onMemberLeave: onCleanupLeave, onMemberRejoin: onCleanupRejoin } = require('./leavers/leaver-cleanup');
 const { handleBoostMessage } = require('./community/boost-thanks');
+const { handlePinNoticeMessage } = require('./pin-notice');
 const { ensureLookupThread, handleLookupMessage, handleThreadUpdate: handleLookupThreadUpdate } = require('./staff/rsn-lookup');
 const { ensureBumpTool, checkBumpTool } = require('./community/bump-tool');
 const { keepThreadAwake } = require('./thread-keepawake');
@@ -754,6 +755,14 @@ client.on(Events.InteractionCreate, async (interaction) => {
 // routing below never sees them.
 client.on(Events.MessageCreate, async (message) => {
   await handleBoostMessage(message);
+});
+
+// Pin notices: when the bot pins a standing post, Discord's own
+// "pinned a message to this channel" system post is deleted on sight
+// (pin-notice.js). The owner's rule: no pin notice stands. A member's
+// own pin notice names the member and is left alone.
+client.on(Events.MessageCreate, async (message) => {
+  await handlePinNoticeMessage(message);
 });
 
 // AutoMod → notes sync: an AutoMod block alert in aMod-Log files
