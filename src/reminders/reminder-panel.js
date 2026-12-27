@@ -119,9 +119,13 @@
 //
 // Start Modmail buttons (Dec 27, 2026, owner order "Build the
 // reminder modmail button"): under the named Mark contacted row,
-// each card carries a second row of "Start Modmail" buttons in
+// each card carries a second row of Start Modmail buttons in
 // the same person order, so a row's message door stands directly
-// under the person it opens for - no lookup, no picker. The tap
+// under the person it opens for - no lookup, no picker. Each
+// button carries its person's name beside the words ("Start
+// Modmail — Grub"; Dec 27, 2026, the owner's ruling on his own
+// screenshot: the nameless first shape was confusing, nobody
+// could tell which button was whose). The tap
 // runs the conversations engine's staff-start door
 // (handleStartForUser) exactly as that door stands: the door's
 // own staff gate answers (any staff holder, the Modmail panel
@@ -248,7 +252,7 @@ const HEADER_ART = {
 };
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
 const HOUSE_RED = 0xA31621; // the hub's frame red (card-style run, Surface 1)
-const STYLE_VERSION = 16; // in the panel signature: a restyle re-renders once (16: the Start Modmail button row under each card's named buttons, Dec 27, 2026; 15: the hub cards renderer restyle, Dec 27, 2026; 14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
+const STYLE_VERSION = 17; // in the panel signature: a restyle re-renders once (17: the Start Modmail buttons carry their person's name, Dec 27, 2026; 16: the Start Modmail button row under each card's named buttons, Dec 27, 2026; 15: the hub cards renderer restyle, Dec 27, 2026; 14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const PER_PAGE = 5; // the CC Rank Checklist panel's page size
 const NOT_APPLIED_STAGES = [1, 3, 7];
@@ -666,13 +670,27 @@ function buildContactRows(people) {
   return rows;
 }
 
+// One Start Modmail button's label: the words plus the person's
+// name ("Start Modmail — Grub"), inside Discord's 80-character
+// label limit. A name long enough to crowd the words out leads
+// instead, trimmed so both still stand ("<name> — Start
+// Modmail"). A person with no name on their row falls back to
+// the plain words. Pure.
+function modmailButtonLabel(name) {
+  if (!name) return TEXT.modmailButtonLabel;
+  const n = String(name);
+  const lead = `${TEXT.modmailButtonLabel} — ${n}`;
+  if (lead.length <= 80) return lead;
+  const suffix = ` — ${TEXT.modmailButtonLabel}`;
+  return `${n.slice(0, 80 - suffix.length)}${suffix}`;
+}
+
 // The Start Modmail row (Dec 27, 2026): one button per person in
-// the same order as the named Mark contacted row above it, the
-// uniform label the Modmail panel's own Start button carries,
-// grey like every button since the colour ruling. The button in
-// position N opens the conversation of the person whose named
-// button stands in position N of the row above. Pure, the same
-// packing as buildContactRows.
+// the same order as the named Mark contacted row above it, each
+// labelled with the words and its person's name (the nameless
+// first shape was ruled confusing the same day), grey like every
+// button since the colour ruling. Pure, the same packing as
+// buildContactRows.
 function buildModmailRows(people) {
   const rows = [];
   const list = (people || []).slice(0, MAX_CONTACT_BUTTONS);
@@ -681,7 +699,7 @@ function buildModmailRows(people) {
     for (const p of list.slice(i, i + 5)) {
       row.addComponents(new ButtonBuilder()
         .setCustomId(modmailButtonId(p.kind, p.userId))
-        .setLabel(TEXT.modmailButtonLabel)
+        .setLabel(modmailButtonLabel(p.name))
         .setStyle(ButtonStyle.Secondary));
     }
     rows.push(row);
@@ -1918,6 +1936,7 @@ module.exports = {
   pingTarget,
   contactButtonId,
   modmailButtonId,
+  modmailButtonLabel,
   buildContactRows,
   buildModmailRows,
   recordModmailContact,
