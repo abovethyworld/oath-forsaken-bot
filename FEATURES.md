@@ -143,8 +143,11 @@ branch quietly reading or writing one of these without saying so.
    writer. The membership test, the tenure clocks, and the drift
    cases all key off it. Every reader goes through the reader door
    `src/wom-group.js` (Dec 23, 2026, fix-all round 2): membership,
-   the comp roster, the profile warm-up sweep, and the showoff
-   ranked names all read through it. The structure guard's
+   the comp roster, and the profile warm-up sweep read through it.
+   The showoff ranked names no longer read it at all: the ranked
+   pool counts member claims only (Dec 27, 2026), and
+   `cardTrackedNames` reads the list only as a health signal for
+   its own derivation. The structure guard's
    direct-reader allow-list for this file is empty, so a new
    direct reader fails the guard.
 4. **The CC checklist** (`data/cc-checklist.json`) - the one work queue
