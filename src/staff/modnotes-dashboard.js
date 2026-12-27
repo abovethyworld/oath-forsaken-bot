@@ -88,7 +88,7 @@ const {
 } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
-const { isStaff, DAY_MS } = require('../utils');
+const { isStaff, DAY_MS, messageHasPicture } = require('../utils');
 const { alertHealth } = require('../bot-health');
 const notes = require('./notes');
 
@@ -342,13 +342,6 @@ async function dashboardPicturePayload(stats, nameFor) {
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(new ActionRowBuilder().addComponents(...dashboardButtons()));
   return { flags: MessageFlags.IsComponentsV2, files, components: [container], allowedMentions: { parse: [] } };
-}
-
-function messageHasPicture(message) {
-  const walk = (list) => (Array.isArray(list) ? list : []).some(
-    (c) => c && (c.type === 12 || walk(c.components)),
-  );
-  return walk(message && message.components);
 }
 
 // The render signature: the whole visible card as data. A refresh

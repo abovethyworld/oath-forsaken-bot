@@ -78,7 +78,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config');
 const { atomicWrite } = require('../store');
-const { ZAMORAK_RED, fetchChannelById, isStaff, safeFetch, safeFetchResult, deleteThreadNotification } = require('../utils');
+const { ZAMORAK_RED, fetchChannelById, isStaff, safeFetch, safeFetchResult, deleteThreadNotification, fetchStoredThread } = require('../utils');
 const staffCard = require('./staff-card');
 const panelHeader = require('./panel-header');
 
@@ -192,30 +192,13 @@ function buildButtons() {
 
 // ---- Home ---------------------------------------------------------------
 
-// Fetch the stored panel thread, telling a proven deletion
-// (10003 Unknown Channel / 10008 Unknown Message) from a transient
-// failure (fix pass): a blip must never fall through to the name
-// search + create below - that is how a briefly unreachable or
-// renamed panel thread got a duplicate.
-async function fetchStoredThread(guild, id) {
-  const cached = guild.channels.cache.get(id);
-  if (cached) return { thread: cached };
-  try {
-    return { thread: await guild.channels.fetch(id) };
-  } catch (err) {
-    if (err && (err.code === 10003 || err.code === 10008)) return { gone: true };
-    console.error(`${TAG} stored thread fetch failed:`, err.message);
-    return { unknown: true };
-  }
-}
-
 // Resolve the panel's thread: the stored one, else find a thread of
 // the panel's name under Bot-Commands-Staff (active, then archived),
 // else create a public thread there (the rsn-lookup pattern). Persists
 // the thread id. Returns the thread, or null when no home is found.
 async function resolveThread(guild, state, cfg = config) {
   if (state.threadId) {
-    const res = await fetchStoredThread(guild, state.threadId);
+    const res = await fetchStoredThread(guild, state.threadId, TAG);
     if (res.thread) return res.thread;
     if (res.unknown) return null; // transient: skip this refresh, create nothing
     // proven gone: fall through to the search / create below

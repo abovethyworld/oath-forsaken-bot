@@ -127,7 +127,7 @@ const path = require('node:path');
 const config = require('../config');
 const { atomicWrite, loadJsonSafe, loadJsonPlain, storeExists, addStoreChangeListener } = require('../store');
 const { alertHealth } = require('../bot-health');
-const { isStaff, deleteThreadNotification, clampDesc, labelForTextInput, DAY_MS } = require('../utils');
+const { isStaff, deleteThreadNotification, clampDesc, labelForTextInput, DAY_MS, messageHasPicture, isCardStyle } = require('../utils');
 // The one thread-add copy and the signed member-facing wording live
 // in the conversation engine (merge session 2, Dec 20, 2026).
 const conversations = require('./conversations');
@@ -724,13 +724,6 @@ function buildOpenedDmPayload(args = {}) {
 }
 function buildStartedCardPayload(args = {}, opts = {}) {
   return embedToCardPayload(buildStartedCard(args), opts);
-}
-
-function isCardStyle(message) {
-  const flags = message && message.flags;
-  if (!flags) return false;
-  if (typeof flags.has === 'function') return flags.has(MessageFlags.IsComponentsV2);
-  return (Number(flags) & MessageFlags.IsComponentsV2) !== 0;
 }
 
 // ---- State --------------------------------------------------------------
@@ -1658,13 +1651,6 @@ function savePanelHeaderId(headerPostId) {
     picture: cur.picture,
     headerPostId: headerPostId || null,
   });
-}
-
-function messageHasPicture(message) {
-  const walk = (list) => (Array.isArray(list) ? list : []).some(
-    (c) => c && (c.type === 12 || walk(c.components)),
-  );
-  return walk(message && message.components);
 }
 
 function panelIsPicture(messageId, message) {

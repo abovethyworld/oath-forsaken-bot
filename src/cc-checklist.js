@@ -26,7 +26,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./config');
-const { safeFetch, safeFetchResult, ZAMORAK_RED, isStaff, staffRankOf, isOwner, needChannel } = require('./utils');
+const { safeFetch, safeFetchResult, ZAMORAK_RED, isStaff, staffRankOf, isOwner, needChannel, displayNameOf } = require('./utils');
 const { atomicWrite } = require('./store');
 const { isActionable, buildGoneIndex } = require('./actionable');
 const staffCard = require('./staff/staff-card');
@@ -220,17 +220,6 @@ function whoOf(e, links) {
     return rsn ? `<@${e.userId}> [${rsn}]` : `<@${e.userId}>`;
   }
   return `**${e.rsn}** (no Discord account linked)`;
-}
-
-// The display name to record for a member object, or null when the
-// object carries none. Markdown bold markers are stripped: a stray
-// ** in a nickname would corrupt every line the name appears on.
-function displayNameOf(member) {
-  if (!member) return null;
-  const raw = member.displayName || (member.user && member.user.username) || member.username || null;
-  if (typeof raw !== 'string') return null;
-  const name = raw.replace(/[*`]/g, '').trim();
-  return name || null;
 }
 
 // Resolve a member for the name / resolution bookkeeping, the same

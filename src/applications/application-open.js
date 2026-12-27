@@ -32,17 +32,7 @@
 // (handleApplicantLeave), src/wom-sync/wom-sync-alerts.js (applicant name
 // cases).
 
-const DISCORD_EPOCH = 1420070400000n;
-
-// Creation time (ms) encoded in a Discord id, or null.
-function idTime(id) {
-  if (typeof id !== 'string' || !/^\d{15,22}$/.test(id)) return null;
-  try {
-    return Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
-  } catch {
-    return null;
-  }
-}
+const { idTime } = require('../utils');
 
 // ctx: {
 //   standing: the guild's membership map ({ userId: record }),

@@ -26,7 +26,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config');
 const store = require('../store');
-const { isStaff, buildPromotionWelcome, bottomRankEntry, rankShortName, heldRankShortOf } = require('../utils');
+const { isStaff, buildPromotionWelcome, bottomRankEntry, rankShortName, heldRankShortOf, isCardStyle } = require('../utils');
 const { alertHealth } = require('../bot-health');
 const conversations = require('./conversations');
 
@@ -51,12 +51,6 @@ async function setupTickets(interaction) {
 // The Contact Staff panel payload + post, split out of setupTickets
 // so the Owner Controls Repost panels flow posts the identical
 // panel without an interaction.
-function isCardStyle(message) {
-  const flags = message && message.flags;
-  if (!flags) return false;
-  if (typeof flags.has === 'function') return flags.has(32768);
-  return (Number(flags) & 32768) !== 0;
-}
 
 // A standing panel post carries the title either as its embed title
 // (pre-style) or inside its container text (converted).

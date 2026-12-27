@@ -70,7 +70,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config');
 const store = require('../store');
-const { isOwner, safeFetch, safeFetchResult } = require('../utils');
+const { isOwner, safeFetch, safeFetchResult, roleIdsOf } = require('../utils');
 
 const HOUSE_RED = 0xA31621;
 const TAG = '[standing-watch]';
@@ -102,15 +102,6 @@ const LABELS = { member: 'Member', guest: 'Guest', friend: 'Friend of the Clan' 
 const label = (s) => LABELS[s] || s;
 
 // ---- Role sets ----------------------------------------------------------
-// Same shape as role-watch's reader: a discord.js member, a
-// Map-backed fake, or a raw array.
-function roleIdsOf(member) {
-  if (!member) return new Set();
-  const cache = member.roles && member.roles.cache;
-  if (cache && typeof cache.keys === 'function') return new Set([...cache.keys()]);
-  if (Array.isArray(member.roles)) return new Set(member.roles);
-  return new Set();
-}
 
 // True when a standing role's presence differs between two sets.
 function standingChanged(oldIds, newIds) {

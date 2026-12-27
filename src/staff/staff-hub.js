@@ -81,7 +81,7 @@ const config = require('../config');
 const store = require('../store');
 const { postOrEdit } = require('../panel-store');
 const { pinMessage } = require('../pin-door');
-const { isStaff, DAY_MS } = require('../utils');
+const { isStaff, DAY_MS, messageHasPicture } = require('../utils');
 const { fetchCard } = require('../cards/showoff');
 const { alertHealth } = require('../bot-health');
 const na = require('./needs-attention');
@@ -492,17 +492,6 @@ const HUB_FEED_STORES = new Set([
 // job, the boot step - renders as it always did, so the card's
 // refreshed stamp keeps its cadence.
 let lastRenderedSig = null;
-
-// Whether a message carries the card picture: a media gallery
-// (type 12) anywhere in its components. A post in the text shape
-// (an old fallback render) fails this. The same walk the Mod and
-// Notes dashboard uses for its own kept post.
-function messageHasPicture(message) {
-  const walk = (list) => (Array.isArray(list) ? list : []).some(
-    (c) => c && (c.type === 12 || walk(c.components)),
-  );
-  return walk(message && message.components);
-}
 
 // The Mod and Notes row (Dec 26, 2026): a plain row, no count.
 // It first stood as a standing count (the notes-on-file total,

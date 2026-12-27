@@ -35,7 +35,7 @@ const {
 const config = require('../config');
 const store = require('../store');
 const events = require('../events');
-const { buildInitiateWelcome, buildGuestWelcome, buildApprovalNextSteps, labelForTextInput, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, safeFetchResult, DAY_MS, HOUR_MS } = require('../utils');
+const { buildInitiateWelcome, buildGuestWelcome, buildApprovalNextSteps, labelForTextInput, isStaff, safeRoleAdd, getPingRole, ZAMORAK_RED, deleteThreadNotification, safeFetchResult, DAY_MS, HOUR_MS, isCardStyle } = require('../utils');
 const { recordFor, seedRecord, setRecord } = require('../panel-store');
 const { getStats } = require('../cards/wom');
 const { isOpenApplication } = require('./application-open');
@@ -298,13 +298,6 @@ function panelPayload() {
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(panelButtons());
   return { flags: MessageFlags.IsComponentsV2, components: [container] };
-}
-
-function isCardStyle(message) {
-  const flags = message && message.flags;
-  if (!flags) return false;
-  if (typeof flags.has === 'function') return flags.has(MessageFlags.IsComponentsV2);
-  return (Number(flags) & MessageFlags.IsComponentsV2) !== 0;
 }
 
 // A standing panel post carries the title either as its embed title

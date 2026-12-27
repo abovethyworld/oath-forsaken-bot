@@ -44,6 +44,15 @@ function activeRsnOf(userId, links) {
   return activeRsnOfEntry(links && links[userId]);
 }
 
+// RSNs from one rsn-links entry, current { rsns: [...] } shape or the
+// legacy single-name { rsn } shape.
+function entryRsns(entry) {
+  if (!entry || typeof entry !== 'object') return [];
+  if (Array.isArray(entry.rsns)) return entry.rsns.filter((r) => typeof r === 'string' && r);
+  if (typeof entry.rsn === 'string' && entry.rsn) return [entry.rsn];
+  return [];
+}
+
 // The full linked-name list of one entry: every RSN on the record,
 // active first, each item flagged. The one home for "which accounts
 // does this person have" - staff surfaces that name a person for
@@ -300,7 +309,7 @@ function renameLinkedRsn(userId, oldRsn, newRsn) {
 }
 
 module.exports = {
-  LINKS_FILE, loadLinksSafe, loadLinksOrNull, activeRsnOf, activeRsnOfEntry, normRsnName,
+  LINKS_FILE, loadLinksSafe, loadLinksOrNull, activeRsnOf, activeRsnOfEntry, entryRsns, normRsnName,
   rsnListOfEntry, rsnListOf, formatRsnList, rsnListTextOf, nameForList,
   loadRsnLinks, saveRsnLinks, getRsn, normalizeRsnEntry, getRsnEntry,
   mutateRsnLinks, addRsn, linkRsnQuiet, setActiveRsn, verifiedOwnerOf,

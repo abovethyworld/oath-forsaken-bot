@@ -192,7 +192,7 @@ const path = require('node:path');
 const config = require('../config');
 const store = require('../store');
 const { atomicWrite } = require('../store');
-const { needChannel, deleteThreadNotification, safeFetchResult, ZAMORAK_RED, DAY_MS, fmtDayLong } = require('../utils');
+const { needChannel, deleteThreadNotification, safeFetchResult, ZAMORAK_RED, DAY_MS, fmtDayLong, displayNameOf } = require('../utils');
 const { markerRoleId } = require('./not-in-clan');
 const { getOriginalJoinDate } = require('../join-dates');
 const staffCard = require('../staff/staff-card');
@@ -287,17 +287,6 @@ function excludedIds() {
 // a display name recorded on the row at compute time, the person's
 // RSNs from the link store, and a whoOf render whose fallback chain
 // never leaves a bare mention standing alone.
-
-// The display name to record for a member object, or null when the
-// object carries none. Markdown bold markers are stripped: a stray
-// ** in a nickname would corrupt every line the name appears on.
-function displayNameOf(member) {
-  if (!member) return null;
-  const raw = member.displayName || (member.user && member.user.username) || member.username || null;
-  if (typeof raw !== 'string') return null;
-  const name = raw.replace(/[*`]/g, '').trim();
-  return name || null;
-}
 
 const rsnLinks = require('../rsn-links');
 function loadLinks() { return rsnLinks.loadLinksSafe(); }

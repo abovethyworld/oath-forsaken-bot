@@ -176,7 +176,8 @@ the card service lives in this repo at
 running live as `/opt/oath-forsaken-bot/services/card-service/card_service.py`
 on the bot VM (127.0.0.1:8902, `oathforsaken-cards.service`) since
 the Dec 22, 2026 move out of the website's folder; the old
-`/var/www/oathforsaken/tools/` copy stays as a fallback. Deploy
+webroot copy is gone (only dated backup copies remain there).
+Deploy
 it with `services/card-service/deploy-card-service.sh`.
 
 ### 2. Character
@@ -507,9 +508,10 @@ panel text, repost panels), Staff Hub (`src/staff/staff-hub.js`: one dashboard
 card reading every queue, including the retired Needs Attention
 math in `src/staff/needs-attention.js`). The hub post stands in
 Discord's new card style (Components V2): the card picture in a
-red container, all six queue links out front (Applications, CC
-Checklist, Reminders, Gone Quiet on the first row; WOM Sync and
-Modmail on the second row beside Refresh). The Modmail link lands
+red container, the eight queue surfaces' links out front
+(Applications, CC Checklist, Reminders, Gone Quiet, WOM Sync on
+the first row; Modmail, Mod and Notes, Staff Controls on the
+second row beside Refresh). The Modmail link lands
 on the Modmail channel itself (Dec 26, 2026); the queue jump
 lives on the Modmail panel's Open modmails button instead, and
 the hub's Modmail count beside the link is unchanged. Above the
@@ -748,9 +750,11 @@ a full snapshot is also published at startup. Files:
 and `rank-holders.json`, and its `syncWomGroup` also refreshes
 `data/wom-group.json` from the WOM API (via `store.atomicWrite`);
 `src/website/plugin-connect.js` keeps the connect-code
-store the site API reads. **Plugin connect is OFF** (`pluginLive`
-flag, default false) and no plugin is released: the store is live
-infrastructure, the member feature is not. Website RSN-link requests
+store. **Plugin connect is OFF** (`pluginLive`
+flag, default false) and no plugin is released: since the
+Dec 26, 2026 website untangle the site API no longer reads
+the store, so it stands as a bot-side record only; the
+member feature is not live. Website RSN-link requests
 land in `data/plugin-sync/link-requests/` and are applied every
 minute (the `site-link-merge` job) by `src/website/link-requests.js`,
 which re-validates each request and applies it through the shared

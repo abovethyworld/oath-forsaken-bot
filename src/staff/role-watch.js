@@ -68,7 +68,7 @@ const fs = require('fs');
 const path = require('path');
 const config = require('../config');
 const store = require('../store');
-const { safeFetch, buildPromotionWelcome, bottomRankEntry, rankShortName, heldRankShortOf } = require('../utils');
+const { safeFetch, buildPromotionWelcome, bottomRankEntry, rankShortName, heldRankShortOf, roleIdsOf } = require('../utils');
 const { addEntry: addCcEntry } = require('../cc-checklist');
 const { getRsnEntry, normRsnName } = require('../rsn-links'); // the link store's door directly, not the teams re-export shim
 const { loadSettled, isUserSettled } = require('../wom-sync/sync-settled');
@@ -104,14 +104,6 @@ const ACCESS_ROLE_IDS = [...MEMBER_ROLE_IDS, GUEST_ID].filter(Boolean);
 // A member's role ids as a Set, from a discord.js member (roles
 // cache), a plain Map-backed fake, or a raw array (the roles
 // snapshot stores plain arrays).
-function roleIdsOf(member) {
-  if (!member) return new Set();
-  const cache = member.roles && member.roles.cache;
-  if (cache && typeof cache.keys === 'function') return new Set([...cache.keys()]);
-  if (Array.isArray(member.roles)) return new Set(member.roles);
-  return new Set();
-}
-
 function displayNameOf(member) {
   if (!member) return 'user unknown';
   return member.displayName || (member.user && member.user.username) || `user ${member.id}`;

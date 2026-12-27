@@ -26,15 +26,6 @@ function normName(name) { return rsnLinks.normRsnName(name); }
 // showoff paths; this is the one pattern they all use now.
 const RSN_SHAPE = /^[A-Za-z0-9 _-]{1,12}$/;
 
-// RSNs from one rsn-links entry, current { rsns: [...] } shape or the
-// legacy single-name { rsn } shape.
-function entryRsns(entry) {
-  if (!entry || typeof entry !== 'object') return [];
-  if (Array.isArray(entry.rsns)) return entry.rsns.filter((r) => typeof r === 'string' && r);
-  if (typeof entry.rsn === 'string' && entry.rsn) return [entry.rsn];
-  return [];
-}
-
 // The set of Discord ids that are clan members, from link records and
 // a WOM group name list. Only plugin-verified RSNs count: an unverified
 // link is just a typed name, and counting it would let anyone accrue
@@ -141,7 +132,7 @@ function seedBackfill(guildId, rankHolderIds) {
 module.exports = {
   normName,
   RSN_SHAPE,
-  entryRsns,
+  entryRsns: rsnLinks.entryRsns,
   computeMemberIds,
   computeLinkedMemberIds,
   computeOwnerMap,

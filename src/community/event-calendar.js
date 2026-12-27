@@ -25,7 +25,7 @@ const path = require('node:path');
 const config = require('../config');
 const { atomicWrite } = require('../store');
 
-const { ZAMORAK_RED, safeFetch, safeFetchResult, clampDesc, needChannel, HOUR_MS } = require('../utils');
+const { ZAMORAK_RED, safeFetch, safeFetchResult, clampDesc, needChannel, HOUR_MS, isCardStyle } = require('../utils');
 const EVENT_CALENDAR_CHANNEL_ID = config.eventCalendar?.channelId; // #event-calendar
 const BOT_COMMANDS_CHANNEL_ID = config.eventCalendar?.botCommandsChannelId; // #bot-commands
 const CALENDAR_ID = process.env.GCAL_CALENDAR_ID || '';
@@ -246,13 +246,6 @@ function buildPayload(events, thumbnailUrl = THUMBNAIL_URL, bannerUrl = BANNER_U
     }
   }
   return { flags: MessageFlags.IsComponentsV2, components: [container] };
-}
-
-function isCardStyle(message) {
-  const flags = message && message.flags;
-  if (!flags) return false;
-  if (typeof flags.has === 'function') return flags.has(MessageFlags.IsComponentsV2);
-  return (Number(flags) & MessageFlags.IsComponentsV2) !== 0;
 }
 
 function carriesCalendarTitle(message) {

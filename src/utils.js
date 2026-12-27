@@ -1,6 +1,6 @@
 // Shared utilities — consolidates duplicated helpers from across the codebase.
 // Use these instead of copy-pasting. If you need a new shared helper, put it here.
-const { PermissionFlagsBits, MessageType, LabelBuilder } = require('discord.js');
+const { PermissionFlagsBits, MessageType, LabelBuilder, MessageFlags } = require('discord.js');
 const config = require('./config');
 
 // ─── Modal labels ─────────────────────────────────────────────────
@@ -48,6 +48,79 @@ function fmtDayLong(day) {
   return dt.toLocaleDateString('en-US', {
     month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
   });
+}
+
+// The display name to record for a member object, or null when the
+// object carries none. Markdown bold markers are stripped: a stray
+// ** in a nickname would corrupt every line the name appears on.
+// The one home (Dec 27, 2026, overnight deep look): the CC checklist
+// and the reminder panel each carried a byte-identical copy.
+function displayNameOf(member) {
+  if (!member) return null;
+  const raw = member.displayName || (member.user && member.user.username) || member.username || null;
+  if (typeof raw !== 'string') return null;
+  const name = raw.replace(/[*`]/g, '').trim();
+  return name || null;
+}
+
+// The one home for the small Discord-shape helpers that panels kept
+// copying (Dec 27, 2026, overnight deep look). Each stood identical
+// in two or three modules; the copies now read through here.
+
+// A Discord snowflake's creation time, or null for a non-snowflake.
+const DISCORD_EPOCH = 1420070400000n;
+function idTime(id) {
+  if (typeof id !== 'string' || !/^\d{15,22}$/.test(id)) return null;
+  try {
+    return Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
+  } catch {
+    return null;
+  }
+}
+
+// The set of role ids a member object carries, across the cache and
+// plain-array shapes.
+function roleIdsOf(member) {
+  if (!member) return new Set();
+  const cache = member.roles && member.roles.cache;
+  if (cache && typeof cache.keys === 'function') return new Set([...cache.keys()]);
+  if (Array.isArray(member.roles)) return new Set(member.roles);
+  return new Set();
+}
+
+// True when a message's component tree carries a picture (a media
+// gallery item, type 12, at any depth).
+function messageHasPicture(message) {
+  const walk = (list) => (Array.isArray(list) ? list : []).some(
+    (c) => c && (c.type === 12 || walk(c.components)),
+  );
+  return walk(message && message.components);
+}
+
+// True when a message stands in the Components V2 card style.
+function isCardStyle(message) {
+  const flags = message && message.flags;
+  if (!flags) return false;
+  if (typeof flags.has === 'function') return flags.has(MessageFlags.IsComponentsV2);
+  return (Number(flags) & MessageFlags.IsComponentsV2) !== 0;
+}
+
+// Fetch a panel's stored thread: { thread } when it stands, { gone }
+// only on a proven Unknown Channel / Unknown Message answer, and
+// { unknown } on any other failure (logged under the caller's tag).
+// The proven-gone split matters: a transient blip must never fall
+// through to a caller's search-and-create, which is how a briefly
+// unreachable panel thread once got a duplicate.
+async function fetchStoredThread(guild, id, tag) {
+  const cached = guild.channels.cache.get(id);
+  if (cached) return { thread: cached };
+  try {
+    return { thread: await guild.channels.fetch(id) };
+  } catch (err) {
+    if (err && (err.code === 10003 || err.code === 10008)) return { gone: true };
+    console.error(`${tag} stored thread fetch failed:`, err.message);
+    return { unknown: true };
+  }
 }
 
 // ─── Staff check ────────────────────────────────────────────────────
@@ -485,6 +558,12 @@ module.exports = {
   heldRankOf,
   heldRankShortOf,
   fmtDayLong,
+  displayNameOf,
+  idTime,
+  roleIdsOf,
+  messageHasPicture,
+  isCardStyle,
+  fetchStoredThread,
   fetchChannelById,
   needChannel,
   THREAD_CREATED_TYPE,

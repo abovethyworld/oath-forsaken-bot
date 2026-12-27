@@ -75,7 +75,8 @@ const config = require('../config');
 const store = require('../store');
 const { postOrEdit, recordFor } = require('../panel-store');
 const { pinMessage } = require('../pin-door');
-const { ZAMORAK_RED, isStaff, HOUR_MS, DAY_MS } = require('../utils');
+const { ZAMORAK_RED, isStaff, HOUR_MS, DAY_MS, idTime } = require('../utils');
+const { fmtWaited } = require('./staff-card');
 const { isOpenApplication } = require('../applications/application-open');
 
 const TAG = '[needs-attention]';
@@ -93,7 +94,6 @@ const CARD_TRIAL = true;
 const PANEL_LIVE = false;
 const REFRESH_MS = 30 * 60 * 1000;
 const DATA_DIR = path.join(__dirname, '..', '..', 'data');
-const DISCORD_EPOCH = 1420070400000n;
 
 // The stores this panel reads (read-only). A null path means the
 // store no longer comes from a file here: readStores reads it
@@ -142,28 +142,6 @@ const TEXT = {
 };
 
 // ---- Small helpers ------------------------------------------------------
-
-// Creation time (ms) encoded in a Discord id, or null.
-function idTime(id) {
-  if (typeof id !== 'string' || !/^\d{15,22}$/.test(id)) return null;
-  try {
-    return Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
-  } catch {
-    return null;
-  }
-}
-
-// "under an hour" / "5 hours" / "2 days".
-function fmtWaited(ms) {
-  if (!Number.isFinite(ms) || ms < 0) return null;
-  if (ms < HOUR_MS) return 'under an hour';
-  if (ms < DAY_MS) {
-    const h = Math.floor(ms / HOUR_MS);
-    return `${h} hour${h === 1 ? '' : 's'}`;
-  }
-  const d = Math.floor(ms / DAY_MS);
-  return `${d} day${d === 1 ? '' : 's'}`;
-}
 
 function cleanName(v) {
   if (typeof v !== 'string') return null;

@@ -40,6 +40,7 @@ const rsnLinks = require('../rsn-links');
 const staffCard = require('../staff/staff-card');
 const demo = require('./wrapped-demo');
 const compReader = require('./comp-reader');
+const bossArt = compReader.bossArt;
 
 // The live example: the BOTW that ended Dec 18, 2026 (HT Zulrah,
 // LT Barrows). These two ids ARE the record of that week.
@@ -485,13 +486,6 @@ function closestFight(comps) {
     }
   }
   return best;
-}
-
-function bossArt(comp, form) {
-  if (!comp) return null;
-  if (comp.boss === 'Zulrah') return `zulrah-${form || 'serpentine'}`;
-  if (comp.boss === 'Barrows') return 'barrows-lineup';
-  return null;
 }
 
 function compLabel(c) {

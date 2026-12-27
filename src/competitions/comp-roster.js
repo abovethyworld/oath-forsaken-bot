@@ -66,15 +66,7 @@ const LIST_ORDER = ['Comp list', 'Check first', 'Not in the WOM group'];
 const rsnLinks = require('../rsn-links');
 const womGroup = require('../wom-group');
 function normName(name) { return rsnLinks.normRsnName(name); }
-
-// RSNs from one rsn-links entry, current { rsns: [...] } shape or the
-// legacy single-name { rsn } shape.
-function entryRsns(entry) {
-  if (!entry || typeof entry !== 'object') return [];
-  if (Array.isArray(entry.rsns)) return entry.rsns.filter((r) => typeof r === 'string' && r);
-  if (typeof entry.rsn === 'string' && entry.rsn) return [entry.rsn];
-  return [];
-}
+const entryRsns = rsnLinks.entryRsns;
 
 function readJson(file, fallback) {
   // Stage 5: through the store's snapshot read (STORE_BACKEND
