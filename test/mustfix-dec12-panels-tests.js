@@ -321,12 +321,16 @@ test('gone quiet thread: a transient fetch error keeps every stored id', async (
 
 test('rsn-lookup panel: a transient fetch keeps the standing message, a proven-gone one heals', async () => {
   let sends = 0;
+  // The standing header the header set keeps (Dec 26, 2026) is
+  // seeded standing in both threads, so the header door adopts it
+  // and the scenario's own counts are the panel's alone.
+  const standingHeader = { id: 'rl-h1', pinned: true };
   const transientThread = {
     id: 'rl-t1',
     send: async () => { sends++; return { id: 'rl-m2' }; },
-    messages: { fetch: async () => { throw errWith(500, 'Internal Server Error'); } },
+    messages: { fetch: async (id) => { if (id === 'rl-h1') return standingHeader; throw errWith(500, 'Internal Server Error'); } },
   };
-  const state = { threadId: 'rl-t1', messageId: 'rl-m1' };
+  const state = { threadId: 'rl-t1', messageId: 'rl-m1', headerPostId: 'rl-h1' };
   await rsnLookup.refreshPanel(transientThread, state);
   assert.strictEqual(sends, 0, 'no duplicate standing message');
   assert.strictEqual(state.messageId, 'rl-m1', 'stored message id kept');
@@ -334,7 +338,7 @@ test('rsn-lookup panel: a transient fetch keeps the standing message, a proven-g
   const goneThread = {
     id: 'rl-t1',
     send: async () => { sends++; return { id: 'rl-m2', pin: async () => {} }; },
-    messages: { fetch: async () => { throw errWith(10008, 'Unknown Message'); } },
+    messages: { fetch: async (id) => { if (id === 'rl-h1') return standingHeader; throw errWith(10008, 'Unknown Message'); } },
   };
   await rsnLookup.refreshPanel(goneThread, state);
   assert.strictEqual(sends, 1, 'proven-gone standing message is reposted');
