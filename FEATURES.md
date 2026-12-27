@@ -519,7 +519,13 @@ Discord's new card style (Components V2): the card picture in a
 red container, the eight queue surfaces' links out front
 (Applications, CC Checklist, Reminders, Gone Quiet, WOM Sync on
 the first row; Modmail, Mod and Notes, Staff Controls on the
-second row beside Refresh). The Modmail link lands
+second row beside Refresh). The second row also carries a Bot
+Commands link button, last before Refresh, pointing at the
+Staff Bot Commands thread under the hub channel where staff run
+bot commands, its target read from the stored record
+(`data/staff-bot-commands.json`) each render with the hub
+channel as the fallback, and an ensure door in the hub's
+refresh path keeps that thread standing (Dec 27, 2026). The Modmail link lands
 on the Modmail channel itself (Dec 26, 2026); the queue jump
 lives on the Modmail panel's Open modmails button instead, and
 the hub's Modmail count beside the link is unchanged. Above the
