@@ -35,6 +35,18 @@ inventory; the owner's ruling: box all 55):
 - tools/test-bounty-verify.js — an offline bounty-proof smoke test
   the suite runner never called.
 
+Boxed from main on Dec 27, 2026:
+- src/modmail-archive.js (new section) — the legacy modmail lane's
+  dormant start copies, handleModmailSelect and handleModmailModal
+  out of src/conversations/modmail.js. No live route reached them
+  since the pick moved to the conversation engine's confirm door
+  on Dec 26, 2026; the live start flow is the engine's, covered in
+  test/conversations-tests.js on main.
+- test/modmail-dormant-archive-tests.js — the test cases that
+  exercised those copies (out of modmail-picker-tests,
+  modmail-repair-tests, and modmail-session2-tests on main),
+  boxed with them as the record of what the copies did.
+
 Still on main on purpose (look dead, are not):
 - src/wrapped-demo.js — the live recap deck borrows its comp reader.
 - src/teams.js — retired team panel, but the file carries the RSN link
