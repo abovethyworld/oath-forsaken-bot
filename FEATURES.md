@@ -733,8 +733,8 @@ the responsive size, Medium Responsive).
 ### 13. Website outputs
 The website reads a published contract, not the bot's data folder
 (Stage 7): `src/website/site-export.js` republishes the contract
-set (roster, ranks, champions, comp history, live comps, plugin
-codes, roles snapshot - published by the `roles-snapshot` job) as
+set (roster, ranks, champions, comp history, live comps,
+roles snapshot - published by the `roles-snapshot` job) as
 a versioned snapshot in
 `data/site-export/` - every file atomic, a `manifest.json` with
 the version, publish time, and a sha256 per file, written last.

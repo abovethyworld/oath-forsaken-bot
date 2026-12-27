@@ -2,9 +2,9 @@
 // rebuild): the website no longer reads the bot's live data
 // folder. On every change to a contract source, this module
 // republishes the whole contract as a versioned snapshot in
-// data/site-export/ - the seven published stores, the comp
-// history, and the two plugin-sync files the website reads
-// (connect codes, roles snapshot) - plus a manifest.json with
+// data/site-export/ - the published stores, the comp
+// history, and the plugin-sync roles snapshot the website
+// reads - plus a manifest.json with
 // the snapshot version, the publish time, and a sha256 + size
 // per file. Each file lands by temp-write + rename, the
 // manifest last, so a reader never sees a half-written file and
@@ -14,8 +14,8 @@
 // sqlite mode, the file itself in json mode), never by reaching
 // around it: in sqlite mode the live contract files are only the
 // publisher's courtesy copies, the database is the truth. The
-// two plugin-sync files are the plugin API's territory, not
-// stores; they are copied as files, exactly as they are.
+// plugin-sync roles snapshot is the plugin API's territory, not
+// a store; it is copied as a file, exactly as it is.
 //
 // Republishing is debounced (a burst of writes becomes one
 // export) and never throws into a caller: a failed export is
@@ -33,7 +33,9 @@ const TAG = '[site-export]';
 // exporter's roster is built from those two stores alone, and a
 // snapshot without them left the exporter reading frozen data-dir
 // files for the very population the snapshot exists to publish
-// (Dec 23, 2026).
+// (Dec 23, 2026). The plugin connect codes are NOT published:
+// the website's plugin doors came out in the Dec 26, 2026
+// removal and nothing on the website reads a codes file.
 const CONTRACT_STORES = [
   'friends', 'rank-holders', 'seniority', 'champions',
   'comp-results', 'comp-history', 'competitions', 'wom-group',
@@ -41,9 +43,8 @@ const CONTRACT_STORES = [
 ];
 
 // File sources: [path relative to the data dir, export name].
-// The plugin-sync pair, flattened into the export root.
+// The plugin-sync roles snapshot, flattened into the export root.
 const FILE_SOURCES = [
-  ['plugin-sync/codes.json', 'codes.json'],
   ['plugin-sync/roles-snapshot.json', 'roles-snapshot.json'],
 ];
 

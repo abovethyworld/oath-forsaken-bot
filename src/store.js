@@ -221,14 +221,14 @@ function atomicWrite(file, data) {
 
 // Stage 7: a write to a website contract source schedules a
 // site-export republish (debounced in the exporter). The export
-// set is the contract stores plus the two plugin-sync files the
-// website reads (connect codes, roles snapshot), which arrive
-// here as file paths rather than store names. Never throws: an
-// export problem must not break the write that triggered it.
+// set is the contract stores plus the plugin-sync roles snapshot
+// the website reads, which arrives here as a file path rather
+// than a store name. Never throws: an export problem must not
+// break the write that triggered it.
 function noteExportWrite(file, name) {
   try {
     const base = path.basename(file);
-    const isPluginContract = (base === 'codes.json' || base === 'roles-snapshot.json')
+    const isPluginContract = (base === 'roles-snapshot.json')
       && path.basename(path.dirname(file)) === 'plugin-sync';
     if (!isPluginContract) {
       const exporter = require('./website/site-export');
