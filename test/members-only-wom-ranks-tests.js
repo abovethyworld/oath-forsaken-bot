@@ -34,12 +34,14 @@ function write(f, value) {
   try {
     delete process.env.STORE_BACKEND; // json mode: files are the stores
     const MEMBER_ID = '999200111222333';
+    const NEW_ID = '999200333444555';
     const VAULT_ID = '999200222333444';
     const GUEST_ID = '999200888999000';
     const LEFT_ID = '999200999000111';
     const FRIEND_ID = '999200444555666';
     write('rsn-links.json', {
       [MEMBER_ID]: { rsns: ['Stands Member', 'Stands Alt'], active: 'Stands Member' },
+      [NEW_ID]: { rsns: ['Stands Newcomer'], active: 'Stands Newcomer' },
       [VAULT_ID]: { rsns: ['Stands Vaultmate'], active: 'Stands Vaultmate' },
       [GUEST_ID]: { rsns: ['Stands Guest'], active: 'Stands Guest' },
       [LEFT_ID]: { rsns: ['Stands Left'], active: 'Stands Left' },
@@ -49,6 +51,7 @@ function write(f, value) {
     // guest and the leaver hold records that are not 'member'.
     write('membership.json', { [config.guildId]: {
       [MEMBER_ID]: { standing: 'member', at: 1, via: 'test' },
+      [NEW_ID]: { standing: 'member', at: 1, via: 'test' },
       [VAULT_ID]: { standing: 'member', at: 1, via: 'test' },
       [GUEST_ID]: { standing: 'guest', at: 1, via: 'test' },
       [LEFT_ID]: { standing: 'left', at: 1, via: 'test' },
@@ -74,6 +77,9 @@ function write(f, value) {
       'stands guest': entry({ zulrah: 700 }, { slayer: { xp: 7000, level: 99 } }),
       'stands left': entry({ zulrah: 600 }, { slayer: { xp: 6000, level: 99 } }),
       'stands stranger': entry({ zulrah: 800 }, { slayer: { xp: 8000, level: 99 } }),
+      // A member with no Zulrah kills at all: no place in the
+      // standings, but the claim stands.
+      'stands newcomer': entry({ vorkath: 10 }, {}),
     });
     // A second member stands in the vault only: the standings read
     // the merged population (cache and vault together), filtered
@@ -134,6 +140,36 @@ function write(f, value) {
     assert.deepStrictEqual(wom.skillStandings('overall').map((r) => r.name),
       ['stands member', 'stands alt'],
       'the overall standings count members only');
+
+    // The !kc card body (kcCardBody in showoff.js): the clan
+    // facts ride the body only for a member claim. A Friend's
+    // body carries their own kills and no rank, no clan total,
+    // no member count - so the drawn card carries no clan total
+    // line and no share-of-clan tile. A member's body keeps all
+    // of them, and a member with no kills on the boss keeps the
+    // clan total line too: the test is the claim, not a place in
+    // the standings.
+    const showoff = require('../src/cards/showoff');
+    const zulrah = showoff.kcEntry('zulrah');
+    const friendBody = showoff.kcCardBody('Stands Friend', zulrah,
+      { kc: { zulrah: 900 } }, null, null, null);
+    assert.strictEqual(friendBody.kcValue, 900, 'a Friend keeps their own kills on their card body');
+    assert.strictEqual(friendBody.rank, null, 'a Friend body carries no clan rank');
+    assert.strictEqual(friendBody.clanTotal, null, 'a Friend body carries no clan total');
+    assert.strictEqual(friendBody.members, null, 'a Friend body carries no member count');
+    assert.strictEqual(friendBody.rankOf, null, 'a Friend body carries no "of N" count');
+    const memberBody = showoff.kcCardBody('Stands Member', zulrah,
+      { kc: { zulrah: 500 } }, null, null, null);
+    assert.strictEqual(memberBody.rank, 1, 'a member body carries their members-only rank');
+    assert.strictEqual(memberBody.clanTotal, 1200, 'a member body carries the members-only clan total');
+    assert.strictEqual(memberBody.members, 3, 'a member body carries the member count');
+    assert.strictEqual(memberBody.rankOf, 3, 'a member body carries the "of N" count');
+    const newcomerBody = showoff.kcCardBody('Stands Newcomer', zulrah,
+      { kc: { vorkath: 10 } }, null, null, null);
+    assert.strictEqual(newcomerBody.rank, null, 'a member with no kills on the boss holds no rank on it');
+    assert.strictEqual(newcomerBody.clanTotal, 1200,
+      'a member with no kills on the boss still carries the clan total: the test is the claim');
+    assert.strictEqual(newcomerBody.members, 3, 'the newcomer body carries the member count');
 
     console.log('members-only-wom-ranks-tests: all ok');
   } finally {

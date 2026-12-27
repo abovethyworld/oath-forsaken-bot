@@ -3,7 +3,7 @@
 // (code + portal toggle).
 const { AttachmentBuilder, SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags } = require('discord.js');
 const womMod = require('./wom');
-const { getStats, getCachedStats, statsFetchedAt, kcStandings, skillStandings, mergedPlayers, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, beginWriteBatch, endWriteBatch } = require('./wom');
+const { getStats, getCachedStats, statsFetchedAt, kcStandings, skillStandings, memberStandsKeys, mergedPlayers, getPlayerGains, getGainsTotals, updatePlayer, searchPlayers, GAINS_PERIODS, beginWriteBatch, endWriteBatch } = require('./wom');
 const { runRefresh, peekRefresh } = require('../refresh');
 const { getClogPageWithItems, getClogPages, getClogTotal, getClogSummary, getProfile, getCachedClogTotal, getCachedClogPage, getCachedClogPageItems, seedCollectionLog, hasCachedClogPages } = require('./runeprofile');
 const { ACTIVITIES, kcColumnsForTeam, clogPageForActivity, rsnLinkRow, getStatedBadge, setStatedBadge, womBadgeFor, badgeForAccount, BADGE_WORDS } = require('../teams');
@@ -274,6 +274,26 @@ function kcCardBody(rsn, entry, st, clog, luck, pets) {
   const rankIdx = typeof myKc === 'number'
     ? standings.findIndex((r) => r.name === me)
     : -1;
+  // The clan facts on this card (the rank, the "of N" count, the
+  // clan total the renderer turns into the total line and the
+  // share-of-clan tile) are member facts (Dec 27, 2026 ruling:
+  // Friends unranked, members counted against members only). They
+  // ride the body only when the player holds a member claim,
+  // tested against the same claim set the standings count over.
+  // A Friend or a searched stranger carries their own numbers and
+  // nothing of the clan's. The test is the claim, not a place in
+  // the standings: a member with no kills on this boss yet holds
+  // no rank here but keeps the clan total line, unchanged. The
+  // name is folded through membership's normName, the fold the
+  // claim set is built with; this file's own normName folds
+  // differently and is not the test here.
+  let memberClaim = rankIdx >= 0;
+  if (!memberClaim) {
+    try {
+      const claims = memberStandsKeys();
+      memberClaim = !!(claims && claims.has(require('../membership').normName(rsn)));
+    } catch { memberClaim = false; }
+  }
   return {
     rsn,
     boss: entry.name,
@@ -298,9 +318,9 @@ function kcCardBody(rsn, entry, st, clog, luck, pets) {
     totalLabel: combined && !isClues
       ? ((lbVariantInfo(entry) || {}).totalTitle || `${entry.name.replace(/^The /, '')} Total`)
       : null,
-    rankOf: standings.length,
-    clanTotal: standings.length ? standings.reduce((s, r) => s + r.kc, 0) : null,
-    members: standings.length,
+    rankOf: memberClaim ? standings.length : null,
+    clanTotal: memberClaim && standings.length ? standings.reduce((s, r) => s + r.kc, 0) : null,
+    members: memberClaim ? standings.length : null,
     badge: cardBadgeFor(rsn, st ? st.accountType : null),
     clog: clog || null,
     luck: luck || null,
@@ -6643,4 +6663,4 @@ async function syncWomGains() {
   console.log(`WOM gains sync: ${updated}/${names.length} players updated, ${warmed} period totals warmed${failed ? `, ${failed} updates failed` : ''}.`);
 }
 
-module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, v2TextFields, v2PictureFields, profileTextPayload, CARD_DOWN_FOOTER, HOUSE_RED, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, skillStandings, skillRank, rankBandFacts, rankBandForRsn, bandedSitePayload, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, hubMsg, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, rankedNames, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry };
+module.exports = { fetchCard, cardDownEmbed, CARD_DOWN, v2TextFields, v2PictureFields, profileTextPayload, CARD_DOWN_FOOTER, HOUSE_RED, rankProgress, rankProgressBar, rankProgressText, rankProgressForRsn, skillStandings, skillRank, rankBandFacts, rankBandForRsn, bandedSitePayload, withRankProgress, RANK_BAR_FILL, RANK_BAR_EMPTY, RANK_BAR_BLOCKS, lbEncode, lbDecode, lbBuildBoard, hubBranchRow, lruTouch, cmpKnownNames, cmpSearchMemo, CMP_CACHE_MAX, hubMsg, handleKcCommand, handleClogCommand, handleProfileCommand, handleLeaderboardCommand, handleSkillsCommand, handleTotalCommand, handleCompareCommand, handleDryCommand, handleGainsCommand, handleGainsButton, handleBridgeButton, handleRefreshButton, updatedAgoText, handleDryCatButton, handleDryViewButton, handleDryPickSelect, dryListPayload, syncWomGains, commands, kcPayload, clogPayload, profilePayload, generalProfileCardData, generalProfilePayload, cardTrackedNames, leaderboardPayload, skillsPayload, skillsCardAttachment, pvmCardAttachment, pvmCardData, totalPayload, siteCardPayload, PROFILE_NOT_READY, PROFILE_NOT_TRACKED, PROFILE_SITE_DOWN, STALE_CARD_NOTE, slashReply, skillPayload, dryPayload, gainsPayload, compareOverallPayload, compareSkillsPayload, compareBossPayload, compareBossBasePayload, compareClogsPayload, rankedNames, handleCompareButton, handleCompareBossSelect, handleCompareSkillSelect, handleCompareClogSelect, handleCompareSwapButton, handleCompareSwapModal, handleCompareAltButton, handleCompareMineButton, handleLeaderboardButton, handleLeaderboardSelect, handleLbSwapButton, handleLbBackButton, handleHubButton, handleHubSelect, handleHubModal, handleHubBackButton, handleHubMineButton, handleProfileButton, handleLbProfileButton, handleLbProfileSelect, hubPayload, checkCooldown, noteUse, COOLDOWN_MS, takeActivity, progressBar, prettyMetric, clogPageForCommand, unlinkedPayload, refreshProfileLuck, ensureSynced, isCold, handleAutocomplete, kcAutocompleteChoices, clogAutocompleteChoices, dryAutocompleteChoices, dryScoredKeys, KC_KEYS, CLOG_PAGES, kcEntry, kcCardBody };
