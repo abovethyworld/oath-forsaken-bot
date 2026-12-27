@@ -22,8 +22,10 @@
 // into the different threads to control them"): the card shows,
 // it does not control. Under it sit only the jump links into the
 // queue threads, where the working controls already live, plus
-// Refresh. Marking, clearing and closing happen inside the
-// Reminders and WOM Sync threads, as they did before the hub.
+// Refresh and one link to the Staff Bot Commands thread under
+// this channel, where staff run bot commands. Marking, clearing
+// and closing happen inside the Reminders and WOM Sync threads,
+// as they did before the hub.
 //
 // The new card style (Dec 24, 2026: "Try the menu on the hub
 // first", then "Don't hold me back, we should be improving"): the
@@ -79,6 +81,7 @@ const {
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ChannelType,
   ContainerBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
@@ -91,7 +94,7 @@ const config = require('../config');
 const store = require('../store');
 const { postOrEdit, recordFor } = require('../panel-store');
 const { pinMessage } = require('../pin-door');
-const { DAY_MS, messageHasPicture } = require('../utils');
+const { DAY_MS, messageHasPicture, deleteThreadNotification } = require('../utils');
 const { fetchCard } = require('../cards/showoff');
 const { alertHealth } = require('../bot-health');
 const na = require('./needs-attention');
@@ -126,6 +129,7 @@ const TEXT = {
   title: 'Staff Hub',
   footer: 'Refreshes every 30 minutes, or tap Refresh.',
   refresh: 'Refresh',
+  botCommands: 'Bot Commands',
   modnotes: 'Mod and Notes',
   modnotesReady: 'read or file a staff note',
   controls: 'Staff Controls',
@@ -264,7 +268,12 @@ function buildModel({ queueRows, now }) {
 // hub entry is gone. Eight surfaces plus Refresh make nine
 // buttons, and a Discord row holds five, so the rows split
 // five and four: the front row takes the first five surfaces,
-// the rest sit on the second row with Refresh at its end.
+// the rest sit on the second row with Refresh at its end. The
+// Bot Commands thread link (Dec 27, 2026, the owner's order,
+// corrected the same morning: "No I want a thread") is not a
+// surface and carries no card row: it stands on the second row
+// with the other jump buttons, just before Refresh, taking
+// that row to five.
 const QUEUE_ORDER = ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'controls'];
 const FRONT_ROW_COUNT = 5;
 
@@ -281,6 +290,105 @@ function modmailChannelUrl(guildId) {
   return channelId
     ? `https://discord.com/channels/${guildId}/${channelId}`
     : `https://discord.com/channels/${guildId}`;
+}
+
+// The Bot Commands thread link (Dec 27, 2026, the owner's
+// order, corrected the same morning: first "a link to a channel
+// to use bot commands. For like staff", then "No I want a
+// thread"): one tap from the hub to a dedicated thread under
+// this channel, "Staff Bot Commands", where staff run bot
+// commands. The button reads its target from the thread's
+// stored record, the RSN Lookup button's shape (its state
+// record in data/staff-bot-commands.json); the ensure door
+// below keeps that record standing. Until a record stands, the
+// button falls back to the hub channel itself.
+const BOT_COMMANDS_THREAD_NAME = 'Staff Bot Commands';
+const BOT_COMMANDS_STATE_FILE = path.join(__dirname, '..', '..', 'data', 'staff-bot-commands.json');
+
+function loadBotCommandsState() {
+  return store.loadJsonSafe(BOT_COMMANDS_STATE_FILE, () => ({ threadId: null }), (v) => isObj(v));
+}
+
+function saveBotCommandsState(state) {
+  store.atomicWrite(BOT_COMMANDS_STATE_FILE, { threadId: state.threadId || null });
+}
+
+function botCommandsThreadUrl(guildId) {
+  const state = loadBotCommandsState();
+  if (state.threadId) return `https://discord.com/channels/${guildId}/${state.threadId}`;
+  const homeId = na.homeChannelId();
+  return homeId
+    ? `https://discord.com/channels/${guildId}/${homeId}`
+    : `https://discord.com/channels/${guildId}`;
+}
+
+function botCommandsButton(guildId) {
+  return new ButtonBuilder()
+    .setStyle(ButtonStyle.Link)
+    .setLabel(TEXT.botCommands)
+    .setURL(botCommandsThreadUrl(guildId));
+}
+
+// The Bot Commands thread's ensure door, in the hub's own
+// refresh path (the boot step and the 30-minute job both enter
+// through doRefresh, so the thread stands before the first
+// render that carries its link): the recorded thread when it
+// stands, else a thread of the name under the hub channel
+// (active, then archived), else a new public thread there. A
+// transient fetch proves nothing and creates nothing (the
+// rsn-lookup discipline): the stored id is kept and the button
+// keeps pointing at it. The thread is created by the bot with
+// no starter post; its thread-start system post is handled by
+// the standing watcher, and the create path also runs the
+// shared deleteThreadNotification door like the other panels.
+// Returns the thread, or null when no home could be proven.
+async function ensureBotCommandsThread(client, channel) {
+  try {
+    if (!channel || !channel.threads) return null;
+    const state = loadBotCommandsState();
+    if (state.threadId) {
+      let fetchErr = null;
+      let existing = null;
+      try { existing = await client.channels.fetch(state.threadId); } catch (err) { fetchErr = err; }
+      if (!existing && fetchErr && fetchErr.code !== 10003 && fetchErr.code !== 10008) {
+        console.error(`${TAG} bot commands thread fetch failed (transient), stored id kept:`, fetchErr.message);
+        return null;
+      }
+      if (existing) {
+        if (existing.archived) await existing.setArchived(false).catch(() => {});
+        return existing;
+      }
+      // Proven gone: fall through to the search / create below.
+    }
+    let found = null;
+    try {
+      const active = await channel.threads.fetchActive();
+      found = [...active.threads.values()].find((t) => t.name === BOT_COMMANDS_THREAD_NAME) || null;
+    } catch { /* fall through to archived */ }
+    if (!found) {
+      try {
+        const archived = await channel.threads.fetchArchived({ limit: 100 });
+        found = [...archived.threads.values()].find((t) => t.name === BOT_COMMANDS_THREAD_NAME) || null;
+      } catch { /* fall through to create */ }
+    }
+    if (!found) {
+      found = await channel.threads.create({
+        name: BOT_COMMANDS_THREAD_NAME,
+        autoArchiveDuration: 10080,
+        type: ChannelType.PublicThread,
+        reason: 'Staff Bot Commands thread',
+      });
+      await deleteThreadNotification(channel, found).catch(() => {});
+    }
+    if (found.archived) await found.setArchived(false).catch(() => {});
+    if (!state.threadId || state.threadId !== found.id) {
+      saveBotCommandsState({ threadId: found.id });
+    }
+    return found;
+  } catch (err) {
+    console.error(`${TAG} bot commands thread ensure failed:`, err.message);
+    return null;
+  }
 }
 
 function linkButtonFor(row, guildId) {
@@ -309,10 +417,13 @@ function modnotesButton(guildId) {
 }
 
 // The two rows that stand on the post: the front surfaces, then
-// the remaining surfaces beside Refresh. Every button comes
-// from the same QUEUE_ORDER list the card's rows build from;
-// the Mod and Notes button is the dashboard-door special case
-// (its destination is the dashboard post, read at render time).
+// the remaining surfaces beside Refresh. Every surface button
+// comes from the same QUEUE_ORDER list the card's rows build
+// from; the Mod and Notes button is the dashboard-door special
+// case (its destination is the dashboard post, read at render
+// time). The Bot Commands link is the one button that is not a
+// surface: it stands after the second row's surfaces, with the
+// other jump buttons, and Refresh stays last.
 function buttonRowsFor(model, guildId) {
   const rows = model.queueRows || [];
   const buttonFor = (key) => (key === 'modnotes'
@@ -326,6 +437,7 @@ function buttonRowsFor(model, guildId) {
   const secondRow = new ActionRowBuilder()
     .addComponents(
       ...present.slice(FRONT_ROW_COUNT).map(buttonFor),
+      botCommandsButton(guildId),
       refreshBtn,
     );
   return [frontRow, secondRow];
@@ -564,6 +676,13 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     // of either post.
     const header = await ensureHubHeader(client, channel);
     if (!header) return false;
+    // The Bot Commands thread step (Dec 27, 2026): the hub's
+    // Bot Commands link reads its thread from the record this
+    // door keeps, so the thread is ensured before the render
+    // that carries the link. Best effort: a rough pass never
+    // fails the refresh over it - the button falls back to this
+    // channel until a record stands.
+    await ensureBotCommandsThread(client, channel).catch(() => null);
     const queueRows = await computeQueueRows(client, { files, now, loadRows });
     if (!queueRows) return false;
     // The Mod and Notes link's destination rides in the
@@ -744,6 +863,11 @@ module.exports = {
   TEXT,
   QUEUE_ORDER,
   modmailChannelUrl,
+  BOT_COMMANDS_THREAD_NAME,
+  BOT_COMMANDS_STATE_FILE,
+  botCommandsThreadUrl,
+  botCommandsButton,
+  ensureBotCommandsThread,
   modnotesButton,
   controlsQueueRow,
   toneForAge,

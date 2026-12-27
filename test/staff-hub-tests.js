@@ -134,20 +134,22 @@ async function runTests() {
     assert.deepStrictEqual(frontLinks.map((l) => l.url),
       ['https://x/1', 'https://x/2', 'https://x/5', 'https://x/6', 'https://x/3'], 'front links land where they land today');
     const secondLinks = rows[1].components.filter((c) => c.type === 2 && c.style === 5);
-    assert.deepStrictEqual(secondLinks.map((l) => l.label), ['Modmail', 'Mod and Notes'],
-      'Modmail and the Mod and Notes link sit together on the second row');
+    assert.deepStrictEqual(secondLinks.map((l) => l.label), ['Modmail', 'Mod and Notes', 'Bot Commands'],
+      'Modmail and the Mod and Notes link sit together on the second row, the Bot Commands channel link beside them');
     assert.deepStrictEqual(secondLinks.map((l) => l.url),
       [`https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`,
-        `https://discord.com/channels/${GUILD}/${config.channels.modLog}`],
+        `https://discord.com/channels/${GUILD}/${config.channels.modLog}`,
+        `https://discord.com/channels/${GUILD}/${config.staffControls.parentChannelId}`],
       'the Modmail link lands on the Modmail channel itself (Dec 26, 2026); '
-      + 'Mod and Notes lands on the channel until a dashboard post id is stored');
+      + 'Mod and Notes lands on the channel until a dashboard post id is stored; '
+      + 'Bot Commands falls back to the hub channel until its thread record stands');
     const controls = rows.flatMap((r) => r.components).filter((c) => c.type === 2 && c.style !== 5);
     assert.deepStrictEqual(controls.map((c) => c.custom_id), ['hub:refresh'],
       'Refresh is the only working button on the post');
     assert.strictEqual(rows[1].components[rows[1].components.length - 1].custom_id, 'hub:refresh',
       'Refresh rides at the end of the second row');
     const everyLink = [...frontLinks, ...secondLinks];
-    assert.strictEqual(everyLink.length, 7, 'all six queues land from the hub in one tap, plus the Mod and Notes jump');
+    assert.strictEqual(everyLink.length, 8, 'all six queues land from the hub in one tap, plus the Mod and Notes jump and the Bot Commands thread link');
     assert.strictEqual(frontLinks.length, 5, 'the front row holds five: a Discord row holds no more');
     const flat = rows.flatMap((r) => r.components);
     assert.strictEqual(flat.filter((c) => c.type === 3).length, 0, 'no pickers on the dashboard');
@@ -587,14 +589,73 @@ async function runTests() {
       .flatMap((r) => r.components)
       .map((b) => b.label);
     assert.deepStrictEqual(btns,
-      ['Applications', 'CC Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes', 'Staff Controls', 'Refresh'],
-      'the buttons stand in the same order as the rows, Refresh last');
+      ['Applications', 'CC Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes', 'Staff Controls', 'Bot Commands', 'Refresh'],
+      'the buttons stand in the same order as the rows, the Bot Commands thread link after the surfaces, Refresh last');
     assert.strictEqual(btnRows[0].components.length, 5, 'the front row holds five, the Discord row limit');
     const secondRow = btnRows[1].components;
-    assert.strictEqual(secondRow.length, 4, 'the second row holds three links beside Refresh');
+    assert.strictEqual(secondRow.length, 5, 'the second row holds four links beside Refresh');
     assert.strictEqual(secondRow[2].url, 'https://x/9', 'the Staff Controls button lands where its row points');
-    assert.strictEqual(secondRow[3].custom_id, 'hub:refresh', 'Refresh still rides last');
+    assert.strictEqual(secondRow[3].label, 'Bot Commands', 'the Bot Commands link stands after the surfaces');
+    assert.strictEqual(secondRow[4].custom_id, 'hub:refresh', 'Refresh still rides last');
     ok('one list: card rows and buttons share the surface order, Mod and Notes and Staff Controls plain with no count');
+  }
+
+  // ---- 13f. Bot Commands link: the thread record, and the ensure door --------
+  {
+    // No record: the button falls back to the hub channel.
+    assert.strictEqual(hub.botCommandsThreadUrl(GUILD),
+      `https://discord.com/channels/${GUILD}/${config.staffControls.parentChannelId}`,
+      'no thread record: the link falls back to the hub channel');
+    // A standing record: the button reads the thread from it.
+    files.set(hub.BOT_COMMANDS_STATE_FILE, { threadId: '1590000000000000001' });
+    try {
+      assert.strictEqual(hub.botCommandsThreadUrl(GUILD),
+        `https://discord.com/channels/${GUILD}/1590000000000000001`,
+        'the link reads its thread from the stored record, never a hard-coded id');
+      assert.strictEqual(hub.botCommandsButton(GUILD).toJSON().url,
+        `https://discord.com/channels/${GUILD}/1590000000000000001`,
+        'the button builder reads the same record');
+    } finally {
+      files.delete(hub.BOT_COMMANDS_STATE_FILE);
+    }
+
+    // The ensure door: creates the thread under the hub channel
+    // when the record names none, records it, and adopts it on
+    // the next pass instead of creating a second.
+    const created = [];
+    const thread = {
+      id: '1590000000000000002', name: hub.BOT_COMMANDS_THREAD_NAME, archived: false,
+      setArchived: async (v) => { thread.archived = v; },
+    };
+    const channel = {
+      id: config.staffControls.parentChannelId,
+      messages: { fetch: async () => { const e = new Error('Unknown Message'); e.code = 10008; throw e; } },
+      threads: {
+        fetchActive: async () => ({ threads: new Map() }),
+        fetchArchived: async () => ({ threads: new Map() }),
+        create: async (opts) => { created.push(opts); return thread; },
+      },
+    };
+    const client = {
+      channels: {
+        fetch: async (id) => {
+          if (id === thread.id) return thread;
+          const e = new Error('Unknown Channel'); e.code = 10003; throw e;
+        },
+      },
+    };
+    const first = await hub.ensureBotCommandsThread(client, channel);
+    assert.strictEqual(first, thread, 'the door returns the created thread');
+    assert.strictEqual(created.length, 1, 'one thread is created');
+    assert.strictEqual(created[0].name, 'Staff Bot Commands', 'the thread carries its name');
+    assert.strictEqual(created[0].type, 11, 'a public thread under the hub channel (ChannelType.PublicThread)');
+    assert.deepStrictEqual(files.get(hub.BOT_COMMANDS_STATE_FILE), { threadId: thread.id },
+      'the created thread is recorded');
+    const second = await hub.ensureBotCommandsThread(client, channel);
+    assert.strictEqual(second, thread, 'the recorded thread is adopted on the next pass');
+    assert.strictEqual(created.length, 1, 'no second thread is created');
+    files.delete(hub.BOT_COMMANDS_STATE_FILE);
+    ok('bot commands link: target from the thread record; the ensure door creates "Staff Bot Commands" once and adopts it after');
   }
 
   // ---- 13e. the standing-count shape stays honest if a surface ever takes it --
