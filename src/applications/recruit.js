@@ -610,7 +610,7 @@ function buildReviewEmbed({ userTag, userId, typeLabel, questions, answers, ageD
 function reviewButtons(userId, type, bracket) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`apply:approve:${userId}:${type}:${bracket || 'none'}`).setLabel('Accept').setStyle(ButtonStyle.Danger).setEmoji('✅'),
-    new ButtonBuilder().setCustomId(`apply:denyreason:${userId}:${type}:${bracket || 'none'}`).setLabel('Deny with Reason').setStyle(ButtonStyle.Secondary).setEmoji('📝'),
+    new ButtonBuilder().setCustomId(`apply:denyreason:${userId}:${type}:${bracket || 'none'}`).setLabel('Deny With Reason').setStyle(ButtonStyle.Secondary).setEmoji('📝'),
     new ButtonBuilder().setCustomId(`apply:deny:${userId}:${type}:${bracket || 'none'}`).setLabel('Deny').setStyle(ButtonStyle.Danger).setEmoji('✖️')
   );
 }

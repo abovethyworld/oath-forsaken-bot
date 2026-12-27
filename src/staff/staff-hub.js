@@ -132,7 +132,7 @@ const TEXT = {
   footer: 'Refreshes every 30 minutes, or tap Refresh.',
   refresh: 'Refresh',
   botCommands: 'Bot Commands',
-  modnotes: 'Mod and Notes',
+  modnotes: 'Mod And Notes',
   modnotesReady: 'Member Notes',
   controls: 'Staff Controls',
   controlsReady: 'Staff Commands',

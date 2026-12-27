@@ -74,9 +74,9 @@ test('Staff Controls card payload: picture in the gallery slot, divider, the nin
   // Dec 27, 2026, the hub cards pass: grouped as the card is
   // (Members, RSNs, Syncs), the same nine ids and labels.
   assert.deepStrictEqual(rowIds(c), [
-    ['m360:open', 'Member 360'], ['sctl:notes', 'Notes'], ['sctl:transcripts', 'Find a transcript'],
-    [undefined, 'RSN Lookup'], ['stafflink:open', 'Link an RSN'], ['sctl:forceunlink', 'Force unlink'],
-    ['sctl:pool', 'Reload bounties'], ['sctl:calendar', 'Calendar sync'], ['sctl:comproster', 'Comp roster'],
+    ['m360:open', 'Member 360'], ['sctl:notes', 'Notes'], ['sctl:transcripts', 'Find A Transcript'],
+    [undefined, 'RSN Lookup'], ['stafflink:open', 'Link An RSN'], ['sctl:forceunlink', 'Force Unlink'],
+    ['sctl:pool', 'Reload Bounties'], ['sctl:calendar', 'Calendar Sync'], ['sctl:comproster', 'Comp Roster'],
   ]);
 });
 
@@ -124,9 +124,9 @@ test('Owner Controls card payload: picture in the gallery slot, divider, the ten
   // (Members and ranks, Checks, Panels and posts), the same ten ids
   // and labels.
   assert.deepStrictEqual(rowIds(c), [
-    ['webctl:open', 'Set standing'], ['octl:seniority', 'Sync seniority'], ['octl:hold', 'Seniority hold'], ['octl:quiet', 'Quiet roster'],
-    ['octl:status', 'Bot status'], ['octl:perms', 'Check permissions'], ['octl:applystats', 'Apply stats'],
-    ['octl:bounty', 'Bounty'], ['octl:paneltext', 'Panel text'], ['octl:panels', 'Repost panels'],
+    ['webctl:open', 'Set Standing'], ['octl:seniority', 'Sync Seniority'], ['octl:hold', 'Seniority Hold'], ['octl:quiet', 'Quiet Roster'],
+    ['octl:status', 'Bot Status'], ['octl:perms', 'Check Permissions'], ['octl:applystats', 'Apply Stats'],
+    ['octl:bounty', 'Bounty'], ['octl:paneltext', 'Panel Text'], ['octl:panels', 'Repost Panels'],
   ]);
 });
 

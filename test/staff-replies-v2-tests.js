@@ -104,8 +104,8 @@ test('member 360 card: drawn picture over the same fields, both buttons; the sam
   assert.strictEqual(rows.length, 1, 'one button row, after the divider');
   assert.ok(c.components.some((x) => x.type === 14), 'a divider stands over the buttons');
   assert.deepStrictEqual(rows[0].components.map((b) => [b.custom_id, b.label, b.style]), [
-    [`m360:notes:${TARGET}`, 'View notes', 2],
-    [`m360:mm:${TARGET}`, 'Start modmail', 1],
+    [`m360:notes:${TARGET}`, 'View Notes', 2],
+    [`m360:mm:${TARGET}`, 'Start Modmail', 1],
   ]);
   assert.deepStrictEqual(payload.allowedMentions, { parse: [] });
   showoff.fetchCard = async () => null;
@@ -121,8 +121,8 @@ test('member 360 card: drawn picture over the same fields, both buttons; the sam
     assert.strictEqual(texts[i + 1], `**${f.name}**\n${f.value}`, `field ${f.name} carried word for word`);
   });
   assert.deepStrictEqual(rowsOf(dc)[0].components.map((b) => [b.custom_id, b.label, b.style]), [
-    [`m360:notes:${TARGET}`, 'View notes', 2],
-    [`m360:mm:${TARGET}`, 'Start modmail', 1],
+    [`m360:notes:${TARGET}`, 'View Notes', 2],
+    [`m360:mm:${TARGET}`, 'Start Modmail', 1],
   ]);
   showoff.fetchCard = realFetch;
 });

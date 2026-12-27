@@ -1510,7 +1510,7 @@ async function handleCcButton(interaction) {
     confirmRow.addComponents(
       new ButtonBuilder()
         .setCustomId('cc:confirmclear')
-        .setLabel(`Yes, clear all ${count}`)
+        .setLabel(`Yes, Clear All ${count}`)
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId('cc:cancelclear')

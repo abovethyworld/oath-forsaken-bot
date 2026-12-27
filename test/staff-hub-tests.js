@@ -144,7 +144,7 @@ async function runTests() {
     assert.deepStrictEqual(frontLinks.map((l) => l.url),
       ['https://x/1', 'https://x/2', 'https://x/5', 'https://x/6', 'https://x/3'], 'queue links land where they land today');
     const secondLinks = [queueLinks[5], ...rows[2].components.filter((c) => c.type === 2 && c.style === 5)];
-    assert.deepStrictEqual(secondLinks.map((l) => l.label), ['Modmail', 'Mod and Notes', 'Bot Commands'],
+    assert.deepStrictEqual(secondLinks.map((l) => l.label), ['Modmail', 'Mod And Notes', 'Bot Commands'],
       'Modmail closes the queues; the Mod and Notes door opens the last row, the Bot Commands thread link beside it');
     assert.deepStrictEqual(secondLinks.map((l) => l.url),
       [`https://discord.com/channels/${GUILD}/${config.modmail.parentChannelId}`,
@@ -186,7 +186,7 @@ async function runTests() {
       const model = hub.buildModel({ queueRows: queueRows(), now: NOW });
       const rows = hub.buttonRowsFor(model, GUILD).map((r) => r.toJSON());
       const lastLinks = rows[2].components.filter((c) => c.type === 2 && c.style === 5);
-      const mn = lastLinks.find((l) => l.label === 'Mod and Notes');
+      const mn = lastLinks.find((l) => l.label === 'Mod And Notes');
       assert.ok(mn, 'the Mod and Notes link stands on the last row');
       assert.strictEqual(mn.url,
         `https://discord.com/channels/${GUILD}/${config.channels.modLog}/1586515065631285299`,
@@ -582,18 +582,18 @@ async function runTests() {
     // card and the buttons must both stand in the one surface
     // order regardless.
     const rows = queueRows();
-    rows.push({ key: 'modnotes', name: 'Mod and Notes', button: 'Mod and Notes', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'Member Notes', url: 'https://x/7' });
+    rows.push({ key: 'modnotes', name: 'Mod And Notes', button: 'Mod And Notes', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'Member Notes', url: 'https://x/7' });
     rows.push({ key: 'controls', name: 'Staff Controls', button: 'Staff Controls', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'Staff Commands', url: 'https://x/9' });
     const model = hub.buildModel({ queueRows: rows, now: NOW });
     const entries = model.sections[0].groups[0].entries;
     assert.deepStrictEqual(entries.map((e) => e.name),
-      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes', 'Staff Controls'],
+      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod And Notes', 'Staff Controls'],
       'the card rows stand in the one surface order, Mod and Notes and Staff Controls included');
     assert.deepStrictEqual(hub.QUEUE_ORDER,
       ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'controls'],
       'the one ordered list of surfaces');
-    const notesEntry = entries.find((e) => e.name === 'Mod and Notes');
-    assert.deepStrictEqual(notesEntry, { name: 'Mod and Notes', countText: 'Member Notes', calm: true, plain: true },
+    const notesEntry = entries.find((e) => e.name === 'Mod And Notes');
+    assert.deepStrictEqual(notesEntry, { name: 'Mod And Notes', countText: 'Member Notes', calm: true, plain: true },
       'the Mod and Notes row stands plain, no number on it');
     const controlsEntry = entries.find((e) => e.name === 'Staff Controls');
     assert.deepStrictEqual(controlsEntry, { name: 'Staff Controls', countText: 'Staff Commands', calm: true, plain: true },
@@ -604,7 +604,7 @@ async function runTests() {
       .flatMap((r) => r.components)
       .map((b) => b.label);
     assert.deepStrictEqual(btns,
-      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod and Notes', 'Staff Controls', 'Bot Commands', 'Refresh'],
+      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod And Notes', 'Staff Controls', 'Bot Commands', 'Refresh'],
       'the buttons stand in the same order as the rows and read as the rows, the Bot Commands thread link after the surfaces, Refresh last');
     assert.deepStrictEqual(btnRows.map((r) => r.components.length), [3, 3, 4], 'the queues split three and three; the doors row holds four');
     const lastRow = btnRows[2].components;
@@ -675,9 +675,9 @@ async function runTests() {
   // ---- 13e. the standing-count shape stays honest if a surface ever takes it --
   {
     const rows = queueRows();
-    rows.push({ key: 'modnotes', name: 'Mod and Notes', button: 'Mod and Notes', available: true, standing: true, count: 8, oldestLabel: null, oldestAt: null, waited: null, url: 'https://x/7' });
+    rows.push({ key: 'modnotes', name: 'Mod And Notes', button: 'Mod And Notes', available: true, standing: true, count: 8, oldestLabel: null, oldestAt: null, waited: null, url: 'https://x/7' });
     const model = hub.buildModel({ queueRows: rows, now: NOW });
-    const entry = model.sections[0].groups[0].entries.find((e) => e.name === 'Mod and Notes');
+    const entry = model.sections[0].groups[0].entries.find((e) => e.name === 'Mod And Notes');
     assert.strictEqual(entry.countText, '8 Notes On File', 'a standing row still renders its count as a calm fact');
     assert.strictEqual(model.total, 13, 'a standing count never feeds the total');
     ok('standing shape: still renders a count calmly if a surface ever takes it');

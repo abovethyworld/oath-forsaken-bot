@@ -90,7 +90,7 @@ const SECTION_LABEL = {
 // default, then the trailing windows the store supports.
 const WINDOWS = ['all', 'd28', 'd14'];
 const NEXT_WINDOW = { all: 'd28', d28: 'd14', d14: 'all' };
-const WINDOW_LABEL = { all: 'All-time', d28: 'Last 28 days', d14: 'Last 14 days' };
+const WINDOW_LABEL = { all: 'All-time', d28: 'Last 28 Days', d14: 'Last 14 Days' };
 const PAGE_SIZE = 10;
 
 // ---- Standing + grouping (pure) --------------------------------------

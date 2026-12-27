@@ -30,8 +30,8 @@ test('staff controls carry comp roster + force unlink buttons and lines', () => 
   assert.ok(ids.includes('sctl:comproster'), 'comp roster button');
   assert.ok(ids.includes('sctl:forceunlink'), 'force unlink button');
   const text = sc.buildEmbed().data.description;
-  assert.ok(text.includes('Comp roster - '), 'comp roster line');
-  assert.ok(text.includes('Force unlink - Clears an RSN link for a member.'), 'force unlink line reuses the staff-help wording');
+  assert.ok(text.includes('Comp Roster - '), 'comp roster line');
+  assert.ok(text.includes('Force Unlink - Clears an RSN link for a member.'), 'force unlink line reuses the staff-help wording');
   assert.ok(text.includes('RSN Lookup - '), 'rsn lookup line (restored Dec 27, 2026)');
   const lookupBtn = sc.buildButtons()
     .flatMap((r) => r.components.map((b) => b.toJSON()))
@@ -47,8 +47,8 @@ test('owner controls carry seniority hold + panel text buttons and lines', () =>
   assert.ok(ids.includes('octl:hold'), 'hold button');
   assert.ok(ids.includes('octl:paneltext'), 'panel text button');
   const text = oc.buildEmbed().data.description;
-  assert.ok(text.includes("**Seniority hold** — Puts a hold on a member's seniority rank, or releases it."), 'hold line reuses the staff-help wording');
-  assert.ok(text.includes('**Panel text** — '), 'panel text line');
+  assert.ok(text.includes("**Seniority Hold** — Puts a hold on a member's seniority rank, or releases it."), 'hold line reuses the staff-help wording');
+  assert.ok(text.includes('**Panel Text** — '), 'panel text line');
   assert.ok(text.includes('Applications'), 'repost line names the setup panels');
 });
 

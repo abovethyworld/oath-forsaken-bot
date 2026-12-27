@@ -192,7 +192,7 @@ test('review card: card style, every word carried, three buttons in order', () =
   const btns = rows[0].components.map((b) => [b.custom_id, b.label, b.style]);
   assert.deepStrictEqual(btns, [
     ['apply:approve:424242:iron:none', 'Accept', 4],
-    ['apply:denyreason:424242:iron:none', 'Deny with Reason', 2],
+    ['apply:denyreason:424242:iron:none', 'Deny With Reason', 2],
     ['apply:deny:424242:iron:none', 'Deny', 4],
   ]);
 });

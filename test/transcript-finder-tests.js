@@ -91,8 +91,8 @@ test('wiring: Staff Controls carries the Find a transcript button and its panel 
   const rows = staffControls.buildButtons().map((r) => r.toJSON());
   const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
   assert.ok(ids.includes('sctl:transcripts'), ids.join(','));
-  assert.ok(staffControls.TEXT.lines.some((l) => l.startsWith('Find a transcript - ')), 'panel description line present');
-  assert.strictEqual(staffControls.TEXT.buttons.transcripts, 'Find a transcript');
+  assert.ok(staffControls.TEXT.lines.some((l) => l.startsWith('Find A Transcript - ')), 'panel description line present');
+  assert.strictEqual(staffControls.TEXT.buttons.transcripts, 'Find A Transcript');
 });
 
 test('picker is staff-gated', async () => {

@@ -493,7 +493,7 @@ check('modmail panel: card style - blood red frame, the words as text, Start but
   assert.strictEqual(texts[texts.length - 1], '-# Messages are anonymous to the member.');
   const btn = c.components.filter((x) => x.type === 1)[0].components[0];
   assert.strictEqual(btn.custom_id, 'modmail:start');
-  assert.strictEqual(btn.label, 'Start modmail');
+  assert.strictEqual(btn.label, 'Start Modmail');
 });
 
 // ---- four upgrades (Dec 10, 2026) -------------------------------------------
@@ -644,7 +644,7 @@ check('contact buttons carry kind and userId, the label is the person\'s name, f
   assert.strictEqual(rows[1].components[0].label, 'Fi');
   // No name on the row: the plain action label, never a raw ID.
   const bare = buildContactRows([{ kind: 'guest', userId: '9' }]).map((r) => r.toJSON());
-  assert.strictEqual(bare[0].components[0].label, 'Mark contacted');
+  assert.strictEqual(bare[0].components[0].label, 'Mark Contacted');
   assert.deepStrictEqual(buildContactRows([]), []);
 });
 
@@ -843,7 +843,7 @@ check('panel buttons: one page of named buttons plus the checklist Prev/Next row
   // action label, never a number and never an ID.
   assert.deepStrictEqual(
     page0[0].components.map((c) => c.label),
-    ['Mark contacted', 'Mark contacted', 'Mark contacted', 'Mark contacted', 'Mark contacted'],
+    ['Mark Contacted', 'Mark Contacted', 'Mark Contacted', 'Mark Contacted', 'Mark Contacted'],
   );
   const nav0 = page0[1].components;
   assert.strictEqual(nav0[0].custom_id, 'remind:page:reminders:prev');

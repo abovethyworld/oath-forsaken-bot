@@ -351,11 +351,11 @@ const dmThumb = (u) => {
 // 1. Pure helpers: the label and the member-side author
 // ════════════════════════════════════════════════════════════════
 test('pure: the label reads Staff until a record names someone; the author names only that replier', () => {
-  assert.strictEqual(conversations.replyAsLabel(null), 'Replying as: Staff');
-  assert.strictEqual(conversations.replyAsLabel({}), 'Replying as: Staff');
-  assert.strictEqual(conversations.replyAsLabel({ replyAs: null }), 'Replying as: Staff');
+  assert.strictEqual(conversations.replyAsLabel(null), 'Replying As: Staff');
+  assert.strictEqual(conversations.replyAsLabel({}), 'Replying As: Staff');
+  assert.strictEqual(conversations.replyAsLabel({ replyAs: null }), 'Replying As: Staff');
   const rec = { replyAs: { staffId: '100000000000000001', name: 'Fake Staffer' } };
-  assert.strictEqual(conversations.replyAsLabel(rec), 'Replying as: Fake Staffer');
+  assert.strictEqual(conversations.replyAsLabel(rec), 'Replying As: Fake Staffer');
   assert.strictEqual(conversations.dmAuthorFor(rec, '100000000000000001'), 'Fake Staffer', 'the bare name, no shared name after it');
   assert.strictEqual(conversations.dmAuthorFor(rec, '100000000000000002'), null, 'another staff member is never named by the setting');
   assert.strictEqual(conversations.dmAuthorFor({}, '100000000000000001'), null);
@@ -363,8 +363,8 @@ test('pure: the label reads Staff until a record names someone; the author names
   const row = conversations.headerRow('threadX', rec);
   const btns = row.toJSON().components;
   assert.deepStrictEqual(btns.map((b) => b.custom_id), ['conv:close:threadX', 'conv:notes:threadX', 'conv:replyas:threadX']);
-  assert.strictEqual(btns[2].label, 'Replying as: Fake Staffer');
-  assert.strictEqual(conversations.headerRow('threadX', {}).toJSON().components[2].label, 'Replying as: Staff');
+  assert.strictEqual(btns[2].label, 'Replying As: Fake Staffer');
+  assert.strictEqual(conversations.headerRow('threadX', {}).toJSON().components[2].label, 'Replying As: Staff');
 });
 
 // ════════════════════════════════════════════════════════════════
@@ -378,7 +378,7 @@ test('flow: anonymous first, named after the tap, only for the tapper, off on th
   assert.ok(t && convStore()[t.id], 'conversation open');
   assert.strictEqual(convStore()[t.id].replyAs, undefined, 'a new record carries no setting');
   const header = t.sent.find((p) => isHeader(p));
-  assert.strictEqual(replyAsButton(header).label, 'Replying as: Staff', 'the header button starts on Staff');
+  assert.strictEqual(replyAsButton(header).label, 'Replying As: Staff', 'the header button starts on Staff');
 
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'first answer'));
   assert.strictEqual(dmHeads(m).at(-1), '**Oath Forsaken Staff**', 'anonymous before any tap');
@@ -388,7 +388,7 @@ test('flow: anonymous first, named after the tap, only for the tapper, off on th
   await conversations.handleConversationButton(tap);
   assert.deepStrictEqual(convStore()[t.id].replyAs, { staffId: STAFFER.id, name: 'Fake Staffer' }, 'the setting lives on the conversation record');
   assert.strictEqual(tap.calls.update.length, 1, 'the header is updated in the tap');
-  assert.strictEqual(replyAsButton(tap.calls.update[0]).label, 'Replying as: Fake Staffer', 'the button shows the new setting at once');
+  assert.strictEqual(replyAsButton(tap.calls.update[0]).label, 'Replying As: Fake Staffer', 'the button shows the new setting at once');
   assert.deepStrictEqual(tap.calls.followUp, [{ content: 'Your replies in this conversation now land as Fake Staffer.', ephemeral: true }]);
 
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'second answer'));
@@ -404,7 +404,7 @@ test('flow: anonymous first, named after the tap, only for the tapper, off on th
   const tap2 = replyAsTap(w, t);
   await conversations.handleConversationButton(tap2);
   assert.strictEqual(convStore()[t.id].replyAs, null, 'the tapper taps again and the setting is off');
-  assert.strictEqual(replyAsButton(tap2.calls.update[0]).label, 'Replying as: Staff');
+  assert.strictEqual(replyAsButton(tap2.calls.update[0]).label, 'Replying As: Staff');
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'third answer'));
   assert.strictEqual(dmHeads(m).at(-1), '**Oath Forsaken Staff**', 'anonymous again once off');
   assert.strictEqual(dmThumb(m), null, 'and the picture is gone with the name');
@@ -419,7 +419,7 @@ test('takeover: a second staff member tapping takes the setting over; the first 
   const take = replyAsTap(w, t, { user: STAFFER2, displayName: 'Second Fake' });
   await conversations.handleConversationButton(take);
   assert.deepStrictEqual(convStore()[t.id].replyAs, { staffId: STAFFER2.id, name: 'Second Fake' });
-  assert.strictEqual(replyAsButton(take.calls.update[0]).label, 'Replying as: Second Fake');
+  assert.strictEqual(replyAsButton(take.calls.update[0]).label, 'Replying As: Second Fake');
   await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'from the first staffer'));
   assert.strictEqual(dmHeads(m).at(-1), '**Oath Forsaken Staff**');
   assert.strictEqual(dmThumb(m), null);
@@ -440,7 +440,7 @@ test('reset: a brand-new conversation starts on Staff; a reopened one keeps its 
   await conversations.handleMessage(dm(w, b, 'a different member'));
   const t2 = w.threads.get('thread2');
   assert.strictEqual(convStore()[t2.id].replyAs, undefined, 'another conversation carries no setting');
-  assert.strictEqual(replyAsButton(t2.sent.find((p) => isHeader(p))).label, 'Replying as: Staff');
+  assert.strictEqual(replyAsButton(t2.sent.find((p) => isHeader(p))).label, 'Replying As: Staff');
 
   await conversations.handleConversationButton(buttonTap(w, `conv:close:${t1.id}`, t1));
   assert.ok(conversations.isClosedRecord(convStore()[t1.id]), 'the first conversation is closed (soft close)');

@@ -476,8 +476,8 @@ test('card buttons: every controller kind acks first and lands on its state', as
     ['quiet:s:guests:all:1', 'guests', 'All-time'],
     ['quiet:s:members:all:1', 'members', 'All-time'],
     ['quiet:s:gonequiet:all:1', 'gonequiet', 'All-time'],
-    ['quiet:w:members:all:1', 'members', 'Last 28 days'],
-    ['quiet:w:members:d28:1', 'members', 'Last 14 days'],
+    ['quiet:w:members:all:1', 'members', 'Last 28 Days'],
+    ['quiet:w:members:d28:1', 'members', 'Last 14 Days'],
     ['quiet:w:members:d14:1', 'members', 'All-time'],
     ['quiet:p:members:all:1', 'members', 'All-time'],
     ['quiet:n:members:all:1', 'members', 'All-time'],
@@ -525,7 +525,7 @@ test('post door: an owner tap posts the card into the thread', async () => {
 // rides the second row, routed to the wired handler.
 test('the panel carries the Quiet roster line and the octl:quiet button', () => {
   const ownerControls = require('../src/staff/owner-controls');
-  assert.ok(ownerControls.TEXT.lines.some((l) => l.startsWith('**Quiet roster**')), 'panel line present');
+  assert.ok(ownerControls.TEXT.lines.some((l) => l.startsWith('**Quiet Roster**')), 'panel line present');
   const ids = ownerControls.buildButtons()
     .flatMap((r) => r.toJSON().components.map((c) => c.custom_id));
   assert.ok(ids.includes('octl:quiet'), 'panel button present');

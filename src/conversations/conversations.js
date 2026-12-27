@@ -601,7 +601,7 @@ function buildOpeningPing({ kind, userId } = {}) {
 // =====================================================================
 function replyAsLabel(rec) {
   const ra = rec && rec.replyAs;
-  return ra && ra.name ? `Replying as: ${ra.name}` : 'Replying as: Staff';
+  return ra && ra.name ? `Replying As: ${ra.name}` : 'Replying As: Staff';
 }
 
 // The member-side author name for one staff reply: the replier's

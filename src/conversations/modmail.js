@@ -154,8 +154,8 @@ const TEXT = {
   panelHowTitle: 'How it works',
   panelHow: '⛧ Type in the thread and it goes to their DMs.\n\n⛧ Their replies come back to the same thread.\n\n⛧ Lines starting with // stay in the thread.',
   panelFooter: 'Messages are anonymous to the member.',
-  startButton: 'Start modmail',
-  openButton: 'Open modmails',
+  startButton: 'Start Modmail',
+  openButton: 'Open Modmails',
   waitingNone: 'No Conversations Waiting.',
   waitingUnavailable: 'The Waiting Count Is Unavailable Right Now.',
   // The dashboard rebuild (Dec 26, 2026): counts at the top, the
@@ -189,7 +189,7 @@ const TEXT = {
   // owner's word (Dec 26, 2026): the pick ends in this question,
   // naming the person, and the confirm opens the thread.
   startConfirm: (name) => `Are you sure you want to message **${name}**? The modmail thread opens, and you type in it. Nothing is sent to them until you do.`,
-  startConfirmYes: 'Yes, message them',
+  startConfirmYes: 'Yes, Message Them',
   startCancelled: 'Cancelled. No modmail was opened.',
   staffOnly: 'Only staff can use modmail.',
   // Staff pick members with Discord's picker and never type an ID
