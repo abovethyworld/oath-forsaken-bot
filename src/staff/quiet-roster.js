@@ -334,39 +334,12 @@ function parseButtonState(parts) {
   return { section, window, page };
 }
 
-// ---- Card service fetch (same shape as activity's) ----------------------
-const CARD_API = process.env.CARD_API_URL || 'https://oathforsaken.cc/api/cards';
-
-async function fetchCardOnce(path, body) {
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 15000);
-    const res = await fetch(CARD_API + path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'User-Agent': 'OathForsaken-Bot/1.0 (https://oathforsaken.cc)' },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
-    if (res.ok) return { buf: Buffer.from(await res.arrayBuffer()) };
-    return { status: res.status, retryAfter: res.headers.get('retry-after') };
-  } catch {
-    return { status: 0 };
-  }
-}
+// ---- Card service fetch: the card family's one shared door,
+// showoff.fetchCard (keep-alive connection, 429 retries inside). --
+const { fetchCard } = require('../cards/showoff');
 
 async function fetchQuietCard(body) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const r = await fetchCardOnce('/quiet-roster', body);
-    if (r.buf) return r.buf;
-    if (r.status !== 429 || attempt === 2) return null;
-    const retryAfter = Number(r.retryAfter);
-    const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
-      ? Math.min(retryAfter * 1000, 10000)
-      : 1000 * (attempt + 1);
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
-  }
-  return null;
+  return fetchCard('/quiet-roster', body);
 }
 
 // The plain-embed fallback for a card-service outage: the same page

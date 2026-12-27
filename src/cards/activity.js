@@ -923,42 +923,13 @@ function onMemberRemove(member) {
 // renderer as /profile and /skills: POST the numbers, post the PNG
 // that comes back). When the service is down the payload falls back
 // to a plain embed with the same numbers — never to a local render.
+// The fetch itself is the card family's one shared door,
+// showoff.fetchCard (keep-alive connection, 429 retries inside).
 
-const CARD_API = process.env.CARD_API_URL || 'https://oathforsaken.cc/api/cards';
+const { fetchCard } = require('./showoff');
 
-async function fetchCardOnce(path, body) {
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 15000);
-    const res = await fetch(CARD_API + path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'User-Agent': 'OathForsaken-Bot/1.0 (https://oathforsaken.cc)' },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
-    if (res.ok) return { buf: Buffer.from(await res.arrayBuffer()) };
-    return { status: res.status, retryAfter: res.headers.get('retry-after') };
-  } catch {
-    return { status: 0 };
-  }
-}
-
-// Same retry shape as showoff's fetchCard: a burst of card commands
-// can trip the renderer's rate limit (429); retry those twice with
-// backoff before giving up, everything else fails at once.
 async function fetchActivityCard(body) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const r = await fetchCardOnce('/activity', body);
-    if (r.buf) return r.buf;
-    if (r.status !== 429 || attempt === 2) return null;
-    const retryAfter = Number(r.retryAfter);
-    const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
-      ? Math.min(retryAfter * 1000, 10000)
-      : 1000 * (attempt + 1);
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
-  }
-  return null;
+  return fetchCard('/activity', body);
 }
 
 // Channel names in this server carry emoji and mathematical-bold

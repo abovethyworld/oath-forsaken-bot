@@ -613,14 +613,20 @@ function poolLabelFor(u) {
 // percentile, missing driest first, obtained luckiest
 // first, plus the page verdict. The view filters the
 // missing list ('full' is every scored unit); obtained and
-// the verdict always cover the whole page.
+// the verdict always cover the whole page. A missing entry
+// also carries the unit's dryness share (the share of
+// players who would have it by now): that share is the
+// figure the "would have this by now" lines print, and it
+// cannot be rebuilt from the score alone, so it travels
+// with the entry.
 function dryReport(counters, pageItems, view = 'full') {
   if (!counters || !Array.isArray(pageItems)) return null;
   const units = pageUnits(counters, pageItems);
   if (!units.length) return null;
   const missing = units.filter((u) => !u.has && inDryView(u.cls, view))
     .map((u) => ({
-      id: u.id, name: u.name, score: u.score, pieces: u.pieces || undefined,
+      id: u.id, name: u.name, score: u.score, dryness: u.dryness,
+      pieces: u.pieces || undefined,
       pool: poolLabelFor(u) || undefined, cls: u.cls,
       ...unitDropInfo(u, counters),
     }));

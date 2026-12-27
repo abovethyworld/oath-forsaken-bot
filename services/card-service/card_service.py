@@ -3122,7 +3122,7 @@ def render_dry_list(data):
             sub = "{}  ·  {} pieces".format(sub, e["pieces"]) if sub else "{} pieces".format(e["pieces"])
         if sub:
             draw.text((nx, y + 54), sub, font=_serif(25), fill=DIM)
-        dtxt = "{}% would have this by now".format(max(0, 100 - 2 * score))
+        dtxt = "{}% would have this by now".format(e["dryness"] if isinstance(e.get("dryness"), (int, float)) else max(0, 100 - 2 * score))
         df = _serif(25)
         draw.text((MARGIN + CONTENT_W - draw.textlength(dtxt, font=df), y + 32),
                   dtxt, font=df, fill=_score_rgb(score, text=True))
