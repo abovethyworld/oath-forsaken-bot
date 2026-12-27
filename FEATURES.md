@@ -501,7 +501,13 @@ Checklist, Reminders, Gone Quiet on the first row; WOM Sync and
 Modmail on the second row beside Refresh). The Modmail link lands
 on the Modmail channel itself (Dec 26, 2026); the queue jump
 lives on the Modmail panel's Open modmails button instead, and
-the hub's Modmail count beside the link is unchanged. The Staff Controls and
+the hub's Modmail count beside the link is unchanged. Above the
+hub post stands a header post of its own (the header set's
+second wave, Dec 26, 2026): the art ships as
+`assets/staff-hub/Staff-Hub-Header-v1.png` (1200x360, the house
+frame), the shared door in `src/staff/panel-header.js` keeps it
+pinned above the hub post, and the tracked id rides the panel
+record as `headerPostId`. The Staff Controls and
 Owner Controls panel posts stand in the new card style too: the
 same card picture in a red container, the same words as container
 text when the card service is down, and the same buttons under a

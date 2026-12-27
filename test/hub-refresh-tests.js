@@ -59,7 +59,7 @@ function fakeHub() {
     const id = `m${++n}`;
     const m = {
       id, payload, components: shapeOf(payload),
-      pin: async () => { pins.push(id); },
+      pin: async () => { pins.push(id); m.pinned = true; },
       edit: async (p) => { edits.push({ id, p }); m.payload = p; m.components = shapeOf(p); return m; },
     };
     msgs.set(id, m);
@@ -134,10 +134,10 @@ async function runTests() {
     store.atomicWrite(path.join(tmp, 'cc-checklist.json'), { entries: [] });
     store.atomicWrite(path.join(tmp, 'membership.json'), {});
     store.atomicWrite(path.join(tmp, 'rsn-links.json'), {});
-    await waitFor(() => sent.length >= 1, 15000);
-    assert.strictEqual(sent.length, 1, 'a burst of feeding writes lands as one hub post');
+    await waitFor(() => sent.length >= 2, 15000);
+    assert.strictEqual(sent.length, 2, 'a burst of feeding writes lands as one refresh: the header post, then the hub post');
     await sleep(600);
-    assert.strictEqual(sent.length, 1, 'the burst still stands as exactly one post once it settles');
+    assert.strictEqual(sent.length, 2, 'the burst still stands as exactly one refresh once it settles');
     ok('armed refresh: feeding writes re-render the hub on the debounce, other writes do not');
   }
 
@@ -154,7 +154,7 @@ async function runTests() {
     const png = Buffer.from([137, 80, 78, 71]);
     const goodCard = async () => png;
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard }), true);
-    assert.strictEqual(sent.length, 1, 'first refresh posts');
+    assert.strictEqual(sent.length, 2, 'first refresh posts the header and the hub post');
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard, guarded: true }), true);
     assert.strictEqual(edits.length, 0, 'a change-driven refresh whose counts match the last render makes no edit');
     rows = { notApplied: [], guests: [], goneQuiet: [] };

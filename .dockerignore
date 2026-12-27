@@ -12,6 +12,7 @@ assets/*
 !assets/gone-quiet/
 !assets/wom-sync/
 !assets/rsn-lookup/
+!assets/staff-hub/
 deploy
 tools
 docs

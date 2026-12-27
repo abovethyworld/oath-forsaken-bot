@@ -264,7 +264,7 @@ async function runTests() {
     let n = 0;
     const makeMsg = (payload) => {
       const id = `m${++n}`;
-      const m = { id, payload, pin: async () => { pins.push(id); }, edit: async (p) => { edits.push({ id, p }); m.payload = p; return m; } };
+      const m = { id, payload, pin: async () => { pins.push(id); m.pinned = true; }, edit: async (p) => { edits.push({ id, p }); m.payload = p; return m; } };
       msgs.set(id, m);
       return m;
     };
@@ -291,21 +291,22 @@ async function runTests() {
     const goodCard = async () => { cardCalls += 1; return png; };
 
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard }), true);
-    assert.strictEqual(sent.length, 1, 'first run posts');
-    assert.deepStrictEqual(pins, ['m1'], 'and pins');
+    assert.strictEqual(sent.length, 2, 'first run posts the header, then the hub post under it');
+    assert.strictEqual(sent[0].payload.files[0].name, 'Staff-Hub-Header-v1.png', 'the header art posts first, from the shipped asset');
+    assert.deepStrictEqual(pins, ['m1', 'm2'], 'and pins both, header first');
     assert.deepStrictEqual(fetched, [homeId], 'only Bot-Commands-Staff is touched');
-    assert.strictEqual(sent[0].payload.files[0].attachment, png, 'the card picture posts');
+    assert.strictEqual(sent[1].payload.files[0].attachment, png, 'the card picture posts');
     assert.strictEqual(cardCalls, 1);
 
     const deadCard = async () => { throw new Error('card service down'); };
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows, fetchCard: deadCard }), true);
-    assert.strictEqual(sent.length, 1, 'second run posts nothing new');
+    assert.strictEqual(sent.length, 2, 'second run posts nothing new: the standing header is adopted, not re-posted');
     assert.strictEqual(edits.length, 0, 'a dead card service makes no edit: the standing picture is never replaced by text (Dec 26, 2026)');
-    assert.deepStrictEqual(pins, ['m1'], 'no re-pin either');
+    assert.deepStrictEqual(pins, ['m1', 'm2'], 'no re-pin either');
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + 2 * HOUR, loadRows, fetchCard: goodCard }), true);
     assert.strictEqual(edits.length, 1, 'the next good render edits the picture in place again');
     assert.strictEqual(edits[0].p.files[0].attachment, png, 'the restored edit carries the picture');
-    assert.deepStrictEqual(pins, ['m1'], 'an edit does not re-pin');
+    assert.deepStrictEqual(pins, ['m1', 'm2'], 'an edit does not re-pin');
     fs.rmSync(dir, { recursive: true, force: true });
     ok('refresh: posts and pins once, edits in place after, and a dead card service keeps the standing picture');
   }
@@ -327,7 +328,7 @@ async function runTests() {
       const id = `m${++n}`;
       const m = {
         id, payload, components: shapeOf(payload),
-        pin: async () => { pins.push(id); },
+        pin: async () => { pins.push(id); m.pinned = true; },
         edit: async (p) => { edits.push({ id, p }); m.payload = p; m.components = shapeOf(p); return m; },
       };
       msgs.set(id, m);
@@ -355,17 +356,19 @@ async function runTests() {
     const deadCard = async () => { throw new Error('card service down'); };
 
     // The card service is down at the hub's first post: the text
-    // version stands (the only fallback left).
+    // version stands (the only fallback left). The header art is
+    // a shipped file, not a card render, so the header post (m1)
+    // lands either way; the text post is the hub post (m2).
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: deadCard }), true);
-    assert.strictEqual(sent.length, 1, 'first post lands even with the card service down');
-    assert.strictEqual(hub.messageHasPicture(sent[0]), false, 'the first post stands in the text shape');
+    assert.strictEqual(sent.length, 2, 'the header and the first hub post land even with the card service down');
+    assert.strictEqual(hub.messageHasPicture(sent[1]), false, 'the first hub post stands in the text shape');
     // A change-driven refresh whose counts match that render
     // would normally make no edit - but the standing post is in
     // the text shape, so the refresh restores the picture form.
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard, guarded: true }), true);
     assert.strictEqual(edits.length, 1, 'the keeping pass edits the text post back into the picture');
     assert.strictEqual(edits[0].p.files[0].attachment, png, 'the restored post carries the picture');
-    assert.strictEqual(hub.messageHasPicture(msgs.get('m1')), true, 'the standing post is a picture again');
+    assert.strictEqual(hub.messageHasPicture(msgs.get('m2')), true, 'the standing post is a picture again');
     // Once the picture stands, an unchanged guarded refresh goes
     // back to making no edit.
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard, guarded: true }), true);
@@ -401,7 +404,7 @@ async function runTests() {
       id: homeId,
       send: async (p) => {
         const id = `m${++n}`;
-        const m = { id, payload: p, flags: { has: (f) => f === MessageFlags.IsComponentsV2 }, pin: async () => { pins.push(id); }, edit: async (p2) => { m.payload = p2; return m; } };
+        const m = { id, payload: p, flags: { has: (f) => f === MessageFlags.IsComponentsV2 }, pin: async () => { pins.push(id); m.pinned = true; }, edit: async (p2) => { m.payload = p2; return m; } };
         msgs.set(id, m); sent.push(m);
         return m;
       },
@@ -423,14 +426,87 @@ async function runTests() {
     const goodCard = async () => png;
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard }), true);
     assert.deepStrictEqual(deleted, ['old1'], 'the pre-style post is deleted');
-    assert.strictEqual(sent.length, 1, 'one new post lands');
-    assert.strictEqual(sent[0].payload.flags, MessageFlags.IsComponentsV2, 'the new post stands in the new style');
-    assert.deepStrictEqual(pins, [sent[0].id], 'the new post is pinned');
+    assert.strictEqual(sent.length, 2, 'the header post and the converted hub post land');
+    assert.strictEqual(sent[1].payload.flags, MessageFlags.IsComponentsV2, 'the new post stands in the new style');
+    assert.deepStrictEqual(pins, [sent[0].id, sent[1].id], 'the header and the new post are pinned');
     assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows, fetchCard: goodCard }), true);
-    assert.strictEqual(sent.length, 1, 'the converted post edits in place after');
+    assert.strictEqual(sent.length, 2, 'the converted post edits in place after');
     assert.deepStrictEqual(deleted, ['old1'], 'nothing else is ever deleted');
     fs.rmSync(dir, { recursive: true, force: true });
     ok('conversion: the first refresh replaces a pre-style post once, then edits in place');
+  }
+
+  // ---- 9d. the header post: recorded beside the panel, re-posted when it goes ---------
+  {
+    const { MessageFlags } = require('discord.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-header-test-'));
+    const qfiles = {};
+    for (const k of Object.keys(na.FILES)) {
+      qfiles[k] = path.join(dir, `${k}.json`);
+      fs.writeFileSync(qfiles[k], JSON.stringify({ [GUILD]: {} }));
+    }
+    const homeId = config.staffControls.parentChannelId;
+    const panelFile = path.join(__dirname, '..', 'data', 'panel-messages.json');
+    files.set(panelFile, {});
+    const sent = []; const pins = []; const deleted = [];
+    const msgs = new Map();
+    let n = 0;
+    const makeMsg = (payload) => {
+      const id = `m${++n}`;
+      const m = {
+        id, payload, createdTimestamp: n,
+        flags: { has: (f) => f === MessageFlags.IsComponentsV2 },
+        pin: async () => { pins.push(id); m.pinned = true; },
+        edit: async (p) => { m.payload = p; return m; },
+        delete: async () => { deleted.push(id); msgs.delete(id); },
+      };
+      msgs.set(id, m);
+      return m;
+    };
+    const channel = {
+      id: homeId,
+      send: async (p) => { const m = makeMsg(p); sent.push(m); return m; },
+      messages: {
+        fetch: async (id) => {
+          if (msgs.has(id)) return msgs.get(id);
+          const e = new Error('Unknown Message'); e.code = 10008; throw e;
+        },
+      },
+    };
+    const guild = { id: GUILD, members: { cache: new Map() } };
+    const client = {
+      guilds: { cache: new Map([[GUILD, guild]]) },
+      users: { cache: new Map() },
+      channels: { fetch: async (id) => (id === homeId ? channel : null) },
+    };
+    const loadRows = async () => ({ guild, members: new Map(), rows: reminderRows() });
+    const png = Buffer.from([137, 80, 78, 71]);
+    const goodCard = async () => png;
+    const record = () => files.get(panelFile)['staff-hub'];
+
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW, loadRows, fetchCard: goodCard }), true);
+    assert.deepStrictEqual(sent.map((m) => m.id), ['m1', 'm2'], 'the header posts first, the hub post under it');
+    assert.strictEqual(record().headerPostId, 'm1', 'the header id rides the panel record beside the panel id');
+    assert.strictEqual(record().messageId, 'm2');
+
+    // The header post is deleted by hand. The next refresh proves
+    // it gone (10008), re-posts it from the shipped art, and
+    // re-posts the panel under it so the pair stands in order.
+    msgs.delete('m1');
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + HOUR, loadRows, fetchCard: goodCard }), true);
+    assert.deepStrictEqual(sent.map((m) => m.id), ['m1', 'm2', 'm3', 'm4'], 'a fresh header posts, then a fresh hub post under it');
+    assert.strictEqual(sent[2].payload.files[0].name, 'Staff-Hub-Header-v1.png', 'the re-post carries the shipped art');
+    assert.deepStrictEqual(deleted, ['m2'], 'the out-of-order hub post is the one re-posted');
+    assert.strictEqual(record().headerPostId, 'm3', 'the record follows the new header');
+    assert.strictEqual(record().messageId, 'm4');
+    assert.deepStrictEqual(pins, ['m1', 'm2', 'm3', 'm4'], 'both posts of both pairs stand pinned');
+
+    // A later refresh adopts the standing header: nothing posts.
+    assert.strictEqual(await hub.refresh(client, { files: qfiles, now: NOW + 2 * HOUR, loadRows, fetchCard: goodCard }), true);
+    assert.strictEqual(sent.length, 4, 'the standing header is adopted, never re-posted');
+    assert.deepStrictEqual(pins, ['m1', 'm2', 'm3', 'm4'], 'and nothing re-pins');
+    fs.rmSync(dir, { recursive: true, force: true });
+    ok('header: recorded beside the panel, re-posted from the asset when it goes, the panel re-posted under it');
   }
 
   // ---- 10. registrations --------------------------------------------------------------

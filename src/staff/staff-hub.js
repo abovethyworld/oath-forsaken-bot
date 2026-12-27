@@ -56,6 +56,14 @@
 // yet; and a standing post ever found in the text shape is
 // restored to the picture by the next refresh, even one whose
 // counts have not moved (the keeping check in doRefresh).
+//
+// Above the hub post stands a header post of its own (Dec 26,
+// 2026, the header set's second wave): the desert temple art
+// ships as assets/staff-hub/Staff-Hub-Header-v1.png, the shared
+// door in src/staff/panel-header.js keeps it pinned above the
+// hub post, and the tracked id rides the panel record as
+// headerPostId. The header step runs at the head of every
+// refresh, before the panel pass, in the settled panels' order.
 const {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -79,9 +87,20 @@ const { alertHealth } = require('../bot-health');
 const na = require('./needs-attention');
 const modnotesDashboard = require('./modnotes-dashboard');
 const staffControls = require('./staff-controls');
+const panelHeader = require('./panel-header');
 
 const TAG = '[staff-hub]';
 const PANEL_KEY = 'staff-hub';
+// The hub's header post (Dec 26, 2026, the owner's order: "Build
+// a header for the staff hub", ruled "Do the top one then" and
+// shipped with the header set's go): the desert temple at night,
+// in the settled house frame. The art ships as a repo asset and
+// the shared header door (panel-header.js) keeps the post pinned
+// above the hub post, the same shape as the four panels before
+// it. The tracked header id rides this panel's own record in
+// panel-messages.json as headerPostId, beside messageId.
+const HEADER_ART_FILE = path.join(__dirname, '..', '..', 'assets', 'staff-hub', 'Staff-Hub-Header-v1.png');
+const HEADER_ART_NAME = 'Staff-Hub-Header-v1.png';
 const PANEL_FILE = path.join(__dirname, '..', '..', 'data', 'panel-messages.json');
 const REFRESH_MS = 30 * 60 * 1000;
 // The time-driven check (Dec 25, 2026, fix-everything batch): a
@@ -388,6 +407,63 @@ function recordedMessageId(channelId) {
   return rec && rec.channelId === channelId ? rec.messageId || null : null;
 }
 
+// The header's tracked id, from the same panel record: the other
+// panels carry headerPostId in their own state beside their
+// panel's message id, and the hub's state is this record, so the
+// id rides here. The write preserves the rest of the record (the
+// panel-store's own writes land beside it, never through here),
+// and a fresh panel post through postOrEdit rewrites the record
+// without the header id, so doRefresh re-asserts it after the
+// panel lands.
+function recordedHeaderPostId(channelId) {
+  const all = store.loadJsonSafe(PANEL_FILE, () => ({}), (v) => isObj(v));
+  const rec = all && all[PANEL_KEY];
+  return rec && rec.channelId === channelId ? rec.headerPostId || null : null;
+}
+
+function writeHeaderPostId(channelId, headerPostId) {
+  if (!headerPostId) return;
+  const all = store.loadJsonSafe(PANEL_FILE, () => ({}), (v) => isObj(v));
+  const rec = all && all[PANEL_KEY];
+  if (rec && rec.channelId !== channelId) return; // another channel's record: never write into it
+  if (rec && rec.headerPostId === headerPostId) return;
+  all[PANEL_KEY] = { ...(rec || {}), channelId, headerPostId };
+  store.atomicWrite(PANEL_FILE, all);
+}
+
+// The header step of a refresh, through the shared door: the
+// header is adopted untouched when it stands, posted from the
+// shipped art when it is missing, pinned either way (the door
+// deletes the pin notice in the same pass). Returns null when a
+// transient fetch proved nothing — the caller then leaves the
+// panel alone this pass, the settled panels' rule, so a rough
+// pass never stacks a duplicate of either post. Otherwise
+// { headerId, repostOwed }: a re-post of the panel under the
+// header is owed when the header had to be posted this pass, or
+// when the standing header is newer than the panel post (the
+// header standing below it).
+async function ensureHubHeader(client, channel) {
+  const panelPostId = recordedMessageId(channel.id);
+  let headerId = recordedHeaderPostId(channel.id);
+  const header = await panelHeader.ensurePanelHeader({
+    channel,
+    botId: client && client.user && client.user.id,
+    tag: 'staff-hub',
+    artFile: HEADER_ART_FILE,
+    artName: HEADER_ART_NAME,
+    headerPostId: headerId,
+    panelPostId,
+    recordHeaderPostId: (id) => { headerId = id; writeHeaderPostId(channel.id, id); },
+  });
+  if (header.unknown) return null;
+  let repostOwed = !!header.posted;
+  if (!repostOwed && header.msg && panelPostId) {
+    const standing = await channel.messages.fetch(panelPostId).catch(() => null);
+    if (standing) repostOwed = panelHeader.headerBelowPanel(header.msg, standing);
+  }
+  return { headerId, repostOwed };
+}
+
 // Change-driven refresh (Dec 24, 2026): the stores whose writes
 // can move a hub number or label. A write to any of them, through
 // the store's one write door, pokes the debounced refresh below -
@@ -485,13 +561,21 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     }
     const channel = await client.channels.fetch(channelId).catch(() => null);
     if (!channel || typeof channel.send !== 'function' || channel.id !== channelId) return false;
+    // The header step runs before the panel pass (the settled
+    // panels' order): the header post is adopted when it stands,
+    // posted from the shipped art when it is missing, pinned
+    // either way. A transient header fetch ends the pass with
+    // nothing posted, so a rough pass never stacks a duplicate
+    // of either post.
+    const header = await ensureHubHeader(client, channel);
+    if (!header) return false;
     const queueRows = await computeQueueRows(client, { files, now, loadRows });
     if (!queueRows) return false;
     // The Mod and Notes link's destination rides in the
     // signature too: a reposted dashboard changes no queue row,
     // but the hub must still re-render to follow it.
     const sig = JSON.stringify({ rows: queueRows, modnotes: modnotesDashboard.dashboardPostUrl(guild.id) });
-    if (guarded && lastRenderedSig !== null && sig === lastRenderedSig) {
+    if (guarded && !header.repostOwed && lastRenderedSig !== null && sig === lastRenderedSig) {
       // Counts unchanged: normally no edit. One exception, the
       // keeping half of the images-only ruling (Dec 26, 2026): a
       // standing post in the text shape (an old fallback render)
@@ -534,16 +618,24 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     // that finds one deletes it and postOrEdit lands the record on
     // the new post below (pinned by the step after, as any new
     // post is). A message whose flags cannot be read is left to
-    // the plain edit path.
+    // the plain edit path. The header ordering rule rides the
+    // same re-post (Dec 26, 2026): a header posted this pass, or
+    // standing below the panel, puts the fresh panel under the
+    // header the same way, so the pair stands in order.
     if (before) {
       const existing = await channel.messages.fetch(before).catch(() => null);
-      if (existing && existing.flags && typeof existing.flags.has === 'function'
-        && !existing.flags.has(MessageFlags.IsComponentsV2)) {
+      const preStyle = existing && existing.flags && typeof existing.flags.has === 'function'
+        && !existing.flags.has(MessageFlags.IsComponentsV2);
+      if (existing && (preStyle || header.repostOwed)) {
         await existing.delete().catch((err) => console.error(`${TAG} old post delete failed:`, err.message));
       }
     }
     const msg = await postOrEdit(channel, PANEL_KEY, payload);
     if (!msg) return false;
+    // postOrEdit rewrites the panel record on a fresh post,
+    // without the header id: re-assert it, so the next pass
+    // adopts the standing header instead of posting a second.
+    if (header.headerId) writeHeaderPostId(channel.id, header.headerId);
     lastRenderedSig = sig;
     if (msg.id !== before) {
       await pinMessage(client, msg, { key: 'staff-hub', label: 'the Staff Hub panel' });
