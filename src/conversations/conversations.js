@@ -45,6 +45,13 @@
 //   The member's side of every conversation is their DMs with the
 //   bot. Staff names and "//" lines stay thread-side only.
 // - "No ping on member replies. Opening ping only."
+// - Dec 26, 2026: "When we close a mod mail it doesn't tell the
+//   member" and "If they reply it should open the same one." A
+//   staff close now sends the member a closing notice (the words
+//   approved the same night, held in SIGNED.closedDm below), and
+//   the close is soft: the record stays, marked closed, and the
+//   member's next message revives the same thread instead of
+//   opening a new one. A closed record never counts as waiting.
 // - "threads open at the switch finish on the system that opened
 //   them"
 // - "absorbs the Close timing fix and notes-in-the-thread into the
@@ -104,10 +111,19 @@ const mm = () => require('./modmail');
 // SIGNED MEMBER-FACING WORDING (Dec 19, 2026). Ships byte for
 // byte from ~/work/conversations-signed-wording.md. No other
 // member-facing text is added by this engine; every other line a
-// member can see is an existing string reused as it stood.
+// member can see is an existing string reused as it stood. One
+// later addition, approved on its own night: closedDm (Dec 26,
+// 2026), commented where it stands.
 // =====================================================================
 const SIGNED = {
   openedDm: 'You are now talking to Oath Forsaken staff. Send your messages here. Staff will see them and reply here.',
+  // The closing notice (owner ruling, Dec 26, 2026): the words
+  // were proposed in the main chat, approved there ("Add the
+  // closing notice with those words"), and the last line was then
+  // set by his follow-up ruling the same night ("Use the reopen
+  // line"), because a reply now reopens the same conversation.
+  // The text lives in this one entry and nowhere else.
+  closedDm: 'Your conversation with Oath Forsaken Staff has been closed. If you need anything else, just reply here and your conversation will reopen.',
   failureNotice: 'Your message didn\'t reach staff. Try again in a few minutes, or use the Contact Staff panel in the server.',
   panelTitle: '⛧ Contact Staff ⛧',
   buttons: { report: 'Report', inquiry: 'Inquiry', claim: 'Claim Reward', member: 'Become a Member' },
@@ -164,6 +180,9 @@ const TEXT = {
   closeInFlight: 'This conversation is already being closed.',
   replyAsClosed: 'This conversation is closed, so there is no reply name to switch.',
   replyAsSet: (authorName) => `Your replies in this conversation now land as ${authorName}.`,
+  // The one staff-side line a reopen posts in the thread (Dec 26,
+  // 2026): plain, in the thread only, no ping.
+  reopenedLine: 'The member replied, so this conversation is open again.',
 };
 
 const KINDS = ['report', 'inquiry', 'claim'];
@@ -282,10 +301,18 @@ async function ensureStaffInThread(guild, thread, creatorId) {
 // =====================================================================
 // STORE: data/conversations.json = { conversations: { [threadId]:
 //   { threadId, userId, door: 'panel'|'dm'|'staff', kind, openedAt,
-//     openedBy, staffLinePending, replyAs? } } }
+//     openedBy, staffLinePending, replyAs?, closedAt?, closedBy? } } }
 // replyAs is the show-my-name setting (Dec 26, 2026): absent or
 // null is the shared staff name; { staffId, name } names that one
 // staff member's replies in this conversation only.
+// closedAt/closedBy are the soft close (Dec 26, 2026): a staff
+// close stamps them and the record STAYS, so the member's next
+// message can revive the same conversation. A record carrying
+// closedAt is closed for every reader: it never counts as
+// waiting, its thread doors answer as closed, and only an open
+// (a member message, panel tap, or staff start finding it)
+// clears the stamp. There is no expiry: a closed record stands
+// until it is revived or its thread is proven gone.
 // One record per conversation, keyed by thread. Loaded with the safe
 // loader: a corrupt file is quarantined (moved aside, never read as
 // empty and overwritten) and Bot Health is told.
@@ -342,6 +369,20 @@ function serial(key, fn) {
 function recordForThread(state, threadId) {
   const rec = state.conversations[String(threadId)];
   return rec && typeof rec === 'object' ? rec : null;
+}
+// The soft-close test (Dec 26, 2026), the one copy every reader
+// of the store shares (the panel stats, Needs Attention, the
+// transcript finder): a record stamped closedAt is closed.
+function isClosedRecord(rec) {
+  return !!(rec && Number.isFinite(rec.closedAt));
+}
+// The record only when the conversation is open: the thread
+// doors (relay, notes, reply-as, close) all read through this,
+// so a closed conversation answers exactly as a missing one did
+// when the close deleted the record.
+function openRecordForThread(state, threadId) {
+  const rec = recordForThread(state, threadId);
+  return rec && !isClosedRecord(rec) ? rec : null;
 }
 function recordForUser(state, userId) {
   for (const rec of Object.values(state.conversations || {})) {
@@ -577,6 +618,23 @@ function buildOpenedDmPayload(guild) {
   return mm().embedToCardPayload(buildOpenedDm(guild));
 }
 
+// The closing notice (Dec 26, 2026): the same card family as the
+// opening DM, carrying SIGNED.closedDm and nothing else. Sent at
+// the end of every staff close through the same member DM door
+// the staff replies use.
+function buildClosedDm(guild) {
+  return new EmbedBuilder()
+    .setColor(mm().STAFF_COLOR)
+    .setAuthor({ name: (guild && guild.name) || 'Oath Forsaken' })
+    .setDescription(SIGNED.closedDm)
+    .setFooter({ text: (guild && guild.name) || 'Oath Forsaken' })
+    .setTimestamp(new Date());
+}
+
+function buildClosedDmPayload(guild) {
+  return mm().embedToCardPayload(buildClosedDm(guild));
+}
+
 function guildOf(client) {
   try { return client.guilds.cache.get(config.guildId) || null; } catch { return null; }
 }
@@ -619,11 +677,56 @@ async function reviveThread(client, rec, state) {
   return { thread };
 }
 
+// Revive a SOFT-CLOSED record (Dec 26, 2026): the member wrote
+// again, so the same conversation stands back up. The thread is
+// unarchived and unlocked (the close did both), the closed stamp
+// comes off the record, the reopen is logged, and one plain line
+// in the thread tells staff why it woke. No new thread, no
+// opening ping, no opening DM: the member already holds the
+// closing notice, which told them a reply would reopen it.
+// Returns { thread } or { cleared: true } (the thread is proven
+// gone; the record goes and the caller opens fresh - the close
+// already posted this conversation's transcript, so nothing is
+// lost) or { failed: true } (kept closed; the caller must not
+// open a second one).
+async function reviveClosedThread(client, rec, state) {
+  let thread = null;
+  try {
+    thread = await client.channels.fetch(rec.threadId);
+  } catch (err) {
+    if (err && err.code === UNKNOWN_CHANNEL) {
+      delete state.conversations[rec.threadId];
+      saveStore(state);
+      console.error(`${TAG} closed thread ${rec.threadId} for ${rec.userId} is gone (unknown channel); record cleared`);
+      logLine(rec.userId, rec.threadId, 'system', 'The closed conversation\'s thread no longer exists; this message opens a new conversation.');
+      await alertHealth(client, `conversations-closed-record-cleared:${rec.userId}`, `Conversations: the thread of the closed conversation with <@${rec.userId}> (user ${rec.userId}) no longer exists (Discord says unknown channel), so its record was cleared and their message opens a new conversation. The closed conversation's transcript was already posted to Mod-Log at its close.`).catch(() => {});
+      return { cleared: true };
+    }
+    console.error(`${TAG} closed thread fetch failed for ${rec.userId} (kept closed):`, err && err.message);
+    return { failed: true };
+  }
+  if (!thread) return { failed: true };
+  try {
+    if (thread.archived) await thread.setArchived(false);
+    if (thread.locked) await thread.setLocked(false);
+  } catch (err) {
+    console.error(`${TAG} reopen failed for ${rec.userId}:`, err.message);
+    return { failed: true };
+  }
+  delete rec.closedAt;
+  delete rec.closedBy;
+  saveStore(state);
+  logLine(rec.userId, rec.threadId, 'system', 'Conversation reopened by the member\'s reply.');
+  await thread.send({ content: TEXT.reopenedLine, allowedMentions: { parse: [] } })
+    .catch((err) => console.error(`${TAG} reopen line failed for ${rec.userId}:`, err.message));
+  return { thread };
+}
+
 // Opens a conversation, or finds the one the member already has.
 // Returns { thread, rec, fresh } on success; { existing: { threadId,
 // system } } when the member already has one open on an OLD system;
 // { openFailed: true } otherwise.
-async function openConversation(client, user, { door, kind = null, openedBy, guild = null } = {}) {
+async function openConversation(client, user, { door, kind = null, openedBy, guild = null, skipRevive = false } = {}) {
   noteClient(client);
   const g = guild || guildOf(client);
   // Cutover: an old modmail or old ticket conversation is the one
@@ -633,7 +736,7 @@ async function openConversation(client, user, { door, kind = null, openedBy, gui
   const oldTicket = await oldTicketThreadId(g, user.id);
   if (oldTicket) return { existing: { threadId: oldTicket, system: 'ticket' } };
   try {
-    return await mutate(() => openInner(client, user, { door, kind, openedBy, guild: g }));
+    return await mutate(() => openInner(client, user, { door, kind, openedBy, guild: g, skipRevive }));
   } catch (err) {
     // An unexpected throw (a store write that failed) is a failed open:
     // every door already tells the person about one of those. It used
@@ -648,10 +751,28 @@ async function openConversation(client, user, { door, kind = null, openedBy, gui
 // thread that is halfway through closing (Dec 21, 2026).
 const memberLane = (userId, fn) => serial(`u:${userId}`, fn);
 
-async function openInner(client, user, { door, kind, openedBy, guild }) {
+async function openInner(client, user, { door, kind, openedBy, guild, skipRevive = false }) {
   const state = loadStore(client);
   const current = recordForUser(state, user.id);
-  if (current) {
+  if (current && isClosedRecord(current) && skipRevive) {
+    // The one exception to the revive: the member's message
+    // arrived while this conversation's close was already running
+    // (the Dec 21, 2026 race, kept): the close wins, the closed
+    // record goes, and the message opens a new conversation below
+    // instead of waking the thread staff are closing. Its
+    // transcript already stands in Mod-Log from the close.
+    delete state.conversations[current.threadId];
+    saveStore(state);
+  } else if (current && isClosedRecord(current)) {
+    // A soft-closed conversation revives as itself (Dec 26,
+    // 2026), on every door: the member's reply is the ruled case,
+    // and a panel tap or a staff start finds the same one rather
+    // than opening a second thread beside it.
+    const r = await reviveClosedThread(client, current, state);
+    if (r.thread) return { thread: r.thread, rec: current, fresh: false };
+    if (r.failed) return { openFailed: true };
+    // cleared: fall through to a fresh open
+  } else if (current) {
     const r = await reviveThread(client, current, state);
     if (r.thread) return { thread: r.thread, rec: current, fresh: false };
     if (r.failed) return { openFailed: true };
@@ -864,10 +985,21 @@ async function handleDm(message, opts = {}) {
     }
     return;
   }
+  // Was a close already running for this member's conversation
+  // when the message ARRIVED? The lane below may not run until the
+  // close has finished, so the answer is read now, at arrival:
+  // a message sent while staff were closing belongs to the close's
+  // side of the line (Dec 21, 2026) and opens a new conversation;
+  // a reply sent after the close finished revives the closed one
+  // (Dec 26, 2026). The closing set lives in the CLOSE section
+  // below; it is read here at call time, never at load time.
+  const arrivalRec = recordForUser(loadStore(message.client), uid);
+  const closeInFlightAtArrival = !!(arrivalRec && !isClosedRecord(arrivalRec)
+    && closing.has(String(arrivalRec.threadId)));
   // One lane per member: the open and the post into the thread run in
   // order, so two quick DMs land in the order they were sent.
   await memberLane(uid, async () => {
-    let res = await openConversation(message.client, message.author, { door: 'dm', openedBy: 'user' });
+    let res = await openConversation(message.client, message.author, { door: 'dm', openedBy: 'user', skipRevive: closeInFlightAtArrival });
     if (res.existing && res.existing.system === 'modmail') {
       // Cutover: an old modmail conversation is handled by the old
       // path (the router normally sends it there first). If the old
@@ -1007,7 +1139,7 @@ async function relayToMember(client, rec, text, { guild, attachments, authorId, 
 async function handleThreadMessage(message) {
   const m = mm();
   const state = loadStore(message.client);
-  const rec = recordForThread(state, message.channel.id);
+  const rec = openRecordForThread(state, message.channel.id);
   if (!rec) return; // not an engine conversation (an old ticket, or closed)
   const attachments = [...(message.attachments ? message.attachments.values() : [])];
   // The member is never added to the thread (Dec 20, 2026 ruling). If
@@ -1036,7 +1168,7 @@ async function handleThreadMessage(message) {
   const fwdSource = m.forwardSourceOf(message);
   if (fwdSource) {
     await serial(`t:${rec.threadId}`, async () => {
-      const live = recordForThread(loadStore(message.client), rec.threadId);
+      const live = openRecordForThread(loadStore(message.client), rec.threadId);
       if (!live) {
         await message.channel.send({ content: m.TEXT.dmNotDelivered, allowedMentions: { parse: [] } })
           .catch((e) => console.error(`${TAG} not-delivered notice failed:`, e.message));
@@ -1075,7 +1207,7 @@ async function handleThreadMessage(message) {
     // while it waited (then nothing is sent, and the thread says so),
     // and an earlier line may already have carried the staff-opened
     // words (Dec 21, 2026).
-    const live = recordForThread(loadStore(message.client), rec.threadId);
+    const live = openRecordForThread(loadStore(message.client), rec.threadId);
     if (!live) {
       await message.channel.send({ content: m.TEXT.dmNotDelivered, allowedMentions: { parse: [] } })
         .catch((e) => console.error(`${TAG} not-delivered notice failed:`, e.message));
@@ -1161,9 +1293,14 @@ async function handleMessage(message, opts = {}) {
 // CLOSE: one path, keyed to the THREAD (conv:close:<threadId>).
 // deferUpdate, then the closing embed goes out as the public
 // followUp in the thread; the thread is locked and archived; ONLY
-// THEN is the record removed. A failed lock/archive keeps the record,
-// takes the closing marker back down, tells the closer, and alerts.
-// Every close posts the transcript to Mod-Log, every door.
+// THEN is the record stamped closed. The close is SOFT (Dec 26,
+// 2026): the record stays with closedAt/closedBy on it, so the
+// member's next message revives this same conversation (see
+// reviveClosedThread). A failed lock/archive keeps the record
+// OPEN, takes the closing marker back down, tells the closer, and
+// alerts. Every close posts the transcript to Mod-Log, every
+// door, and sends the member the closing notice (SIGNED.closedDm)
+// as its last step.
 // =====================================================================
 function buildTranscriptFile(rec, username, closedAt, closedBy) {
   const m = mm();
@@ -1225,7 +1362,11 @@ async function closeFromButton(interaction, threadId) {
 }
 
 async function closeInner(interaction, client, threadId) {
-  const rec = recordForThread(loadStore(client), threadId);
+  // Only an OPEN conversation can close: an already-closed record
+  // answers exactly as a missing one did (Dec 26, 2026), so a
+  // second press on a standing Close button changes nothing.
+  const anyRec = recordForThread(loadStore(client), threadId);
+  const rec = anyRec && !isClosedRecord(anyRec) ? anyRec : null;
   let name = rec ? rec.userId : 'that member';
   if (rec) {
     try { name = (await client.users.fetch(rec.userId)).username; } catch { /* keep the id */ }
@@ -1245,18 +1386,24 @@ async function closeInner(interaction, client, threadId) {
   } catch (err) {
     console.error(`${TAG} closing embed failed for ${rec.userId}:`, err.message);
   }
+  const closedAt = Date.now();
   let lockedErr = null;
   try {
     if (!thread) throw new Error('thread could not be fetched');
     await thread.setLocked(true, 'Conversation closed');
     await thread.setArchived(true, 'Conversation closed');
-    // Locked and archived: now, and only now, the record goes. A record
-    // that cannot be saved is a failed close too: it used to throw past
-    // everything below and skip the transcript (Dec 21, 2026).
+    // Locked and archived: now, and only now, the record is
+    // stamped closed. It is NOT deleted (the soft close, Dec 26,
+    // 2026): the member's next message revives this conversation.
+    // A record that cannot be saved is a failed close too: it used
+    // to throw past everything below and skip the transcript
+    // (Dec 21, 2026).
     await mutate(() => {
       const st = loadStore(client);
-      if (st.conversations[rec.threadId]) {
-        delete st.conversations[rec.threadId];
+      const live = recordForThread(st, rec.threadId);
+      if (live && !isClosedRecord(live)) {
+        live.closedAt = closedAt;
+        live.closedBy = closedBy;
         saveStore(st);
       }
     });
@@ -1272,12 +1419,26 @@ async function closeInner(interaction, client, threadId) {
     await interaction.followUp({ content: TEXT.closeFailed, ephemeral: true }).catch(() => {});
     return;
   }
-  const closedAt = Date.now();
   logLine(rec.userId, rec.threadId, 'system', 'Conversation closed by staff.');
   const posted = await postTranscript(client, rec, { username: name, closedAt, closedBy });
   if (!posted) {
     await alertHealth(client, `conversations-log-failed:${rec.userId}`, `Conversations: the conversation with <@${rec.userId}> (user ${rec.userId}) closed, but its transcript could not be posted to Mod-Log. The words are still in the bot's own transcript log.`).catch(() => {});
     await interaction.followUp({ content: TEXT.logFailed, ephemeral: true }).catch(() => {});
+  }
+  // The closing notice (owner ruling, Dec 26, 2026: "When we
+  // close a mod mail it doesn't tell the member"), the close's
+  // last step, through the same member DM door the staff replies
+  // use. The close stands either way: an undelivered notice is
+  // recorded the way the open path records an undelivered opening
+  // DM, in the transcript log - the thread-side half of that
+  // record cannot stand here, because the thread is locked and
+  // archived by now and waking it would undo the close.
+  try {
+    const user = await client.users.fetch(rec.userId);
+    await user.send({ ...buildClosedDmPayload(guildOf(client)), allowedMentions: { parse: [] } });
+  } catch (err) {
+    console.error(`${TAG} closing DM failed for ${rec.userId}:`, err.message);
+    logLine(rec.userId, rec.threadId, 'system', 'The closing DM was not delivered to the member (the DM send failed).');
   }
 }
 
@@ -1286,7 +1447,7 @@ async function closeInner(interaction, client, threadId) {
 // one notes store (src/staff/notes.js) through its own loader shape.
 // =====================================================================
 async function showNotes(interaction, threadId) {
-  const rec = recordForThread(loadStore(interaction.client), threadId);
+  const rec = openRecordForThread(loadStore(interaction.client), threadId);
   if (!rec) {
     await interaction.reply({ content: TEXT.notesClosed, ephemeral: true }).catch(() => {});
     return;
@@ -1313,7 +1474,7 @@ async function showNotes(interaction, threadId) {
 async function toggleReplyAs(interaction, threadId) {
   const client = interaction.client;
   noteClient(client);
-  if (!recordForThread(loadStore(client), threadId)) {
+  if (!openRecordForThread(loadStore(client), threadId)) {
     await interaction.reply({ content: TEXT.replyAsClosed, ephemeral: true }).catch(() => {});
     return;
   }
@@ -1613,6 +1774,9 @@ module.exports = {
   buildOpeningPing,
   buildOpenedDm,
   buildOpenedDmPayload,
+  buildClosedDm,
+  buildClosedDmPayload,
+  isClosedRecord,
   openConversation,
   openFromPanel,
   handleMessage,

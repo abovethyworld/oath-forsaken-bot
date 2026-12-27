@@ -97,7 +97,9 @@ function doorLabel(seg, openRec) {
 function listConversations({ engineEntries = [], oldEntries = [], openRecords = [] } = {}, userId) {
   const byThread = new Map();
   for (const rec of openRecords || []) {
-    if (rec && rec.userId === String(userId) && rec.threadId) byThread.set(String(rec.threadId), rec);
+    // A soft-closed record (Dec 26, 2026) still stands in the
+    // store; it does not make its conversation "Open" here.
+    if (rec && rec.userId === String(userId) && rec.threadId && !conversations.isClosedRecord(rec)) byThread.set(String(rec.threadId), rec);
   }
   const out = [];
   for (const entries of [engineEntries, oldEntries]) {

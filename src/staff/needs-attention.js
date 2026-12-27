@@ -355,8 +355,12 @@ function countModmail(oldState, { nameFor }, engineState) {
     if (isObj(conv)) push(userId, conv);
   }
   const engine = engineState && isObj(engineState.conversations) ? engineState.conversations : {};
+  // A soft-closed engine record (Dec 26, 2026) stays in the store
+  // so a reply can revive it; it is not waiting, here or on the
+  // Modmail panel (the same test, through the engine's own door).
+  const { isClosedRecord } = require('../conversations/conversations');
   for (const [threadId, rec] of Object.entries(engine)) {
-    if (isObj(rec) && typeof rec.userId === 'string') push(rec.userId, { ...rec, threadId: rec.threadId || threadId });
+    if (isObj(rec) && typeof rec.userId === 'string' && !isClosedRecord(rec)) push(rec.userId, { ...rec, threadId: rec.threadId || threadId });
   }
   return { items };
 }

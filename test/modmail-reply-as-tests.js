@@ -428,7 +428,7 @@ test('takeover: a second staff member tapping takes the setting over; the first 
   assert.strictEqual(dmThumb(m), 'https://cdn.example/second-fake.png', 'the takeover name carries the second staffer picture');
 });
 
-test('reset: the next conversation starts on Staff, and another open conversation is untouched', async () => {
+test('reset: a brand-new conversation starts on Staff; a reopened one keeps its setting (the same conversation); another open conversation is untouched', async () => {
   const a = makeUser('300000000000000103', 'fake-tia');
   const b = makeUser('300000000000000104', 'fake-uma');
   const w = makeWorld({ users: [a, b] });
@@ -443,14 +443,17 @@ test('reset: the next conversation starts on Staff, and another open conversatio
   assert.strictEqual(replyAsButton(t2.sent.find((p) => isHeader(p))).label, 'Replying as: Staff');
 
   await conversations.handleConversationButton(buttonTap(w, `conv:close:${t1.id}`, t1));
-  assert.strictEqual(convStore()[t1.id], undefined, 'the first conversation is closed');
+  assert.ok(conversations.isClosedRecord(convStore()[t1.id]), 'the first conversation is closed (soft close)');
   await conversations.handleMessage(dm(w, a, 'me again'));
-  const t3 = w.threads.get('thread3');
-  assert.ok(t3 && convStore()[t3.id], 'a new conversation opened for the same member');
-  assert.strictEqual(convStore()[t3.id].replyAs, undefined, 'the name never carries over');
-  assert.strictEqual(replyAsButton(t3.sent.find((p) => isHeader(p))).label, 'Replying as: Staff');
-  await conversations.handleMessage(threadMsg(w, t3, STAFFER, staffMember(), 'fresh answer'));
-  assert.strictEqual(dmHeads(a).at(-1), '**Oath Forsaken Staff**', 'the first reply of the new conversation is anonymous');
+  // The reply revives the SAME conversation (Dec 26, 2026), so the
+  // setting stands with it: the no-carry-over rule guards a name
+  // crossing into a DIFFERENT conversation, and a brand-new record
+  // (above, and the other member's) still starts on Staff.
+  assert.strictEqual(w.threads.get('thread3'), undefined, 'no new thread: the same conversation revived');
+  assert.ok(!conversations.isClosedRecord(convStore()[t1.id]), 'open again');
+  assert.ok(convStore()[t1.id].replyAs, 'the setting stands in the same conversation');
+  await conversations.handleMessage(threadMsg(w, t1, STAFFER, staffMember(), 'fresh answer'));
+  assert.strictEqual(dmHeads(a).at(-1), '**Fake Staffer**', 'the tapper still lands named after the reopen');
 });
 
 test('gates: a non-staff tap is refused and changes nothing; a tap on a closed conversation answers plainly', async () => {

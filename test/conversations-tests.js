@@ -327,6 +327,10 @@ const test = (name, fn) => queue.push(async () => {
 // ════════════════════════════════════════════════════════════════
 const SIGNED_LITERAL = {
   openedDm: 'You are now talking to Oath Forsaken staff. Send your messages here. Staff will see them and reply here.',
+  // The closing notice: proposed in the main chat, approved there
+  // Dec 26, 2026, with the last line set by the same night's
+  // follow-up ruling ("Use the reopen line").
+  closedDm: 'Your conversation with Oath Forsaken Staff has been closed. If you need anything else, just reply here and your conversation will reopen.',
   failureNotice: 'Your message didn\'t reach staff. Try again in a few minutes, or use the Contact Staff panel in the server.',
   panelTitle: '⛧ Contact Staff ⛧',
   panelBody: '**⚠️ Report**\n⛧ Someone breaking the rules, or something wrong in the server? Tell staff what happened.\n\n**💬 Inquiry**\n⛧ Ask staff anything about the clan or the server.\n\n**🏆 Claim Reward**\n⛧ Won an event? Claim your prize from staff.\n\n**⬆️ Become a Member**\n⛧ Currently a guest? Pick your account type to become a member.\n\nTap a button, then check your DMs. Staff will reply to you there.',
@@ -346,6 +350,7 @@ const ALREADY_OPEN = { content: SIGNED_LITERAL.panelAlreadyOpen };
 
 test('signed wording: every string in the engine matches the signed file byte for byte', async () => {
   assert.strictEqual(SIGNED.openedDm, SIGNED_LITERAL.openedDm);
+  assert.strictEqual(SIGNED.closedDm, SIGNED_LITERAL.closedDm);
   assert.strictEqual(SIGNED.failureNotice, SIGNED_LITERAL.failureNotice);
   assert.strictEqual(SIGNED.panelTitle, SIGNED_LITERAL.panelTitle);
   assert.strictEqual(SIGNED.panelBody, SIGNED_LITERAL.panelBody);
@@ -395,6 +400,7 @@ test('signed wording: the built payloads carry the signed strings (panel, cards,
     assert.strictEqual(c.description, SIGNED_LITERAL.cards[k][1]);
   }
   assert.strictEqual(conversations.buildOpenedDm(null).toJSON().description, SIGNED_LITERAL.openedDm);
+  assert.strictEqual(conversations.buildClosedDm(null).toJSON().description, SIGNED_LITERAL.closedDm);
   assert.strictEqual(modmail.TEXT.openedDmBody, SIGNED_LITERAL.openedDm, 'the old path sends the same signed text');
   assert.strictEqual(modmail.TEXT.openFailedDmBody, SIGNED_LITERAL.failureNotice, 'the old path sends the same signed text');
   // No DRAFT comments left on the signed texts.
@@ -687,7 +693,7 @@ test('source: the engine never adds the member to a thread', () => {
 // ════════════════════════════════════════════════════════════════
 // 4. Close: one path, keyed to the thread
 // ════════════════════════════════════════════════════════════════
-test('close: deferUpdate + public closing embed; locked and archived BEFORE the record goes; transcript to Mod-Log (DM door)', async () => {
+test('close: deferUpdate + public closing embed; locked and archived BEFORE the record is stamped closed; the member gets the closing notice; transcript to Mod-Log (DM door)', async () => {
   const m = makeUser('300000000000000009', 'fake-ivy');
   const w = makeWorld({ users: [m] });
   await conversations.handleMessage(dm(w, m, 'please help'));
@@ -702,7 +708,10 @@ test('close: deferUpdate + public closing embed; locked and archived BEFORE the 
   assert.ok(partsOf(i.calls.followUp[0]).includes('Closed the modmail with fake-ivy.'));
   assert.ok(t.locked && t.archived);
   assert.deepStrictEqual(events.slice(0, 4), ['deferUpdate', 'followUp:public', `lock:${t.id}:true`, `archive:${t.id}:true`]);
-  assert.strictEqual(convStore()[t.id], undefined, 'record removed after the archive');
+  const closedRec = convStore()[t.id];
+  assert.ok(conversations.isClosedRecord(closedRec), 'the record stays, stamped closed (the soft close)');
+  assert.strictEqual(closedRec.closedBy, 'staffer-fake', 'the closer is on the record');
+  assert.ok(partsOf(m.sent[m.sent.length - 1]).includes(SIGNED_LITERAL.closedDm), 'the member gets the closing notice, last');
   assert.strictEqual(w.logSends.length, 1, 'transcript to Mod-Log');
   const file = w.logSends[0].files[0];
   const body = file.attachment.toString('utf8');
@@ -731,6 +740,7 @@ test('close: a failed archive keeps the record, takes the marker down, tells the
   const i = buttonTap(w, `conv:close:${t.id}`, t);
   await conversations.handleConversationButton(i);
   assert.ok(convStore()[t.id], 'the record survives');
+  assert.ok(!conversations.isClosedRecord(convStore()[t.id]), 'and stays open');
   assert.ok(i.calls.markers[0].deleted, 'the public closing marker was taken back down');
   assert.strictEqual(t.locked, false, 'unlocked again');
   const told = i.calls.followUp[1];
@@ -741,25 +751,136 @@ test('close: a failed archive keeps the record, takes the marker down, tells the
   // And the Close button still works afterwards.
   w.knobs.archiveThrows = false;
   await conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
-  assert.strictEqual(convStore()[t.id], undefined);
+  assert.ok(conversations.isClosedRecord(convStore()[t.id]), 'closed on the retry');
 });
 
-test('close: an old Close button closes only its own thread\'s conversation; nothing open answers ephemerally', async () => {
+test('reopen: a reply after the close revives the same thread with its history; a Close press on the closed conversation answers plainly and changes nothing', async () => {
   const m = makeUser('300000000000000012', 'fake-lee');
   const w = makeWorld({ users: [m] });
   await conversations.handleMessage(dm(w, m, 'first time'));
   const t1 = w.threads.get('thread1');
   await conversations.handleConversationButton(buttonTap(w, `conv:close:${t1.id}`, t1));
+  assert.ok(conversations.isClosedRecord(convStore()[t1.id]), 'closed, not gone');
+  assert.ok(t1.locked && t1.archived);
+  const notices = () => m.sent.filter((p) => partsOf(p).includes(SIGNED_LITERAL.closedDm)).length;
+  assert.strictEqual(notices(), 1, 'one closing notice');
+  // A second press on the standing Close button: nothing open,
+  // and nothing changes (no second transcript, no second notice).
+  const again = buttonTap(w, `conv:close:${t1.id}`, t1);
+  await conversations.handleConversationButton(again);
+  assert.strictEqual(again.calls.followUp.length, 1);
+  assert.ok(again.calls.followUp[0].ephemeral, 'nothing-open answer is ephemeral');
+  assert.strictEqual(again.calls.followUp[0].content, 'There is no open conversation with that member to close.');
+  assert.strictEqual(w.logSends.length, 1, 'no second transcript');
+  assert.strictEqual(notices(), 1, 'no second notice');
+  // The member replies: the SAME conversation stands back up.
+  await conversations.handleMessage(dm(w, m, 'second time'));
+  assert.strictEqual(w.parentCreated.length, 1, 'no new thread was created');
+  assert.strictEqual(w.threads.get('thread2'), undefined, 'there is no second thread');
+  assert.ok(!t1.archived && !t1.locked, 'the same thread is unarchived and unlocked');
+  assert.ok(!conversations.isClosedRecord(convStore()[t1.id]), 'the record is open again');
+  assert.ok(relayDescs(t1).includes('first time') && relayDescs(t1).includes('second time'), 'the history stands and the reply lands in the same thread');
+  assert.ok(t1.sent.some((p) => p.content === conversations.TEXT.reopenedLine), 'staff are told in the thread why it woke');
+  assert.strictEqual(m.sent.filter((p) => partsOf(p).includes(SIGNED_LITERAL.openedDm)).length, 1, 'no second opening DM');
+});
+
+test('reopen: a second close after a reopen posts a second transcript and a second notice; the log reads true', async () => {
+  const m = makeUser('300000000000000015', 'fake-oma');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'first sitting'));
+  const t = w.threads.get('thread1');
+  await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'first answer'));
+  await conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
+  await conversations.handleMessage(dm(w, m, 'second sitting'));
+  await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'second answer'));
+  await conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
+  assert.strictEqual(w.logSends.length, 2, 'one transcript per close');
+  const second = w.logSends[1].files[0].attachment.toString('utf8');
+  assert.match(second, /first sitting/, 'the second transcript carries the whole thread history');
+  assert.match(second, /second sitting/);
+  assert.strictEqual(m.sent.filter((p) => partsOf(p).includes(SIGNED_LITERAL.closedDm)).length, 2, 'one notice per close');
+  const sys = convLog(m.id).filter((e) => e.from === 'system').map((e) => e.text);
+  assert.strictEqual(sys.filter((x) => x.startsWith('Conversation closed')).length, 2, 'two closes in the log');
+  assert.deepStrictEqual(sys.filter((x) => x.startsWith('Conversation reopened')), ['Conversation reopened by the member\'s reply.'], 'one reopen in the log');
+  assert.ok(conversations.isClosedRecord(convStore()[t.id]), 'closed again at the end');
+});
+
+test('reopen: a closed record never shows as waiting on the panel stats; the revive puts it back', async () => {
+  const m = makeUser('300000000000000016', 'fake-pia');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'help'));
+  const t = w.threads.get('thread1');
+  const stats = () => modmail.panelStatsFromRecords({
+    legacyState: { conversations: {} },
+    engineState: conversations.loadStore(),
+    legacyLog: {},
+    engineLog: conversations.loadLog(),
+    now: Date.now(),
+    nameFor: () => 'fake-pia',
+    guildId: GUILD_ID,
+  });
+  assert.strictEqual(stats().waiting, 1, 'waiting while open');
+  await conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
+  assert.strictEqual(stats().waiting, 0, 'a closed conversation is not waiting');
+  assert.deepStrictEqual(stats().list, [], 'and not in the waiting list');
+  await conversations.handleMessage(dm(w, m, 'still need help'));
+  assert.strictEqual(stats().waiting, 1, 'waiting again after the revive');
+});
+
+test('reopen: the closed thread is gone, so the reply opens a new conversation and Bot Health is told', async () => {
+  const m = makeUser('300000000000000017', 'fake-qua');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'first time'));
+  const t1 = w.threads.get('thread1');
+  await conversations.handleConversationButton(buttonTap(w, `conv:close:${t1.id}`, t1));
+  w.knobs.fetchErr.set(t1.id, Object.assign(new Error('Unknown Channel'), { code: 10003 }));
   await conversations.handleMessage(dm(w, m, 'second time'));
   const t2 = w.threads.get('thread2');
   assert.ok(t2 && convStore()[t2.id], 'a new conversation is open');
-  const old = buttonTap(w, `conv:close:${t1.id}`, t1);
-  await conversations.handleConversationButton(old);
-  assert.ok(convStore()[t2.id], 'the newer conversation is untouched');
-  assert.strictEqual(t2.archived, false);
-  assert.strictEqual(old.calls.followUp.length, 1);
-  assert.ok(old.calls.followUp[0].ephemeral, 'nothing-open answer is ephemeral');
-  assert.strictEqual(old.calls.followUp[0].content, 'There is no open conversation with that member to close.');
+  assert.strictEqual(convStore()[t1.id], undefined, 'the dead closed record is cleared');
+  assert.ok(relayDescs(t2).includes('second time'), 'the reply lands in the new thread');
+  const a = keyIs(`conversations-closed-record-cleared:${m.id}`);
+  assert.ok(a && a.text.includes('already posted to Mod-Log'), 'the alert says the transcript already stands');
+});
+
+test('close: an undeliverable closing notice still closes; the failure stands in the transcript log', async () => {
+  const m = makeUser('300000000000000018', 'fake-rae');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'hello'));
+  const t = w.threads.get('thread1');
+  m.dmThrows = true;
+  await conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
+  assert.ok(conversations.isClosedRecord(convStore()[t.id]), 'the close stands');
+  assert.strictEqual(w.logSends.length, 1, 'the transcript still posts');
+  assert.ok(convLog(m.id).some((e) => e.from === 'system' && e.text === 'The closing DM was not delivered to the member (the DM send failed).'), 'the failure is in the log');
+});
+
+test('closed: the thread doors answer as closed (notes, reply-as, a staff line relays nothing)', async () => {
+  const m = makeUser('300000000000000019', 'fake-sia');
+  const w = makeWorld({ users: [m] });
+  await conversations.handleMessage(dm(w, m, 'hello'));
+  const t = w.threads.get('thread1');
+  await conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
+  const notesTap = buttonTap(w, `conv:notes:${t.id}`, t);
+  await conversations.handleConversationButton(notesTap);
+  assert.deepStrictEqual(notesTap.calls.reply, [{ content: conversations.TEXT.notesClosed, ephemeral: true }]);
+  const before = m.sent.length;
+  await conversations.handleMessage(threadMsg(w, t, STAFFER, staffMember(), 'anyone there?'));
+  assert.strictEqual(m.sent.length, before, 'a staff line in a closed thread reaches nobody');
+});
+
+test('reopen: a panel tap after the close revives the same conversation too', async () => {
+  const m = makeUser('300000000000000020', 'fake-tea');
+  const w = makeWorld({ users: [m] });
+  await tickets.handleTicketButton(panelTap(w, m, 'inquiry'));
+  const t = w.threads.get('thread1');
+  await conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
+  const i = panelTap(w, m, 'inquiry');
+  await tickets.handleTicketButton(i);
+  assert.deepStrictEqual(i.calls.editReply, [ALREADY_OPEN], 'the member is pointed at the conversation they already have');
+  assert.strictEqual(w.parentCreated.length, 1, 'no new thread');
+  assert.ok(!conversations.isClosedRecord(convStore()[t.id]), 'the conversation is open again');
+  assert.ok(!t.archived && !t.locked, 'the thread stands back up');
 });
 
 test('close and notes are staff only', async () => {
@@ -1408,7 +1529,7 @@ test('double close (ruling 7): two Close presses at the same moment -> one trans
   const plain = [...a.calls.followUp, ...b.calls.followUp].filter((p) => p.ephemeral);
   assert.deepStrictEqual(plain, [{ content: conversations.TEXT.closeInFlight, ephemeral: true }], 'the second press is told plainly');
   assert.strictEqual(events.filter((e) => e === `archive:${t.id}:true`).length, 1, 'archived once');
-  assert.strictEqual(convStore()[t.id], undefined, 'closed');
+  assert.ok(conversations.isClosedRecord(convStore()[t.id]), 'closed');
   assert.strictEqual(convLog(m.id).filter((e) => e.from === 'system' && /closed by staff/.test(e.text)).length, 1, 'one close in the log');
   // Once the first close finished, a later press is the ordinary "nothing open".
   const c = buttonTap(w, `conv:close:${t.id}`, t);
@@ -1562,6 +1683,7 @@ test('alert sites: the opening ping failing and the Mod-Log transcript failing e
 const ALERT_SITES = [
   ['store quarantined', /^conversations-store-quarantined$/],
   ['engine record cleared', /^conversations-record-cleared:/],
+  ['closed record cleared', /^conversations-closed-record-cleared:/],
   ['ping config missing', /^conversations-ping-config-missing$/],
   ['opening ping failed', /^conversations-ping-failed:/],
   ['standing lookup failed', /^conversations-standing-failed:/],
@@ -1648,10 +1770,12 @@ test('bug pass: a staff line still sending when Close is pressed is in the trans
   const close = conversations.handleConversationButton(buttonTap(w, `conv:close:${t.id}`, t));
   await Promise.all([slow, late, close]);
   assert.match(w.logSends[0].files[0].attachment.toString('utf8'), /second answer/);
-  assert.strictEqual(m.sent.length, before + 2);
+  assert.strictEqual(m.sent.length, before + 3, 'both staff lines, then the closing notice');
+  assert.ok(partsOf(m.sent[m.sent.length - 1]).includes(SIGNED_LITERAL.closedDm), 'the last send is the closing notice');
   // Now one that reads the record before the close and gets its turn after it.
   await conversations.handleMessage(dm(w, m, 'again'));
-  const t2 = w.threads.get('thread2');
+  const t2 = w.threads.get('thread1');
+  assert.ok(t2 && !t2.archived && !conversations.isClosedRecord(convStore()[t2.id]), 'the reply revived the same thread');
   const n = m.sent.length;
   let release; const gate = new Promise((r) => { release = r; });
   const hold = conversations.serial(`t:${t2.id}`, () => gate);
@@ -1660,7 +1784,10 @@ test('bug pass: a staff line still sending when Close is pressed is in the trans
   const tooLate = conversations.handleMessage(threadMsg(w, t2, STAFFER, staffMember(), 'too late'));
   release();
   await Promise.all([hold, closing, tooLate]);
-  assert.strictEqual(m.sent.length, n, 'nothing sent after the close');
+  const after = m.sent.slice(n);
+  assert.strictEqual(after.length, 1, 'only the closing notice reaches the member after the close');
+  assert.ok(partsOf(after[0]).includes(SIGNED_LITERAL.closedDm));
+  assert.ok(!JSON.stringify(m.sent).includes('too late'), 'the late staff line never reaches the member');
   assert.ok(t2.sent.some((p) => p.content === modmail.TEXT.dmNotDelivered), 'the thread says it was not sent');
   assert.ok(t2.archived);
 });

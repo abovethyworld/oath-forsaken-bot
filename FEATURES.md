@@ -364,6 +364,29 @@ tracked header id lives in `data/modmail-panel.json`
 (`headerPostId`), seeded from config's `modmail.headerMessageId`.
 Every pin in the pass deletes its pin notice in the same pass,
 so no "pinned a message" system post stands in the channel.
+A staff close is soft (Dec 26, 2026): the thread locks and
+archives as before and the transcript posts to Mod-Log, the
+record stays in the store stamped `closedAt`/`closedBy`, and
+the close's last step sends the member the closing notice (the
+owner's approved words, held in `SIGNED.closedDm`) through the
+same member DM door the staff replies use; an undelivered
+notice is written into the transcript log and the close stands
+either way. A closed record counts as waiting nowhere (the
+panel stats and Needs Attention both read through the engine's
+`isClosedRecord`), and the thread doors answer for it exactly
+as for a missing record. The member's next message revives the
+same conversation: the same thread unarchived and unlocked,
+the stamp cleared, one plain line in the thread, and a reopen
+line in the log - no new thread and no new opening notice. A
+message that arrives while that conversation's close is still
+running is the one exception (the Dec 21, 2026 race, kept): it
+opens a new conversation instead of waking the closing thread.
+There is no expiry: a closed record stands until it is revived
+or its thread is proven gone, when the record clears (Bot
+Health told) and the next message opens fresh. The Replying as
+setting stands across a reopen, because the reopened
+conversation is the same conversation; a brand-new record
+still starts on Staff.
 
 ### 8. Leavers and restores
 Files: `src/leavers/leaver-cleanup.js`, `src/leavers/departed.js`, `src/leavers/standing-reconcile.js`,

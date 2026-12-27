@@ -1400,6 +1400,9 @@ function panelStatsFromRecords({ legacyState, engineState, legacyLog, engineLog,
   for (const [threadId, rec] of Object.entries(engineConvs)) {
     if (!rec || typeof rec !== 'object' || typeof rec.userId !== 'string') continue;
     if (conversations.isTestAccount(rec.userId)) continue;
+    // A soft-closed engine record (Dec 26, 2026) stays in the
+    // store so a reply can revive it; it is not waiting.
+    if (conversations.isClosedRecord(rec)) continue;
     push({
       userId: rec.userId,
       threadId: rec.threadId || threadId,
