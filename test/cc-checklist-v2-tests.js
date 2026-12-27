@@ -107,7 +107,7 @@ test('empty list: the all-caught-up words stand, no buttons, no divider', () => 
   const payload = cc.buildPayload([], 0, null);
   const c = containerOf(payload);
   assert.strictEqual(c.components.length, 1, 'only the text part stands');
-  assert.ok(c.components[0].content.includes('All caught up. No pending in-game rank updates.'));
+  assert.ok(c.components[0].content.includes('All Caught Up. No Pending In-Game Rank Updates.'));
   const cardPayload = cc.buildPayload([], 0, [{ name: 'cc-checklist.png' }]);
   const cc2 = containerOf(cardPayload);
   assert.strictEqual(cc2.components.length, 1, 'only the gallery stands when the list is empty');
@@ -221,7 +221,7 @@ test('conversion with the card service down: the replacement still stands in the
     // with the header already standing keeps the old pin state.
     assert.deepStrictEqual(log.pins, [log.sent[0][0], log.sent[1][0]], 'the header and the fresh panel are both pinned');
     const c = containerOf(log.sent[1][1]);
-    assert.ok(c.components[0].content.includes('All caught up.'), 'the empty words stand in the frame');
+    assert.ok(c.components[0].content.includes('All Caught Up.'), 'the empty words stand in the frame');
   } finally {
     cardUp = true;
   }

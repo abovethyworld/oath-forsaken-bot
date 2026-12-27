@@ -240,19 +240,19 @@ const GONE_QUIET_MARKS = [30, 60, 90];
 
 const TEXT = {
   // DRAFT strings (Dec 10, 2026), not yet ruled on by the owner.
-  notAppliedHeading: 'Not applied yet',
-  guestsHeading: 'Guests to check in with',
-  empty: '⛧ All caught up. Nobody is waiting on a check-in.',
-  goneQuietEmpty: '⛧ All caught up. Nobody is on the quiet list.',
+  notAppliedHeading: 'Not Applied Yet',
+  guestsHeading: 'Guests To Check In With',
+  empty: '⛧ All Caught Up. Nobody Is Waiting On A Check-In.',
+  goneQuietEmpty: '⛧ All Caught Up. Nobody Is On The Quiet List.',
   // Reason first (Dec 24, 2026, the split): after the person's
   // name, the row leads with WHY they are listed, in plain words,
   // so the two cards never read as one blur.
-  notAppliedRow: (n, who, stage, since) => `**${n}.** ${who} — not applied, day ${stage} check-in${since ? ` · joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
-  guestRow: (n, who, stage, since) => `**${n}.** ${who} — guest day ${stage} check-in${since ? ` · guest since <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  notAppliedRow: (n, who, stage, since) => `**${n}.** ${who} — Not Applied, Day ${stage} Check-In${since ? ` · Joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  guestRow: (n, who, stage, since) => `**${n}.** ${who} — Guest Day ${stage} Check-In${since ? ` · Guest Since <t:${Math.floor(since / 1000)}:R>` : ''}`,
   pingLead: (lead) => `${lead} New reminders:`,
   pingItem: (name, kind, stage) => `${name} (${kind === 'na' ? 'not applied' : 'guest check-in'}, day ${stage})`,
-  goneQuietHeading: 'Gone quiet',
-  goneQuietRow: (n, who, row) => `**${n}.** ${who} — quiet ${row.days} days (${row.lastActive ? `last active ${fmtDayLong(row.lastActive)}` : 'never active'}) · ${row.standing}`,
+  goneQuietHeading: 'Gone Quiet',
+  goneQuietRow: (n, who, row) => `**${n}.** ${who} — Quiet ${row.days} Days (${row.lastActive ? `Last Active ${fmtDayLong(row.lastActive)}` : 'Never Active'}) · ${row.standing}`,
   goneQuietPingLead: (lead) => `${lead} Gone quiet:`,
   goneQuietPingItem: (name, standing, mark) => `${name} (${standing}, ${mark} days quiet)`,
   contactedNote: (at) => ` · contacted <t:${Math.floor(at / 1000)}:R>`,

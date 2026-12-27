@@ -173,7 +173,7 @@ check('reminder panel embed: a row with no recorded name renders the ID as text,
     notApplied: [{ userId: '264600770576384000', stage: 1, since: NOW - DAY }],
     guests: [],
   }).toJSON();
-  assert.ok(e.description.includes('**1.** **264600770576384000** — not applied, day 1 check-in'));
+  assert.ok(e.description.includes('**1.** **264600770576384000** — Not Applied, Day 1 Check-In'));
   assert.ok(!e.description.includes('<@264600770576384000>'));
 });
 
@@ -303,11 +303,11 @@ check('reminder panel embed: CC checklist shape - Zamorak red, one description, 
   // entry 2 here, not a second entry 1. Each row leads with its
   // reason in plain words (Dec 24, 2026, the split).
   assert.strictEqual(e.description, [
-    '**Not applied yet**',
-    `**1.** **NoBody** <@111> — not applied, day 1 check-in · joined <t:${Math.floor((NOW - DAY) / 1000)}:R>`,
+    '**Not Applied Yet**',
+    `**1.** **NoBody** <@111> — Not Applied, Day 1 Check-In · Joined <t:${Math.floor((NOW - DAY) / 1000)}:R>`,
     '',
-    '**Guests to check in with**',
-    `**2.** **Gamma** <@222> [Bud Curzon] — guest day 3 check-in · guest since <t:${Math.floor((NOW - 3 * DAY) / 1000)}:R>`,
+    '**Guests To Check In With**',
+    `**2.** **Gamma** <@222> [Bud Curzon] — Guest Day 3 Check-In · Guest Since <t:${Math.floor((NOW - 3 * DAY) / 1000)}:R>`,
   ].join('\n'));
   assert.strictEqual(e.footer, undefined); // the checklist carries no instruction footer; neither does this panel
   assert.strictEqual(e.timestamp, undefined);
@@ -315,7 +315,7 @@ check('reminder panel embed: CC checklist shape - Zamorak red, one description, 
 
 check('reminder panel embed: empty state is the one-line CC-style all-clear', () => {
   const e = buildEmbed({ notApplied: [], guests: [] }).toJSON();
-  assert.strictEqual(e.description, '⛧ All caught up. Nobody is waiting on a check-in.');
+  assert.strictEqual(e.description, '⛧ All Caught Up. Nobody Is Waiting On A Check-In.');
   assert.strictEqual(e.fields, undefined);
 });
 
@@ -454,17 +454,17 @@ check('gone quiet card embed: the quiet list renders name-first with standing an
   }).toJSON();
   assert.strictEqual(e.title, GONE_QUIET_TITLE);
   assert.strictEqual(e.description, [
-    '**Gone quiet**',
-    `**1.** **Berk** <@333> [Berkawits] — quiet 60 days (last active ${fmtDayLong(lastActive)}) · Member`,
-    `**2.** **Limp** <@444> [sheslimp] — quiet 95 days (never active) · Friend of the Clan`,
+    '**Gone Quiet**',
+    `**1.** **Berk** <@333> [Berkawits] — Quiet 60 Days (Last Active ${fmtDayLong(lastActive)}) · Member`,
+    `**2.** **Limp** <@444> [sheslimp] — Quiet 95 Days (Never Active) · Friend of the Clan`,
   ].join('\n'));
 });
 
 check('reminder panel embed: no rows at all, the one-line all-clear', () => {
   const e = buildEmbed({ notApplied: [], guests: [], goneQuiet: [] }).toJSON();
-  assert.strictEqual(e.description, '⛧ All caught up. Nobody is waiting on a check-in.');
+  assert.strictEqual(e.description, '⛧ All Caught Up. Nobody Is Waiting On A Check-In.');
   const gq = buildGoneQuietEmbed({ notApplied: [], guests: [], goneQuiet: [] }).toJSON();
-  assert.strictEqual(gq.description, '⛧ All caught up. Nobody is on the quiet list.');
+  assert.strictEqual(gq.description, '⛧ All Caught Up. Nobody Is On The Quiet List.');
 });
 
 // ---- panel restyle (Dec 11, 2026) -------------------------------------------
@@ -932,7 +932,7 @@ check('a marked gone-quiet row folds the contacted note into its own line', () =
       days: 60, mark: 60, lastActive, spell: `l:${lastActive}`,
     }],
   }, contacted).toJSON();
-  assert.ok(e.description.includes(`**1.** **Berk** <@333> [Berkawits] — quiet 60 days (last active ${fmtDayLong(lastActive)}) · Member · contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
+  assert.ok(e.description.includes(`**1.** **Berk** <@333> [Berkawits] — Quiet 60 Days (Last Active ${fmtDayLong(lastActive)}) · Member · contacted <t:${Math.floor((NOW - 2 * DAY) / 1000)}:R>`));
 });
 
 // ---- the split (Dec 24, 2026): two cards -------------------------------------
@@ -1022,11 +1022,11 @@ check('split: page state is independent per view', () => {
 check('split: row reasons lead each row on both cards', () => {
   const rows = splitRows();
   const stageDesc = buildEmbed(remindersViewOf(rows)).toJSON().description;
-  assert.ok(stageDesc.includes('— not applied, day 1 check-in'), stageDesc);
-  assert.ok(stageDesc.includes('— guest day 3 check-in'), stageDesc);
+  assert.ok(stageDesc.includes('— Not Applied, Day 1 Check-In'), stageDesc);
+  assert.ok(stageDesc.includes('— Guest Day 3 Check-In'), stageDesc);
   const quietDesc = buildGoneQuietEmbed(goneQuietViewOf(rows)).toJSON().description;
-  assert.ok(quietDesc.includes('— quiet 40 days'), quietDesc);
-  assert.ok(quietDesc.includes('— quiet 25 days'), quietDesc);
+  assert.ok(quietDesc.includes('— Quiet 40 Days'), quietDesc);
+  assert.ok(quietDesc.includes('— Quiet 25 Days'), quietDesc);
 });
 
 check('buildEmbed pages: the second page of a long list shows its entries with their panel-wide numbers', () => {

@@ -119,21 +119,21 @@ const HEADER_ART_NAME = 'Mod-And-Notes-Card-v13.png';
 
 const TEXT = {
   title: 'Mod and Notes',
-  weekNotes: (n) => `Notes filed in the last 7 days: **${n}**`,
-  weekBlocks: (n) => `AutoMod blocks in the last 7 days: **${n}**`,
-  newestTitle: 'Newest notes',
-  newestLine: (name, first, filer, date) => `${name} · ${first} · filed by ${filer} · ${date}`,
-  newestEmpty: 'Nothing yet.',
+  weekNotes: (n) => `Notes Filed In The Last 7 Days: **${n}**`,
+  weekBlocks: (n) => `AutoMod Blocks In The Last 7 Days: **${n}**`,
+  newestTitle: 'Newest Notes',
+  newestLine: (name, first, filer, date) => `${name} · ${first} · Filed By ${filer} · ${date}`,
+  newestEmpty: 'Nothing Yet.',
   // The small line at the bottom (the split): the total standing
   // count, with the week's counts beside it. The text render keeps
   // the full count lines; the picture's foot uses the short forms
   // (one line of room).
-  totalLine: (n) => `${n} note${n === 1 ? '' : 's'} on file`,
-  filedWeekShort: (n) => `${n} filed this week`,
-  cardTotalLabel: (n) => `Note${n === 1 ? '' : 's'} on file`,
-  cardWeekLabel: 'Filed this week',
-  cardBlocksLabel: (n) => `AutoMod block${n === 1 ? '' : 's'} this week`,
-  blocksWeekShort: (n) => `${n} AutoMod block${n === 1 ? '' : 's'} this week`,
+  totalLine: (n) => `${n} Note${n === 1 ? '' : 's'} On File`,
+  filedWeekShort: (n) => `${n} Filed This Week`,
+  cardTotalLabel: (n) => `Note${n === 1 ? '' : 's'} On File`,
+  cardWeekLabel: 'Filed This Week',
+  cardBlocksLabel: (n) => `AutoMod Block${n === 1 ? '' : 's'} This Week`,
+  blocksWeekShort: (n) => `${n} AutoMod Block${n === 1 ? '' : 's'} This Week`,
   addButton: 'Leave a note',
   viewButton: 'View notes',
   addPick: 'Leave a note — pick the person:',
@@ -316,7 +316,7 @@ function dashboardCardData(stats, nameFor) {
       title: TEXT.newestTitle,
       rows: stats.newest.map(({ userId, note }) => ({
         name: name(userId),
-        side: `Filed by ${note.authorTag || 'unknown'} · ${noteDayShort(note.at)}`,
+        side: `Filed By ${note.authorTag || 'unknown'} · ${noteDayShort(note.at)}`,
         sub: cardNoteText(note.text),
       })),
     }

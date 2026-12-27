@@ -385,7 +385,7 @@ function buildEmbed(entries, page) {
     .setColor(ZAMORAK_RED);
 
   if (entries.length === 0) {
-    embed.setDescription('\u26e7 All caught up. No pending in-game rank updates.');
+    embed.setDescription('\u26e7 All Caught Up. No Pending In-Game Rank Updates.');
     return embed;
   }
 
@@ -453,8 +453,8 @@ function buildCard(entries, page, now) {
     };
   });
   const verdict = entries.length
-    ? `${entries.length} rank change${entries.length === 1 ? '' : 's'} waiting.${totalPages > 1 ? ` Page ${page + 1} of ${totalPages}.` : ''}`
-    : 'All caught up. No pending in-game rank updates.';
+    ? `${entries.length} Rank Change${entries.length === 1 ? '' : 's'} Waiting.${totalPages > 1 ? ` Page ${page + 1} of ${totalPages}.` : ''}`
+    : 'All Caught Up. No Pending In-Game Rank Updates.';
   return {
     title: 'CC Rank Checklist',
     verdict,
@@ -465,7 +465,7 @@ function buildCard(entries, page, now) {
     topSheet: 'cc-rank-sheet',
     sections: [items.length
       ? { title: 'Waiting', groups: [{ entries: items }] }
-      : { title: 'Waiting', calm: 'All caught up. No pending in-game rank updates.' }],
+      : { title: 'Waiting', calm: 'All Caught Up. No Pending In-Game Rank Updates.' }],
     refreshedText: 'CC Rank Checklist panel',
     footer: 'Update their in-game rank, then tap the check button.',
   };

@@ -149,11 +149,11 @@ const LINES = {
 
 // Embed sections, in display order: [issue kind, heading].
 const HEADINGS = [
-  ['remove', 'Left, still in the group'],
-  ['missing', 'Missing from the group'],
-  ['rename', 'Looks renamed'],
-  ['unknown', 'In the group, not a member'],
-  ['applicant', 'Applied, name not on Wise Old Man'], // DRAFT (Dec 3, 2026)
+  ['remove', 'Left, Still In The Group'],
+  ['missing', 'Missing From The Group'],
+  ['rename', 'Looks Renamed'],
+  ['unknown', 'In The Group, Not A Member'],
+  ['applicant', 'Applied, Name Not On Wise Old Man'], // DRAFT (Dec 3, 2026)
 ];
 
 const EMBED_COLOR = 0xA31621;
@@ -162,7 +162,7 @@ const EMBED_FOOTER = "Fixed cases aren't posted again. The bot changes nothing i
 
 // The standing embed when nothing is open. One line, kept in the
 // same shape as the Role Sync panel's all-clear.
-const ALL_CLEAR = 'Nothing open. Discord and the Wise Old Man group match.';
+const ALL_CLEAR = 'Nothing Open. Discord And The Wise Old Man Group Match.';
 
 // Panel cases in display order: the existing heading order, ties kept
 // in the order the sweep produced them. Numbering follows this order.

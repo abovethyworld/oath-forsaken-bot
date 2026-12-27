@@ -52,11 +52,11 @@ function ok(name) { passed += 1; console.log(`ok ${passed} - ${name}`); }
 function queueRows() {
   return [
     { key: 'applications', name: 'Applications', button: 'Applications', available: true, count: 0, oldestLabel: null, oldestAt: null, waited: null, url: 'https://x/1' },
-    { key: 'checklist', name: 'CC Rank Checklist', button: 'CC Checklist', available: true, count: 2, oldestLabel: 'Odin [Bax Da Boy] (to BOTW Winner)', oldestAt: NOW - DAY, waited: '1 day', url: 'https://x/2' },
-    { key: 'wom', name: 'WOM Sync', button: 'WOM Sync', available: true, count: 1, oldestLabel: 'Wolf [Rolitin] left, still in the group', oldestAt: NOW - 15 * HOUR, waited: '15 hours', url: 'https://x/3' },
-    { key: 'modmail', name: 'Modmail', button: 'Modmail', available: true, count: 1, oldestLabel: null, oldestAt: NOW - 13 * HOUR, waited: '13 hours', url: 'https://x/4' },
-    { key: 'reminders', name: 'Reminders', button: 'Reminders', available: true, count: 5, oldestLabel: 'Gamma [Bud Curzon], guest day 14', oldestAt: NOW - 14 * DAY, waited: '14 days', url: 'https://x/5' },
-    { key: 'gonequiet', name: 'Gone Quiet', button: 'Gone Quiet', available: true, count: 4, oldestLabel: 'Huddy [HooliganHud]', oldestAt: NOW - 43 * DAY, waited: '43 days', url: 'https://x/6' },
+    { key: 'checklist', name: 'CC Rank Checklist', button: 'CC Checklist', available: true, count: 2, oldestLabel: 'Odin [Bax Da Boy] (to BOTW Winner)', oldestAt: NOW - DAY, waited: '1 Day', url: 'https://x/2' },
+    { key: 'wom', name: 'WOM Sync', button: 'WOM Sync', available: true, count: 1, oldestLabel: 'Wolf [Rolitin] Left, Still In The Group', oldestAt: NOW - 15 * HOUR, waited: '15 Hours', url: 'https://x/3' },
+    { key: 'modmail', name: 'Modmail', button: 'Modmail', available: true, count: 1, oldestLabel: null, oldestAt: NOW - 13 * HOUR, waited: '13 Hours', url: 'https://x/4' },
+    { key: 'reminders', name: 'Reminders', button: 'Reminders', available: true, count: 5, oldestLabel: 'Gamma [Bud Curzon], guest day 14', oldestAt: NOW - 14 * DAY, waited: '14 Days', url: 'https://x/5' },
+    { key: 'gonequiet', name: 'Gone Quiet', button: 'Gone Quiet', available: true, count: 4, oldestLabel: 'Huddy [HooliganHud]', oldestAt: NOW - 43 * DAY, waited: '43 Days', url: 'https://x/6' },
   ];
 }
 
@@ -85,16 +85,16 @@ async function runTests() {
     assert.strictEqual(model.total, 13, 'the model totals the waiting count');
     assert.ok(!('verdict' in model), 'no verdict line rides the model (Dec 27, 2026: the line came off the card)');
     assert.deepStrictEqual(model.startHere,
-      { text: 'Huddy [HooliganHud] has gone quiet. Longest wait on the card.', chip: '43 days' },
+      { text: 'Huddy [HooliganHud] has gone quiet. Longest wait on the card.', chip: '43 Days' },
       'the longest wait leads, as a sentence with its wait');
     assert.strictEqual(model.sections.length, 1, 'the Needs Attention summary is the only section');
     const naSec = model.sections[0];
     assert.strictEqual(naSec.title, 'Needs Attention');
     const apps = naSec.groups[0].entries[0];
-    assert.deepStrictEqual(apps, { name: 'Applications', countText: 'Nothing waiting', calm: true }, 'an empty queue shrinks to one calm line');
+    assert.deepStrictEqual(apps, { name: 'Applications', countText: 'Nothing Waiting', calm: true }, 'an empty queue shrinks to one calm line');
     const checklist = naSec.groups[0].entries[1];
-    assert.strictEqual(checklist.countText, '2 waiting');
-    assert.deepStrictEqual(checklist.chip, { text: 'Waiting 1 day', tone: 'days' });
+    assert.strictEqual(checklist.countText, '2 Waiting');
+    assert.deepStrictEqual(checklist.chip, { text: 'Waiting 1 Day', tone: 'days' });
     const whole = JSON.stringify(model.sections);
     assert.ok(!ID_LIKE.test(whole), 'no raw Discord ids anywhere on the card');
     // Dec 27, 2026, the hub cards pass: the row holding the longest
@@ -124,7 +124,7 @@ async function runTests() {
     // The reminders queue could not count: the total sums the five
     // queues that could (0 + 2 + 1 + 1 + 4 = 8) and the row says so.
     assert.strictEqual(model.total, 8);
-    assert.strictEqual(model.sections[0].groups[0].entries.find((e) => e.name === 'Reminders').countText, 'Count unavailable');
+    assert.strictEqual(model.sections[0].groups[0].entries.find((e) => e.name === 'Reminders').countText, 'Count Unavailable');
     ok('failures: an uncountable queue reads plainly and stays out of the total');
   }
 
@@ -234,7 +234,7 @@ async function runTests() {
     const down = queueRows().map((r) => ({ ...r, available: false, count: null, oldestAt: null, waited: null }));
     const downModel = hub.buildModel({ queueRows: down, now: NOW });
     assert.strictEqual(downModel.total, 0, 'unread queues add nothing to the total');
-    assert.ok(downModel.sections[0].groups[0].entries.every((e) => e.countText === 'Count unavailable'),
+    assert.ok(downModel.sections[0].groups[0].entries.every((e) => e.countText === 'Count Unavailable'),
       'unread queues say so on their own rows, never under an all-clear');
     ok('payloads: the card and the fallback both stand in the new style, no verdict line on either');
   }
@@ -567,9 +567,9 @@ async function runTests() {
     const model = hub.buildModel({ queueRows: rows, now: NOW });
     const entries = model.sections[0].groups[0].entries;
     const mm = entries.find((e) => e.name === 'Modmail');
-    assert.strictEqual(mm.countText, '1 waiting', 'an engine conversation counts on the Hub');
+    assert.strictEqual(mm.countText, '1 Waiting', 'an engine conversation counts on the Hub');
     assert.strictEqual(model.total, 1);
-    assert.strictEqual(model.startHere.text, 'Modmail with Wren has waited in Modmail. Longest wait on the card.');
+    assert.strictEqual(model.startHere.text, 'Modmail With Wren has waited in Modmail. Longest wait on the card.');
     const link = rows.find((r) => r.key === 'modmail').url;
     assert.strictEqual(link, `https://discord.com/channels/${GUILD}/${T}`, 'the jump goes to the engine thread');
     ok('hub: a conversation on the new engine store shows in the Modmail row, the total and START HERE');
@@ -678,7 +678,7 @@ async function runTests() {
     rows.push({ key: 'modnotes', name: 'Mod and Notes', button: 'Mod and Notes', available: true, standing: true, count: 8, oldestLabel: null, oldestAt: null, waited: null, url: 'https://x/7' });
     const model = hub.buildModel({ queueRows: rows, now: NOW });
     const entry = model.sections[0].groups[0].entries.find((e) => e.name === 'Mod and Notes');
-    assert.strictEqual(entry.countText, '8 notes on file', 'a standing row still renders its count as a calm fact');
+    assert.strictEqual(entry.countText, '8 Notes On File', 'a standing row still renders its count as a calm fact');
     assert.strictEqual(model.total, 13, 'a standing count never feeds the total');
     ok('standing shape: still renders a count calmly if a surface ever takes it');
   }

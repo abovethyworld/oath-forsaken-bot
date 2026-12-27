@@ -180,12 +180,12 @@ function statsOf(fx, now = NOW) {
   assert.deepStrictEqual(stats.list.map((w) => w.userId), [U3, U2, U1], 'longest waiting first');
   const [u3, u2, u1] = stats.list;
   assert.strictEqual(u1.waitingSince, NOW - DAY, 'U1 waits since the last member message the log proves');
-  assert.strictEqual(u1.waited, '1 day');
+  assert.strictEqual(u1.waited, '1 Day');
   assert.strictEqual(u1.lane, null, 'a legacy member open carries no lane label');
   assert.strictEqual(u2.waitingSince, NOW - 2 * DAY, 'no member message proven: U2 waits since the open');
   assert.strictEqual(u2.lane, 'Report', 'the engine kind is the lane');
-  assert.strictEqual(u3.lane, 'Staff-started', 'a staff door open reads Staff-started');
-  assert.strictEqual(u3.waited, '5 days');
+  assert.strictEqual(u3.lane, 'Staff-Started', 'a staff door open reads Staff-Started');
+  assert.strictEqual(u3.waited, '5 Days');
   assert.strictEqual(stats.url, `https://discord.com/channels/${GUILD}/900000000000000003`,
     'Open modmails lands on the longest-waiting thread');
   ok('waiting list: longest first, lanes from the records, waiting since last member message or the open');
@@ -220,7 +220,7 @@ function statsOf(fx, now = NOW) {
   assert.strictEqual(parts[2], modmail.TEXT.dashHeroLine(3),
     'the waiting count leads, big');
   assert.strictEqual(parts[3],
-    '**Waiting**\nThird Member · Staff-started · waiting 5 days\nSecond Member · Report · waiting 2 days\nBeloved · waiting 1 day',
+    '**Waiting**\nThird Member · Staff-Started · Waiting 5 Days\nSecond Member · Report · Waiting 2 Days\nBeloved · Waiting 1 Day',
     'the waiting list, name first, longest first');
   assert.strictEqual(parts[4], `**${modmail.TEXT.panelHowTitle}**\n${modmail.TEXT.panelHow}`,
     'the standing How-it-works words carry over word for word');
@@ -258,11 +258,11 @@ function statsOf(fx, now = NOW) {
   const data = modmail.panelCardData(stats);
   assert.strictEqual(data.title, 'Modmail', 'the title drawn in the display font, ornaments off (no glyph)');
   assert.strictEqual(data.layout, 'panel', 'drawn in the standing panel layout');
-  assert.deepStrictEqual(data.hero, { value: '3', label: 'Waiting now' },
+  assert.deepStrictEqual(data.hero, { value: '3', label: 'Waiting Now' },
     'the waiting count is the hero: the big number with its label');
   assert.deepStrictEqual(data.stats, [
-    { value: '4', label: 'Opened this week' },
-    { value: '2', label: 'Closed this week' },
+    { value: '4', label: 'Opened This Week' },
+    { value: '2', label: 'Closed This Week' },
   ], 'the week counts stand in the count band at full size, not in a foot line');
   for (const k of ['verdict', 'footer', 'refreshedText', 'legend']) {
     assert.strictEqual(data[k], undefined, `no ${k}: no intro, no foot line, no legend on the card`);
@@ -271,15 +271,15 @@ function statsOf(fx, now = NOW) {
   const [waiting] = data.sections;
   assert.strictEqual(waiting.title, modmail.TEXT.dashWaitingTitle);
   assert.deepStrictEqual(waiting.rows.map((e) => [e.name, e.sub, e.chip.text]), [
-    ['Third Member', 'Staff-started', 'Waiting 5 days'],
-    ['Second Member', 'Report', 'Waiting 2 days'],
-    ['Beloved', undefined, 'Waiting 1 day'],
+    ['Third Member', 'Staff-Started', 'Waiting 5 Days'],
+    ['Second Member', 'Report', 'Waiting 2 Days'],
+    ['Beloved', undefined, 'Waiting 1 Day'],
   ], 'waiting rows: name first, lane under it, the wait as the chip');
   assert.strictEqual(waiting.rows[0].chip.tone, 'days');
   const empty = modmail.panelCardData(statsOf({
     legacyState: { conversations: {} }, engineState: { conversations: {} }, legacyLog: {}, engineLog: {},
   }));
-  assert.deepStrictEqual(empty.hero, { value: '0', label: 'Waiting now' }, 'an empty queue still leads with its zero');
+  assert.deepStrictEqual(empty.hero, { value: '0', label: 'Waiting Now' }, 'an empty queue still leads with its zero');
   assert.strictEqual(empty.sections[0].calm, modmail.TEXT.waitingNone, 'the empty queue is the calm line');
   assert.ok(!empty.sections[0].unread, 'an empty queue is all clear');
   const none = modmail.panelCardData(null);

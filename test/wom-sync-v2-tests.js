@@ -114,7 +114,7 @@ test('text fallback: the panel words stand as container text, word for word, foo
   const expected = [`## ${embed.title}`, embed.description, embed.footer.text].join('\n\n');
   assert.strictEqual(c.components[0].content, expected, 'title, description and footer carried word for word');
   assert.ok(expected.includes('Page 1 of 2 (6 total).'), 'the page note rides the footer');
-  for (const heading of ['Left, still in the group', 'Missing from the group', 'Looks renamed', 'In the group, not a member', 'Applied, name not on Wise Old Man']) {
+  for (const heading of ['Left, Still In The Group', 'Missing From The Group', 'Looks Renamed', 'In The Group, Not A Member', 'Applied, Name Not On Wise Old Man']) {
     assert.ok(expected.includes(`**${heading}**`), `heading stands: ${heading}`);
   }
   for (const caze of CASES.slice(0, 5)) assert.ok(expected.includes(caze.line), `row stands: ${caze.line}`);
@@ -128,7 +128,7 @@ test('empty panel: no buttons and no divider in either form, the all-clear words
   assert.strictEqual(cardForm.components.length, 1, 'the card form is the picture alone');
   const textForm = containerOf(womSync.buildPayload(null, built));
   assert.strictEqual(textForm.components.length, 1, 'the text form is the words alone');
-  assert.ok(textForm.components[0].content.includes('Nothing open. Discord and the Wise Old Man group match.'), 'the all-clear line stands');
+  assert.ok(textForm.components[0].content.includes('Nothing Open. Discord And The Wise Old Man Group Match.'), 'the all-clear line stands');
 });
 
 // ---- updatePanel against a fake thread -------------------------------------

@@ -130,10 +130,10 @@ const QUEUES = [
 const TEXT = {
   title: 'Needs Attention',
   intro: 'What is waiting on staff right now. Tap a button to jump to that queue.',
-  unavailable: (name) => `**${name}:** unavailable`,
-  none: (name) => `**${name}:** Nothing waiting`,
-  line: (name, count, oldest) => `**${name}:** ${count} waiting${oldest ? `. Oldest: ${oldest}` : ''}`,
-  oldest: (label, waited) => (waited ? `${label}, waiting ${waited}` : label),
+  unavailable: (name) => `**${name}:** Unavailable`,
+  none: (name) => `**${name}:** Nothing Waiting`,
+  line: (name, count, oldest) => `**${name}:** ${count} Waiting${oldest ? `. Oldest: ${oldest}` : ''}`,
+  oldest: (label, waited) => (waited ? `${label}, Waiting ${waited}` : label),
   footer: 'Refreshes every 30 minutes, or tap Refresh.',
   refresh: 'Refresh',
   staffOnly: 'That button is for staff only.',
@@ -257,7 +257,7 @@ function countApplications(apps, membership, appStats, { guildId, nameFor }) {
     const who = cleanName(rsn) || cleanName(nameFor(userId));
     items.push({
       at: idTime(rec.channelId),
-      label: who ? `${who}'s application` : 'an application',
+      label: who ? `${who}'s Application` : 'An Application',
     });
   }
   return { items };
@@ -270,9 +270,9 @@ function countChecklist(data, { nameFor }) {
   for (const e of entries) {
     if (!isObj(e)) continue;
     const who = cleanName(e.name) || cleanName(e.filedRsn) || cleanName(e.rsn)
-      || (e.userId ? cleanName(nameFor(e.userId)) : null) || 'a member';
+      || (e.userId ? cleanName(nameFor(e.userId)) : null) || 'A Member';
     const rank = cleanName(e.newRank);
-    const what = e.newRank === 'Remove' ? 'remove CC rank' : rank ? `to ${rank}` : null;
+    const what = e.newRank === 'Remove' ? 'Remove CC Rank' : rank ? `to ${rank}` : null;
     items.push({
       at: Number.isFinite(e.at) ? e.at * 1000 : null,
       label: what ? `${who} (${what})` : who,
@@ -282,11 +282,11 @@ function countChecklist(data, { nameFor }) {
 }
 
 const WOM_LABEL = {
-  remove: (n) => (n ? `${n} left, still in the group` : 'a leaver still in the group'),
-  missing: (n) => (n ? `${n} missing from the group` : 'a member missing from the group'),
-  rename: (n) => (n ? `${n} looks renamed` : 'a possible rename'),
-  unknown: (n) => (n ? `unknown names in the group (${n})` : 'unknown names in the group'),
-  applicant: () => 'an applicant name not found on Wise Old Man',
+  remove: (n) => (n ? `${n} Left, Still In The Group` : 'A Leaver Still In The Group'),
+  missing: (n) => (n ? `${n} Missing From The Group` : 'A Member Missing From The Group'),
+  rename: (n) => (n ? `${n} Looks Renamed` : 'A Possible Rename'),
+  unknown: (n) => (n ? `Unknown Names In The Group (${n})` : 'Unknown Names In The Group'),
+  applicant: () => 'An Applicant Name Not Found On Wise Old Man',
 };
 
 function countWom(state) {
@@ -297,7 +297,7 @@ function countWom(state) {
   for (const c of cases) {
     if (!isObj(c) || typeof c.key !== 'string') continue;
     const names = listNames(c.rsns || c.settle);
-    const fn = WOM_LABEL[c.kind] || (() => 'a sync case');
+    const fn = WOM_LABEL[c.kind] || (() => 'A Sync Case');
     items.push({ at: Number.isFinite(sent[c.key]) ? sent[c.key] : null, label: fn(names) });
   }
   return { items };
@@ -324,7 +324,7 @@ function countModmail(oldState, { nameFor }, engineState) {
     const who = cleanName(nameFor(userId));
     items.push({
       at: Number.isFinite(conv.openedAt) ? conv.openedAt : idTime(conv.threadId),
-      label: who ? `Modmail with ${who}` : 'A modmail',
+      label: who ? `Modmail With ${who}` : 'A Modmail',
       threadId: typeof conv.threadId === 'string' ? conv.threadId : null,
     });
   };
@@ -351,7 +351,7 @@ function rowWho(row, nameFor) {
   return cleanName(row.name) || cleanName(row.rsn) || cleanName(nameFor(row.userId));
 }
 
-const REMINDER_KIND = { na: 'not applied', guest: 'guest check-in' };
+const REMINDER_KIND = { na: 'Not Applied', guest: 'Guest Check-In' };
 
 function countReminders(rows, { nameFor }) {
   if (!isObj(rows) || !Array.isArray(rows.notApplied) || !Array.isArray(rows.guests)) return null;
@@ -361,7 +361,7 @@ function countReminders(rows, { nameFor }) {
       const who = isObj(r) ? rowWho(r, nameFor) : null;
       items.push({
         at: isObj(r) && Number.isFinite(r.since) ? r.since : null,
-        label: `${who || 'a member'} (${REMINDER_KIND[kind]})`,
+        label: `${who || 'A Member'} (${REMINDER_KIND[kind]})`,
       });
     }
   };
@@ -375,7 +375,7 @@ function countGoneQuiet(rows, { nameFor, now }) {
   const items = [];
   for (const r of rows.goneQuiet) {
     if (!isObj(r) || !(Number(r.mark) > 0)) continue; // not past a quiet mark
-    const who = rowWho(r, nameFor) || 'a member';
+    const who = rowWho(r, nameFor) || 'A Member';
     const standing = cleanName(r.standing);
     items.push({
       // `days` quiet as a start time, so the oldest pick (earliest
@@ -563,19 +563,19 @@ function render(rows, { now = Date.now(), guildId = config.guildId } = {}) {
 // count, the oldest case and the wait travel as separate parts so
 // the card can give each its own weight instead of one long line.
 function cardRowFor(row) {
-  if (!row.available) return { name: row.name, count: null, countText: 'Count unavailable', detail: null, waitText: null };
-  if (!row.count) return { name: row.name, count: 0, countText: 'Nothing waiting', detail: null, waitText: null };
+  if (!row.available) return { name: row.name, count: null, countText: 'Count Unavailable', detail: null, waitText: null };
+  if (!row.count) return { name: row.name, count: 0, countText: 'Nothing Waiting', detail: null, waitText: null };
   return {
     name: row.name,
     count: row.count,
-    countText: `${row.count} waiting`,
+    countText: `${row.count} Waiting`,
     detail: row.oldestLabel ? `Oldest: ${row.oldestLabel}` : null,
     waitText: row.waited ? `Waiting ${row.waited}` : null,
   };
 }
 
 function plainLineFor(row) {
-  if (!row.available) return { name: row.name, status: 'unavailable' };
+  if (!row.available) return { name: row.name, status: 'Unavailable' };
   // A plain row (the hub's Mod and Notes and Staff Controls
   // rows): no count at all, only its ready line in the panel's
   // own words.
@@ -584,10 +584,10 @@ function plainLineFor(row) {
   // row takes this shape since the hub's Mod and Notes row went
   // plain, Dec 26, 2026; the shape stays for any surface that
   // is a count by nature.)
-  if (row.standing) return { name: row.name, status: `${row.count} note${row.count === 1 ? '' : 's'} on file` };
-  if (!row.count) return { name: row.name, status: 'Nothing waiting' };
+  if (row.standing) return { name: row.name, status: `${row.count} Note${row.count === 1 ? '' : 's'} On File` };
+  if (!row.count) return { name: row.name, status: 'Nothing Waiting' };
   const oldest = row.oldestLabel ? TEXT.oldest(row.oldestLabel, row.waited) : null;
-  return { name: row.name, status: `${row.count} waiting${oldest ? `. Oldest: ${oldest}` : ''}` };
+  return { name: row.name, status: `${row.count} Waiting${oldest ? `. Oldest: ${oldest}` : ''}` };
 }
 
 // The refreshed stamp both staff cards carry ("4:05 PM"), in

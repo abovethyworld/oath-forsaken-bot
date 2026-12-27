@@ -174,7 +174,7 @@ function buildModel({ queueRows, now }) {
   const queueEntries = [];
   for (const row of orderedRows) {
     if (!row.available) {
-      queueEntries.push({ name: row.name, countText: 'Count unavailable' });
+      queueEntries.push({ name: row.name, countText: 'Count Unavailable' });
       continue;
     }
     if (row.plainText) {
@@ -196,20 +196,20 @@ function buildModel({ queueRows, now }) {
       // that is a count by nature.)
       queueEntries.push({
         name: row.name,
-        countText: `${row.count} note${row.count === 1 ? '' : 's'} on file`,
+        countText: `${row.count} Note${row.count === 1 ? '' : 's'} On File`,
         calm: !row.count,
       });
       continue;
     }
     total += row.count || 0;
     if (!row.count) {
-      queueEntries.push({ name: row.name, countText: 'Nothing waiting', calm: true });
+      queueEntries.push({ name: row.name, countText: 'Nothing Waiting', calm: true });
       continue;
     }
     anyWaiting = true;
     const entry = {
       name: row.name,
-      countText: row.count === 1 ? '1 waiting' : `${row.count} waiting`,
+      countText: row.count === 1 ? '1 Waiting' : `${row.count} Waiting`,
       facts: row.oldestLabel ? `Oldest: ${row.oldestLabel}` : null,
       chip: row.waited ? { text: `Waiting ${row.waited}`, tone: toneForAge(now - row.oldestAt) } : null,
     };
@@ -510,7 +510,7 @@ async function renderCard(model, { now, guildId, fetchCard: get }) {
 // the render catch in doRefresh.
 function renderFallback(model, { now, guildId }) {
   const head = [`## ${TEXT.title}`];
-  if (model.startHere) head.push(`**Start here:** ${model.startHere.text} (${model.startHere.chip})`);
+  if (model.startHere) head.push(`**Start Here:** ${model.startHere.text} (${model.startHere.chip})`);
   const lines = [...head, ''];
   for (const row of model.queueRows || []) {
     const { name, status } = na.plainLineFor(row);

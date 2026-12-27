@@ -2256,11 +2256,11 @@ function sec(name) {
     const descW = panelW.embeds[0].description;
     const rowsW = panelW.components.map((r) => r.toJSON().components);
     ok('womsync panel: cases are numbered in heading order with the existing wording',
-      descW.indexOf('**Left, still in the group**\n**1.** Leaver (Leaver Rsn). Remove from the group by hand.') === 0
+      descW.indexOf('**Left, Still In The Group**\n**1.** Leaver (Leaver Rsn). Remove from the group by hand.') === 0
       && descW.includes('**2.** Marc: add Forma ultima, Hoadraeus to the group.')
       && descW.includes('**3.** Ren: link says Old Name, group says New Name.')
       && descW.includes('**4.** Mystery Name. No member is linked to these; some may be renames.')
-      && descW.indexOf('**In the group, not a member**') < descW.indexOf('**Applied, name not on Wise Old Man**')
+      && descW.indexOf('**In The Group, Not A Member**') < descW.indexOf('**Applied, Name Not On Wise Old Man**')
       && descW.includes('**5.** <@990000000000000299> applied as Newbie.')
       && panelW.embeds[0].color === 0xA31621 && panelW.embeds[0].title === '⛧ WOM Sync Check ⛧'
       && panelW.embeds[0].footer.text.includes("Fixed cases aren't posted again")
@@ -2281,7 +2281,7 @@ function sec(name) {
       && rows2W[1][1].disabled === true && rows2W[1][0].disabled === false
       && page2W.embeds[0].footer.text.includes('Page 2 of 2 (7 total).'));
     ok('womsync panel: empty panel shows the all-clear and no buttons',
-      ws.buildPanelPayload([], 0).embeds[0].description === 'Nothing open. Discord and the Wise Old Man group match.'
+      ws.buildPanelPayload([], 0).embeds[0].description === 'Nothing Open. Discord And The Wise Old Man Group Match.'
       && ws.buildPanelPayload([], 0).components.length === 0);
     const pingW = ws.buildPingPayload({ text: ws.TEXT.missing('Marc', 'Forma ultima') });
     ok('womsync panel: the ping mentions the owner role only',
@@ -2656,7 +2656,7 @@ function sec(name) {
       const afterUnknown = readFixtureW('sync-settled.json');
       ok('womsync buttons: ✅ on the unknown case settles every name in it',
         afterUnknown.rsns.includes('mystery name') && afterUnknown.rsns.includes('other mystery')
-        && panelDescW(panelMsgW()) === 'Nothing open. Discord and the Wise Old Man group match.',
+        && panelDescW(panelMsgW()) === 'Nothing Open. Discord And The Wise Old Man Group Match.',
         JSON.stringify(afterUnknown));
 
       // Rename: settle both the link RSN and the group's new name.
@@ -2686,7 +2686,7 @@ function sec(name) {
       ok('applicant: addApplicantNameCase files a case and returns true',
         (await ws.addApplicantNameCase(fakeClientW, { userId: APP, typed: 'Newbie One', names: ['Newbie One'] })) === true
         && panelDescW(panelMsgW()).includes(`**1.** <@${APP}> applied as Newbie One. Not found on Wise Old Man: Newbie One. Check the spelling with them.`)
-        && panelDescW(panelMsgW()).includes('**Applied, name not on Wise Old Man**')
+        && panelDescW(panelMsgW()).includes('**Applied, Name Not On Wise Old Man**')
         && ws.loadState().appCases[APP].names[0] === 'Newbie One');
       const appPings = sentW.slice(sentPre).filter((x) => typeof x.content === 'string' && x.content);
       ok('applicant: a new case pings the owner role once',
@@ -2712,7 +2712,7 @@ function sec(name) {
       await ws.runSweep(fakeClientW);
       ok('applicant: the sweep clears the case when the name resolves on WOM and takes its ping down',
         !ws.loadState().appCases[APP] && deletesW.includes(appPingId)
-        && panelDescW(panelMsgW()) === 'Nothing open. Discord and the Wise Old Man group match.');
+        && panelDescW(panelMsgW()) === 'Nothing Open. Discord And The Wise Old Man Group Match.');
       womM.getStats = async () => { throw new Error('should not be called'); };
       await ws.addApplicantNameCase(fakeClientW, { userId: APP, typed: 'Linked Name', names: ['Linked Name'] });
       writeFixtureW('rsn-links.json', { [APP]: { rsns: ['linked name'] } });

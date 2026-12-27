@@ -5229,7 +5229,7 @@ def _hub_lead_band(draw, x, y, w):
     f_b = _sans(HUB_ROW, True)
     draw.text((x + 20, y + 10), "START HERE", font=f_b, fill=LEAD_TX)
     sx = x + 20 + draw.textlength("START HERE", font=f_b)
-    draw.text((sx, y + 10), "  \u00b7  Longest wait on the card", font=_sans(HUB_ROW), fill=LEAD_TX)
+    draw.text((sx, y + 10), "  \u00b7  Longest Wait On The Card", font=_sans(HUB_ROW), fill=LEAD_TX)
 
 
 def _hub_entry(draw, x, y, w, e, lines, img=None):

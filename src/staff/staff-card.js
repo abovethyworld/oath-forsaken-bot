@@ -23,13 +23,13 @@ const { DAY_MS, HOUR_MS, fmtDayLong } = require('../utils');
 
 function fmtWaited(ms) {
   if (!Number.isFinite(ms) || ms < 0) return null;
-  if (ms < HOUR_MS) return 'under an hour';
+  if (ms < HOUR_MS) return 'Under An Hour';
   if (ms < DAY_MS) {
     const h = Math.floor(ms / HOUR_MS);
-    return `${h} hour${h === 1 ? '' : 's'}`;
+    return `${h} Hour${h === 1 ? '' : 's'}`;
   }
   const d = Math.floor(ms / DAY_MS);
-  return `${d} day${d === 1 ? '' : 's'}`;
+  return `${d} Day${d === 1 ? '' : 's'}`;
 }
 
 // fmtDayLong (the calendar-day long form) lives in utils and is
@@ -87,7 +87,7 @@ function contactedNote(contacted, kind, userId) {
   const rec = contacted && typeof contacted === 'object' ? contacted[`${kind}:${userId}`] : null;
   if (!rec || !Number.isFinite(rec.at)) return null;
   const day = longDay(rec.at);
-  return day ? `contacted ${day}` : null;
+  return day ? `Contacted ${day}` : null;
 }
 
 // --- Reminders ---------------------------------------------------------------
@@ -129,7 +129,7 @@ function reminderCard(rows, contacted, now, page = 0) {
   const guestEntries = slice.filter((e) => e.kind === 'guest').map(({ r, num }) => {
     const bits = [];
     const since = longDay(r.since);
-    if (since) bits.push(`Guest since ${since}`);
+    if (since) bits.push(`Guest Since ${since}`);
     const note = contactedNote(contacted, 'guest', r.userId);
     if (note) bits.push(note);
     return {
@@ -139,22 +139,22 @@ function reminderCard(rows, contacted, now, page = 0) {
     };
   });
   const groups = [];
-  if (naEntries.length) groups.push({ label: 'Not applied yet', entries: naEntries });
-  if (guestEntries.length) groups.push({ label: 'Guests to check in with', entries: guestEntries });
+  if (naEntries.length) groups.push({ label: 'Not Applied Yet', entries: naEntries });
+  if (guestEntries.length) groups.push({ label: 'Guests To Check In With', entries: guestEntries });
   const parts = [];
   const applied = naAll.length;
   const guests = guestAll.length;
-  if (applied) parts.push(`${applied} not applied`);
-  if (guests) parts.push(`${guests} guest${guests === 1 ? '' : 's'} to check in with`);
+  if (applied) parts.push(`${applied} Not Applied`);
+  if (guests) parts.push(`${guests} Guest${guests === 1 ? '' : 's'} To Check In With`);
   return {
     title: 'Reminders',
     verdict: parts.length
       ? `${parts.join(', ')}.${totalPages > 1 ? ` Page ${p + 1} of ${totalPages}.` : ''}`
-      : 'Nothing waiting on reminders.',
+      : 'Nothing Waiting On Reminders.',
     sections: [groups.length
       ? { title: 'Reminders', groups }
-      : { title: 'Reminders', calm: 'Nothing waiting on reminders.' }],
-    refreshedText: 'Reminders panel',
+      : { title: 'Reminders', calm: 'Nothing Waiting On Reminders.' }],
+    refreshedText: 'Reminders Panel',
     // An empty card carries no named-buttons footer (Dec 24,
     // 2026, the quiet card's sibling rule): there are no people
     // above for buttons to match. The calm line says the whole
@@ -178,24 +178,24 @@ function goneQuietCard(rows, contacted, now, page = 0) {
   const quietEntries = slice.map((r) => {
     const bits = [];
     if (r.standing) bits.push(r.standing);
-    bits.push(r.lastActive ? `last active ${fmtDayLong(r.lastActive)}` : 'never active');
+    bits.push(r.lastActive ? `Last Active ${fmtDayLong(r.lastActive)}` : 'Never Active');
     const note = contactedNote(contacted, 'gq', r.userId);
     if (note) bits.push(note);
     return {
       name: cleanWho(r.name, r.rsns || r.rsn),
       facts: bits.join(', '),
-      chip: { text: `${r.days} days quiet`, tone: toneForAge((r.days || 0) * DAY_MS) },
+      chip: { text: `${r.days} Days Quiet`, tone: toneForAge((r.days || 0) * DAY_MS) },
     };
   });
   return {
     title: 'Gone Quiet',
     verdict: quietAll.length
-      ? `${quietAll.length} gone quiet.${totalPages > 1 ? ` Page ${p + 1} of ${totalPages}.` : ''}`
-      : 'Nobody is on the quiet list.',
+      ? `${quietAll.length} Gone Quiet.${totalPages > 1 ? ` Page ${p + 1} of ${totalPages}.` : ''}`
+      : 'Nobody Is On The Quiet List.',
     sections: [quietEntries.length
-      ? { title: 'Gone Quiet', groups: [{ label: 'Gone quiet', entries: quietEntries }] }
-      : { title: 'Gone Quiet', calm: 'Nobody is on the quiet list.' }],
-    refreshedText: 'Gone Quiet panel',
+      ? { title: 'Gone Quiet', groups: [{ label: 'Gone Quiet', entries: quietEntries }] }
+      : { title: 'Gone Quiet', calm: 'Nobody Is On The Quiet List.' }],
+    refreshedText: 'Gone Quiet Panel',
     // An empty card carries no named-buttons footer (Dec 24,
     // 2026, owner correction): there are no people above for
     // buttons to match. The calm line says the whole state.
@@ -246,14 +246,14 @@ function womCard(cases, page, perPage, sent, now, headings) {
     if (!(headings || []).some(([k]) => k === kind)) groups.push({ label: kind, entries });
   }
   const verdict = list.length
-    ? `${list.length} case${list.length === 1 ? '' : 's'} open.${pages > 1 ? ` Page ${pg + 1} of ${pages}.` : ''}`
-    : 'Nothing open. Discord and the Wise Old Man group match.';
+    ? `${list.length} Case${list.length === 1 ? '' : 's'} Open.${pages > 1 ? ` Page ${pg + 1} of ${pages}.` : ''}`
+    : 'Nothing Open. Discord And The Wise Old Man Group Match.';
   return {
     title: 'WOM Sync Check',
     verdict,
     sections: [groups.length
       ? { title: 'WOM Sync', groups }
-      : { title: 'WOM Sync', calm: 'Nothing open. Discord and the Wise Old Man group match.' }],
+      : { title: 'WOM Sync', calm: 'Nothing Open. Discord And The Wise Old Man Group Match.' }],
     refreshedText: 'WOM Sync panel',
     footer: 'The numbered buttons match the numbered cases.',
   };
