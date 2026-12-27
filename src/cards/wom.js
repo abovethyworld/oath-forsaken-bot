@@ -399,10 +399,9 @@ function kcStandings(metric) {
 // Clan standings for one skill (or overall) by XP, members only:
 // [{ name, xp }] with name in cache-key (lowercase) form, counted
 // over the same member claims as kcStandings. This is the door
-// the skills cards' ranks read through; showoff.js still carries
-// its own local copy over the whole cache population, named in
-// the Dec 27, 2026 follow-up report as the one line that lane
-// has to repoint here.
+// the skills cards' ranks read through; showoff.js read it from
+// here once both Dec 27, 2026 branches stood (the repoint landed
+// in that chain), so the count has one home.
 function skillStandings(skillKey) {
   const members = memberStandsKeys();
   if (!members) return [];
