@@ -14,6 +14,7 @@ process.env.REMINDERS_EXCLUDE_USER_IDS = '100000000000000002';
 const {
   pingPersonResolved,
   remainingPingPeople,
+  mergePingPeople,
   buildPingPostContent,
   parsePingPost,
   parseBarePingPost,
@@ -117,6 +118,19 @@ check('remaining: a mixed post keeps only the unresolved people', () => {
     buildPingPostContent(record, remaining, '<@100000000000000001>'),
     '<@100000000000000001> Gone quiet: B (Guest, 30 days quiet)',
   );
+});
+
+check('merge: one entry per person, first-announced order, the newest announcement standing', () => {
+  const a3 = { kind: 'na', userId: 'a', stage: 3, spell: null, text: 'A (not applied, day 3)' };
+  const a7 = { kind: 'na', userId: 'a', stage: 7, spell: null, text: 'A (not applied, day 7)' };
+  const b1 = { kind: 'na', userId: 'b', stage: 1, spell: null, text: 'B (not applied, day 1)' };
+  assert.deepStrictEqual(mergePingPeople([[a3], [b1, a7]]), [a7, b1]);
+  assert.deepStrictEqual(mergePingPeople([]), []);
+  assert.deepStrictEqual(mergePingPeople([[a3]]), [a3]);
+  // Kinds never fold into each other: the same id as a guest is
+  // a different entry from the same id as not applied.
+  const g3 = { kind: 'guest', userId: 'a', stage: 3, spell: null, text: 'A (guest check-in, day 3)' };
+  assert.deepStrictEqual(mergePingPeople([[a3], [g3]]), [a3, g3]);
 });
 
 check('content: the stage lead rebuilds in the sent shape', () => {
@@ -373,6 +387,120 @@ acheck('reconcile: an adopted bare post left naming nobody is deleted', async ()
   await reconcilePingPosts({ state, rows: bareRows, thread: fakeThread({ bare1: post }), gqThread: null });
   assert.strictEqual(post.deleted, true);
   assert.deepStrictEqual(state.pings, []);
+});
+
+acheck('reconcile: two standing posts in one thread fold into the newest, naming everyone still waiting', async () => {
+  const older = fakeMessage('p1', `<@${OWNER}> New reminders: Azarias (not applied, day 3)`);
+  const newer = fakeMessage('p2', `<@${OWNER}> New reminders: Grub (not applied, day 7)`);
+  const state = {
+    pings: [
+      { id: 'p1', thread: 'reminders', people: [{ kind: 'na', userId: '524395832670158866', stage: 3, spell: null, text: 'Azarias (not applied, day 3)' }] },
+      { id: 'p2', thread: 'reminders', people: [{ kind: 'na', userId: '185878764427673600', stage: 7, spell: null, text: 'Grub (not applied, day 7)' }] },
+    ],
+    contacted: {},
+  };
+  await reconcilePingPosts({ state, rows: bareRows, thread: fakeThread({ p1: older, p2: newer }), gqThread: null });
+  assert.strictEqual(older.deleted, true, 'the older post comes down once the survivor carries its names');
+  assert.strictEqual(newer.deleted, false);
+  assert.ok(newer.edited, 'the survivor is edited to the merged lines');
+  assert.strictEqual(newer.edited.content, `<@${OWNER}> New reminders: Azarias (not applied, day 3) • Grub (not applied, day 7)`);
+  assert.strictEqual(state.pings.length, 1, 'one record stands for the thread');
+  assert.strictEqual(state.pings[0].id, 'p2');
+  assert.deepStrictEqual(state.pings[0].people.map((p) => p.userId), ['524395832670158866', '185878764427673600']);
+});
+
+acheck('reconcile: a fold drops a handled person and the emptied older post still comes down', async () => {
+  const older = fakeMessage('p1', `<@${OWNER}> New reminders: Azarias (not applied, day 3)`);
+  const newer = fakeMessage('p2', `<@${OWNER}> New reminders: Grub (not applied, day 7)`);
+  const state = {
+    pings: [
+      { id: 'p1', thread: 'reminders', people: [{ kind: 'na', userId: '524395832670158866', stage: 3, spell: null, text: 'Azarias (not applied, day 3)' }] },
+      { id: 'p2', thread: 'reminders', people: [{ kind: 'na', userId: '185878764427673600', stage: 7, spell: null, text: 'Grub (not applied, day 7)' }] },
+    ],
+    contacted: recordContact({}, 'na', '185878764427673600', 7, 1000),
+  };
+  await reconcilePingPosts({ state, rows: bareRows, thread: fakeThread({ p1: older, p2: newer }), gqThread: null });
+  assert.strictEqual(older.deleted, true);
+  assert.ok(newer.edited);
+  assert.strictEqual(newer.edited.content, `<@${OWNER}> New reminders: Azarias (not applied, day 3)`,
+    'the survivor names only the person still waiting');
+  assert.strictEqual(state.pings.length, 1);
+  assert.deepStrictEqual(state.pings[0].people.map((p) => p.userId), ['524395832670158866']);
+});
+
+acheck('reconcile: a person announced on two posts stands once on the survivor, at the newer stage', async () => {
+  const older = fakeMessage('p1', `<@${OWNER}> New reminders: Grub (not applied, day 3)`);
+  const newer = fakeMessage('p2', `<@${OWNER}> New reminders: Grub (not applied, day 7)`);
+  const state = {
+    pings: [
+      { id: 'p1', thread: 'reminders', people: [{ kind: 'na', userId: '185878764427673600', stage: 3, spell: null, text: 'Grub (not applied, day 3)' }] },
+      { id: 'p2', thread: 'reminders', people: [{ kind: 'na', userId: '185878764427673600', stage: 7, spell: null, text: 'Grub (not applied, day 7)' }] },
+    ],
+    contacted: {},
+  };
+  await reconcilePingPosts({ state, rows: bareRows, thread: fakeThread({ p1: older, p2: newer }), gqThread: null });
+  assert.strictEqual(older.deleted, true);
+  assert.strictEqual(newer.edited, null, 'the survivor already prints the merged line: no edit');
+  assert.strictEqual(state.pings.length, 1);
+  assert.deepStrictEqual(state.pings[0].people, [
+    { kind: 'na', userId: '185878764427673600', stage: 7, spell: null, text: 'Grub (not applied, day 7)' },
+  ]);
+});
+
+acheck('reconcile: the two threads fold separately', async () => {
+  const g1 = fakeMessage('g1', `<@${OWNER}> Gone quiet: A (Member, 30 days quiet)`);
+  const g2 = fakeMessage('g2', `<@${OWNER}> Gone quiet: B (Member, 30 days quiet)`);
+  const r1 = fakeMessage('r1', `<@${OWNER}> New reminders: Azarias (not applied, day 3)`);
+  const rows = rowsWith({
+    na: [{ userId: '524395832670158866', name: 'Azarias', rsn: null, rsns: null, stage: 3 }],
+    gq: [gqRow('u1', 30, 'l:x'), gqRow('u2', 30, 'l:x')],
+  });
+  const state = {
+    pings: [
+      { id: 'g1', thread: 'gq', people: [{ kind: 'gq', userId: 'u1', stage: 30, spell: 'l:x', text: 'A (Member, 30 days quiet)' }] },
+      { id: 'r1', thread: 'reminders', people: [{ kind: 'na', userId: '524395832670158866', stage: 3, spell: null, text: 'Azarias (not applied, day 3)' }] },
+      { id: 'g2', thread: 'gq', people: [{ kind: 'gq', userId: 'u2', stage: 30, spell: 'l:x', text: 'B (Member, 30 days quiet)' }] },
+    ],
+    contacted: {},
+  };
+  await reconcilePingPosts({ state, rows, thread: fakeThread({ r1 }), gqThread: fakeThread({ g1, g2 }) });
+  assert.strictEqual(g1.deleted, true);
+  assert.ok(g2.edited);
+  assert.strictEqual(g2.edited.content, `<@${OWNER}> Gone quiet: A (Member, 30 days quiet) • B (Member, 30 days quiet)`);
+  assert.strictEqual(r1.deleted, false, 'the reminders post is untouched by the quiet fold');
+  assert.strictEqual(r1.edited, null);
+  assert.strictEqual(state.pings.length, 2, 'one record per thread');
+});
+
+acheck('reconcile: every post in a thread proven gone with people still waiting sends the announcement fresh', async () => {
+  const sent = [];
+  const thread = {
+    client: { user: { id: 'b1' } },
+    messages: {
+      fetch: async (arg) => {
+        if (arg && typeof arg === 'object') return new Map();
+        const err = new Error('Unknown Message'); err.code = 10008; throw err;
+      },
+    },
+    send: async (payload) => { sent.push(payload); return { id: 'fresh1' }; },
+  };
+  const state = {
+    pings: [
+      {
+        id: 'gone1', thread: 'reminders',
+        people: [
+          { kind: 'na', userId: '524395832670158866', stage: 3, spell: null, text: 'Azarias (not applied, day 3)' },
+          { kind: 'na', userId: '185878764427673600', stage: 7, spell: null, text: 'Grub (not applied, day 7)' },
+        ],
+      },
+    ],
+    contacted: recordContact({}, 'na', '524395832670158866', 3, 1000),
+  };
+  await reconcilePingPosts({ state, rows: bareRows, thread, gqThread: null });
+  assert.strictEqual(sent.length, 1, 'the lost announcement is sent again');
+  assert.strictEqual(sent[0].content, `<@${OWNER}> New reminders: Grub (not applied, day 7)`,
+    'the fresh post names only the person still waiting');
+  assert.deepStrictEqual(state.pings.map((r) => r.id), ['fresh1'], 'the fresh post is the thread\'s one record');
 });
 
 acheck('reconcile: a recorded bare post with nobody handled stands untouched', async () => {
