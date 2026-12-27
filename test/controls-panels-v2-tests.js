@@ -57,7 +57,7 @@ function rowIds(containerJson) {
     .flatMap((row) => row.components.map((b) => [b.custom_id, b.label]));
 }
 
-test('Staff Controls card payload: picture in the gallery slot, divider, the eight buttons in order', () => {
+test('Staff Controls card payload: picture in the gallery slot, divider, the seven buttons in order', () => {
   const files = [{ name: 'staff-controls.png' }];
   const payload = staffControls.buildPayload(files, staffControls.buildButtons());
   assert.strictEqual(payload.files, files, 'the card picture rides as the file');
@@ -67,7 +67,7 @@ test('Staff Controls card payload: picture in the gallery slot, divider, the eig
   assert.strictEqual(gallery.items[0].media.url, 'attachment://staff-controls.png');
   assert.strictEqual(c.components[1].type, 14, 'a divider under the picture');
   assert.deepStrictEqual(rowIds(c), [
-    ['sctl:pool', 'Reload bounties'], ['stafflink:open', 'Link an RSN'],
+    ['sctl:pool', 'Reload bounties'],
     ['sctl:calendar', 'Calendar sync'], ['sctl:notes', 'Notes'],
     ['sctl:comproster', 'Comp roster'], ['sctl:forceunlink', 'Force unlink'],
     ['m360:open', 'Member 360'], ['sctl:transcripts', 'Find a transcript'],
@@ -83,7 +83,7 @@ test('Staff Controls text fallback: every word of the embed stands as container 
   const embed = staffControls.buildEmbed().toJSON();
   assert.strictEqual(text.content, `## ${embed.title}\n\n${embed.description}`, 'the words are the embed words, unchanged');
   assert.strictEqual(c.components[1].type, 14, 'a divider under the words');
-  assert.strictEqual(rowIds(c).length, 8, 'the eight buttons still stand');
+  assert.strictEqual(rowIds(c).length, 7, 'the seven buttons still stand');
 });
 
 test('Owner Controls card payload: picture in the gallery slot, divider, the ten buttons in order', () => {

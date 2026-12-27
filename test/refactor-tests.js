@@ -314,7 +314,7 @@ console.log('\nrun async tests...');
   test('staff-controls: embed carries the title and a line per button', () => {
     const embed = staffControls.buildEmbed().toJSON();
     assert.strictEqual(embed.title, staffControls.TEXT.title);
-    for (const label of ['Reload bounties', 'Link an RSN', 'Calendar sync', 'Notes']) {
+    for (const label of ['Reload bounties', 'Calendar sync', 'Notes']) {
       assert.ok(embed.description.includes(label), `embed mentions ${label}`);
     }
     // The Dec 11, 2026 dumb-message audit cut the Calendar sync line
@@ -325,11 +325,11 @@ console.log('\nrun async tests...');
     assert.ok(!embed.description.includes('Only you can see'), 'intro line cut (audit, Dec 11, 2026)');
   });
 
-  test('staff-controls: eight buttons in two rows (pool sync, Link an RSN, calendar sync, notes, then comp roster + force unlink added Dec 14, 2026 when their slash commands were removed, Member 360, and Find a transcript added Dec 21, 2026 with BOT-6); the owner jobs moved out, modmail has its own channel, bounty posting moved to Owner Controls Dec 11, 2026, calendar sync moved here the same day, the notes button tool added the same day (Staff Controls only)', () => {
+  test('staff-controls: seven buttons in two rows (pool sync, calendar sync, notes, then comp roster + force unlink added Dec 14, 2026 when their slash commands were removed, Member 360, and Find a transcript added Dec 21, 2026 with BOT-6; the Link an RSN button came off Dec 26, 2026 at the owner\'s word, its staff-link flow stands untouched); the owner jobs moved out, modmail has its own channel, bounty posting moved to Owner Controls Dec 11, 2026, calendar sync moved here the same day, the notes button tool added the same day (Staff Controls only)', () => {
     const rows = staffControls.buildButtons().map((r) => r.toJSON());
     assert.strictEqual(rows.length, 2);
     const ids = rows.flatMap((r) => r.components.map((c) => c.custom_id));
-    assert.deepStrictEqual(ids, ['sctl:pool', 'stafflink:open', 'sctl:calendar', 'sctl:notes', 'sctl:comproster', 'sctl:forceunlink', 'm360:open', 'sctl:transcripts']);
+    assert.deepStrictEqual(ids, ['sctl:pool', 'sctl:calendar', 'sctl:notes', 'sctl:comproster', 'sctl:forceunlink', 'm360:open', 'sctl:transcripts']);
   });
 
   await atest('staff-controls: resolveThread returns the stored thread', async () => {

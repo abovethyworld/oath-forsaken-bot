@@ -437,7 +437,7 @@ matching their printed lines back to the live rows.
 
 ### 11. Staff surfaces
 Panels: Staff Controls (`src/staff/staff-controls.js`, panel record
-`staff-controls-panel`: bounty reload, RSN link,
+`staff-controls-panel`: bounty reload,
 calendar sync, notes, comp roster, force unlink, Member 360,
 transcript finder), Owner Controls (`src/staff/owner-controls.js`, panel
 record `owner-controls-panel`, +
@@ -500,7 +500,8 @@ two cards' visible view (handled names are out of both). Also: /note and `src/st
 Reminders), `src/staff/role-watch.js` (watches hand role moves and lines
 the membership record up behind them), `src/staff/staff-card.js` (shared
 card shaping for the staff thread panels), and `src/staff/staff-link.js`
-(the staff RSN link flow on the Staff Controls panel). The staff reply
+(the staff RSN link flow; its Staff Controls panel button came
+off Dec 26, 2026 at the owner's word, the flow itself stands). The staff reply
 surfaces stand in the new card style (Dec 25, 2026, Surface 8 of the
 card-style run): the Member 360 card and its picker, the RSN Lookup
 standing post (resting and result forms, converted once from the old

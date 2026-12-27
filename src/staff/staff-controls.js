@@ -5,8 +5,12 @@
 // there) holding the one-tap staff jobs:
 //
 //  - Bounty pool sync: bounty-sync.syncBountyPool
-//  - Link an RSN: opens the staff-link flow (stafflink:open, routed to
-//    src/staff/staff-link.js; this module adds only the button)
+//  - Link an RSN stood here until Dec 26, 2026, when the owner
+//    ordered it off ("remove link rsn from staff hub": the hub
+//    itself carries no such button, so this panel's was the one
+//    that came off). The staff-link flow (src/staff/staff-link.js)
+//    stands untouched behind its routing; only this panel's
+//    button and card line were removed.
 //  - Calendar sync: event-calendar.syncCalendar
 //  - Notes: opens the staff-notes picker (src/staff/notes.js
 //    openNotesPicker; this module adds only the button). The owner ruled
@@ -44,7 +48,7 @@
 //
 // The new card style (Dec 24, 2026, Surface 2 of the card-style
 // run): the post stands as a Components V2 message. The same card
-// picture sits in a red container; under a divider, the same eight
+// picture sits in a red container; under a divider, the same seven
 // buttons. When the card service is down, the fallback is the same
 // words as container text, never an old-style embed. A pre-style
 // post cannot take the new style by edit (Discord sets the style
@@ -83,7 +87,6 @@ const TEXT = {
   title: '⛧ Staff Controls ⛧',
   lines: [
     'Reload bounties - Pulls the latest contracts from the bounty sheet. Run it after you edit the sheet.',
-    'Link an RSN - Links a RuneScape name to a member\'s Discord. Their active RSN stays the same.',
     'Calendar sync - Re-reads the clan Google Calendar and refreshes the Event Calendar post.',
     'Notes - Add or read staff notes on a member.',
     'Comp roster - Rebuilds the competition roster and sends the current files.',
@@ -93,7 +96,6 @@ const TEXT = {
   ],
   buttons: {
     pool: 'Reload bounties',
-    link: 'Link an RSN',
     calendar: 'Calendar sync',
     notes: 'Notes',
     comproster: 'Comp roster',
@@ -161,7 +163,6 @@ function buildButtons() {
   return [
     new ActionRowBuilder().addComponents(
       btn('sctl:pool', TEXT.buttons.pool, ButtonStyle.Primary),
-      btn('stafflink:open', TEXT.buttons.link, ButtonStyle.Danger),
       btn('sctl:calendar', TEXT.buttons.calendar, ButtonStyle.Primary),
       btn('sctl:notes', TEXT.buttons.notes, ButtonStyle.Primary),
     ),
