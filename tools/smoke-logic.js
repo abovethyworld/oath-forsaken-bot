@@ -2558,9 +2558,13 @@ function sec(name) {
       const ccAfterFirst = readFixtureW('cc-checklist.json');
       ok('womsync: first run finds no thread, creates "WOM Sync" under staff chat and stores its id',
         postedLeave === true && threadCreates === 1 && stateLeave.threadId === 'wom-thread-1');
+      // The header set (Dec 26, 2026): a fresh thread takes its
+      // header post first (the shipped art, a file-only send) and
+      // the panel under it, so the panel stands at index 1.
       ok('womsync: the panel posts in the new thread, never in the CC thread',
-        womSent().length >= 2 && !sentW.some((x) => x.where === ccThreadIdW && panelTitleW(x) === '⛧ WOM Sync Check ⛧')
-        && panelTitleW(womSent()[0]) === '⛧ WOM Sync Check ⛧' && !womSent()[0].embeds && !womSent()[0].content,
+        womSent().length >= 3 && !sentW.some((x) => x.where === ccThreadIdW && panelTitleW(x) === '⛧ WOM Sync Check ⛧')
+        && Array.isArray(womSent()[0].files) && womSent()[0].files.length === 1 && !womSent()[0].content
+        && panelTitleW(womSent()[1]) === '⛧ WOM Sync Check ⛧' && !womSent()[1].embeds && !womSent()[1].content,
         JSON.stringify(womSent().map((x) => x.content || 'panel')));
       ok('womsync: first run deletes the old tracked-less posts from the CC thread, bystanders stay',
         deletesW.includes(oldPostW.id) && deletesW.includes(oldPost2W.id) && !deletesW.includes(bystanderW.id)
