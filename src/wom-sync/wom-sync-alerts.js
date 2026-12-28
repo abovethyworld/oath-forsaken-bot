@@ -87,6 +87,10 @@ const { loadDeparted, saveDeparted, recordDeparture, clearDeparture, womIdsFromL
 const wom = require('../cards/wom');
 const roleWatch = require('../staff/role-watch');
 const ccChecklist = require('../cc-checklist');
+const layouts = require('../layouts');
+
+// The panel's name in the layout store and Menu Forge.
+const SURFACE = 'WOM Sync';
 
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'wom-sync-alerts.json');
 const SNAPSHOT_FILE = path.join(__dirname, '..', '..', 'data', 'plugin-sync', 'roles-snapshot.json');
@@ -1031,7 +1035,9 @@ async function updatePanel(client, state, cases, { force = false } = {}) {
   // so the first pass after the card-style conversion re-renders once.
   const cardFileList = await staffCard.cardFiles('wom-sync.png',
     staffCard.womCard(list, state.page, PER_PAGE, state.sent, Date.now(), HEADINGS));
-  const sig = `${signatureOf(list, state.page)}:${cardFileList ? 'card' : 'text'}:v2`;
+  // The stored layout's version rides the signature too, so an
+  // owner's edit (or its removal) re-renders the panel once.
+  const sig = `${signatureOf(list, state.page)}:${cardFileList ? 'card' : 'text'}:v2${layouts.sigPart(SURFACE)}`;
   let action = 'silent';
   try {
     let msg = null;
@@ -1047,7 +1053,10 @@ async function updatePanel(client, state, cases, { force = false } = {}) {
       msg = res.value;
     }
     const built = buildPanelPayload(list, state.page);
-    const payload = buildPayload(cardFileList, built);
+    // The owner's stored layout (src/layouts) posts in place of the
+    // built-in frame when one stands and passes the payload check;
+    // the per-case and paging rows stay live.
+    const payload = layouts.applyPanelLayout(SURFACE, buildPayload(cardFileList, built), { liveRows: ['womsync:'] });
     if (!msg) {
       const posted = await channel.send(payload);
       state.messageId = posted.id;

@@ -17,6 +17,7 @@ const {
 const crypto = require('node:crypto');
 const store = require('../store');
 const { ZAMORAK_RED, clampDesc, isStaff } = require('../utils');
+const layouts = require('../layouts');
 
 // Roster roles members can sign up for (OSRS group content)
 const ROSTER_ROLES = ['Tank', 'DPS', 'Learner'];
@@ -87,12 +88,21 @@ function rosterPayload(eventName, roster, rosterId) {
     .setContent([`## ${j.title}`, j.description].join('\n\n')));
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(...rosterButtons(rosterId));
-  return {
+  const payload = {
     flags: MessageFlags.IsComponentsV2,
     embeds: [],
     components: [container],
     allowedMentions: { parse: [] },
   };
+  // The layout store ("Event Roster Post"). [Count] is the signed-up
+  // total (the footer line's number). The template's per-role lines
+  // reuse one [Count] and one [Member mentions], which cannot hold
+  // each role's own list, so [Member mentions] is not filled. The
+  // post is edited on every tap, so the style is pinned.
+  return layouts.applyLayout('Event Roster Post', payload, {
+    slots: { Event: String(eventName), Count: Object.keys(roster).length, 'Roster ID': String(rosterId) },
+    editsInPlace: true,
+  });
 }
 
 async function postRoster(channel, eventName, eventId) {

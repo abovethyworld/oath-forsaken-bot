@@ -61,6 +61,7 @@ const {
 } = require('discord.js');
 const config = require('../config');
 const store = require('../store');
+const layouts = require('../layouts');
 const activity = require('../cards/activity');
 const { loadLinks, computeOwnerMap } = require('../membership');
 const { isOwner, fmtDayLong } = require('../utils');
@@ -437,12 +438,25 @@ function buildPayload(body, files, rows) {
   }
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(...rows);
-  return {
+  // Layout store: the buttons edit this post in place. The template
+  // routes on the state keys, so [Section] and [Window] are the keys
+  // the custom ids carry. [Count] (three different numbers) and the
+  // per-person row slots are not filled.
+  return layouts.applyLayout('Quiet Roster', {
     flags: MessageFlags.IsComponentsV2,
     files: files || [],
     components: [container],
     allowedMentions: { parse: [] },
-  };
+  }, {
+    editsInPlace: true,
+    slots: {
+      ...(files ? { Picture: 'attachment://quiet-roster.png' } : {}),
+      Section: body.section,
+      Window: body.window,
+      Page: body.page,
+      Pages: body.pages,
+    },
+  });
 }
 
 const DEFAULT_STATE = { section: 'members', window: 'all', page: 1 };

@@ -25,6 +25,7 @@ const {
 } = require('discord.js');
 const { isStaff } = require('../utils');
 const { loadJsonSafe } = require('../store');
+const layouts = require('../layouts');
 const conversations = require('./conversations');
 const modmail = require('./modmail');
 
@@ -192,13 +193,21 @@ async function openFinderPicker(interaction) {
     await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
     return;
   }
+  await interaction.reply(finderPickerPayload());
+}
+
+// The person picker, through the layout store ("Staff Controls —
+// Transcript Finder Picker"). The pick updates this same message
+// with plain content, so the style is pinned.
+function finderPickerPayload() {
   const row = new ActionRowBuilder().addComponents(
     new UserSelectMenuBuilder()
       .setCustomId('tfinder:pick')
       .setPlaceholder('Pick the person')
       .setMaxValues(1),
   );
-  await interaction.reply({ content: 'Whose conversations?', components: [row], ephemeral: true });
+  return layouts.applyLayout('Staff Controls — Transcript Finder Picker',
+    { content: 'Whose conversations?', components: [row], ephemeral: true }, { editsInPlace: true });
 }
 
 async function handleFinderMemberSelect(interaction) {
@@ -264,6 +273,7 @@ module.exports = {
   listLine,
   transcriptFor,
   openFinderPicker,
+  finderPickerPayload,
   handleFinderMemberSelect,
   handleFinderConvSelect,
 };

@@ -240,6 +240,7 @@ const { markerRoleId } = require('./not-in-clan');
 const { getOriginalJoinDate } = require('../join-dates');
 const staffCard = require('../staff/staff-card');
 const panelHeader = require('../staff/panel-header');
+const layouts = require('../layouts');
 
 // The test-account door, read lazily the way needs-attention.js
 // reads it (the conversations engine owns the one read of the
@@ -1511,8 +1512,15 @@ async function updateViewPanel(thread, state, view, rows, contacted) {
   const files = view === 'gq'
     ? await staffCard.cardFiles('gone-quiet.png', staffCard.goneQuietCard(rows, contacted, Date.now(), pg.page))
     : await staffCard.cardFiles('reminders.png', staffCard.reminderCard(rows, contacted, Date.now(), pg.page));
-  const sig = JSON.stringify({ v: STYLE_VERSION, view, page: pg.page, rows, contacted: contacted || {}, card: !!files });
-  const payload = buildPayload(view, files, components, embed);
+  // The stored layout's version rides the signature too, so an
+  // owner's edit (or its removal) re-renders the card once.
+  const surface = view === 'gq' ? 'Gone Quiet' : 'Reminders';
+  const sig = JSON.stringify({ v: STYLE_VERSION, view, page: pg.page, rows, contacted: contacted || {}, card: !!files, ...layouts.sigField(surface) });
+  // The owner's stored layout (src/layouts) posts in place of the
+  // built-in frame when one stands and passes the payload check.
+  // The per-person and paging rows stay live: whatever rows the
+  // layout froze are swapped for this pass's rows.
+  const payload = layouts.applyPanelLayout(surface, buildPayload(view, files, components, embed), { liveRows: ['remind:'] });
   // The header (the header set, Dec 26, 2026): the shared door
   // keeps this view's header post standing pinned above the card
   // before the card is touched. A transient header read skips the

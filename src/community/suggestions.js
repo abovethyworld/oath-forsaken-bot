@@ -18,6 +18,7 @@ const {
 } = require('discord.js');
 const config = require('../config');
 const { ZAMORAK_RED, isStaff, deleteThreadNotification, labelForTextInput } = require('../utils');
+const layouts = require('../layouts');
 const COOLDOWN_MS = 5 * 60 * 1000;
 const cooldowns = new Map();
 
@@ -272,7 +273,13 @@ function eventSuggestPanelEmbed() {
     );
 }
 
+// The layout store ("Event Suggestions Panel"). The template names
+// one [Emoji ID] for three different emojis, so it is not filled.
 function eventSuggestPanelPayload() {
+  return layouts.applyLayout('Event Suggestions Panel', builtEventSuggestPanelPayload());
+}
+
+function builtEventSuggestPanelPayload() {
   return panelPayload(eventSuggestPanelEmbed(), new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('suggest:open:events')
@@ -312,12 +319,23 @@ function suggestionPayload(opts) {
   const atSec = Math.floor(new Date(j.timestamp).getTime() / 1000);
   container.addTextDisplayComponents(new TextDisplayBuilder()
     .setContent(`-# ${foot}${Number.isFinite(atSec) ? ` · <t:${atSec}:f>` : ''}`));
-  return {
+  const payload = {
     flags: MessageFlags.IsComponentsV2,
     embeds: [],
     components: [container],
     allowedMentions: { parse: [] },
   };
+  // The layout store ("Suggestion Post"). The template names the
+  // author ("Suggested by [Member name]"), so an anonymous post stays
+  // built-in: its author is never put in a frame.
+  if (opts.anon) return payload;
+  const slots = {
+    'Suggestion title': j.title,
+    'Suggestion details': j.description,
+    'Member name': String(opts.displayName),
+  };
+  if (Number.isFinite(atSec)) slots.Date = atSec;
+  return layouts.applyLayout('Suggestion Post', payload, { slots });
 }
 
 module.exports = { handleSuggestButton, handleSuggestModal, suggestPanelPayload, eventSuggestPanelPayload, suggestionPayload, suggestionEmbed, suggestPanelEmbed, eventSuggestPanelEmbed, anonLogChannelId };

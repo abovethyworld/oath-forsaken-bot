@@ -250,6 +250,7 @@ async function resolveMember(guild, userId) {
 // callers. A corrupt links file quarantines and alerts there
 // instead of reading as "nobody is linked".
 const rsnLinks = require('./rsn-links');
+const layouts = require('./layouts');
 
 // The test-account door, read lazily the way needs-attention.js
 // reads it (the conversations engine owns the one read of the
@@ -811,7 +812,10 @@ async function refreshChecklist(guild) {
   const totalPages = Math.ceil(data.entries.length / PER_PAGE);
   const page = Math.min(Math.max(0, data.page || 0), Math.max(0, totalPages - 1));
   const files = await staffCard.cardFiles('cc-checklist.png', buildCard(data.entries, page, Date.now()));
-  const payload = buildPayload(data.entries, page, files);
+  // The owner's stored layout (src/layouts) posts in place of the
+  // built-in frame when one stands and passes the payload check;
+  // the per-entry and paging rows stay live.
+  const payload = layouts.applyPanelLayout('CC Rank Checklist', buildPayload(data.entries, page, files), { liveRows: ['cc:'] });
 
   try {
     let pinNew = false;

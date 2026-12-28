@@ -202,6 +202,17 @@ function expectRefused(name, layout, pattern, opts = { editsInPlace: true }) {
   expectRefused('an unfilled slot in a custom id', l, /does not answer/, {});
 }
 {
+  const l = capturedEdit();
+  l.payload.components[0].components[2].components[0].emoji = { name: 'ironman' };
+  expectRefused('a server emoji with no id', l, /emoji is not a usable emoji/);
+  reset();
+  const u = capturedEdit();
+  u.payload.components[0].components[2].components[0].emoji = { name: '⚠️' };
+  layouts.saveLayout('Demo Panel', u);
+  assert.strictEqual(layouts.resolveLayout('Demo Panel', builtPanel(), { editsInPlace: true }).source, 'stored');
+  ok('emoji: a Unicode emoji needs no id');
+}
+{
   // A builder that never crashes the post path: a layout that makes
   // the store itself throw still posts the built-in version.
   reset();

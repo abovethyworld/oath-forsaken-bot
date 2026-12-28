@@ -93,6 +93,7 @@ function getPending(userId) {
 // The shared RSN shape rule (src/membership.js, Dec 15, 2026):
 // underscores and hyphens are legal in RuneScape names.
 const { RSN_SHAPE } = require('../membership');
+const layouts = require('../layouts');
 
 // Parse the username(s) answer the way the approval nickname code
 // does (commas and slashes), deduped case-insensitively, capped at 5.
@@ -185,7 +186,7 @@ const MODE_PICKS = [
   { id: 'hcgim', label: 'Hardcore Group Ironman', emoji: { id: MODE_EMOJIS.hcgim, name: 'hc_group_iron' } },
 ];
 
-function modePickPayload() {
+function buildModePick() {
   const rows = [new ActionRowBuilder(), new ActionRowBuilder()];
   MODE_PICKS.forEach((pick, i) => {
     const btn = new ButtonBuilder()
@@ -201,7 +202,7 @@ function modePickPayload() {
   return { content: 'What kind of iron are you?', components: rows };
 }
 
-function guestKindPayload() {
+function buildGuestKindPick() {
   const rc = config.recruit || {};
   const ironBtn = new ButtonBuilder()
     .setCustomId('apply:pickkind:ironman')
@@ -217,6 +218,17 @@ function guestKindPayload() {
     content: 'What game mode do you play?',
     components: [new ActionRowBuilder().addComponents(ironBtn, mainBtn)],
   };
+}
+
+// The two pick screens as the apply flow shows them: through the
+// layout store (src/layouts). Become a Member (tickets.js) re-points
+// the raw builders' ids and applies its own surfaces. The mode pick
+// can replace the kind pick in place, so both pin the style.
+function modePickPayload() {
+  return layouts.applyLayout('Application — Mode Pick', buildModePick(), { editsInPlace: true });
+}
+function guestKindPayload() {
+  return layouts.applyLayout('Application — Guest Kind Pick', buildGuestKindPick(), { editsInPlace: true });
 }
 
 // The Ironman / Main tap, as 'iron' or 'main'. Member-track types
@@ -340,7 +352,9 @@ async function findPanelPost(channel, authorId) {
 async function postApplicationPanel(channel) {
   try {
     const key = `applications:${channel.id}`;
-    const payload = panelPayload();
+    // The owner's stored layout (src/layouts) posts in place of the
+    // built-in panel when one stands and passes the payload check.
+    const payload = layouts.applyPanelLayout('Apply-Here', panelPayload());
     let existing = null;
     const rec = recordFor(key);
     if (rec && rec.channelId === channel.id && rec.messageId) {
@@ -615,7 +629,50 @@ function reviewButtons(userId, type, bracket) {
   );
 }
 
+// The review card goes out through the layout store (src/layouts,
+// "Application Review Card"), its slots read back off the same
+// embed the built card shows. The pack template's one question
+// line carries every answer line ([Question] the first label,
+// [Answer] its answer and every line after it, so the text reads
+// exactly as the built card's). It pictures an account that meets
+// the age minimum, so an under-age account keeps the built card
+// and its warning. The decision stamp (stampedCardPayload) edits
+// whatever card was posted, stored or built, in its own style.
+function reviewCardSlots(json, userId, type, bracket) {
+  const field = (name) => ((json.fields || []).find((f) => f && f.name === name) || {}).value;
+  const lines = String(json.description || '').split('\n');
+  const slots = {
+    'Member name': String(json.title || '').replace(/^Application - /, ''),
+    'Application type': type,
+    'User ID': String(userId),
+    'Link state': field('Link state'),
+    Bracket: bracket || 'none',
+  };
+  const ageDays = /(\d+) days/.exec(String(field('Account age') || ''));
+  if (ageDays) slots.Count = Number(ageDays[1]);
+  const first = /^\*\*(.+?):\*\* ?([\s\S]*)$/.exec(lines[1] || '');
+  if (first) {
+    slots.Question = first[1];
+    slots.Answer = [first[2], ...lines.slice(2)].join('\n');
+  }
+  const ms = json.timestamp ? new Date(json.timestamp).getTime() : NaN;
+  if (Number.isFinite(ms)) slots.Timestamp = Math.floor(ms / 1000);
+  for (const k of Object.keys(slots)) if (slots[k] === undefined) delete slots[k];
+  return slots;
+}
+
 function reviewCardPayload(embed, userId, type, bracket) {
+  const built = builtReviewCardPayload(embed, userId, type, bracket);
+  const json = embed.toJSON();
+  if (String(((json.fields || []).find((f) => f && f.name === 'Account age') || {}).value || '').startsWith('⚠️')) return built;
+  return layouts.applyLayout('Application Review Card', built, {
+    // Stamped in place on the decision.
+    editsInPlace: true,
+    slots: reviewCardSlots(json, userId, type, bracket),
+  });
+}
+
+function builtReviewCardPayload(embed, userId, type, bracket) {
   const json = embed.toJSON();
   const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${json.title}`));
@@ -1587,6 +1644,8 @@ module.exports = {
   linkStateFieldText,
   modePickPayload,
   guestKindPayload,
+  buildModePick,
+  buildGuestKindPick,
   recordBadgeFor,
   gameModeOf,
   buildFormModal,

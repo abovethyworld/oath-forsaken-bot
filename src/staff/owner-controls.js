@@ -72,6 +72,8 @@ const { atomicWrite } = require('../store');
 const { ZAMORAK_RED, fetchChannelById, isOwner, safeFetch, safeFetchResult, deleteThreadNotification, labelForTextInput, fetchStoredThread } = require('../utils');
 const staffCard = require('./staff-card');
 
+const layouts = require('../layouts');
+
 const TAG = '[owner-controls]';
 const THREAD_NAME = 'Owner Controls';
 const HOUSE_RED = 0xA31621; // the hub's frame red (Surface 1)
@@ -362,7 +364,9 @@ async function doRefresh(guild) {
       lines: TEXT.lines,
       groups: TEXT.groups,
     }));
-    const posted = await editOrPost(thread, state, buildPayload(files, components));
+    // The owner's stored layout (src/layouts) posts in place of the
+    // built-in frame when one stands and passes the payload check.
+    const posted = await editOrPost(thread, state, layouts.applyPanelLayout('Owner Controls', buildPayload(files, components)));
     return { ok: true, created: threadCreated || posted };
   } catch (err) {
     console.error(`${TAG} refresh failed:`, err.message);
@@ -535,18 +539,7 @@ async function handleOwnerControlsButton(interaction) {
       await interaction.reply({ content: seniority.holdResultText(tag, hold), ephemeral: true });
       return;
     }
-    await interaction.reply({
-      content: TEXT.holdPick,
-      components: [
-        new ActionRowBuilder().addComponents(
-          new UserSelectMenuBuilder().setCustomId('octl:hold:member').setPlaceholder('Pick a member').setMaxValues(1),
-        ),
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId('octl:hold:list').setLabel(TEXT.holdList).setStyle(ButtonStyle.Secondary),
-        ),
-      ],
-      ephemeral: true,
-    });
+    await interaction.reply(holdPickPayload());
     return;
   }
 
@@ -575,17 +568,68 @@ async function handleOwnerControlsButton(interaction) {
       await interaction.reply({ content: res.ok ? TEXT.panelTextCleared(key) : res.message, ephemeral: true });
       return;
     }
-    await interaction.reply({
-      content: TEXT.panelTextPick,
-      components: [new ActionRowBuilder().addComponents(
-        new StringSelectMenuBuilder()
-          .setCustomId('octl:paneltext:group')
-          .setPlaceholder('Pick a group')
-          .addOptions(panelTextGroups(panelText).map((g) => ({ label: g.label, value: g.id }))),
-      )],
-      ephemeral: true,
-    });
+    await interaction.reply(panelTextGroupPayload(panelTextGroups(panelText)));
   }
+}
+
+// ─── The tap screens' payloads ────────────────────────────────────
+// Each goes out through the layout store (src/layouts) under its
+// Menu Forge surface name; with no stored layout the built payload
+// is returned unchanged. Menus keep their live options either way.
+function holdPickPayload() {
+  return layouts.applyLayout('Owner Controls — Seniority Hold Member Pick', {
+    content: TEXT.holdPick,
+    components: [
+      new ActionRowBuilder().addComponents(
+        new UserSelectMenuBuilder().setCustomId('octl:hold:member').setPlaceholder('Pick a member').setMaxValues(1),
+      ),
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('octl:hold:list').setLabel(TEXT.holdList).setStyle(ButtonStyle.Secondary),
+      ),
+    ],
+    ephemeral: true,
+  });
+}
+
+function holdActionPayload(target, held) {
+  return layouts.applyLayout('Owner Controls — Seniority Hold Action', {
+    content: TEXT.holdNow(target.tag, held),
+    components: [new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`octl:hold:set:${target.id}:1`).setLabel(TEXT.holdDo).setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(`octl:hold:set:${target.id}:0`).setLabel(TEXT.holdUndo).setStyle(ButtonStyle.Secondary),
+    )],
+    ephemeral: true,
+  }, {
+    slots: { 'Member name': String(target.tag), 'Hold state': held ? 'on hold' : 'not on hold', 'Member ID': String(target.id) },
+  });
+}
+
+function panelTextGroupPayload(groups) {
+  return layouts.applyLayout('Owner Controls — Panel Text Group Pick', {
+    content: TEXT.panelTextPick,
+    components: [new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId('octl:paneltext:group')
+        .setPlaceholder('Pick a group')
+        .addOptions(groups.map((g) => ({ label: g.label, value: g.id }))),
+    )],
+    ephemeral: true,
+  });
+}
+
+// [Text key] in the template stands in the menu's options, which
+// are always the live keys of the group.
+function panelTextKeyPayload(group) {
+  return layouts.applyLayout('Owner Controls — Panel Text Key Pick', {
+    content: TEXT.panelTextKeyPick,
+    components: [new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId('octl:paneltext:key')
+        .setPlaceholder('Pick the text')
+        .addOptions(group.keys.slice(0, 25).map((k) => ({ label: k.slice(0, 100), value: k }))),
+    )],
+    ephemeral: true,
+  });
 }
 
 // A hand-built panel (Roles / Rules / Ranks) counts as in place
@@ -612,14 +656,7 @@ async function handleHoldSelect(interaction) {
   if (!target) return;
   const { isHeld } = require('../ranks/seniority');
   const held = isHeld(interaction.guildId, target.id);
-  await interaction.reply({
-    content: TEXT.holdNow(target.tag, held),
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(`octl:hold:set:${target.id}:1`).setLabel(TEXT.holdDo).setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId(`octl:hold:set:${target.id}:0`).setLabel(TEXT.holdUndo).setStyle(ButtonStyle.Secondary),
-    )],
-    ephemeral: true,
-  });
+  await interaction.reply(holdActionPayload(target, held));
 }
 
 // ─── Panel text: group + key picks ────────────────────────────────
@@ -648,16 +685,7 @@ async function handlePanelTextSelect(interaction) {
   if (interaction.customId === 'octl:paneltext:group') {
     const group = panelTextGroups(panelText).find((g) => g.id === interaction.values[0]);
     if (!group) return;
-    await interaction.reply({
-      content: TEXT.panelTextKeyPick,
-      components: [new ActionRowBuilder().addComponents(
-        new StringSelectMenuBuilder()
-          .setCustomId('octl:paneltext:key')
-          .setPlaceholder('Pick the text')
-          .addOptions(group.keys.slice(0, 25).map((k) => ({ label: k.slice(0, 100), value: k }))),
-      )],
-      ephemeral: true,
-    });
+    await interaction.reply(panelTextKeyPayload(group));
     return;
   }
   if (interaction.customId === 'octl:paneltext:key') {
@@ -766,4 +794,8 @@ module.exports = {
   handlePanelTextModal,
   panelTextGroups,
   panelPresent,
+  holdPickPayload,
+  holdActionPayload,
+  panelTextGroupPayload,
+  panelTextKeyPayload,
 };

@@ -18,6 +18,7 @@ const config = require('../config');
 const rsnLinks = require('../rsn-links');
 const staffCard = require('../staff/staff-card');
 const compReader = require('./comp-reader');
+const layouts = require('../layouts');
 
 // The comp data/model layer lives in comp-reader.js; this module
 // keeps the demo UI and re-exports the reader's model functions
@@ -162,18 +163,54 @@ function components(current) {
   )];
 }
 
+// The layout store's "Wrapped Deck", shared by the three decks
+// (this demo, the SOTW demo, the recap). The template's words are
+// the opening slide's post, so only slide 1 takes a stored layout;
+// the later slides carry no words, only the picture and the live
+// buttons. Every button row is live (per-slide paging, guesses,
+// receipts), so the template's rows give way to the deck's own
+// rows (its id prefix and the template's recap: rows). Presses edit
+// the post, so the style is pinned. A slot the template repeats
+// takes the value its first use stands for in the built-in post.
+function deckSlots(model, mentions, n) {
+  const slots = { Slide: n };
+  const c = model && Array.isArray(model.comps) ? model.comps[0] : model;
+  if (!c) return slots;
+  if (c.tookPart != null) slots.Count = c.tookPart;
+  if (c.tier) slots.Tier = String(c.tier);
+  if (c.boss) slots.Boss = String(c.boss);
+  if (c.metric) slots.Metric = String(c.metric);
+  if (c.winner) {
+    slots['Member mention'] = tagFor(c.winner, mentions);
+    slots.RSN = String(c.winner.name);
+  }
+  if (c.scorers && c.scorers[1]) slots.Place = placeWord(c.scorers[1].place);
+  if (c.startsAt) slots.Date = c.startsAt;
+  return slots;
+}
+
+function applyDeckLayout(payload, n, model, mentions, idPrefix) {
+  if (n !== 1 || !payload) return payload;
+  return layouts.applyLayout('Wrapped Deck', payload, {
+    slots: deckSlots(model, mentions || new Map(), n),
+    liveRows: [...new Set(['recap:', idPrefix])],
+    editsInPlace: true,
+  });
+}
+
 async function slideMessagePayload(n) {
   const model = await loadModel();
   if (!model) return null;
   const files = await staffCard.cardFiles('wrapped.png', model.slides[n - 1], '/wrapped-slide');
   if (!files) return null;
   let content = '';
+  let mentions = new Map();
   if (n === 1) {
-    let mentions = new Map();
     try { mentions = mentionMap(rsnLinks.loadLinksSafe()); } catch { mentions = new Map(); }
     content = announcementText(model, mentions);
   }
-  return { content, embeds: [], files, attachments: [], components: components(n), allowedMentions: { parse: [] } };
+  const payload = { content, embeds: [], files, attachments: [], components: components(n), allowedMentions: { parse: [] } };
+  return applyDeckLayout(payload, n, model, mentions, 'wrapped:');
 }
 
 async function handleWrappedButton(interaction) {
@@ -216,5 +253,6 @@ async function handleWrappedButton(interaction) {
 module.exports = {
   COMP_IDS, compModel, buildModel, yourCardModel, placeWord, firstOnBoard,
   mentionMap, announcementText, components, slideMessagePayload,
+  deckSlots, applyDeckLayout,
   handleWrappedButton, _clearCache: () => compReader._clearCache(),
 };

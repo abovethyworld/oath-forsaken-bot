@@ -56,6 +56,10 @@ function emojiOk(emoji) {
   if (emoji === undefined || emoji === null) return true;
   if (!isObj(emoji)) return false;
   if (emoji.id !== undefined && emoji.id !== null && !/^\d{5,25}$/.test(String(emoji.id))) return false;
+  // A server emoji is sent by id; a bare word name with no id is a
+  // custom emoji Discord cannot resolve, and it rejects the send.
+  // Only a real Unicode emoji may stand without an id.
+  if (!emoji.id && (typeof emoji.name !== 'string' || /^[\w~-]+$/.test(emoji.name))) return false;
   return Boolean(emoji.id || emoji.name);
 }
 

@@ -23,6 +23,26 @@ const { loadGroupNames, RSN_SHAPE } = require('../membership');
 const config = require('../config');
 const fs = require('fs');
 const path = require('path');
+const layouts = require('../layouts');
+
+// Layout store surfaces (the owner's stored versions of these frames,
+// src/layouts). Each name is the templates pack's, minus " (template)".
+// With no stored layout every builder below posts exactly as built.
+const LAYOUT = {
+  kc: 'Cards — /kc Answer Frame',
+  clog: 'Cards — /clog Answer Frame',
+  hub: 'Cards — /profile Answer Frame',
+  skills: 'Cards — /skills Answer Frame',
+  total: 'Cards — /total Answer Frame',
+  leaderboard: 'Cards — /leaderboard Answer Frame',
+  dry: 'Cards — /dry Answer Frame',
+  dryList: 'Cards — /dry List Answer Frame',
+  gains: 'Cards — /gains Answer Frame',
+  cardDown: 'Cards — Card-Down Fallback',
+  cardDownPlain: 'Cards — Card Service Down Plain Reply',
+  profileDown: 'Cards — /profile Card-Down Fallback',
+  compare: 'Cards — /compare Answer Frame',
+};
 
 const RSN_RE = RSN_SHAPE;
 
@@ -920,10 +940,10 @@ async function kcPayload(activity, rsn, userId) {
     };
     const line = updatedLineFor(rsn);
     if (line) base.content = line;
-    return withRefreshButton(withProfileButton(base, 'pvm', activity, rsn),
-      `refresh:kc:${activity}:${encName(rsn)}`, userId);
+    return cardFrame(LAYOUT.kc, withRefreshButton(withProfileButton(base, 'pvm', activity, rsn),
+      `refresh:kc:${activity}:${encName(rsn)}`, userId), { Activity: activity, RSN: encName(rsn) });
   }
-  return cardDownEmbed({
+  return cardDownFrame({
     title: `${rsn}: ${entry.name}`,
     lines: [
       ...(body.entries || []).map((e) => `**${e.label}:** ${e.value}`),
@@ -1031,10 +1051,10 @@ async function dryPayload(activity, rsn, userId) {
     };
     const line = updatedLineFor(rsn);
     if (line) base.content = line;
-    return withRefreshButton(withProfileButton(base, 'dry', activity, rsn),
-      `refresh:dry:${activity}:${encName(rsn)}`, userId);
+    return cardFrame(LAYOUT.dry, withRefreshButton(withProfileButton(base, 'dry', activity, rsn),
+      `refresh:dry:${activity}:${encName(rsn)}`, userId), { Activity: activity, RSN: encName(rsn) });
   }
-  return cardDownEmbed({
+  return cardDownFrame({
     title: `${rsn}: ${entry.name} luck`,
     lines: [
       `**Kill count:** ${Number(kc).toLocaleString('en-US')}`,
@@ -1105,7 +1125,7 @@ async function dryCluesAllPayload(rsn, userId) {
       components: [bridgeRow('clues', 'all', rsn)],
     }, 'dry', 'clue:all', rsn);
   }
-  return CARD_DOWN;
+  return cardDownPlain();
 }
 
 // !dry on a name alone: the personal driest list.
@@ -1305,7 +1325,7 @@ async function dryListPayload(rsn, userId, view = 'uniques', cat = 'all') {
       kc: e.kc || null,
     })),
   });
-  if (!card) return CARD_DOWN;
+  if (!card) return cardDownPlain();
   const components = [dryViewRow(view, rsn)];
   if (view === 'full') {
     components.push(dryCatRow(cat, rsn, new Set(units.map((u) => u.tab))));
@@ -1314,10 +1334,10 @@ async function dryListPayload(rsn, userId, view = 'uniques', cat = 'all') {
   if (pick) components.push(pick);
   components.push(new ActionRowBuilder().addComponents(new ButtonBuilder()
     .setCustomId(`prof:dry:list:${encName(rsn)}`).setLabel('Profile').setStyle(ButtonStyle.Secondary)));
-  return {
+  return cardFrame(LAYOUT.dryList, {
     files: [new AttachmentBuilder(card, { name: 'dry-list.png' })],
     components,
-  };
+  }, { RSN: encName(rsn) });
 }
 
 async function handleDryCatButton(interaction) {
@@ -1404,7 +1424,7 @@ async function dryCluePayload(tierKey, rsn, userId) {
       components: [bridgeRow('clues', tierKey, rsn)],
     }, 'dry', `clue:${tierKey}`, rsn);
   }
-  return CARD_DOWN;
+  return cardDownPlain();
 }
 
 async function handleDryCommand(message, args) {
@@ -1491,12 +1511,12 @@ async function gainsPayload(rsn, periodIn, userId) {
     skills: g.skills.slice(0, 5), bosses: g.bosses.slice(0, 5),
   });
   if (card) {
-    return withProfileButton({
+    return cardFrame(LAYOUT.gains, withProfileButton({
       files: [new AttachmentBuilder(card, { name: 'gains.png' })],
       components: [gainsPeriodRow(period, rsn)],
-    }, 'gains', period, rsn);
+    }, 'gains', period, rsn), { RSN: encName(rsn) });
   }
-  return CARD_DOWN;
+  return cardDownPlain();
 }
 
 // Period flip on a posted gains card. Open to everyone like
@@ -1880,7 +1900,7 @@ async function clueSummaryPayload(rsn, userId) {
     rows,
   });
   if (card) return { files: [new AttachmentBuilder(card, { name: 'clues.png' })] };
-  return CARD_DOWN;
+  return cardDownPlain();
 }
 
 async function clogPayload(key, rsn, userId) {
@@ -1889,7 +1909,8 @@ async function clogPayload(key, rsn, userId) {
   if (!key) return { content: 'Add a page name, like `!clog zulrah`, or use `!clog total` for the whole log.' };
   await ensureSynced(rsn);
   if (key === 'clues' || key === 'scrolls') {
-    return withProfileButton(await clueSummaryPayload(rsn, userId), 'clogs', 'clues', rsn);
+    return cardFrame(LAYOUT.clog, withProfileButton(await clueSummaryPayload(rsn, userId), 'clogs', 'clues', rsn),
+      { Page: 'clues', RSN: encName(rsn) });
   }
   if (key === 'total') {
     if (userId) noteUse(userId, 'clog'); // a real lookup fires: start the cooldown
@@ -1921,8 +1942,11 @@ async function clogPayload(key, rsn, userId) {
       rsn, badge: cardBadgeFor(rsn, null), obtained: res.obtained, total: res.total, tabs: res.tabs,
       rank, oneAway: oneAway.slice(0, 8),
     });
-    if (card) return withProfileButton({ files: [new AttachmentBuilder(card, { name: 'clog.png' })] }, 'clogs', 'total', rsn);
-    return cardDownEmbed({
+    if (card) {
+      return cardFrame(LAYOUT.clog, withProfileButton({ files: [new AttachmentBuilder(card, { name: 'clog.png' })] }, 'clogs', 'total', rsn),
+        { Page: 'total', RSN: encName(rsn) });
+    }
+    return cardDownFrame({
       title: `${rsn}: collection log`,
       lines: [
         `**Total:** ${Number(res.obtained).toLocaleString('en-US')} / ${Number(res.total).toLocaleString('en-US')}`
@@ -1967,14 +1991,14 @@ async function clogPayload(key, rsn, userId) {
       const body = kcCardBody(rsn, kcEnt, st, strip, luck, null);
       const combined = await fetchCard('/kc', body);
       if (combined) {
-        return withProfileButton({
+        return cardFrame(LAYOUT.clog, withProfileButton({
           files: [new AttachmentBuilder(combined, { name: 'clog.png' })],
           // The same card !kc posts, so it carries the same
           // Leaderboard swap when it shows a rank.
           components: body.rank
             ? [lbSwapRow(`boss:${key}`, `kc:${key}:${rsn.replace(/ /g, '_')}`)]
             : [],
-        }, 'clogs', key, rsn);
+        }, 'clogs', key, rsn), { Page: key, RSN: encName(rsn) });
       }
     }
   }
@@ -1996,8 +2020,11 @@ async function clogPayload(key, rsn, userId) {
       score: pageScores[d.id] != null ? pageScores[d.id] : null,
     })),
   });
-  if (card) return withProfileButton({ files: [new AttachmentBuilder(card, { name: 'clog.png' })] }, 'clogs', key, rsn);
-  return cardDownEmbed({
+  if (card) {
+    return cardFrame(LAYOUT.clog, withProfileButton({ files: [new AttachmentBuilder(card, { name: 'clog.png' })] }, 'clogs', key, rsn),
+      { Page: key, RSN: encName(rsn) });
+  }
+  return cardDownFrame({
     title: `${rsn}: ${page[1]}`,
     lines: [
       `**Obtained:** ${res.obtained} / ${res.total}`
@@ -2155,6 +2182,41 @@ function cardDownEmbed(fields) {
   } catch {
     return CARD_DOWN;
   }
+}
+
+// The card-down answers through the layout store. cardDownEmbed
+// itself stays exactly as built: the comp hub reads its foot line
+// back, so only this module's own callers take a stored layout.
+function cardDownPlain() {
+  return layouts.applyLayout(LAYOUT.cardDownPlain, CARD_DOWN);
+}
+
+function cardDownFrame(fields) {
+  const built = cardDownEmbed(fields);
+  if (built === CARD_DOWN) return cardDownPlain();
+  const lines = fields.lines.filter((l) => typeof l === 'string' && l.trim());
+  return layouts.applyLayout(LAYOUT.cardDown, built, {
+    slots: { 'Card title': String(fields.title).slice(0, 256), 'Card lines': lines.join('\n') },
+  });
+}
+
+// A drawn card's frame through the layout store: [Picture] is the
+// attachment URL of the card the payload carries. Every frame here is
+// edited in place by its own buttons (refresh, swaps, flips), so the
+// stored layout must keep the built-in message style.
+function pictureOf(payload) {
+  const f = payload && payload.files && payload.files[0];
+  const name = f && (f.name || (f.data && f.data.name));
+  return name ? `attachment://${name}` : undefined;
+}
+
+function cardFrame(surface, payload, slots = {}) {
+  if (!payload || !payload.files) return payload;
+  const picture = pictureOf(payload);
+  return layouts.applyLayout(surface, payload, {
+    editsInPlace: true,
+    slots: picture ? { Picture: picture, ...slots } : slots,
+  });
 }
 
 // The website builds a share card for every tracked member, in house
@@ -2516,7 +2578,7 @@ async function generalProfilePayload(rsn, st) {
     // gallery slot; the files mirror stays for the hub shell.
     return { ...v2PictureFields({ fileName: 'profile.png' }), files };
   }
-  return profileTextPayload(CARD_DOWN.content);
+  return layouts.applyLayout(LAYOUT.profileDown, profileTextPayload(CARD_DOWN.content), { editsInPlace: true });
 }
 
 // A /profile-family text answer in the new style (Surface 15): the
@@ -3131,11 +3193,14 @@ async function lbView(st, userId, scoped = false) {
     title: board.title, note: board.note || null, rows: slice,
     page: st.p, pages, pageSize: LB_PAGE_SIZE,
   });
-  if (!card) return CARD_DOWN;
-  return {
+  if (!card) return cardDownPlain();
+  const out = {
     files: [new AttachmentBuilder(card, { name: 'leaderboard.png' })],
     components: lbComponents(st, pages, scoped),
   };
+  // The full board is the /leaderboard frame; a board scoped to the
+  // card it swapped in from wears that card's controls instead.
+  return scoped ? out : cardFrame(LAYOUT.leaderboard, out);
 }
 
 function lbStateForArg(arg) {
@@ -3497,12 +3562,12 @@ async function skillsPayload(rsn, userId) {
   const { fail, card, rank } = await buildSkillsCard(rsn);
   if (fail) return fail;
   if (card) {
-    return withProfileButton({
+    return cardFrame(LAYOUT.skills, withProfileButton({
       files: [new AttachmentBuilder(card, { name: 'skills.png' })],
       components: rank ? [lbSwapRow('overall', `skills:${rsn.replace(/ /g, '_')}`)] : [],
-    }, 'skills', '-', rsn);
+    }, 'skills', '-', rsn), { RSN: encName(rsn) });
   }
-  return CARD_DOWN;
+  return cardDownPlain();
 }
 
 // !skills <skill> [name]: the solo single-skill card.
@@ -3604,7 +3669,7 @@ async function skillPayload(rsn, skillKey, userId) {
       components: rank ? [lbSwapRow(`skill:${skillKey}`, `skill:${skillKey}:${rsn.replace(/ /g, '_')}`)] : [],
     }, 'skills', skillKey, rsn);
   }
-  return CARD_DOWN;
+  return cardDownPlain();
 }
 
 async function handleSkillsCommand(message, args) {
@@ -3657,8 +3722,11 @@ async function totalPayload(rsn, userId) {
     ? overall.level
     : levels.reduce((s, lv) => s + lv, 0);
   const card = await fetchCard('/total', { levels, total });
-  if (card) return withProfileButton({ files: [new AttachmentBuilder(card, { name: 'total.png' })] }, 'skills', '-', rsn);
-  return CARD_DOWN;
+  if (card) {
+    return cardFrame(LAYOUT.total, withProfileButton({ files: [new AttachmentBuilder(card, { name: 'total.png' })] }, 'skills', '-', rsn),
+      { RSN: encName(rsn) });
+  }
+  return cardDownPlain();
 }
 
 async function handleTotalCommand(message, args) {
@@ -3786,7 +3854,10 @@ async function compareOverallPayload(aName, bName, userId, ownerId, ui = {}) {
     : `${(wa > wb ? aName : bName).toUpperCase()} LEADS ${wa} - ${wb}`;
   const card = await fetchCard('/compare', { a: { rsn: aName, badge: cardBadgeFor(aName, sa && sa.st ? sa.st.accountType : null) }, b: { rsn: bName, badge: cardBadgeFor(bName, sb && sb.st ? sb.st.accountType : null) }, rows, tally });
   const components = await compareComponents('overall', aName, bName, ui.bossKey || null, ownerId ?? userId, ui);
-  if (card) return { files: [new AttachmentBuilder(card, { name: 'compare.png' })], components };
+  if (card) {
+    return cardFrame(LAYOUT.compare, { files: [new AttachmentBuilder(card, { name: 'compare.png' })], components },
+      { Pair: encodePair(aName, bName, ownerId ?? userId), RSN: encName(aName) });
+  }
   const tallyLine = wa === wb ? `All square at ${wa} - ${wb}` : `${wa > wb ? aName : bName} leads ${wa} - ${wb}`;
   return { content: `**${aName}** vs **${bName}** - ${tallyLine}. The card service is down right now.`, components };
 }
@@ -6193,7 +6264,11 @@ async function hubRender(st, userId) {
   // line and the rank progress sentence that rode here moved into
   // the picture itself as the rank band (Dec 26, 2026). The other
   // tabs keep their Updated line; their pictures carry no band.
-  return out;
+  const picture = pictureOf(out);
+  return layouts.applyLayout(LAYOUT.hub, out, {
+    editsInPlace: true,
+    slots: { State: hubEncode(st), 'RSN slug': siteSlug(st.rsn), ...(picture ? { Picture: picture } : {}) },
+  });
 }
 
 async function hubPayload(rsn, userId, init = {}) {

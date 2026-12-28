@@ -71,6 +71,7 @@ const path = require('node:path');
 const config = require('../config');
 const store = require('../store');
 const { isOwner, safeFetch, safeFetchResult, roleIdsOf } = require('../utils');
+const layouts = require('../layouts');
 
 const HOUSE_RED = 0xA31621;
 const TAG = '[standing-watch]';
@@ -296,18 +297,33 @@ function headingText(text) {
   return `## ${text.slice(0, nl)}${text.slice(nl)}`;
 }
 
-function buildPayload(text, rows) {
+// slots: the open entry's live values for the layout store
+// ("Standing Watch Entry", the open form). The resolved forms pass
+// none and stay built-in: the template is the open form only.
+function buildPayload(text, rows, slots) {
   const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(headingText(text)));
   if (rows && rows.length) {
     container.addSeparatorComponents(new SeparatorBuilder());
     container.addActionRowComponents(...rows);
   }
-  return {
+  const payload = {
     flags: MessageFlags.IsComponentsV2,
     components: [container],
     allowedMentions: { parse: [] },
   };
+  if (!slots) return payload;
+  // The entry is edited in place (re-flag, then resolved).
+  return layouts.applyLayout('Standing Watch Entry', payload, { slots, editsInPlace: true });
+}
+
+// The open entry's slot values: the same values entryText and
+// entryButtons put in the built-in entry.
+function entrySlots(info) {
+  const slots = { 'User ID': String(info.userId), Standing: label(info.implied) };
+  const who = typeof info.name === 'string' ? info.name.replace(/[*`]/g, '').trim() : '';
+  if (who) slots['Member name'] = who;
+  return slots;
 }
 
 function isV2Message(msg) {
@@ -365,7 +381,7 @@ async function postOrEditEntry(client, info) {
   const state = loadState();
   const existing = state.open[info.userId];
   const text = entryText(info);
-  const payload = buildPayload(text, entryButtons(info.userId, info.implied, info.name));
+  const payload = buildPayload(text, entryButtons(info.userId, info.implied, info.name), entrySlots(info));
   let carryPin = false;
   if (existing && existing.messageId && existing.channelId) {
     try {
@@ -698,6 +714,7 @@ module.exports = {
   entryText,
   entryButtons,
   buildPayload,
+  entrySlots,
   postOrEditEntry,
   editEntry,
   findActor,

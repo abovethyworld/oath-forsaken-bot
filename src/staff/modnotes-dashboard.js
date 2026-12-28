@@ -91,6 +91,10 @@ const { isStaff, DAY_MS, messageHasPicture } = require('../utils');
 const { alertHealth } = require('../bot-health');
 const notes = require('./notes');
 const panelHeader = require('./panel-header');
+const layouts = require('../layouts');
+
+// The dashboard's name in the layout store and Menu Forge.
+const SURFACE = 'Mod And Notes';
 
 // The note posts in this channel carry the notes module's house
 // red; the dashboard stands in the same frame.
@@ -398,14 +402,17 @@ async function resolveNames(client, guild, stats) {
 async function buildLiveData(client, guild) {
   const stats = computeDashboard(loadNotesData(), Date.now());
   const names = await resolveNames(client, guild, stats);
-  return { stats, names, sig: dashboardSig(stats, names) };
+  // A changed stored layout re-renders even when the counts hold.
+  return { stats, names, sig: `${dashboardSig(stats, names)}${layouts.sigPart(SURFACE)}` };
 }
 
 async function buildLivePayload(client, guild) {
   const { stats, names, sig } = await buildLiveData(client, guild);
   const nameFor = (id) => names.get(id) || null;
   const picture = await dashboardPicturePayload(stats, nameFor);
-  return { payload: picture || dashboardPayload(stats, nameFor), sig };
+  // The owner's stored layout (src/layouts) posts in place of the
+  // built-in frame when one stands and passes the payload check.
+  return { payload: layouts.applyPanelLayout(SURFACE, picture || dashboardPayload(stats, nameFor)), sig };
 }
 
 // The Staff Hub's jump link lands here (Dec 26, 2026): on the

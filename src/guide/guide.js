@@ -15,6 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const { mergeGuideOverrides } = require('./panel-text');
+const layouts = require('../layouts');
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -328,13 +329,21 @@ async function helpBannerFile() {
   }
 }
 
-async function helpCommand(interaction) {
-  const files = await helpBannerFile();
-  await interaction.reply({
+// The whole /help reply, files included, through the layout store
+// (the banner's attachment URL is only valid beside its file).
+// [Command ID] is not filled: the template uses it for every
+// command's own id.
+function helpReplyPayload(files) {
+  return layouts.applyLayout('/help Menu', {
     ...(files ? { files } : {}),
     ...menuPayload(!!files),
     ephemeral: true,
-  });
+  }, { slots: files ? { Picture: 'attachment://help.png' } : {} });
+}
+
+async function helpCommand(interaction) {
+  const files = await helpBannerFile();
+  await interaction.reply(helpReplyPayload(files));
   scheduleEphemeralDelete(interaction);
 }
 
@@ -354,11 +363,11 @@ function setupPayload() {
   }
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(setupButtons());
-  return {
+  return layouts.applyLayout('/help — Setup Card', {
     flags: MessageFlags.IsComponentsV2,
     embeds: [],
     components: [container],
-  };
+  });
 }
 
 async function handleHelpButton(interaction) {
@@ -379,4 +388,4 @@ const commands = [
   },
 ];
 
-module.exports = { commands, handleHelpButton, setCommandIds, menuEmbed, menuButtons, menuPayload, setupEmbed, setupButtons, setupPayload, THUMBNAIL_SIZE_MEDIUM_RESPONSIVE, MEMBER_GROUPS };
+module.exports = { commands, handleHelpButton, setCommandIds, menuEmbed, menuButtons, menuPayload, helpReplyPayload, setupEmbed, setupButtons, setupPayload, THUMBNAIL_SIZE_MEDIUM_RESPONSIVE, MEMBER_GROUPS };

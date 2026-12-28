@@ -59,6 +59,7 @@ function loadLinks() {
 
 // The shared name fold (src/rsn-links.js).
 const rsnLinks = require('../rsn-links');
+const layouts = require('../layouts');
 function fold(s) { return rsnLinks.normRsnName(s); }
 
 function rsnsOf(entry) {
@@ -239,7 +240,10 @@ async function refreshPanel(thread, state) {
     console.warn('[rsn-lookup] panel refresh skipped (header fetch failed, not Unknown Message).');
     return;
   }
-  const payload = buildPanelPayload();
+  // The owner's stored layout (src/layouts) posts in place of the
+  // built-in resting post when one stands and passes the payload
+  // check. A search result still edits the post in its built-in form.
+  const payload = layouts.applyPanelLayout('RSN Lookup', buildPanelPayload());
   let msg = null;
   if (state.messageId) {
     const res = await safeFetchResult(thread.messages.fetch(state.messageId), 'rsn-lookup panel');

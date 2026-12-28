@@ -41,6 +41,7 @@ const rsnLinks = require('../rsn-links');
 const tenure = require('../ranks/tenure');
 const departed = require('../leavers/departed');
 const { ZAMORAK_RED, MONTH_MS, DAY_MS, isStaff } = require('../utils');
+const layouts = require('../layouts');
 
 const ID_RE = /^\d{17,20}$/;
 
@@ -401,12 +402,18 @@ async function cardPayload(data, name) {
   }
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(cardButtons(data.userId));
-  return {
+  const payload = {
     flags: MessageFlags.IsComponentsV2,
     components: [container],
     files: files || [],
     allowedMentions: { parse: [] },
   };
+  // The card lands by updating the (V2) picker post, so the stored
+  // layout must keep the V2 style.
+  return layouts.applyLayout('Member 360', payload, {
+    editsInPlace: true,
+    slots: { 'Member name': drawData.name, 'User ID': String(data.userId) },
+  });
 }
 
 // The picker in the same style, so the pick's update can land the

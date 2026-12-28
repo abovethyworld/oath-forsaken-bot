@@ -545,6 +545,38 @@ client.once(Events.ClientReady, async (c) => {
   // add, a removal, an AutoMod block filing) re-renders it at
   // once (modnotes-dashboard's armDashboardRefresh).
   require('./staff/modnotes-dashboard').armDashboardRefresh(client);
+  // Layout store (src/layouts): the owner's stored menu layouts.
+  // Armed with the client so a refused layout reaches Bot-Health
+  // (no ping). Each standing panel registers the refresh it already
+  // runs; when a stored layout is stored, replaced or removed, the
+  // watcher runs that refresh and the panel re-posts in place the
+  // way it always refreshes. The store ships empty, so until the
+  // owner sends a layout nothing here ever fires.
+  {
+    const layouts = require('./layouts');
+    layouts.arm(client);
+    const guild = () => client.guilds.cache.get(config.guildId);
+    const panels = [
+      ['Staff Hub', () => refreshStaffHub()],
+      ['Modmail', () => require('./conversations/modmail').refreshModmailPanel(client)],
+      ['Mod And Notes', () => require('./staff/modnotes-dashboard').refreshDashboard(client)],
+      ['Staff Controls', () => refreshStaffControlsPanel(guild())],
+      ['Owner Controls', () => refreshOwnerControlsPanel(guild())],
+      ['Reminders', () => sweepReminders(client)],
+      ['Gone Quiet', () => sweepReminders(client)],
+      ['CC Rank Checklist', () => refreshChecklist(guild())],
+      ['WOM Sync', () => require('./wom-sync/wom-sync-alerts').refreshPanel(client)],
+      ['RSN Lookup', () => ensureLookupThread(client)],
+      ['Contact Staff', () => require('./conversations/tickets').repostTicketPanel(guild())],
+      ['Event Calendar', () => syncCalendar(client)],
+      ['Apply-Here', () => require('./applications/recruit').repostApplicationPanel(guild())],
+      ['Bump', () => ensureBumpTool(client)],
+    ];
+    for (const [name, fn] of panels) {
+      layouts.onLayoutChange(name, fn);
+    }
+    layouts.startWatch();
+  }
   // A skipped sweep (panel thread unreachable, member list
   // unavailable) returns false without throwing; turn that into a
   // recorded failure so job status never claims a success that did

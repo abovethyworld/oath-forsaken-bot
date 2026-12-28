@@ -118,6 +118,7 @@ const UNKNOWN_CHANNEL = 10003; // the one fetch error that proves a thread is go
 // one thread-add copy and the signed texts), so this side reads it
 // only at call time.
 const mm = () => require('./modmail');
+const layouts = require('../layouts');
 
 // =====================================================================
 // SIGNED MEMBER-FACING WORDING (Dec 19, 2026). Ships byte for
@@ -559,14 +560,24 @@ function buildKindCard(kind) {
 // kind card still posts on a panel open; it just carries no ping
 // line. Staff holders are still added to the thread either way,
 // so the conversation shows there; it just makes no noise.
+// The kind card goes out through the layout store (src/layouts,
+// "Modmail — Kind Card"): the ping line is its [Role ping] slot,
+// and with no ping the slot's text block comes out. The pack
+// template carries the Report card's words, so only the Report
+// card takes a stored layout; Inquiry and Claim keep their own.
+function kindCardLayout(kind, built, pingLine) {
+  if (kind !== 'report') return built;
+  return layouts.applyLayout(mm().LAYOUT.kindCard, built, { slots: { 'Role ping': pingLine || [] } });
+}
+
 function buildOpeningPing({ kind, userId } = {}) {
   const card = buildKindCard(kind);
   if (isTestAccount(userId)) {
     if (card) {
-      return {
+      return kindCardLayout(kind, {
         ...mm().embedToCardPayload(card, { leadText: null }),
         allowedMentions: { parse: [] },
-      };
+      }, null);
     }
     return { content: '', allowedMentions: { parse: [] } };
   }
@@ -580,10 +591,10 @@ function buildOpeningPing({ kind, userId } = {}) {
   // roles). With no card (a DM or staff door), the ping stays the
   // plain content post it has always been.
   if (card) {
-    return {
+    return kindCardLayout(kind, {
       ...mm().embedToCardPayload(card, { leadText: content || null }),
       allowedMentions: { users: [], roles },
-    };
+    }, content || null);
   }
   return {
     content,
@@ -639,8 +650,16 @@ function buildOpenedDm(guild) {
     .setTimestamp(new Date());
 }
 
+// Stored layouts (src/layouts): [Date] is the foot's time.
+function dmCardLayout(surface, embed) {
+  const ms = Date.parse(embed.toJSON().timestamp);
+  return layouts.applyLayout(surface, mm().embedToCardPayload(embed), {
+    slots: Number.isFinite(ms) ? { Date: Math.floor(ms / 1000) } : {},
+  });
+}
+
 function buildOpenedDmPayload(guild) {
-  return mm().embedToCardPayload(buildOpenedDm(guild));
+  return dmCardLayout(mm().LAYOUT.openedDm, buildOpenedDm(guild));
 }
 
 // The closing notice (Dec 26, 2026): the same card family as the
@@ -656,7 +675,7 @@ function buildClosedDm(guild) {
 }
 
 function buildClosedDmPayload(guild) {
-  return mm().embedToCardPayload(buildClosedDm(guild));
+  return dmCardLayout(mm().LAYOUT.closedDm, buildClosedDm(guild));
 }
 
 function guildOf(client) {
@@ -1393,6 +1412,8 @@ async function postTranscript(client, rec, { username, closedAt, closedBy }) {
     await mm().sendTranscript(channel, {
       username,
       userId: rec.userId,
+      closedAt,
+      closedBy,
       buildPayload: () => mm().buildClosingLogPayload({ username, userId: rec.userId, openedAt: rec.openedAt, closedAt, closedBy }),
       buildFile: () => buildTranscriptFile(rec, username, closedAt, closedBy),
     });
@@ -1650,7 +1671,11 @@ function startConfirmPayload(member) {
     new ButtonBuilder().setCustomId('modmail:cancel').setLabel('Cancel').setStyle(ButtonStyle.Secondary),
   ));
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${m.TEXT.panelFooter}`));
-  return { flags: MessageFlags.IsComponentsV2, components: [container], ephemeral: true, allowedMentions: { parse: [] } };
+  // Stored layout (src/layouts); the card is later edited into the
+  // started card, so the message style is pinned.
+  return layouts.applyLayout(m.LAYOUT.startConfirm,
+    { flags: MessageFlags.IsComponentsV2, components: [container], ephemeral: true, allowedMentions: { parse: [] } },
+    { editsInPlace: true, slots: { 'Member name': name, 'User ID': String(member.id) } });
 }
 
 async function handleStartSelect(interaction) {

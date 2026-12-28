@@ -95,6 +95,7 @@ const path = require('path');
 const config = require('../config');
 const store = require('../store');
 const { postOrEdit, recordFor } = require('../panel-store');
+const layouts = require('../layouts');
 const { pinMessage } = require('../pin-door');
 const { DAY_MS, messageHasPicture, deleteThreadNotification } = require('../utils');
 const { fetchCard } = require('../cards/showoff');
@@ -106,6 +107,8 @@ const panelHeader = require('./panel-header');
 
 const TAG = '[staff-hub]';
 const PANEL_KEY = 'staff-hub';
+// The surface name in the layout store (src/layouts) and Menu Forge.
+const SURFACE = 'Staff Hub';
 // The hub's header post (Dec 26, 2026, the owner's order: "Build
 // a header for the staff hub", ruled "Do the top one then" and
 // shipped with the header set's go): the desert temple at night,
@@ -705,7 +708,10 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
     // The Mod and Notes link's destination rides in the
     // signature too: a reposted dashboard changes no queue row,
     // but the hub must still re-render to follow it.
-    const sig = JSON.stringify({ rows: queueRows, modnotes: modnotesDashboard.dashboardPostUrl(guild.id) });
+    // The stored layout's version rides in the signature as well, so
+    // an owner's edit (or its removal) re-renders the hub even when
+    // no count has moved.
+    const sig = JSON.stringify({ rows: queueRows, modnotes: modnotesDashboard.dashboardPostUrl(guild.id), ...layouts.sigField(SURFACE) });
     if (guarded && !header.repostOwed && lastRenderedSig !== null && sig === lastRenderedSig) {
       // Counts unchanged: normally no edit. One exception, the
       // keeping half of the images-only ruling (Dec 26, 2026): a
@@ -743,6 +749,12 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
       console.error(`${TAG} card render failed, text shown instead:`, err.message);
       payload = renderFallback(model, { now, guildId: guild.id });
     }
+    // The owner's stored layout, when there is one, posts in place of
+    // the built-in frame; the drawn picture stays live (the store
+    // repoints the layout's picture at this pass's drawing), and a
+    // layout that fails the payload check leaves the built-in
+    // payload to post.
+    payload = layouts.applyPanelLayout(SURFACE, payload);
     const before = recordedMessageId(channel.id);
     // Conversion (Dec 24, 2026): a post from before the new card
     // style cannot take the style by edit, so the first refresh

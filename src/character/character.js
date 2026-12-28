@@ -35,6 +35,7 @@ const {
 } = require('discord.js');
 const path = require('node:path');
 const store = require('../store');
+const layouts = require('../layouts');
 const { linkedRsns } = require('../staff/role-watch');
 const { getRsnEntry } = require('../rsn-links');
 const { getStats } = require('../cards/wom');
@@ -368,7 +369,12 @@ function cardPayload(data, { self = true, stats = null } = {}) {
       new ButtonBuilder().setCustomId('char:edit').setLabel('Edit character').setStyle(ButtonStyle.Primary),
     ));
   }
-  return payload;
+  // Layout store. [Count] is not filled: the template uses it for
+  // three different numbers (total level, combat, total XP).
+  const slots = {};
+  if (data && data.exists) slots['Member name'] = data.name || 'Oath member';
+  if (portrait) slots.Picture = portrait;
+  return layouts.applyLayout('Character Card', payload, { slots });
 }
 
 async function runCharacterCommand(interaction) {
@@ -469,6 +475,7 @@ function editorPayload(s, catalogue, note) {
   // The section words the embed carried, kept as one description
   // string the container below carries as its text.
   let description = '';
+  let slotName = null;
   const embed = { setDescription(t) { description = t; } };
   const rows = [];
   rows.push(new ActionRowBuilder().addComponents(
@@ -508,6 +515,7 @@ function editorPayload(s, catalogue, note) {
     const items = slotDef ? offered(slotDef.items, worn) : [];
     const { slice, page, pages } = pageSlice(items, s.page);
     s.page = page;
+    if (slotDef) slotName = slotDef.name;
     embed.setDescription(`**${slotDef ? slotDef.name : ''}** — page ${page + 1} of ${pages}. Pick a slot, then a piece.`);
     rows.push(new ActionRowBuilder().addComponents(
       new StringSelectMenuBuilder()
@@ -611,11 +619,17 @@ function editorPayload(s, catalogue, note) {
     container.addSeparatorComponents(new SeparatorBuilder());
     container.addActionRowComponents(...kept);
   }
-  return {
+  // Layout store: every editor press updates this message in place.
+  // [Count] is not filled: the template uses it for both the page
+  // and the page count. The menu option slots take the live options.
+  const slots = { Session: s.token };
+  if (slotName) slots['Slot name'] = slotName;
+  if (s.portrait) slots.Picture = s.portrait;
+  return layouts.applyLayout('Character Maker — Editor', {
     flags: MessageFlags.IsComponentsV2,
     embeds: [],
     components: [container],
-  };
+  }, { editsInPlace: true, slots });
 }
 
 async function openEditor(interaction) {

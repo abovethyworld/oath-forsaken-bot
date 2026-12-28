@@ -80,6 +80,7 @@ const store = require('../store');
 const { HOUR_MS, DAY_MS } = require('../utils');
 const { normName, loadLinks, entryRsns, computeOwnerMap } = require('../membership');
 const { fmtNum } = require('./party-board');
+const layouts = require('../layouts');
 
 const FILE = path.join(__dirname, '..', '..', 'data', 'activity.json');
 const MERGE_FILE = path.join(__dirname, '..', '..', 'data', 'activity-merge.json');
@@ -1399,7 +1400,23 @@ async function activityPayload(client, guild, user, state = { view: 'mine', metr
     attachments: [],
     components: [container],
   };
-  return payload;
+  // Layout store: the view buttons edit this card in place, so a
+  // stored layout keeps the built-in message style.
+  if (card) {
+    return layouts.applyLayout('Cards — /activity Answer Frame', payload, {
+      editsInPlace: true,
+      slots: { Picture: 'attachment://activity.png', 'Member ID': String(user.id) },
+    });
+  }
+  const embed = activityFallbackEmbed(body).toJSON();
+  return layouts.applyLayout('Cards — Activity Card-Down Fallback', payload, {
+    editsInPlace: true,
+    slots: {
+      ...(body.name ? { 'Member name': String(body.name) } : {}),
+      'Activity lines': embed.description || '',
+      'Member ID': String(user.id),
+    },
+  });
 }
 
 async function handleActivityCommand(interaction) {

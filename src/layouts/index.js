@@ -167,6 +167,18 @@ function versionOf(surfaceName) {
   return entry ? entry.version : 'built-in';
 }
 
+// For change signatures: nothing at all while the surface runs on
+// its built-in version (so an empty store changes no signature and
+// makes no edit), the layout's version once one is stored.
+function sigPart(surfaceName) {
+  const v = versionOf(surfaceName);
+  return v === 'built-in' ? '' : `|layout:${v}`;
+}
+function sigField(surfaceName) {
+  const v = versionOf(surfaceName);
+  return v === 'built-in' ? {} : { layout: v };
+}
+
 // ---- applying ------------------------------------------------------------
 
 function toJson(v) {
@@ -209,7 +221,9 @@ function mediaSlots(payload) {
 // pictures. Those links expire, and a drawn panel's picture is a
 // live slot (the bot redraws it), so each one is repointed at the
 // built-in payload's picture in the same place (same kind, same
-// order). Returns a refusal reason, or null.
+// order). A frozen link with no live picture to take its place is
+// cleared, so the payload check refuses the layout rather than post
+// a link that will die.
 function refreshPictures(stored, built) {
   const want = mediaSlots(built);
   const have = mediaSlots(stored);
@@ -220,7 +234,6 @@ function refreshPictures(stored, built) {
       media.url = live ? live.url : null;
     });
   }
-  return null;
 }
 
 function remainingSlots(payload) {
@@ -499,6 +512,8 @@ module.exports = {
   applyPanelLayout,
   resolveLayout,
   versionOf,
+  sigPart,
+  sigField,
   saveLayout,
   removeLayout,
   listLayouts,
