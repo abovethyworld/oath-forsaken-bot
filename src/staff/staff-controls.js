@@ -86,6 +86,7 @@ const { atomicWrite } = require('../store');
 const { ZAMORAK_RED, fetchChannelById, isStaff, safeFetch, safeFetchResult, deleteThreadNotification, fetchStoredThread } = require('../utils');
 const staffCard = require('./staff-card');
 const panelHeader = require('./panel-header');
+const layouts = require('../layouts');
 
 const TAG = '[staff-controls]';
 const THREAD_NAME = 'Staff Controls';
@@ -406,7 +407,9 @@ async function doRefresh(guild) {
       lines: TEXT.lines,
       groups: TEXT.groups,
     }));
-    const payload = buildPayload(files, components);
+    // The owner's stored layout (src/layouts) posts in place of the
+    // built-in frame when one stands and passes the payload check.
+    const payload = layouts.applyPanelLayout('Staff Controls', buildPayload(files, components));
     if (thread.isThread && thread.isThread() && thread.archived) {
       await thread.setArchived(false);
     }

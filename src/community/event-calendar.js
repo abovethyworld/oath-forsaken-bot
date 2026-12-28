@@ -26,6 +26,7 @@ const config = require('../config');
 const { atomicWrite } = require('../store');
 
 const { ZAMORAK_RED, safeFetch, safeFetchResult, clampDesc, needChannel, HOUR_MS, isCardStyle } = require('../utils');
+const layouts = require('../layouts');
 const EVENT_CALENDAR_CHANNEL_ID = config.eventCalendar?.channelId; // #event-calendar
 const BOT_COMMANDS_CHANNEL_ID = config.eventCalendar?.botCommandsChannelId; // #bot-commands
 const CALENDAR_ID = process.env.GCAL_CALENDAR_ID || '';
@@ -248,6 +249,29 @@ function buildPayload(events, thumbnailUrl = THUMBNAIL_URL, bannerUrl = BANNER_U
   return { flags: MessageFlags.IsComponentsV2, components: [container] };
 }
 
+// The live values a stored calendar layout can carry, read off the
+// built-in payload so they are word for word what it shows:
+// [Event list] the agenda (or the no-events line), [Updated] the
+// refresh stamp's unix seconds.
+function calendarSlots(payload) {
+  const texts = [];
+  const walk = (o) => {
+    if (Array.isArray(o)) { o.forEach(walk); return; }
+    if (!o || typeof o !== 'object') return;
+    const j = typeof o.toJSON === 'function' ? o.toJSON() : o;
+    if (j.type === 10 && typeof j.content === 'string') texts.push(j.content);
+    for (const v of Object.values(j)) if (v && typeof v === 'object') walk(v);
+  };
+  walk(payload.components);
+  const slots = {};
+  const stamp = texts.find((t) => /^-# <t:\d+:R>$/.test(t));
+  if (stamp) slots.Updated = stamp.match(/\d+/)[0];
+  const fixed = new Set(['## ⛧ Event Calendar ⛧', '*Next 30 days. Times show in your own timezone.*']);
+  const body = texts.filter((t) => t !== stamp && !fixed.has(t));
+  slots['Event list'] = body.join('\n\n') || '*No events scheduled for the next 30 days.*';
+  return slots;
+}
+
 function carriesCalendarTitle(message) {
   try {
     return JSON.stringify((message && message.components) || []).includes('Event Calendar');
@@ -309,7 +333,15 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
   // Resolve fresh signed image URLs so embeds never break on expiry.
   const thumbnailUrl = await resolveImageUrl(client, BOT_COMMANDS_CHANNEL_ID, THUMBNAIL_MSG_ID, THUMBNAIL_URL, 'thumbnail');
   const bannerUrl = await resolveImageUrl(client, BOT_COMMANDS_CHANNEL_ID, BANNER_MSG_ID, BANNER_URL, 'banner');
-  const payload = buildPayload(events, thumbnailUrl, bannerUrl);
+  // The owner's stored layout (src/layouts) posts in place of the
+  // built-in frame when one stands and passes the payload check. The
+  // 30-day list is a live slot the layout must carry ([Event list]),
+  // so an edit can never freeze the agenda; the pictures stay fresh.
+  const built = buildPayload(events, thumbnailUrl, bannerUrl);
+  const payload = layouts.applyPanelLayout('Event Calendar', built, {
+    slots: calendarSlots(built),
+    required: ['Event list'],
+  });
 
   // Find existing calendar message to update, or post new one. Prefer the
   // persisted message id: the scan fallback only covers the last 20 messages,
@@ -379,4 +411,4 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
 // panel as the "Calendar sync" button, which runs syncCalendar.
 const commands = [];
 
-module.exports = { commands, syncCalendar, fetchEvents, buildEmbed, buildPayload, THUMBNAIL_SIZE_MEDIUM_RESPONSIVE };
+module.exports = { commands, syncCalendar, fetchEvents, buildEmbed, buildPayload, calendarSlots, THUMBNAIL_SIZE_MEDIUM_RESPONSIVE };

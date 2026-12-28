@@ -72,6 +72,7 @@ const config = require('../config');
 const store = require('../store');
 const { ZAMORAK_RED, isStaff, labelForTextInput } = require('../utils');
 const { findMatches } = require('./rsn-lookup');
+const layouts = require('../layouts');
 
 const NOTES_FILE = path.join(__dirname, '..', '..', 'data', 'staff-notes.json');
 const NOTE_TEXT_MAX = 1500;
@@ -375,7 +376,22 @@ function notesViewPayload(targetTag, userId, notes) {
   );
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(buildOpenMenuRow(userId, notes));
-  return { flags: MessageFlags.IsComponentsV2, components: [container] };
+  const payload = { flags: MessageFlags.IsComponentsV2, components: [container] };
+  // The layout store ("Conversation — Notes View"). The template's
+  // text shows one note: it takes the newest (the list's first), and
+  // [Count] the list's count (its first use, the heading). The menu
+  // keeps its live options.
+  const newest = notes.slice().sort((a, b) => b.id - a.id)[0];
+  return layouts.applyLayout('Conversation — Notes View', payload, {
+    slots: {
+      'Member name': String(targetTag),
+      Count: notes.length,
+      Author: newest.authorTag || 'unknown',
+      Date: noteDate(newest.at),
+      Note: String(newest.text || ''),
+      'User ID': String(userId),
+    },
+  });
 }
 
 // The single note's words as lines, shared by notePostPayload and
@@ -827,7 +843,18 @@ async function buildNoteCardPayload(interaction, userId, note) {
   }
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(noteCardButtons(userId, note, subject.shortName));
-  return { flags: MessageFlags.IsComponentsV2, components: [container], files, allowedMentions: { parse: [] } };
+  const payload = { flags: MessageFlags.IsComponentsV2, components: [container], files, allowedMentions: { parse: [] } };
+  // The layout store ("Single-Note Card"): the recall card. Remove
+  // and Close update this same message, so the style is pinned.
+  // [Picture] is the note's photo file name (the template writes
+  // attachment://[Picture]); [Member name] is the buttons' name.
+  const slots = {
+    Count: note.id,
+    'User ID': String(userId),
+    'Member name': String(subject.shortName || 'them').trim() || 'them',
+  };
+  if (photoBuffer && note.attachmentName) slots.Picture = String(note.attachmentName);
+  return layouts.applyLayout('Single-Note Card', payload, { slots, editsInPlace: true });
 }
 
 async function showNoteCard(interaction, userId, noteId) {
@@ -964,7 +991,7 @@ async function noteCommand(interaction) {
       return;
     }
     await interaction.reply({
-      ...stepPayload(`Pick the note to remove for **${tag}**:`, [buildRemoveMenuRow(userId, notes)]),
+      ...removePickerPayload(tag, userId, notes),
       ephemeral: true,
     });
     return;
@@ -1001,6 +1028,15 @@ function buildRemoveMenuRow(userId, notes) {
       .setPlaceholder('Pick the note to remove')
       .addOptions(options),
   );
+}
+
+// The remove picker step, through the layout store ("Notes — Remove
+// Picker"). The menu keeps its live options; the pick rewrites this
+// same message with the outcome, so the style is pinned.
+function removePickerPayload(tag, userId, notes) {
+  return layouts.applyLayout('Notes — Remove Picker',
+    stepPayload(`Pick the note to remove for **${tag}**:`, [buildRemoveMenuRow(userId, notes)]),
+    { slots: { 'Member name': String(tag), 'User ID': String(userId) }, editsInPlace: true });
 }
 
 // The /note remove select: one pick runs the same removal as every
@@ -1160,8 +1196,10 @@ async function openNotesPicker(interaction) {
   const banRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('note:banned').setLabel('Banned Users').setStyle(ButtonStyle.Secondary),
   );
+  // The layout store ("Notes — Person Picker"); the pick updates
+  // this same message to the action step, so the style is pinned.
   await interaction.reply({
-    ...stepPayload('Staff notes — pick the person:', [row, banRow]),
+    ...layouts.applyLayout('Notes — Person Picker', stepPayload('Staff notes — pick the person:', [row, banRow]), { editsInPlace: true }),
     ephemeral: true,
   });
 }
@@ -1313,7 +1351,7 @@ async function handleNoteButton(interaction) {
       return true;
     }
     await interaction.reply({
-      ...stepPayload(`Pick the note to remove for **${tag}**:`, [buildRemoveMenuRow(userId, notes)]),
+      ...removePickerPayload(tag, userId, notes),
       ephemeral: true,
     });
     return true;
@@ -1385,6 +1423,7 @@ module.exports = {
   notePostEmbed,
   notesPayload,
   notesViewPayload,
+  removePickerPayload,
   buildOpenMenuRow,
   notePostPayload,
   noteCardData,

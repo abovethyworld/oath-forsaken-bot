@@ -31,6 +31,7 @@ const { alertHealth } = require('../bot-health');
 const conversations = require('./conversations');
 
 const { addEntry: addCcEntry } = require('../cc-checklist');
+const layouts = require('../layouts');
 
 async function setupTickets(interaction) {
   if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
@@ -83,7 +84,9 @@ async function postTicketPanel(channel) {
   // before this surface, so the standing post is also resolved from
   // the channel itself by its title.
   const { recordFor, setRecord } = require('../panel-store');
-  const payload = conversations.panelPayload();
+  // The owner's stored layout (src/layouts) posts in place of the
+  // built-in panel when one stands and passes the payload check.
+  const payload = layouts.applyPanelLayout('Contact Staff', conversations.panelPayload());
   let existing = null;
   const rec = recordFor('tickets');
   if (rec && rec.channelId === channel.id && rec.messageId) {
@@ -287,7 +290,11 @@ async function showMemberSelect(interaction) {
   // First question: "What game mode do you play?" (Ironman / Main).
   let payload;
   try {
-    payload = memberPickPayload(require('../applications/recruit').guestKindPayload());
+    // Through the layout store (src/layouts). The three steps share
+    // one ephemeral message (each edits the last), so all pin the
+    // message style.
+    payload = layouts.applyLayout('Become a Member — Game-Mode Pick',
+      memberPickPayload(require('../applications/recruit').buildGuestKindPick()), { editsInPlace: true });
   } catch (e) {
     console.error('[tickets.js] Become a Member picker failed:', e.message);
     await interaction.reply({ content: 'Something went wrong. Try again.', ephemeral: true }).catch((err) => console.error("[tickets.js] Non-fatal error:", err.message));
@@ -313,7 +320,8 @@ async function handleMemberKindPick(interaction, pick) {
   if (pick !== 'ironman') return;
   let payload;
   try {
-    payload = memberPickPayload(require('../applications/recruit').modePickPayload());
+    payload = layouts.applyLayout('Become a Member — Badge Pick',
+      memberPickPayload(require('../applications/recruit').buildModePick()), { editsInPlace: true });
   } catch (e) {
     console.error('[tickets.js] Become a Member picker failed:', e.message);
     await interaction.update({ content: 'Something went wrong. Try again.', components: [] }).catch((err) => console.error("[tickets.js] Non-fatal error:", err.message));
@@ -385,10 +393,10 @@ async function proceedWithMemberPick(interaction, choice, badge) {
       new ButtonBuilder().setCustomId('member:confirm').setLabel('Yes, that is my name').setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId('member:wrongname').setLabel('Not my name').setStyle(ButtonStyle.Secondary),
     );
-    await interaction.update({
+    await interaction.update(layouts.applyLayout('Become a Member — Confirm Card', {
       content: `Joining as ${t.label}. Your RSN on file is **${rsnOnFile}**. Is that still your name?`,
       components: [row],
-    }).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
+    }, { editsInPlace: true, slots: { 'Game mode': String(t.label), RSN: rsnOnFile } })).catch((e) => console.error("[tickets.js] Non-fatal error:", e.message));
     return;
   }
 

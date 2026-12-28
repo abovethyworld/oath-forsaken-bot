@@ -256,7 +256,15 @@ async function slideMessagePayload(n) {
   const content = n === 1
     ? 'Staff demo: the Slayer Skill of the Week (Wise Old Man competition 170822) as a flip-through deck. This is a demo, not a winner announcement.'
     : '';
-  return { content, embeds: [], files, attachments: [], components: components(n), allowedMentions: { parse: [] } };
+  // The layout store's "Wrapped Deck" (wrapped-demo.applyDeckLayout).
+  let mentions = new Map();
+  if (n === 1) {
+    try { mentions = require('./wrapped-demo').mentionMap(rsnLinks.loadLinksSafe()); } catch { mentions = new Map(); }
+  }
+  return require('./wrapped-demo').applyDeckLayout(
+    { content, embeds: [], files, attachments: [], components: components(n), allowedMentions: { parse: [] } },
+    n, model, mentions, 'sotwwrapped:',
+  );
 }
 
 async function handleSotwWrappedButton(interaction) {

@@ -35,6 +35,7 @@ const config = require('../config');
 const { verifyProof, resolveRsn, dropsTrustedFor } = require('./bounty-verify');
 const { atomicWrite, loadJsonSafe } = require('../store');
 const { isStaff, ZAMORAK_RED, getRoleById, DAY_MS, HOUR_MS } = require('../utils');
+const layouts = require('../layouts');
 
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'bounties.json');
 // Time limit is set by threat level, not by hand.
@@ -296,7 +297,20 @@ function claimCardPayload(state, threadId) {
     container.addSeparatorComponents(new SeparatorBuilder());
     container.addActionRowComponents(...rows);
   }
-  return { flags: MessageFlags.IsComponentsV2, embeds: [], components: [container], allowedMentions: { parse: [] } };
+  const payload = { flags: MessageFlags.IsComponentsV2, embeds: [], components: [container], allowedMentions: { parse: [] } };
+  // The layout store ("Bounty — Claim First Post") styles the card
+  // when it carries one claim (the template's words name one); the
+  // button rows are live (per-claim keys), so they are the built
+  // rows. The card is edited in place as claims settle.
+  if (entries.length !== 1) return payload;
+  const [[, claim]] = entries;
+  const bounty = state.bounties[claim.bountyId];
+  if (!bounty) return payload;
+  return layouts.applyLayout('Bounty — Claim First Post', payload, {
+    slots: claimSlots({ bounty, claimerId: claim.claimerId, threadId }),
+    liveRows: ['bounty:done:', 'bounty:grant:', 'bounty:reject:', 'bounty:lock:'],
+    editsInPlace: true,
+  });
 }
 
 // Post the claim card into the thread, or edit the standing one.
@@ -524,7 +538,24 @@ function boardPayload(bounty, { bountyId, png = null, statusText = null, close =
     payload.files = [];
     payload.attachments = [];
   }
-  return payload;
+  // The layout store ("Bounty — Board Post") styles the live form;
+  // a closed post (no buttons) stays built-in. The post is edited in
+  // place (re-stamps, refreshes), so the style is pinned.
+  if (close) return payload;
+  const slots = {
+    'Bounty target': String(bounty.target),
+    'Bounty blurb': boardLines(bounty, rewardRoleId).split('\n')[2],
+    Date: Math.floor(bountyExpiresAt(bounty) / 1000),
+    'Bounty ID': String(bountyId),
+  };
+  // The template names one [Role ID] for both the ping line and the
+  // Reward line; the ping line's role is the one the post mentions.
+  const roleId = notifyRoleId || rewardRoleId;
+  if (roleId) slots['Role ID'] = String(roleId);
+  if (png) slots.Picture = `Bounty: ${bounty.target}`;
+  if (config.bounty?.claimEmojiId) slots['Emoji ID'] = String(config.bounty.claimEmojiId);
+  if (bounty.wiki) slots['Wiki URL'] = String(bounty.wiki);
+  return layouts.applyLayout('Bounty — Board Post', payload, { slots, editsInPlace: true });
 }
 
 // Re-render a board post in the new style. The poster carries the
@@ -618,7 +649,7 @@ function claimThreadPayload({ bounty, claimerId, pingUserId, pingRoleId, threadI
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(body));
   container.addSeparatorComponents(new SeparatorBuilder());
   container.addActionRowComponents(...reviewButtons(threadId));
-  return {
+  const payload = {
     flags: MessageFlags.IsComponentsV2,
     embeds: [],
     components: [container],
@@ -627,6 +658,30 @@ function claimThreadPayload({ bounty, claimerId, pingUserId, pingRoleId, threadI
       roles: pingRoleId ? [pingRoleId] : [],
     },
   };
+  return layouts.applyLayout('Bounty — Claim First Post', payload, {
+    slots: claimSlots({ bounty, claimerId, pingUserId, pingRoleId, threadId }),
+  });
+}
+
+// Slot values for "Bounty — Claim First Post": the values the
+// claim's own frame carries. [Member mention] is the claimer (the
+// template names it in both the ping line and the body).
+function claimSlots({ bounty, claimerId, pingUserId = null, pingRoleId = null, threadId }) {
+  const slots = {
+    'Member mention': `<@${claimerId}>`,
+    'Member ID': String(claimerId),
+    'Bounty target': String(bounty.target),
+    'Thread ID': String(threadId),
+  };
+  if (pingRoleId) {
+    slots['Role mention'] = `<@&${pingRoleId}>`;
+    slots['Role ID'] = String(pingRoleId);
+  }
+  if (bounty.proof && bounty.proof.type) {
+    slots['Proof type'] = { drop: 'Drop', kc: 'KC', xp: 'XP', clog: 'Collection log' }[bounty.proof.type] || bounty.proof.type;
+    slots['Proof target'] = `${bounty.proof.target}${bounty.proof.amount ? ` x${bounty.proof.amount}` : ''}`;
+  }
+  return slots;
 }
 
 function findContract(query) {

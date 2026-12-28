@@ -56,6 +56,7 @@ const store = require('../store');
 const { DAY_MS, ZAMORAK_RED, isStaff, safeFetchResult, deleteThreadNotification } = require('../utils');
 const compReminders = require('./comp-reminders');
 const { normalizeCompetition } = require('./competitions');
+const layouts = require('../layouts');
 
 const TAG = '[comp-card]';
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'comp-card.json');
@@ -483,7 +484,25 @@ function cardPayload(week) {
     .setDisabled(week.stage !== 'setup');
   const refresh = new ButtonBuilder()
     .setCustomId('compcard:refresh').setLabel('Refresh').setStyle(ButtonStyle.Secondary);
-  return { embeds: [embed], components: [new ActionRowBuilder().addComponents(claim, refresh)], allowedMentions: NO_PINGS };
+  const payload = { embeds: [embed], components: [new ActionRowBuilder().addComponents(claim, refresh)], allowedMentions: NO_PINGS };
+  return layouts.applyLayout('Competition Card', payload, { slots: cardSlots(week, start), editsInPlace: true });
+}
+
+// Slot values for "Competition Card": the values cardPayload puts
+// in its own frame. [Date] is the week's start (the template names
+// one [Date] for both ends); [Member mention] is the week's owner.
+function cardSlots(week, start) {
+  const slots = { Competition: String(week.name), Date: start };
+  const owner = ownerOf(week);
+  if (owner) slots['Member mention'] = `<@${owner}>`;
+  if (week.alert && week.stage === 'setup') slots.Reason = week.alertReason || 'a step above is refused or still missing.';
+  const create = week.steps && week.steps.create;
+  if (create && create.note) slots.Note = String(create.note);
+  if (week.stage === 'winners' && Array.isArray(week.standings) && week.standings.length) {
+    slots.RSN = String(week.standings[0].rsn);
+    slots.Count = fmtGain(week.standings[0].gained);
+  }
+  return slots;
 }
 
 async function renderCard(thread, week) {

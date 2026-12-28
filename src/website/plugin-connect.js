@@ -19,6 +19,7 @@ const config = require('../config');
 const { getRsnEntry, removeRsn, markVerified, verifiedOwnerOf } = require('../rsn-links');
 const { getPlayerIdentity } = require('../cards/wom');
 const { normName } = require('../membership');
+const layouts = require('../layouts');
 
 const SYNC_DIR = path.join(__dirname, '..', '..', 'data', 'plugin-sync');
 const CODES_FILE = path.join(SYNC_DIR, 'codes.json');
@@ -445,8 +446,17 @@ async function handleForceUnlinkRsnSelect(interaction) {
   // corrupted real names containing underscores (Dake_st_farm came
   // back as "Dake st farm": the link survived while the record claim
   // was cleared - a half-unlink, Dec 15, 2026, deep review B1).
+  await interaction.reply(forceUnlinkConfirmPayload(targetId, rsn));
+}
+
+// The confirm card, through the layout store ("Staff Controls —
+// Force Unlink Confirm"). [RSN] fills with the name as shown; a
+// name that percent-encodes differently in the button id makes the
+// stored layout's id differ, so the routing check posts the
+// built-in card for it.
+function forceUnlinkConfirmPayload(targetId, rsn) {
   const enc = encodeURIComponent(rsn);
-  await interaction.reply({
+  const payload = {
     content: `Clear **${rsn}** for <@${targetId}>? This removes the link and clears the saved record claim.`,
     components: [new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`forceunlink:confirm:${targetId}:${enc}`).setLabel('Clear it').setStyle(ButtonStyle.Danger),
@@ -454,6 +464,9 @@ async function handleForceUnlinkRsnSelect(interaction) {
     )],
     ephemeral: true,
     allowedMentions: { parse: [] },
+  };
+  return layouts.applyLayout('Staff Controls — Force Unlink Confirm', payload, {
+    slots: { RSN: String(rsn), 'User ID': String(targetId) },
   });
 }
 
@@ -497,4 +510,4 @@ function archiveRecordsFor(rsns) {
   return moved;
 }
 
-module.exports = { archiveRecordsFor, commands, revokeCodeFor, reconcileVerifiedLinks, verifyFromHeldPosts, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags, staffLog, staffLogChannelId, unlinkOwnRsn, unlinkResultText, forceUnlinkRsn, forceUnlinkResultText, openForceUnlink, handleForceUnlinkSelect, handleForceUnlinkRsnSelect, handleForceUnlinkButton, storedRsn, _internals: { recordHasSyncData } };
+module.exports = { archiveRecordsFor, commands, revokeCodeFor, reconcileVerifiedLinks, verifyFromHeldPosts, surfaceHeldPosts, publishRolesSnapshot, buildRolesSnapshot, clearRecordOwner, slugOf, readRecord, recordPath, loadFlags, staffLog, staffLogChannelId, unlinkOwnRsn, unlinkResultText, forceUnlinkRsn, forceUnlinkResultText, openForceUnlink, handleForceUnlinkSelect, handleForceUnlinkRsnSelect, handleForceUnlinkButton, forceUnlinkConfirmPayload, storedRsn, _internals: { recordHasSyncData } };

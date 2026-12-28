@@ -7,12 +7,40 @@
 // than 14 days, so those are counted and left.
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { isStaff, DAY_MS } = require('../utils');
+const layouts = require('../layouts');
 
 // Public #bot-commands: the channel this panel wipes.
 const TARGET_CHANNEL_ID = require('../config').botIds?.wipeChannelId;
 
 const FOURTEEN_DAYS = 14 * DAY_MS;
 const wiping = new Set();
+
+// The ephemeral confirm, through the layout store ("Wipe —
+// Confirm"). Cancel and Confirm update this same message with plain
+// content, so the stored layout must keep the classic style.
+function confirmPayload() {
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('wipe:confirm')
+      .setLabel('Yes, Wipe It')
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId('wipe:cancel')
+      .setLabel('Cancel')
+      .setStyle(ButtonStyle.Secondary),
+  );
+  const payload = {
+    content: `Wipe <#${TARGET_CHANNEL_ID}>? Every message in it goes `
+      + 'except pinned ones. Messages older than 14 days cannot be '
+      + 'bulk deleted and stay.',
+    ephemeral: true,
+    components: [row],
+  };
+  return layouts.applyLayout('Wipe — Confirm', payload, {
+    editsInPlace: true,
+    slots: TARGET_CHANNEL_ID ? { 'Channel ID': String(TARGET_CHANNEL_ID) } : {},
+  });
+}
 
 async function handleWipeButton(interaction) {
   const parts = interaction.customId.split(':');
@@ -22,23 +50,7 @@ async function handleWipeButton(interaction) {
     if (!isStaff(interaction)) {
       return interaction.reply({ content: 'Staff only.', ephemeral: true });
     }
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId('wipe:confirm')
-        .setLabel('Yes, Wipe It')
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId('wipe:cancel')
-        .setLabel('Cancel')
-        .setStyle(ButtonStyle.Secondary),
-    );
-    return interaction.reply({
-      content: `Wipe <#${TARGET_CHANNEL_ID}>? Every message in it goes `
-        + 'except pinned ones. Messages older than 14 days cannot be '
-        + 'bulk deleted and stay.',
-      ephemeral: true,
-      components: [row],
-    });
+    return interaction.reply(confirmPayload());
   }
 
   if (action === 'cancel') {
@@ -105,4 +117,4 @@ async function handleWipeButton(interaction) {
   }
 }
 
-module.exports = { handleWipeButton };
+module.exports = { handleWipeButton, confirmPayload };

@@ -131,6 +131,7 @@ const conversations = require('./conversations');
 // The shared header door (Dec 27, 2026: this panel's own copies of
 // the pin and header helpers folded onto the one home).
 const panelHeader = require('../staff/panel-header');
+const layouts = require('../layouts');
 
 const TAG = '[modmail]';
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'modmail.json');
@@ -664,29 +665,43 @@ function textBlocks(text) {
   return out.length ? out : [''];
 }
 
-function embedToCardPayload(embedOrJson, { rows = [], authorWithTitle = false, leadText = null } = {}) {
-  const json = embedOrJson && typeof embedOrJson.toJSON === 'function'
+function embedJson(embedOrJson) {
+  return embedOrJson && typeof embedOrJson.toJSON === 'function'
     ? embedOrJson.toJSON()
     : (embedOrJson || {});
-  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+}
+
+function cardHeadTexts(json, authorWithTitle) {
   const headTexts = [];
   if (json.title) headTexts.push(`## ${json.title}`);
   if (json.author && json.author.name && (!json.title || authorWithTitle)) {
     headTexts.push(`**${json.author.name}**`);
   }
-  if (json.description) {
-    // The new style caps a whole message at 4,000 text characters:
-    // a body clamped to the old embed limit (4,096) is cut to fit
-    // the frame, heading, fields, and foot included, and marked
-    // with the same ellipsis the embed clamp used.
-    let desc = String(json.description);
-    let fixedLen = headTexts.join('').length + 16 + (leadText ? String(leadText).length : 0);
-    for (const f of json.fields || []) fixedLen += String((f && f.name) || '').length + String((f && f.value) || '').length + 5;
-    if (json.footer && json.footer.text) fixedLen += String(json.footer.text).length + 24;
-    const room = 4000 - fixedLen;
-    if (desc.length > room) desc = room > 1 ? `${desc.slice(0, room - 1)}…` : '';
-    if (desc) headTexts.push(desc);
-  }
+  return headTexts;
+}
+
+// The body exactly as the card shows it ('' when it shows none).
+// The new style caps a whole message at 4,000 text characters: a
+// body clamped to the old embed limit (4,096) is cut to fit the
+// frame, heading, fields, and foot included, and marked with the
+// same ellipsis the embed clamp used.
+function cardDescription(json, { authorWithTitle = false, leadText = null } = {}) {
+  if (!json.description) return '';
+  let desc = String(json.description);
+  let fixedLen = cardHeadTexts(json, authorWithTitle).join('').length + 16 + (leadText ? String(leadText).length : 0);
+  for (const f of json.fields || []) fixedLen += String((f && f.name) || '').length + String((f && f.value) || '').length + 5;
+  if (json.footer && json.footer.text) fixedLen += String(json.footer.text).length + 24;
+  const room = 4000 - fixedLen;
+  if (desc.length > room) desc = room > 1 ? `${desc.slice(0, room - 1)}…` : '';
+  return desc;
+}
+
+function embedToCardPayload(embedOrJson, { rows = [], authorWithTitle = false, leadText = null } = {}) {
+  const json = embedJson(embedOrJson);
+  const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
+  const headTexts = cardHeadTexts(json, authorWithTitle);
+  const desc = cardDescription(json, { authorWithTitle, leadText });
+  if (desc) headTexts.push(desc);
   // A lead line (a ping line, a signed first line) rides as the
   // frame's first text: the new style forbids a message content
   // field beside the flag, so nothing in this lane pairs one with
@@ -743,29 +758,168 @@ function embedToCardPayload(embedOrJson, { rows = [], authorWithTitle = false, l
 
 // The mirrors and the lane's other posts, in the new style. Each
 // reads its words back from the embed builder of the same name.
+//
+// Stored layouts (src/layouts): each card below goes out through
+// the layout store under its Menu Forge surface name. With no
+// stored layout the built card is returned unchanged; with one,
+// its [Slot] markers are filled from the same values the built
+// card shows (cardSlots reads them back off the embed, so the two
+// cannot drift).
+const LAYOUT = {
+  openedDm: 'Modmail — Opening DM',
+  closedDm: 'Modmail — Closing DM',
+  header: 'Modmail — Thread Header',
+  kindCard: 'Modmail — Kind Card',
+  toStaff: 'Modmail — Message Mirror to Staff',
+  toMember: 'Modmail — Message Mirror to Member',
+  staffThread: 'Modmail — Staff Thread Mirror',
+  closePost: 'Modmail — Close Post',
+  closingLog: 'Modmail — Mod-Log Closing Post',
+  transcriptPost: 'Modmail — Mod-Log Transcript Post',
+  picker: 'Modmail — Person Picker',
+  started: 'Modmail — Started Card',
+  startConfirm: 'Modmail — Start Modmail Confirm Card',
+};
+
+// The unix seconds the card's foot shows (<t:..:R>), or undefined.
+function embedUnix(json) {
+  const ms = Date.parse(json && json.timestamp);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
+}
+const msUnix = (ms) => (Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : undefined);
+
+// Only the slots that carry a value: an unknown one stays as
+// written in the layout and is logged once by the store.
+function liveSlots(slots) {
+  const out = {};
+  for (const [k, v] of Object.entries(slots)) if (v !== undefined && v !== null) out[k] = v;
+  return out;
+}
+
+// The slots every relay-style card shares: who speaks, the words
+// exactly as the card shows them, the corner (or gallery) picture
+// and the time on the foot.
+function relaySlots(json, opts, nameSlot) {
+  return {
+    [nameSlot]: json.author && json.author.name,
+    Message: cardDescription(json, opts),
+    Picture: (json.thumbnail && json.thumbnail.url) || (json.author && json.author.icon_url) || undefined,
+    Date: embedUnix(json),
+  };
+}
+
 function buildUserRelayPayload(args = {}) {
-  return embedToCardPayload(buildUserRelayEmbed(args));
+  const embed = buildUserRelayEmbed(args);
+  const json = embed.toJSON();
+  return layouts.applyLayout(LAYOUT.toStaff, embedToCardPayload(embed), {
+    slots: liveSlots({ ...relaySlots(json, {}, 'Member name'), 'User ID': args.user ? String(args.user.id) : undefined }),
+  });
+}
+function staffThreadCard(embed, extra = {}) {
+  const json = embedJson(embed);
+  return layouts.applyLayout(LAYOUT.staffThread, { ...embedToCardPayload(embed), ...extra }, {
+    slots: liveSlots(relaySlots(json, {}, 'Staff name')),
+  });
 }
 function buildStaffThreadPayload(args = {}) {
-  return embedToCardPayload(buildStaffThreadEmbed(args));
+  return staffThreadCard(buildStaffThreadEmbed(args));
 }
 function buildStaffDmPayload(args = {}, opts = {}) {
-  return embedToCardPayload(buildStaffDmEmbed(args), opts);
+  const embed = buildStaffDmEmbed(args);
+  const built = embedToCardPayload(embed, opts);
+  // The layout pictures the plain reply: a first reply carrying
+  // the signed lead line keeps the built card, so the line is
+  // never lost.
+  if (opts.leadText) return built;
+  const json = embed.toJSON();
+  return layouts.applyLayout(LAYOUT.toMember, built, {
+    slots: liveSlots({
+      Message: cardDescription(json, opts),
+      Picture: json.image ? json.image.url : undefined,
+      Date: embedUnix(json),
+    }),
+  });
+}
+// The header row's thread id, read off its Close button.
+function headerThreadId(rows) {
+  for (const row of rows || []) {
+    const data = row && typeof row.toJSON === 'function' ? row.toJSON() : row;
+    for (const c of (data && data.components) || []) {
+      const m = /^conv:close:(.+)$/.exec(String(c.custom_id || ''));
+      if (m) return m[1];
+    }
+  }
+  return undefined;
+}
+function headerReplyAsLabel(rows) {
+  for (const row of rows || []) {
+    const data = row && typeof row.toJSON === 'function' ? row.toJSON() : row;
+    for (const c of (data && data.components) || []) {
+      if (/^conv:replyas:/.test(String(c.custom_id || ''))) return c.label;
+    }
+  }
+  return null;
 }
 function buildHeaderPayload(args = {}, rows = []) {
-  return embedToCardPayload(buildHeaderEmbed(args), { rows, authorWithTitle: true });
+  const embed = buildHeaderEmbed(args);
+  const built = embedToCardPayload(embed, { rows, authorWithTitle: true });
+  // The layout pictures the anonymous setting (its Replying As
+  // button reads Staff): a named setting keeps the built header,
+  // so the button never shows the wrong setting.
+  const replyAs = headerReplyAsLabel(rows);
+  if (replyAs && replyAs !== 'Replying As: Staff') return built;
+  const json = embed.toJSON();
+  const { user, standing, history, standingFailed } = args;
+  return layouts.applyLayout(LAYOUT.header, built, {
+    // Re-sent and edited in place on a Replying As change.
+    editsInPlace: true,
+    slots: liveSlots({
+      'Member name': json.author && json.author.name,
+      Picture: (json.thumbnail && json.thumbnail.url) || undefined,
+      'User ID': user ? String(user.id) : undefined,
+      Standing: standingFailed ? 'Lookup failed' : (standing && standing.standing ? String(standing.standing) : 'No record'),
+      Count: history === null ? 'Log unavailable' : (history && history.count > 0 ? history.count : 'None'),
+      'Thread ID': headerThreadId(rows),
+      Date: embedUnix(json),
+    }),
+  });
 }
 function buildClosePayload(name) {
-  return embedToCardPayload(buildCloseEmbed(name));
+  const embed = buildCloseEmbed(name);
+  return layouts.applyLayout(LAYOUT.closePost, embedToCardPayload(embed), {
+    slots: liveSlots({ 'Member name': name, Date: embedUnix(embed.toJSON()) }),
+  });
+}
+function closingLogSlots({ userId, closedAt, closedBy } = {}) {
+  return liveSlots({
+    'User ID': userId ? String(userId) : undefined,
+    'Staff name': closerName(closedBy),
+    Date: msUnix(closedAt),
+  });
 }
 function buildClosingLogPayload(args = {}) {
-  return embedToCardPayload(buildClosingLogEmbed(args));
+  return layouts.applyLayout(LAYOUT.closingLog, embedToCardPayload(buildClosingLogEmbed(args)), {
+    slots: closingLogSlots(args),
+  });
 }
 function buildOpenedDmPayload(args = {}) {
-  return embedToCardPayload(buildOpenedDmEmbed(args));
+  const embed = buildOpenedDmEmbed(args);
+  return layouts.applyLayout(LAYOUT.openedDm, embedToCardPayload(embed), {
+    slots: liveSlots({ Date: embedUnix(embed.toJSON()) }),
+  });
 }
 function buildStartedCardPayload(args = {}, opts = {}) {
-  return embedToCardPayload(buildStartedCard(args), opts);
+  const embed = buildStartedCard(args);
+  const built = embedToCardPayload(embed, opts);
+  // The layout pictures the plain success: a failed open, a mirror
+  // note or a lead line keeps the built card, so staff are never
+  // told a modmail started when it did not.
+  if (args.failed || !args.threadId || args.mirror || opts.leadText) return built;
+  return layouts.applyLayout(LAYOUT.started, built, {
+    // It replaces the confirm card in place.
+    editsInPlace: true,
+    slots: liveSlots({ 'Member name': args.username, 'Thread ID': String(args.threadId), Date: embedUnix(embed.toJSON()) }),
+  });
 }
 
 // ---- State --------------------------------------------------------------
@@ -1138,7 +1292,9 @@ async function relayToUser(client, userId, text, { attachments } = {}) {
 // pointing at the upload, the same attachment:// pattern the
 // picture cards use for their galleries, so the one post carries
 // the card and the transcript together.
-async function sendTranscript(channel, { buildPayload, buildFile, username, userId }) {
+// closedAt / closedBy fill the stored Transcript Post layout's
+// slots (src/layouts); the built card does not need them.
+async function sendTranscript(channel, { buildPayload, buildFile, username, userId, closedAt, closedBy }) {
   let file = null;
   const theFile = () => { if (!file) file = buildFile(); return file; };
   try {
@@ -1147,8 +1303,16 @@ async function sendTranscript(channel, { buildPayload, buildFile, username, user
     const container = payload && Array.isArray(payload.components) ? payload.components[0] : null;
     if (container && typeof container.addFileComponents === 'function' && upload && upload.name) {
       container.addFileComponents(new FileBuilder().setURL(`attachment://${upload.name}`));
+    } else if (container && container.type === 17 && Array.isArray(container.components) && upload && upload.name
+      && !container.components.some((c) => c && c.type === 13)) {
+      // A stored Closing Post layout comes back as plain JSON: the
+      // file still rides inside the card, or Discord drops it.
+      container.components.push({ type: 13, file: { url: `attachment://${upload.name}` } });
     }
-    await channel.send({ ...payload, files: [upload], allowedMentions: { parse: [] } });
+    const out = layouts.applyLayout(LAYOUT.transcriptPost, { ...payload, files: [upload], allowedMentions: { parse: [] } }, {
+      slots: { ...closingLogSlots({ userId, closedAt, closedBy }), ...(upload && upload.name ? { 'Transcript file': upload.name } : {}) },
+    });
+    await channel.send(out);
   } catch (err) {
     console.error(`${TAG} transcript post failed for ${userId}, trying once more without the embed:`, err.message);
     await channel.send({
@@ -1178,6 +1342,8 @@ async function postCloseToModLog(client, { userId, username, openedAt, closedAt,
     await sendTranscript(channel, {
       username,
       userId,
+      closedAt,
+      closedBy,
       buildPayload: () => buildClosingLogPayload({ username, userId, openedAt, closedAt, closedBy }),
       buildFile: () => new AttachmentBuilder(Buffer.from(transcript, 'utf8'), {
         name: `modmail-${safeName}-${new Date(closedAt).toISOString().slice(0, 10)}.md`,
@@ -1302,11 +1468,10 @@ async function replaceWithStaffEmbed(message) {
       if (kept.join('\n').trim()) embed.setDescription(clampDesc(kept.join('\n')));
       else embed.setDescription(undefined);
     }
-    await message.channel.send({
-      ...embedToCardPayload(embed),
+    await message.channel.send(staffThreadCard(embed, {
       ...(files.length ? { files } : {}),
       allowedMentions: { parse: [] },
-    });
+    }));
   } catch (err) {
     // The delete already went through: without a fallback the
     // staffer's words would vanish from the thread entirely (the
@@ -1812,7 +1977,10 @@ async function ensureModmailPanel(client, stats) {
   // error below) never spends a card-service call.
   let payloadCache = null;
   const getPayload = async () => {
-    if (!payloadCache) payloadCache = await panelCardPayload(q);
+    // The owner's stored layout (src/layouts) posts in place of the
+    // built-in frame when one stands and passes the payload check;
+    // the drawn picture stays live either way.
+    if (!payloadCache) payloadCache = layouts.applyPanelLayout(PANEL_SURFACE, await panelCardPayload(q));
     return payloadCache;
   };
   if (state.panelMessageId) {
@@ -1905,6 +2073,8 @@ const PANEL_REFRESH_DEBOUNCE_MS = 1500;
 let panelClient = null;
 let panelTimer = null;
 let lastPanelSig = null;
+// The panel's name in the layout store and Menu Forge.
+const PANEL_SURFACE = 'Modmail';
 
 function panelDashboardSig(stats) {
   if (!stats) return 'none';
@@ -1926,7 +2096,8 @@ function panelDashboardSig(stats) {
 async function refreshModmailPanel(client) {
   try {
     const stats = modmailDashboardStats(client);
-    const sig = panelDashboardSig(stats);
+    // A changed stored layout re-renders even when the counts hold.
+    const sig = `${panelDashboardSig(stats)}${layouts.sigPart(PANEL_SURFACE)}`;
     if (lastPanelSig !== null && sig === lastPanelSig) return true;
     const ok = await ensureModmailPanel(client, stats);
     if (ok) lastPanelSig = sig;
@@ -1973,7 +2144,8 @@ function pickerPayload() {
       .setMaxValues(1),
   ));
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${TEXT.panelFooter}`));
-  return { flags: MessageFlags.IsComponentsV2, components: [container], ephemeral: true, allowedMentions: { parse: [] } };
+  return layouts.applyLayout(LAYOUT.picker,
+    { flags: MessageFlags.IsComponentsV2, components: [container], ephemeral: true, allowedMentions: { parse: [] } });
 }
 
 // The start confirmation card: who the modmail is with and where
@@ -2350,6 +2522,7 @@ module.exports = {
   buildHeaderEmbed,
   buildCloseEmbed,
   embedToCardPayload,
+  LAYOUT,
   buildStaffDmPayload,
   buildStaffThreadPayload,
   buildUserRelayPayload,

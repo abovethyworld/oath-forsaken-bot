@@ -63,6 +63,7 @@ const { loadRankHolders } = require('../website/friends');
 const { logDeparture } = require('./departure-log');
 const caseCard = require('./case-card');
 const { ACCESS_ROLE_IDS, roleIdsOf } = require('../staff/role-watch');
+const layouts = require('../layouts');
 
 // Leave kinds whose undo is a staff decision, never an automatic
 // restore: a kick, a ban, and an unclassified leave (the audit log
@@ -209,6 +210,22 @@ function restoreRow(userId) {
 // staff hub or created once (the house find-or-create shape, as
 // the reminder panel's threads use); nothing remembers its id,
 // the name is the address.
+// The removal wording of the restore offer, through the layout
+// store ("Restore Offer"). The template carries the removal words,
+// so only this wording takes a stored layout; the rejoin wording
+// stays built-in.
+function removalOfferPayload(name, rsns, userId) {
+  const payload = { content: TEXT.openedPanel(name, rsns), components: [restoreRow(userId)] };
+  const list = (rsns || []).filter(Boolean);
+  return layouts.applyLayout('Restore Offer', payload, {
+    slots: {
+      'Member name': String(name),
+      RSN: list.length ? list.join(', ') : String(name),
+      'User ID': String(userId),
+    },
+  });
+}
+
 async function ensureLeaverThread(client) {
   try {
     if (!client) return null;
@@ -449,7 +466,7 @@ async function openCase(client, guild, { userId, via, byId = null, member = null
     // removal is a staff call and its undo stays a staff tap. The
     // offer posts in the Leaver cases thread (Dec 25, 2026).
     if (via === 'panel') {
-      const posted = await postToLeaverThread(client, { content: TEXT.openedPanel(name, rsns), components: [restoreRow(userId)] });
+      const posted = await postToLeaverThread(client, removalOfferPayload(name, rsns, userId));
       // That post IS this case's restore offer (fix pass, N2): stamp
       // it, so the startup reconcile never re-posts the offer.
       if (posted) stampOfferPosted(userId);
@@ -1021,6 +1038,7 @@ async function handleCleanupButton(interaction) {
 module.exports = {
   dropApplicationRecord,
   TEXT,
+  removalOfferPayload,
   CASES_FILE,
   loadCases,
   saveCases,

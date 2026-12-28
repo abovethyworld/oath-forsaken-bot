@@ -33,6 +33,7 @@ const BRANCH_FOLDERS = new Set([
   'cards', 'character', 'guide', 'applications', 'ranks', 'competitions',
   'conversations', 'leavers', 'wom-sync', 'reminders', 'staff',
   'community', 'website',
+  'layouts', // the layout store: the owner's stored menu layouts, read by every surface through one door (FEATURES.md 16)
 ]);
 
 // Service homes under services/: standalone services that live in

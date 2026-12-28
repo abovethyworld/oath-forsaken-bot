@@ -34,6 +34,7 @@ const {
 const config = require('../config');
 const { isOwner } = require('../utils');
 const store = require('../store');
+const layouts = require('../layouts');
 
 const TAG = '[website-controls]';
 const OWNER_ONLY = 'Owner only.';
@@ -77,7 +78,24 @@ function standingPayload(guildId, targetId) {
       .setLabel('Move To Friend')
       .setStyle(ButtonStyle.Danger),
   );
-  return { content: line, components: [row, row2] };
+  // [Standing] fills only for the two recorded standings the
+  // template's sentence reads for ("recorded as a [Standing]").
+  const slots = { 'User ID': String(targetId) };
+  if (standing === 'member' || standing === 'guest') slots.Standing = standing;
+  return layouts.applyLayout('Owner Controls — Set Standing Pick', { content: line, components: [row, row2] }, { slots });
+}
+
+// The person pick step (Owner Controls 'Set Standing').
+function personPickPayload() {
+  const row = new ActionRowBuilder().addComponents(
+    new UserSelectMenuBuilder()
+      .setCustomId('webctl:member')
+      .setPlaceholder('Who are you setting?')
+      .setMinValues(1)
+      .setMaxValues(1),
+  );
+  return layouts.applyLayout('Owner Controls — Set Standing Person Pick',
+    { content: 'Whose record are you changing?', components: [row], ephemeral: true });
 }
 
 // The real Mod-Log channel, for the Set standing audit lines. Its
@@ -109,14 +127,7 @@ async function handleWebsiteControlsButton(interaction) {
       await interaction.reply({ content: OWNER_ONLY, ephemeral: true });
       return;
     }
-    const row = new ActionRowBuilder().addComponents(
-      new UserSelectMenuBuilder()
-        .setCustomId('webctl:member')
-        .setPlaceholder('Who are you setting?')
-        .setMinValues(1)
-        .setMaxValues(1),
-    );
-    await interaction.reply({ content: 'Whose record are you changing?', components: [row], ephemeral: true });
+    await interaction.reply(personPickPayload());
     return;
   }
   // Remove from clan / Move to Friend carry the target in the
@@ -248,6 +259,7 @@ async function handleWebsiteControlsSelect(interaction) {
 module.exports = {
   currentStanding,
   standingPayload,
+  personPickPayload,
   handleWebsiteControlsButton,
   handleWebsiteControlsSelect,
   modLogChannelId,

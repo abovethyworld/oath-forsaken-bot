@@ -32,6 +32,7 @@ const {
   TextDisplayBuilder,
 } = require('discord.js');
 const config = require('../config');
+const layouts = require('../layouts');
 const { normalizeCompetition } = require('./competitions');
 const { loadChampions } = require('./champions');
 const { loadLinksSafe, activeRsnOfEntry, normRsnName } = require('../rsn-links');
@@ -358,7 +359,19 @@ function fallbackLines(data) {
 // nothing to show it returns the shared card-down line, which stands
 // as container text here (a content field cannot ride beside the
 // new-style flag; Discord rejects the pairing live).
+// The /comp reply through the layout store (template "/comp
+// Answer"). Refresh edits the reply in place, so a stored layout
+// keeps the built-in message style.
 async function compCardPayload(data, userId, deps = {}) {
+  const built = await builtCompCardPayload(data, userId, deps);
+  const drawn = Array.isArray(built.files) && built.files.length > 0;
+  return layouts.applyLayout('/comp Answer', built, {
+    editsInPlace: true,
+    slots: { ...(drawn ? { Picture: 'attachment://comp.png' } : {}), 'Member ID': String(userId) },
+  });
+}
+
+async function builtCompCardPayload(data, userId, deps = {}) {
   const showoff = require('../cards/showoff');
   const fetchCard = deps.fetchCard || showoff.fetchCard;
   const cardDownEmbed = deps.cardDownEmbed || showoff.cardDownEmbed;

@@ -882,6 +882,26 @@ Until a look is rendered its portrait route 404s.
   in place, and the `teams-sweep` job still clears expired
   listings hourly.
 
+### 16. Layout store (the owner's menus)
+Files: `src/layouts/index.js` (the one door: `getLayout(surfaceName)` returns
+the stored layout or null; `applyLayout` / `applyPanelLayout` decide what
+posts), `src/layouts/validate.js` (Discord's limits plus the routing check:
+a stored layout must answer to exactly the custom ids the built-in version
+does), `src/layouts/slots.js` (the `[Slot]` fill for template surfaces),
+`src/layouts/cli.js` (owner tooling: `list`, `set`, `remove`). The owner's
+Menu Forge layouts live one file per surface in `data/layouts/` (never
+committed; the store ships empty, so every surface runs on its built-in
+version until a layout is stored). A stored layout posts in place of the
+built-in frame; the parts a surface computes stay live (the drawn picture,
+per-person and paging rows, menu options, `[Event list]` on the Event
+Calendar, `[Bump status]` on the Bump panel). A layout that fails the check
+is refused, the built-in version posts, and Bot-Health gets one line with
+no ping; a slot the builder does not fill is left as written and logged
+once. A replaced or removed layout moves to `data/layouts/archive/`. The
+standing panels register their own refresh with the store (`src/index.js`),
+so a stored, replaced or removed layout re-posts the panel in place within
+the watch interval. The surface names and doors are in the menu map.
+
 ## The box (inactive, detached, kept)
 
 On the `archive/scrapped-2026-12` branch:

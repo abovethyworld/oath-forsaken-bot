@@ -942,8 +942,8 @@ async function slideMessagePayload(n, client) {
   const slide = model.slides[n - 1];
   if (!slide) return null;
   let content = '';
+  let mentions = new Map();
   if (n === 1) {
-    let mentions = new Map();
     try { mentions = demo.mentionMap(rsnLinks.loadLinksSafe()); } catch { mentions = new Map(); }
     content = demo.announcementText(model, mentions);
   }
@@ -953,7 +953,11 @@ async function slideMessagePayload(n, client) {
   // Card down: the demo's fallback shape. No payload, so the
   // caller leaves the post as it is and answers privately.
   if (!files) return null;
-  return { content, embeds: [], files, attachments: [], components: components(model, n), allowedMentions: NO_MENTIONS };
+  // The layout store's "Wrapped Deck" (wrapped-demo.applyDeckLayout).
+  return demo.applyDeckLayout(
+    { content, embeds: [], files, attachments: [], components: components(model, n), allowedMentions: NO_MENTIONS },
+    n, model, mentions, 'recap:',
+  );
 }
 
 async function replyPrivate(interaction, body) {

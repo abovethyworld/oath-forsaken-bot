@@ -32,6 +32,7 @@ const config = require('../config');
 const { atomicWrite } = require('../store');
 const { isStaff, needChannel } = require('../utils');
 const { pinMessage } = require('../pin-door');
+const layouts = require('../layouts');
 
 const ZONE = 'America/New_York';
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'bump-tool.json');
@@ -109,6 +110,18 @@ function publicPanelEmbed(state) {
     '\u2500'.repeat(10),
     '',
   ];
+  lines.push(...statusLines(state));
+  return new EmbedBuilder()
+    .setColor(0xA31621)
+    .setTitle('\u{1F4E3} Bump')
+    .setDescription(lines.join('\n'));
+}
+
+// The panel's live part: last bump, ready status and the top
+// bumpers. Its own function so a stored layout (src/layouts) can
+// carry it as the [Bump status] slot, word for word.
+function statusLines(state) {
+  const lines = [];
   if (state.lastBumpedAt) {
     const last = Math.floor(DateTime.fromISO(state.lastBumpedAt).toSeconds());
     const due = last + BUMP_GAP_HOURS * 3600;
@@ -134,13 +147,12 @@ function publicPanelEmbed(state) {
       lines.push(`${medals[i] || `${i + 1}.`} ${name}${i === 0 ? ' \u2605' : ''} - ${n}`);
     });
   }
-  return new EmbedBuilder()
-    .setColor(0xA31621)
-    .setTitle('\u{1F4E3} Bump')
-    .setDescription(lines.join('\n'));
+  return lines;
 }
 
 const HOUSE_RED = 0xA31621; // the card-style frame red (Surface 1)
+// The panel's name in the layout store and Menu Forge.
+const SURFACE = 'Bump';
 
 // The panel in Discord's new card style (Surface 14): one house-red
 // container carrying the Components V2 flag, no embeds, and never a
@@ -163,12 +175,23 @@ function publicPanelPayload(state) {
   };
 }
 
+// What the standing panel posts: the owner's stored layout
+// (src/layouts) when one stands and passes the payload check, else
+// the built-in panel. The live status must ride in the layout as
+// [Bump status], so an edit can never freeze it.
+function standingPanelPayload(state) {
+  return layouts.applyPanelLayout(SURFACE, publicPanelPayload(state), {
+    slots: { 'Bump status': statusLines(state).join('\n') },
+    required: ['Bump status'],
+  });
+}
+
 // The render stamp keys on the new payload's shape (the embed JSON
 // plus a style version), so the first refresh after the card-style
 // deploy sees a changed stamp and runs the conversion below even
 // when the panel's words have not moved.
 function panelRenderStamp(state) {
-  return `v2:${JSON.stringify(publicPanelEmbed(state).toJSON())}`;
+  return `v2:${JSON.stringify(publicPanelEmbed(state).toJSON())}${layouts.sigPart(SURFACE)}`;
 }
 
 async function fetchPublicChannel(client) {
@@ -212,7 +235,7 @@ async function refreshPublicPanel(client, state, mayRecreate = true) {
     : (msg.flags && msg.flags.bitfield & MessageFlags.IsComponentsV2));
   if (!isV2) {
     const fresh = loadState();
-    const panel = await channel.send(publicPanelPayload(fresh)).catch((e) => {
+    const panel = await channel.send(standingPanelPayload(fresh)).catch((e) => {
       console.error('[bump-tool] Panel conversion post failed:', e.message);
       return null;
     });
@@ -225,7 +248,7 @@ async function refreshPublicPanel(client, state, mayRecreate = true) {
     await msg.delete().catch(() => {});
     return;
   }
-  const edited = await msg.edit(publicPanelPayload(state))
+  const edited = await msg.edit(standingPanelPayload(state))
     .catch((e) => { console.error('[bump-tool] Panel edit failed:', e.message); return null; });
   // Only a confirmed edit earns the rendered stamp: a swallowed
   // edit failure used to be recorded as rendered, so the panel
@@ -265,7 +288,7 @@ async function ensurePublicPanel(client, state) {
   }
   let posted = false;
   if (!current.publicPanelMessageId) {
-    const panel = await channel.send(publicPanelPayload(current));
+    const panel = await channel.send(standingPanelPayload(current));
     await pinMessage(client, panel, { key: 'bump-tool', label: 'the Bump tool panel' });
     current = loadState();
     current.publicPanelMessageId = panel.id;
@@ -474,4 +497,4 @@ async function handleBumpButton(interaction) {
   await interaction.reply({ content: `Logged. Next bump ready <t:${due}:R>.`, ephemeral: true });
 }
 
-module.exports = { reminderPayload, ensureBumpTool, checkBumpTool, handleBumpButton, publicPanelEmbed, publicPanelPayload, topBumpers };
+module.exports = { reminderPayload, ensureBumpTool, checkBumpTool, handleBumpButton, publicPanelEmbed, publicPanelPayload, standingPanelPayload, statusLines, topBumpers };
