@@ -70,8 +70,10 @@ for (const panel of config.rolePanels || []) {
 // only other mention was the one-shot server setup writer,
 // tools/one-shot/setup-structure.js). The old one-button panel keys
 // (title, description, buttonLabel, introMessage, banner) went the
-// same day - read by nothing. applyPingRoleId / acceptPingRoleId stay:
-// recruit.js and the join flow read them.
+// same day - read by nothing. applyPingRoleId stays: recruit.js and
+// the join flow read it. acceptPingRoleId was removed on Dec 28,
+// 2026: the member-acceptance ping it fed was retired by owner order
+// the same day, and nothing reads the key.
 const t = config.tickets || {};
 for (const [name, id] of Object.entries({
   panelChannelId: t.panelChannelId,

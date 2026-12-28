@@ -1562,10 +1562,10 @@ test('wiring: buttons route conv:*, the router owns MessageCreate DMs, the start
 
 test('config: the dead ticket panel keys and categoryId are gone; the keys other systems read stay', async () => {
   const raw = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config.json'), 'utf8'));
-  for (const k of ['title', 'description', 'buttonLabel', 'introMessage', 'banner', 'categoryId']) {
+  for (const k of ['title', 'description', 'buttonLabel', 'introMessage', 'banner', 'categoryId', 'acceptPingRoleId']) {
     assert.ok(!(k in raw.tickets), `tickets.${k} removed`);
   }
-  for (const k of ['panelChannelId', 'applyPingRoleId', 'acceptPingRoleId', 'logChannelId']) {
+  for (const k of ['panelChannelId', 'applyPingRoleId', 'logChannelId']) {
     assert.ok(raw.tickets[k], `tickets.${k} kept`);
   }
   const cfgSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'config.js'), 'utf8');

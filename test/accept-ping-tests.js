@@ -1,8 +1,11 @@
-// Regression tests for the member-acceptance ping (owner ruling,
-// Dec 17, 2026): when a new member is accepted (an iron or main
-// application is approved), the decision log post pings the
-// Inquisitor role from config.tickets.acceptPingRoleId. Guest
-// approvals and denials ping no role.
+// Regression tests for the decision log ping (owner order,
+// Dec 28, 2026): a decision log post pings no role, on any decision.
+// Member approvals (iron and main) used to lead with the Inquisitor
+// role from config.tickets.acceptPingRoleId under the owner's
+// Dec 17, 2026 ruling; the owner reversed that ruling after his own
+// approval pinged the role in Joins-And-Leaves, and the ping, the
+// config key, and its reader came out together. Guest approvals and
+// denials never pinged a role.
 const assert = require('node:assert');
 
 let passed = 0; let failed = 0; const queue = [];
@@ -13,24 +16,25 @@ const test = (n, f) => queue.push(async () => { try { await f(); passed++; conso
 const config = require('../src/config');
 const recruit = require('../src/applications/recruit');
 
-const INQUISITOR_ID = '1558578613404696596';
 const USER = '424242424242424242';
 
-test('config carries the acceptance ping role', () => {
-  assert.strictEqual(config.tickets.acceptPingRoleId, INQUISITOR_ID);
-  assert.strictEqual(recruit.acceptPingRoleId(), INQUISITOR_ID);
+test('the acceptance ping config key and its reader are gone', () => {
+  assert.ok(!('acceptPingRoleId' in (config.tickets || {})), 'tickets.acceptPingRoleId removed from config');
+  assert.strictEqual(recruit.acceptPingRoleId, undefined, 'recruit no longer exports a ping reader');
 });
 
-test('a member approval (iron) leads with the Inquisitor mention', () => {
+test('a member approval (iron) pings no role', () => {
   const p = recruit.decisionLogPayload({ decision: 'approve', type: 'iron', label: 'Ironman', userId: USER, decidedByTag: 'staffer' });
-  assert.ok(p.content.startsWith(`<@&${INQUISITOR_ID}> `), `ping leads the post: ${p.content}`);
-  assert.deepStrictEqual(p.allowedMentions, { users: [USER], roles: [INQUISITOR_ID] });
+  assert.ok(!p.content.includes('<@&'), `no role mention: ${p.content}`);
+  assert.deepStrictEqual(p.allowedMentions, { users: [USER] });
   assert.ok(p.content.includes(`<@${USER}>`), 'the new member is still named in the post');
+  assert.strictEqual(p.content, `Application **approved** (Ironman): <@${USER}> by staffer`, 'the post line itself is unchanged');
 });
 
-test('a member approval (main) pings Inquisitor too', () => {
+test('a member approval (main) pings no role either', () => {
   const p = recruit.decisionLogPayload({ decision: 'approve', type: 'main', label: 'Main', userId: USER, decidedByTag: 'staffer' });
-  assert.deepStrictEqual(p.allowedMentions, { users: [USER], roles: [INQUISITOR_ID] });
+  assert.ok(!p.content.includes('<@&'), `no role mention: ${p.content}`);
+  assert.deepStrictEqual(p.allowedMentions, { users: [USER] });
 });
 
 test('a guest approval pings no role', () => {
