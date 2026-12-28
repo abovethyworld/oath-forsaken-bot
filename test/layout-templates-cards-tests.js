@@ -24,7 +24,10 @@ let cardServiceUp = true;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url) => {
   const u = String(url);
-  if (u.includes('/api/cards/') && !cardServiceUp) {
+  // The card service is the production path or, in the sandbox
+  // runner, the CARD_API_URL stub; both go down together here.
+  const isCard = u.includes('/api/cards/') || (process.env.CARD_API_URL && u.startsWith(process.env.CARD_API_URL));
+  if (isCard && !cardServiceUp) {
     return { ok: false, status: 500, headers: { get: () => null } };
   }
   return { ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => PNG.buffer.slice(PNG.byteOffset, PNG.byteOffset + PNG.length) };
