@@ -293,7 +293,114 @@ async function closeLeg() {
   ok('close leg: expireBountyNow stamps the record; the sweep does the close');
 }
 
-closeLeg().then(() => {
+// ---- 11. the lane pick: the confirm card clears legacy fields --------
+// Dec 28, 2026, the owner's own tap: Post a Contract, Skilling
+// lane, pick a contract, "Something went wrong. Try again." The
+// pickers are classic messages carrying content; the confirm
+// card is a Components V2 payload. Discord rejects a V2-flagged
+// edit whose message still holds legacy content (50035
+// MESSAGE_CANNOT_USE_LEGACY_FIELDS_WITH_COMPONENTS_V2) unless
+// the edit clears content and embeds itself, and an omitted
+// content field leaves the picker's text standing. These flows
+// drive the real handlers for BOTH lanes, the repost pick, and
+// the close pick, and pin the clear on every V2 payload the
+// flow lands by update: the guard for that failure.
+async function lanePickFlows() {
+  const { Collection, PermissionsBitField, PermissionFlagsBits, MessageFlags } = require('discord.js');
+  const bountyStateFile = path.join(__dirname, '..', 'data', 'bounties.json');
+  // Fresh module instances for the handler flows: the engine's
+  // pool read caches against the store stamp, which the stub
+  // holds constant, so an instance loaded by an earlier group
+  // would keep the empty pool it first read. The fresh instances
+  // read the fixture below.
+  delete require.cache[require.resolve('../src/staff/bounty-controls')];
+  delete require.cache[require.resolve('../src/community/bounty')];
+  const bc = require('../src/staff/bounty-controls');
+  files.set(POOL_FILE, poolFixture());
+  files.set(bountyStateFile, {
+    bounties: {
+      b1: { id: 'b1', target: 'Zulrah', lane: 'PvM', active: true, days: 21, createdAt: NOW - DAY, winnerIds: [] },
+    },
+    claims: {},
+    poolPosted: { Zulrah: NOW - DAY },
+  });
+
+  function fakeIx(customId, values) {
+    const calls = [];
+    return {
+      customId,
+      values: values || [],
+      user: { id: 'staff-1' },
+      member: {
+        roles: { cache: new Collection() },
+        permissions: new PermissionsBitField(PermissionFlagsBits.Administrator),
+      },
+      calls,
+      reply: async (p) => { calls.push(['reply', p]); },
+      update: async (p) => { calls.push(['update', p]); },
+      editReply: async (p) => { calls.push(['editReply', p]); },
+      deferReply: async () => {},
+      showModal: async () => {},
+    };
+  }
+  const lastUpdate = (ix) => {
+    const ups = ix.calls.filter((c) => c[0] === 'update');
+    assert.ok(ups.length, `expected an update from ${ix.customId}`);
+    return ups[ups.length - 1][1];
+  };
+  function assertV2Clear(payload, where) {
+    assert.ok(payload.flags & MessageFlags.IsComponentsV2, `${where}: the payload carries the V2 flag`);
+    assert.strictEqual(payload.content, '', `${where}: content is cleared, not omitted`);
+    assert.deepStrictEqual(payload.embeds, [], `${where}: embeds are cleared`);
+  }
+
+  // Post a Contract, both lanes, a named pick and Next Up.
+  for (const [lane, pick] of [['PvM', 'Zulrah'], ['PvM', 'next'], ['Skilling', 'Herb Runs'], ['Skilling', 'next']]) {
+    bc.sessions.clear();
+    await bc.handleBountyControlsButton(fakeIx('bctl:post'));
+    await bc.handleBountyControlsSelect(fakeIx('bctl:postlane', [lane]));
+    const pickIx = fakeIx('bctl:postpick', [pick]);
+    await bc.handleBountyControlsSelect(pickIx);
+    assertV2Clear(lastUpdate(pickIx), `post ${lane} pick ${pick}: the confirm card`);
+    // Cancel out of the confirm card: the note the flow leaves
+    // behind carries the same clear.
+    const cancelIx = fakeIx('bctl:cancel');
+    await bc.handleBountyControlsButton(cancelIx);
+    assertV2Clear(lastUpdate(cancelIx), `post ${lane} pick ${pick}: the cancel note`);
+  }
+  ok('lane pick: both lanes reach the confirm card, its payload clears legacy fields');
+
+  // Repost a Contract to its confirm card and out.
+  bc.sessions.clear();
+  await bc.handleBountyControlsButton(fakeIx('bctl:repost'));
+  const repostIx = fakeIx('bctl:repostpick', ['Zulrah']);
+  await bc.handleBountyControlsSelect(repostIx);
+  assertV2Clear(lastUpdate(repostIx), 'repost pick: the confirm card');
+  const repostCancelIx = fakeIx('bctl:cancel');
+  await bc.handleBountyControlsButton(repostCancelIx);
+  assertV2Clear(lastUpdate(repostCancelIx), 'repost pick: the cancel note');
+  ok('repost pick: the confirm card clears legacy fields');
+
+  // Close or Expire One to its confirm card and out (Keep It:
+  // nothing closes).
+  bc.sessions.clear();
+  await bc.handleBountyControlsButton(fakeIx('bctl:close'));
+  const closeIx = fakeIx('bctl:closepick', ['b1']);
+  await bc.handleBountyControlsSelect(closeIx);
+  assertV2Clear(lastUpdate(closeIx), 'close pick: the close confirm card');
+  const keepIx = fakeIx('bctl:closecancel');
+  await bc.handleBountyControlsButton(keepIx);
+  assertV2Clear(lastUpdate(keepIx), 'close pick: the kept note');
+  const stateAfter = files.get(bountyStateFile);
+  assert.strictEqual(stateAfter.bounties.b1.active, true, 'the close flow confirmed nothing: the record stands live');
+  assert.strictEqual(stateAfter.bounties.b1.expiresAt, undefined, 'no expiry was stamped');
+  ok('close pick: the close confirm card clears legacy fields, nothing closed');
+
+  files.delete(POOL_FILE);
+  files.delete(bountyStateFile);
+}
+
+closeLeg().then(lanePickFlows).then(() => {
   console.log(`\nbounty-controls-tests: ${passed} groups passed`);
 }).catch((err) => {
   console.error('bounty-controls-tests FAILED:', err);
