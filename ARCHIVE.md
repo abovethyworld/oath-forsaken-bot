@@ -47,6 +47,21 @@ Boxed from main on Dec 27, 2026:
   modmail-repair-tests, and modmail-session2-tests on main),
   boxed with them as the record of what the copies did.
 
+Boxed from main on Dec 28, 2026 (branch box/bounty-modal-20261228,
+off box/modmail-dormant-20261227):
+- src/owner-controls-archive.js — the Owner Controls bounty modal,
+  buildBountyModal and handleOwnerControlsModal (the octl:bounty
+  typed form) out of src/staff/owner-controls.js, with the three
+  TEXT lines and the PROOF_TYPES list it used. The owner ruled
+  the typed form out ("I hate forms"); posting contracts moved
+  to the Bounty Controls panel's pickers on main the same day,
+  and the Owner Controls Bounty button became a link to that
+  panel.
+- test/bounty-modal-archive-tests.js — the test cases that
+  exercised the form (out of owner-controls-tests and
+  modal-label-tests on main), boxed with it as the record of
+  what the form did.
+
 Still on main on purpose (look dead, are not):
 - src/wrapped-demo.js — the live recap deck borrows its comp reader.
 - src/teams.js — retired team panel, but the file carries the RSN link
