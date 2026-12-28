@@ -515,10 +515,20 @@ RSN lookup jump (a Link button to the lookup thread, restored
 Dec 27, 2026), calendar sync, notes, comp roster, force unlink,
 Member 360, transcript finder; drawn and buttoned in three groups
 since the hub cards pass, Dec 27, 2026: Members, RSNs, Syncs),
+Bounty Controls (`src/staff/bounty-controls.js`, panel record
+`bounty-controls-panel`: post a contract, repost a contract,
+close or expire one, reload the pool, what's live; every step a
+picker or a button tap, Dec 28, 2026 - the one typed field in
+the whole surface is the add-a-target step's target name, and a
+target added there is written into the pool itself through
+`bounty-sync`'s pool door, so it posts with the contract and
+stays pickable),
 Owner Controls (`src/staff/owner-controls.js`, panel
 record `owner-controls-panel`, +
 `src/staff/website-controls.js`: seniority sync, bot status, permission check,
-apply stats, set standing, bounty, quiet roster, seniority hold,
+apply stats, set standing, bounty (a link button to the Bounty
+Controls panel since Dec 28, 2026; the typed bounty modal it
+opened before is boxed), quiet roster, seniority hold,
 panel text, repost panels; three groups: Members and ranks,
 Checks, Panels and posts), Staff Hub (`src/staff/staff-hub.js`: one dashboard
 card reading every queue, including the Needs Attention math in
@@ -528,11 +538,12 @@ and the refreshed stamp live there once, and the hub and the
 retired panel each build their own from those doors (the hub
 wiring fold, Dec 27, 2026)). The hub post stands in
 Discord's new card style (Components V2): the card picture in a
-red container, the eight queue surfaces' links out front, three
+red container, the nine queue surfaces' links out front, three
 to a row and each labelled as its card row (Applications, CC Rank
 Checklist, Reminders; Gone Quiet, WOM Sync, Modmail; Mod and
-Notes, Staff Controls on the doors row beside Refresh; the hub
-cards pass, Dec 27, 2026). The row holding the longest wait
+Notes, Staff Controls and Bounty Controls on the doors row
+beside Refresh; the hub
+cards pass, Dec 27, 2026, Bounty Controls added Dec 28, 2026). The row holding the longest wait
 carries the START HERE mark on the card itself; no separate box
 repeats it. The doors row also carries a Bot Commands link
 button, last before Refresh, pointing at the Staff Bot
@@ -739,12 +750,22 @@ The Mod and Notes row stands plain the same way
 ("read or file a staff note"): it carried the notes-on-file
 total for one evening before the owner ruled the number off the
 hub; the dashboard keeps its own figures, and the hub no longer
-reads the notes store at all. Rows and buttons both build from the one ordered
-surface list in `staff-hub.js` (QUEUE_ORDER). Eight surfaces plus
-Refresh make nine buttons, three rows of three.
+reads the notes store at all. The last row also carries a
+Bounty Controls link (Dec 28, 2026), read through its own
+module's door the same way; its card row stands plain with the
+owner's line ("Post And Run Bounties") and no count. Rows and buttons both build from the one ordered
+surface list in `staff-hub.js` (QUEUE_ORDER). Nine surfaces plus
+the Bot Commands link and Refresh make eleven buttons: three
+rows of three, then a doors row of five.
 
 ### 12. Community extras
-Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool,
+Bounties (`src/community/bounty.js`, `src/community/bounty-sync.js` - the sheet-fed pool;
+contracts are posted and run from the Bounty Controls panel in branch 11 since
+Dec 28, 2026, through the engine's own `postBountyContract`, and an early close
+stamps the record's expiry and runs the standing sweep through the engine's
+`expireBountyNow` trigger. The pool door in `bounty-sync` also carries the
+staff-added proof targets: `addedTargets` on a contract's pool entry, written
+through the pool's own store and carried over a sheet sync by contract id,
 `src/community/bounty-verify.js` - proof checks; expired ones are
 swept by the `bounties-sweep` job; the board post stands in
 the new card style: a Components V2 container in house red, the notify ping line as the
@@ -886,6 +907,18 @@ On the `archive/scrapped-2026-12` branch:
   `test/modmail-dormant-archive-tests.js`. No live route had
   reached them since the pick moved to the conversation engine's
   confirm door (Dec 26, 2026).
+
+On the `box/bounty-modal-20261228` branch (off
+`box/modmail-dormant-20261227`):
+- The Owner Controls bounty modal (`buildBountyModal` /
+  `handleOwnerControlsModal` out of `src/staff/owner-controls.js`,
+  the `octl:bounty` typed form), boxed Dec 28, 2026 in
+  `src/owner-controls-archive.js`, with the test cases that
+  exercised it boxed alongside in
+  `test/bounty-modal-archive-tests.js`. The owner ruled the
+  typed form out ("I hate forms"); posting contracts moved to
+  the Bounty Controls panel's pickers the same day, and the
+  Owner Controls Bounty button became a link to that panel.
 
 Removed from the trunk Dec 22, 2026:
 - The Needs Attention job slot (30-min no-op reporting green). The

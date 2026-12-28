@@ -1614,6 +1614,29 @@ async function sweepExpiredBounties(client) {
   }
 }
 
+// Close one live contract now, through the sweep's own expiry
+// leg (the Bounty Controls Close or Expire One door, Dec 28,
+// 2026): the record's expiry is stamped to now and the standing
+// sweep runs, so an early close lands exactly the way a natural
+// expiry lands - board post closed, open claims flipped to
+// expired, the closing post on the board. No new close logic
+// lives here; this is only the trigger. Answers whether a live
+// record was stamped.
+async function expireBountyNow(client, bountyId) {
+  let stamped = false;
+  await mutateBounty(async () => {
+    const state = loadState();
+    const b = state.bounties && state.bounties[bountyId];
+    if (b && b.active) {
+      b.expiresAt = Date.now();
+      saveState(state);
+      stamped = true;
+    }
+  });
+  if (stamped) await sweepExpiredBounties(client);
+  return stamped;
+}
+
 // One-time conversion of the standing board posts (Surface 14):
 // every active contract's classic post is replaced once — the new
 // card-style post goes up, the bounty record repoints to it (the
@@ -1678,4 +1701,4 @@ async function handleBountyButton(interaction) {
   if (action === 'lock') return handleLock(interaction, id);
 }
 
-module.exports = { handleBountyButton, sweepExpiredBounties, bountyAutocompleteChoices, nextContract, postBountyContract, boardPayload, claimThreadPayload, convertActiveBoardPosts, onConversationPicture, _internals: { fetchFeedLines, claimPingRoleId, claimPingUserId, bountyExpiresAt, bountyExpired, boardLines, boardPosterEdit, claimThreadId, isEngineClaim, newClaimKey, claimPingPayload, claimDmText, claimCardPayload, runProofCheck } };
+module.exports = { handleBountyButton, sweepExpiredBounties, expireBountyNow, bountyAutocompleteChoices, nextContract, postBountyContract, boardPayload, claimThreadPayload, convertActiveBoardPosts, onConversationPicture, _internals: { fetchFeedLines, claimPingRoleId, claimPingUserId, bountyExpiresAt, bountyExpired, boardLines, boardPosterEdit, claimThreadId, isEngineClaim, newClaimKey, claimPingPayload, claimDmText, claimCardPayload, runProofCheck, loadState } };

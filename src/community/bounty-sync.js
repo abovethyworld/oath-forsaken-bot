@@ -121,6 +121,76 @@ async function fetchCsv() {
   return res.text();
 }
 
+// ---- Staff-added proof targets --------------------------------------
+// The Bounty Controls proof target picker offers the names a pool
+// entry carries: its name and its content (target). A staffer can
+// add a further target for a contract (the owner's ruling,
+// Dec 28, 2026: "Improve the system to allow that instead of
+// making excuses"). The added target is written into the pool
+// itself, through this module's write door - the same store the
+// sheet sync fills (data/bounty-pool.json, swapped by
+// atomicWrite) - as an addedTargets list on the contract's own
+// entry, so the contract posts with it and it stays pickable for
+// that contract from then on. A sheet sync carries the lists over
+// by contract id (see syncBountyPool), so an added target
+// survives the pool's own refresh.
+function poolProofTargets(entry) {
+  if (!entry) return [];
+  const out = [];
+  for (const t of [entry.name, entry.content, ...(Array.isArray(entry.addedTargets) ? entry.addedTargets : [])]) {
+    const v = clean(t);
+    if (v && !out.some((o) => o.toLowerCase() === v.toLowerCase())) out.push(v);
+  }
+  return out;
+}
+
+function writePool(pool) {
+  atomicWrite(POOL_FILE, {
+    generatedFrom: pool.generatedFrom || GENERATED_FROM,
+    contracts: pool.contracts || [],
+  });
+}
+
+// Add a proof target to a contract's pool entry. Answers
+// { ok, added, target }: added false means the pool already held
+// the target for this contract (under any casing), and target is
+// the pool's own spelling of it.
+function addPoolProofTarget(contractName, target) {
+  const t = clean(target);
+  if (!t) return { ok: false, error: 'empty target' };
+  const pool = readCurrentPool();
+  const entry = (pool.contracts || []).find(
+    (c) => c.name.toLowerCase() === String(contractName || '').toLowerCase(),
+  );
+  if (!entry) return { ok: false, error: 'contract not in pool' };
+  const held = poolProofTargets(entry).find((h) => h.toLowerCase() === t.toLowerCase());
+  if (held) return { ok: true, added: false, target: held };
+  entry.addedTargets = [...(Array.isArray(entry.addedTargets) ? entry.addedTargets : []), t];
+  writePool(pool);
+  return { ok: true, added: true, target: t };
+}
+
+// Take a staff-added target back off a contract's pool entry
+// (the add door's other half; the live proof uses it to leave
+// the pool as it found it). Only the addedTargets list is
+// touched: a name or content the sheet itself carries is never
+// removed here.
+function removePoolProofTarget(contractName, target) {
+  const t = clean(target).toLowerCase();
+  if (!t) return { ok: false, error: 'empty target' };
+  const pool = readCurrentPool();
+  const entry = (pool.contracts || []).find(
+    (c) => c.name.toLowerCase() === String(contractName || '').toLowerCase(),
+  );
+  if (!entry) return { ok: false, error: 'contract not in pool' };
+  const list = Array.isArray(entry.addedTargets) ? entry.addedTargets : [];
+  const next = list.filter((x) => clean(x).toLowerCase() !== t);
+  if (next.length === list.length) return { ok: true, removed: false };
+  entry.addedTargets = next;
+  writePool(pool);
+  return { ok: true, removed: true };
+}
+
 async function syncBountyPool(client) {
   const fail = async (error) => {
     console.error(`Bounty pool sync failed: ${error}`);
@@ -141,6 +211,20 @@ async function syncBountyPool(client) {
     if (built.contracts.length < currentCount / 2) {
       return await fail(`export has ${built.contracts.length} contracts against ${currentCount} in the pool (looks truncated)`);
     }
+    // Staff-added proof targets ride over the swap by contract
+    // id: the sheet is the pool's source for the contracts
+    // themselves, but an added target is the pool's own record
+    // and a sync does not wipe it.
+    const addedById = new Map();
+    for (const c of current.contracts || []) {
+      if (Array.isArray(c.addedTargets) && c.addedTargets.length) addedById.set(c.id, c.addedTargets);
+    }
+    if (addedById.size) {
+      for (const c of built.contracts) {
+        const carried = addedById.get(c.id);
+        if (carried) c.addedTargets = carried;
+      }
+    }
     const next = { generatedFrom: current.generatedFrom || GENERATED_FROM, contracts: built.contracts };
     if (JSON.stringify(next) !== JSON.stringify(current)) {
       atomicWrite(POOL_FILE, next);
@@ -152,4 +236,4 @@ async function syncBountyPool(client) {
   }
 }
 
-module.exports = { syncBountyPool, parseCsv, buildContracts };
+module.exports = { syncBountyPool, parseCsv, buildContracts, readCurrentPool, poolProofTargets, addPoolProofTarget, removePoolProofTarget };

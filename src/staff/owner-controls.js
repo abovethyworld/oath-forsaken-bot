@@ -19,11 +19,16 @@
 // retired into a button here in the Dec 10, 2026 cleanup, then
 // the owner moved the button to the Staff Controls panel on
 // Dec 11, 2026 - the calendar refresh is a staff command.
-//  - Bounty: opens a modal (octl:bounty) collecting the old /bounty
-//    post inputs; the submit runs bounty.postBountyContract. The
-//    /bounty slash command was removed Dec 10, 2026 and the button
-//    sat on Staff Controls for a day; the owner moved it here
-//    Dec 11, 2026 - posting contracts is an owner job.
+//  - Bounty: a link button to the Bounty Controls panel
+//    (src/staff/bounty-controls.js), where posting and running
+//    contracts lives now (Dec 28, 2026). It opened a modal
+//    (octl:bounty) collecting the old /bounty post inputs until
+//    that day; the owner ruled the typed form out ("I hate
+//    forms") and the modal's code moved to the box
+//    (box/bounty-modal-20261228), never deleted. The /bounty
+//    slash command was removed Dec 10, 2026 and the button sat
+//    on Staff Controls for a day before the owner moved it here
+//    Dec 11, 2026.
 //  - Repost panels: CC Rank Checklist, Staff Controls, Owner Controls,
 //    plus the old /setup choices (Dec 14, 2026 restructure):
 //    Applications and Tickets refresh in place; Roles, Rules and
@@ -71,6 +76,7 @@ const config = require('../config');
 const { atomicWrite } = require('../store');
 const { ZAMORAK_RED, fetchChannelById, isOwner, safeFetch, safeFetchResult, deleteThreadNotification, labelForTextInput, fetchStoredThread } = require('../utils');
 const staffCard = require('./staff-card');
+const bountyControls = require('./bounty-controls');
 
 const TAG = '[owner-controls]';
 const THREAD_NAME = 'Owner Controls';
@@ -130,9 +136,6 @@ const TEXT = {
     panels: 'Repost Panels',
   },
   ownerOnly: 'Owner only.',
-  bountyBadDays: 'Days must be a whole number from 1 to 90, or left blank. Nothing was posted.',
-  bountyBadAmount: 'Proof amount must be a whole number of 1 or more, or left blank. Nothing was posted.',
-  bountyBadProofType: (v) => `Proof type "${v}" is not one of: drop, kc, xp, clog. Nothing was posted.`,
   seniorityDone: 'Seniority ranks synced.',
   permsFailed: 'Could not run the check. Try again.',
   permsClear: 'All clear. New members can only see the expected channels.',
@@ -189,9 +192,16 @@ function buildEmbed() {
     .setDescription([TEXT.intro, ...TEXT.lines].join('\n\n'));
 }
 
-function buildButtons() {
+function buildButtons(guildId) {
   const btn = (id, label, style) => new ButtonBuilder()
     .setCustomId(id).setLabel(label).setStyle(style);
+  // Bounty is a link button to the Bounty Controls panel post
+  // (Dec 28, 2026), read through that panel's own door - the
+  // hub's jump shape. It carries no custom id and no handler:
+  // posting contracts lives on that panel now.
+  const bountyBtn = new ButtonBuilder()
+    .setStyle(ButtonStyle.Link).setLabel(TEXT.buttons.bounty)
+    .setURL(bountyControls.panelPostUrl(guildId));
   // One button row per card group, in the card's order (hub cards
   // pass, Dec 27, 2026; before, the rows split three, five and two
   // and did not follow the card: Repost panels stood eighth on the
@@ -212,7 +222,7 @@ function buildButtons() {
       btn('octl:applystats', TEXT.buttons.applystats, ButtonStyle.Secondary),
     ),
     new ActionRowBuilder().addComponents(
-      btn('octl:bounty', TEXT.buttons.bounty, ButtonStyle.Secondary),
+      bountyBtn,
       btn('octl:paneltext', TEXT.buttons.paneltext, ButtonStyle.Secondary),
       btn('octl:panels', TEXT.buttons.panels, ButtonStyle.Secondary),
     ),
@@ -352,7 +362,7 @@ async function doRefresh(guild) {
     if (thread.isThread && thread.isThread() && thread.archived) {
       await thread.setArchived(false);
     }
-    const components = buildButtons();
+    const components = buildButtons(guild && guild.id);
     // The card form (Dec 19, 2026): the same job list as a
     // picture, the buttons under it unchanged.
     const files = await staffCard.cardFiles('owner-controls.png', staffCard.controlsCard({
@@ -386,29 +396,6 @@ async function refresh(guild) {
 // Sibling modules are required lazily inside the handlers: commands.js
 // aggregates this module, so a top-level require of it (or of the
 // panels this one refreshes) would close a require cycle.
-function buildBountyModal() {
-  const input = (id, label, required, maxLength, placeholder) => {
-    const b = new TextInputBuilder()
-      .setCustomId(id)
-      .setLabel(label)
-      .setStyle(TextInputStyle.Short)
-      .setRequired(required)
-      .setMaxLength(maxLength);
-    if (placeholder) b.setPlaceholder(placeholder);
-    return labelForTextInput(b);
-  };
-  return new ModalBuilder()
-    .setCustomId('octl:bounty')
-    .setTitle('Post bounty contract')
-    .addLabelComponents(
-      input('contract', 'Contract', true, 100, 'Pool contract name, or next:PvM / next:Skilling'),
-      input('days', 'Days override (optional)', false, 3),
-      input('proof_type', 'Proof type (optional): drop, kc, xp, clog', false, 10),
-      input('proof_target', 'Proof target (optional)', false, 100),
-      input('proof_amount', 'Proof amount (optional)', false, 10),
-    );
-}
-
 async function handleOwnerControlsButton(interaction) {
   const [, action] = interaction.customId.split(':');
   if (!isOwner(interaction)) {
@@ -465,11 +452,6 @@ async function handleOwnerControlsButton(interaction) {
     } else {
       await interaction.reply({ ...payload, ephemeral: true });
     }
-    return;
-  }
-
-  if (action === 'bounty') {
-    await interaction.showModal(buildBountyModal());
     return;
   }
 
@@ -691,56 +673,6 @@ async function handlePanelTextModal(interaction) {
   await interaction.reply({ content: msg, ephemeral: true });
 }
 
-// ---- Bounty modal submit ------------------------------------------------------
-// The modal carries the old /bounty post inputs as plain text; parse
-// and validate them here (a bad value is an ephemeral error naming
-// the problem, nothing posts), then run the same posting logic the
-// slash command ran - bounty.postBountyContract. Owner-gated exactly
-// like the panel's buttons.
-const PROOF_TYPES = ['drop', 'kc', 'xp', 'clog'];
-async function handleOwnerControlsModal(interaction) {
-  if (interaction.customId !== 'octl:bounty') return;
-  if (!isOwner(interaction)) {
-    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true });
-    return;
-  }
-  const get = (id) => interaction.fields.getTextInputValue(id).trim();
-  const query = get('contract');
-  const daysRaw = get('days');
-  const proofTypeRaw = get('proof_type');
-  const proofTarget = get('proof_target') || null;
-  const amountRaw = get('proof_amount');
-
-  let daysOverride = null;
-  if (daysRaw) {
-    if (!/^\d+$/.test(daysRaw) || Number(daysRaw) < 1 || Number(daysRaw) > 90) {
-      await interaction.reply({ content: TEXT.bountyBadDays, ephemeral: true });
-      return;
-    }
-    daysOverride = Number(daysRaw);
-  }
-  let proofType = null;
-  if (proofTypeRaw) {
-    const v = proofTypeRaw.toLowerCase();
-    if (!PROOF_TYPES.includes(v)) {
-      await interaction.reply({ content: TEXT.bountyBadProofType(proofTypeRaw), ephemeral: true });
-      return;
-    }
-    proofType = v;
-  }
-  let proofAmount = null;
-  if (amountRaw) {
-    if (!/^\d+$/.test(amountRaw) || Number(amountRaw) < 1) {
-      await interaction.reply({ content: TEXT.bountyBadAmount, ephemeral: true });
-      return;
-    }
-    proofAmount = Number(amountRaw);
-  }
-
-  const { postBountyContract } = require('../community/bounty');
-  await postBountyContract(interaction, { query, daysOverride, proofType, proofTarget, proofAmount });
-}
-
 // ---- Command ----------------------------------------------------------------
 // No slash commands: /setup-owner-controls was retired in the
 // Dec 10, 2026 command cleanup - this panel's own Repost panels
@@ -755,12 +687,10 @@ module.exports = {
   buildEmbed,
   buildButtons,
   buildPayload,
-  buildBountyModal,
   resolveThread,
   refresh,
   refreshDetailed,
   handleOwnerControlsButton,
-  handleOwnerControlsModal,
   handleHoldSelect,
   handlePanelTextSelect,
   handlePanelTextModal,
