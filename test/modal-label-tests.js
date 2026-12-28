@@ -3,15 +3,18 @@
 // Label component (type 18) that carries the label, and the input
 // itself carries no label of its own. The helper moves the label
 // word for word, and two real form builders (the application form
-// and the bounty contract form) serialize to the new shape with
-// every field, label, and word unchanged.
+// and the Bounty Controls add-a-target form) serialize to the new
+// shape with every field, label, and word unchanged. (The bounty
+// contract form stood here until Dec 28, 2026, when the typed
+// modal was boxed and its label tests moved with it to
+// test/bounty-modal-archive-tests.js on the box branch.)
 // Run with: node test/modal-label-tests.js
 const assert = require('node:assert');
 const { TextInputBuilder, TextInputStyle } = require('discord.js');
 const { labelForTextInput } = require('../src/utils');
 const config = require('../src/config');
 const recruit = require('../src/applications/recruit');
-const ownerControls = require('../src/staff/owner-controls');
+const bountyControls = require('../src/staff/bounty-controls');
 
 let passed = 0;
 function ok(name) { passed += 1; console.log(`ok ${passed} - ${name}`); }
@@ -57,17 +60,15 @@ function labelParts(modalJson) {
 }
 
 {
-  const modal = ownerControls.buildBountyModal().toJSON();
+  // The Bounty Controls add-a-target form (Dec 28, 2026): the one
+  // typed field in the whole Bounty Controls surface, riding in
+  // its Label like every other form.
+  const modal = bountyControls.buildAddTargetModal().toJSON();
   const parts = labelParts(modal);
-  assert.deepStrictEqual(parts.map((p) => p.label), [
-    'Contract',
-    'Days override (optional)',
-    'Proof type (optional): drop, kc, xp, clog',
-    'Proof target (optional)',
-    'Proof amount (optional)',
-  ]);
-  assert.deepStrictEqual(parts.map((p) => p.id), ['contract', 'days', 'proof_type', 'proof_target', 'proof_amount']);
-  ok('the bounty contract form serializes to Labels with its labels unchanged');
+  assert.deepStrictEqual(parts.map((p) => p.label), ['Target name']);
+  assert.deepStrictEqual(parts.map((p) => p.id), ['target']);
+  assert.strictEqual(modal.custom_id, 'bctl:addtarget');
+  ok('the add-a-target form serializes to a Label with its one field unchanged');
 }
 
 console.log(`\nmodal-label-tests: ${passed} groups passed`);

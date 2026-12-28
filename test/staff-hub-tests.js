@@ -584,13 +584,14 @@ async function runTests() {
     const rows = queueRows();
     rows.push({ key: 'modnotes', name: 'Mod And Notes', button: 'Mod And Notes', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'Member Notes', url: 'https://x/7' });
     rows.push({ key: 'controls', name: 'Staff Controls', button: 'Staff Controls', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'Staff Commands', url: 'https://x/9' });
+    rows.push({ key: 'bountycontrols', name: 'Bounty Controls', button: 'Bounty Controls', available: true, count: null, oldestLabel: null, oldestAt: null, waited: null, plainText: 'Post And Run Bounties', url: 'https://x/11' });
     const model = hub.buildModel({ queueRows: rows, now: NOW });
     const entries = model.sections[0].groups[0].entries;
     assert.deepStrictEqual(entries.map((e) => e.name),
-      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod And Notes', 'Staff Controls'],
-      'the card rows stand in the one surface order, Mod and Notes and Staff Controls included');
+      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod And Notes', 'Staff Controls', 'Bounty Controls'],
+      'the card rows stand in the one surface order, Mod and Notes, Staff Controls and Bounty Controls included');
     assert.deepStrictEqual(hub.QUEUE_ORDER,
-      ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'controls'],
+      ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'controls', 'bountycontrols'],
       'the one ordered list of surfaces');
     const notesEntry = entries.find((e) => e.name === 'Mod And Notes');
     assert.deepStrictEqual(notesEntry, { name: 'Mod And Notes', countText: 'Member Notes', calm: true, plain: true },
@@ -598,20 +599,24 @@ async function runTests() {
     const controlsEntry = entries.find((e) => e.name === 'Staff Controls');
     assert.deepStrictEqual(controlsEntry, { name: 'Staff Controls', countText: 'Staff Commands', calm: true, plain: true },
       'the Staff Controls row carries no count, only the panel lead as its plain line');
+    const bountyEntry = entries.find((e) => e.name === 'Bounty Controls');
+    assert.deepStrictEqual(bountyEntry, { name: 'Bounty Controls', countText: 'Post And Run Bounties', calm: true, plain: true },
+      'the Bounty Controls row carries no count, only the owner line as its plain text');
     assert.strictEqual(model.total, 13, 'the standing count and the plain rows never feed the total');
     const btnRows = hub.buttonRowsFor(model, GUILD).map((r) => r.toJSON());
     const btns = btnRows
       .flatMap((r) => r.components)
       .map((b) => b.label);
     assert.deepStrictEqual(btns,
-      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod And Notes', 'Staff Controls', 'Bot Commands', 'Refresh'],
+      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod And Notes', 'Staff Controls', 'Bounty Controls', 'Bot Commands', 'Refresh'],
       'the buttons stand in the same order as the rows and read as the rows, the Bot Commands thread link after the surfaces, Refresh last');
-    assert.deepStrictEqual(btnRows.map((r) => r.components.length), [3, 3, 4], 'the queues split three and three; the doors row holds four');
+    assert.deepStrictEqual(btnRows.map((r) => r.components.length), [3, 3, 5], 'the queues split three and three; the doors row holds five');
     const lastRow = btnRows[2].components;
     assert.strictEqual(lastRow[1].url, 'https://x/9', 'the Staff Controls button lands where its row points');
-    assert.strictEqual(lastRow[2].label, 'Bot Commands', 'the Bot Commands link stands after the surfaces');
-    assert.strictEqual(lastRow[3].custom_id, 'hub:refresh', 'Refresh still rides last');
-    ok('one list: card rows and buttons share the surface order, Mod and Notes and Staff Controls plain with no count');
+    assert.strictEqual(lastRow[2].url, 'https://x/11', 'the Bounty Controls button lands where its row points');
+    assert.strictEqual(lastRow[3].label, 'Bot Commands', 'the Bot Commands link stands after the surfaces');
+    assert.strictEqual(lastRow[4].custom_id, 'hub:refresh', 'Refresh still rides last');
+    ok('one list: card rows and buttons share the surface order, the three plain rows carry no count');
   }
 
   // ---- 13f. Bot Commands link: the thread record, and the ensure door --------
@@ -695,6 +700,22 @@ async function runTests() {
     assert.strictEqual(row.url, require('../src/staff/staff-controls').panelPostUrl(GUILD),
       'the row reads its destination through the panel module door');
     ok('controls row: no count, panel lead line, destination through the panel module door');
+  }
+
+  // ---- 13d. the Bounty Controls row builder: the panel module's own door ----
+  {
+    const row = hub.bountyQueueRow(GUILD);
+    assert.strictEqual(row.key, 'bountycontrols');
+    assert.strictEqual(row.count, null, 'the row carries no count');
+    assert.strictEqual(row.plainText, 'Post And Run Bounties', 'the row carries the owner line as its plain text');
+    assert.strictEqual(row.url,
+      `https://discord.com/channels/${GUILD}/${config.staffControls.parentChannelId}`,
+      'with no panel post stored, the button falls back to the parent channel');
+    assert.strictEqual(row.url, require('../src/staff/bounty-controls').panelPostUrl(GUILD),
+      'the row reads its destination through the panel module door');
+    assert.ok(hub.HUB_FEED_STORES.has('bounty-controls-panel'),
+      'a reposted Bounty Controls panel pokes the hub refresh like the other panels');
+    ok('bounty row: no count, owner line, destination through the panel module door');
   }
 
   console.log(`\nstaff-hub-tests: ${passed} groups passed`);

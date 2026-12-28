@@ -22,6 +22,7 @@ const showoff = require('./cards/showoff');
 const pluginConnect = require('./website/plugin-connect');
 const guide = require('./guide/guide');
 const staffControls = require('./staff/staff-controls');
+const bountyControls = require('./staff/bounty-controls');
 const modmail = require('./conversations/modmail');
 const ownerControls = require('./staff/owner-controls');
 const notes = require('./staff/notes');
@@ -174,6 +175,7 @@ const commands = [
   ...pluginConnect.commands,
   ...guide.commands,
   ...staffControls.commands,
+  ...bountyControls.commands,
   ...ownerControls.commands,
   ...modmail.commands,
   ...notes.commands,

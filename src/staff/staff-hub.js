@@ -41,7 +41,9 @@
 // second row with Refresh beside them, so Refresh needs no row
 // of its own. Refresh is unchanged. (The list has since grown:
 // Mod and Notes and Staff Controls joined it, so the two rows
-// split five and four. RSN Lookup stood on the list for one
+// split five and four, and Bounty Controls joined the doors row
+// on Dec 28, 2026, making the hub eleven buttons. RSN Lookup
+// stood on the list for one
 // evening before the owner's correction took it back off the
 // hub; its panel still stands in its own thread. See
 // QUEUE_ORDER below.) A pre-style post cannot take
@@ -102,6 +104,7 @@ const { alertHealth } = require('../bot-health');
 const na = require('./needs-attention');
 const modnotesDashboard = require('./modnotes-dashboard');
 const staffControls = require('./staff-controls');
+const bountyControls = require('./bounty-controls');
 const panelHeader = require('./panel-header');
 
 const TAG = '[staff-hub]';
@@ -136,6 +139,8 @@ const TEXT = {
   modnotesReady: 'Member Notes',
   controls: 'Staff Controls',
   controlsReady: 'Staff Commands',
+  bounty: 'Bounty Controls',
+  bountyReady: 'Post And Run Bounties',
   staffOnly: 'That button is for staff only.',
   refreshed: 'Staff Hub is up to date.',
   refreshFailed: 'Could not refresh the card right now. Try again in a bit.',
@@ -292,7 +297,7 @@ function buildModel({ queueRows, now }) {
 // corrected the same morning: "No I want a thread") is not a
 // surface and carries no card row: it stands on the last row with
 // the doors, just before Refresh.
-const QUEUE_ORDER = ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'controls'];
+const QUEUE_ORDER = ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'controls', 'bountycontrols'];
 const BUTTONS_PER_ROW = 3;
 
 // The Modmail exception (Dec 26, 2026, owner order): the hub's
@@ -435,13 +440,14 @@ function modnotesButton(guildId) {
 }
 
 // The rows that stand on the post: the six queues three to a
-// row in card order, then a last row carrying the two doors,
-// the Bot Commands link, and Refresh at its end. Every surface
-// button comes from the same QUEUE_ORDER list the card's rows
-// build from; the Mod and Notes button is the dashboard-door
-// special case (its destination is the dashboard post, read at
-// render time). The Bot Commands link is the one button that is
-// not a surface; Refresh stays last.
+// row in card order, then a last row carrying the doors (Mod
+// and Notes, Staff Controls, and Bounty Controls since Dec 28,
+// 2026), the Bot Commands link, and Refresh at its end. Every
+// surface button comes from the same QUEUE_ORDER list the
+// card's rows build from; the Mod and Notes button is the
+// dashboard-door special case (its destination is the dashboard
+// post, read at render time). The Bot Commands link is the one
+// button that is not a surface; Refresh stays last.
 function buttonRowsFor(model, guildId) {
   const rows = model.queueRows || [];
   const buttonFor = (key) => (key === 'modnotes'
@@ -616,6 +622,9 @@ const HUB_FEED_STORES = new Set([
   // The Staff Controls panel's own record: a reposted panel
   // moves the hub's Staff Controls link, nothing else.
   'staff-controls-panel',
+  // The Bounty Controls panel's own record: a reposted panel
+  // moves the hub's Bounty Controls link, nothing else.
+  'bounty-controls-panel',
 ]);
 
 // The last queue rows this process rendered. A change-driven
@@ -659,6 +668,19 @@ function controlsQueueRow(guildId) {
   };
 }
 
+// The Bounty Controls row (Dec 28, 2026): the same plain shape
+// as the Staff Controls row - no count, the owner's hub line
+// ("Post And Run Bounties") as its plain text, and its jump
+// destination read through the panel module's own door at
+// render time.
+function bountyQueueRow(guildId) {
+  return {
+    key: 'bountycontrols', name: TEXT.bounty, button: TEXT.bounty, available: true,
+    count: null, oldestAt: null, oldestLabel: null, waited: null,
+    plainText: TEXT.bountyReady, url: bountyControls.panelPostUrl(guildId),
+  };
+}
+
 // The one read behind the post:
 // every queue's count, oldest wait and jump link, computed the
 // Needs Attention way from the live stores, plus the Mod and
@@ -671,6 +693,7 @@ async function computeQueueRows(client, { files = na.FILES, now = Date.now(), lo
   const rows = na.computeCounts(stores, { guildId: guild.id, now, nameFor: na.nameLookup(client, guild) });
   rows.push(modnotesQueueRow(guild.id));
   rows.push(controlsQueueRow(guild.id));
+  rows.push(bountyQueueRow(guild.id));
   return rows;
 }
 
@@ -887,6 +910,7 @@ module.exports = {
   ensureBotCommandsThread,
   modnotesButton,
   controlsQueueRow,
+  bountyQueueRow,
   toneForAge,
   buildModel,
   buttonRowsFor,

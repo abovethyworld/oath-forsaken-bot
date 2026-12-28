@@ -110,9 +110,6 @@ commandsMod.buildBotStatusPayload = spy('status', async () => ({ flags: 32768, e
 cc.refreshChecklist = spy('cc', async () => true);
 const realStaffRefresh = staffControls.refresh;
 staffControls.refresh = spy('staffrefresh', async () => true);
-const bountyMod = require('../src/community/bounty');
-const bountyPostArgs = [];
-bountyMod.postBountyContract = (ix, params) => { bountyPostArgs.push(params); return Promise.resolve(); };
 bountySync.syncBountyPool = spy('pool', async () => ({ ok: true, count: 3 }));
 eventCalendar.syncCalendar = spy('calendar', async () => {});
 const reset = () => { for (const k of Object.keys(calls)) delete calls[k]; };
@@ -324,60 +321,21 @@ test('the Owner Controls calendar button is gone: an owner tap on octl:calendar 
   assert.strictEqual(ix.log.defers, 0);
 });
 
-// Bounty: post a contract (the old /bounty flow; on Owner Controls
-// since Dec 11, 2026 - it sat on Staff Controls for a day) -------------
-const modalIx = (roleIds, values) => ixOf('octl:bounty', roleIds, {
-  fields: { getTextInputValue: (id) => values[id] || '' },
+// Bounty: a link to the Bounty Controls panel (Dec 28, 2026).
+// The typed modal it opened from Dec 11, 2026 is boxed
+// (box/bounty-modal-20261228); its tests ride with it there. ------
+test('the Bounty button is a link to the Bounty Controls panel, not a modal door', () => {
+  const rows = ownerControls.buildButtons('1558390769746845718').map((r) => r.toJSON());
+  const bountyBtn = rows.flatMap((r) => r.components).find((c) => c.label === 'Bounty');
+  assert.ok(bountyBtn, 'the Bounty button stands on the panel');
+  assert.strictEqual(bountyBtn.custom_id, undefined, 'a link button carries no custom id: no tap handler, no modal');
+  assert.strictEqual(bountyBtn.style, 5, 'link style');
+  assert.strictEqual(bountyBtn.url, require('../src/staff/bounty-controls').panelPostUrl('1558390769746845718'),
+    'the link reads its destination through the Bounty Controls panel door');
 });
-test('owner tap on Bounty opens the modal; nothing posts yet', async () => {
-  reset(); bountyPostArgs.length = 0;
-  const ix = owner('octl:bounty');
-  await routeButton(ix);
-  assert.strictEqual(ix.log.modals.length, 1);
-  assert.strictEqual(ix.log.modals[0].toJSON().custom_id, 'octl:bounty');
-  assert.strictEqual(bountyPostArgs.length, 0);
-});
-test('a staff tap on Bounty is refused with Owner only., no modal', async () => {
-  reset();
-  const ix = staff('octl:bounty');
-  await routeButton(ix);
-  assert.deepStrictEqual(ix.log.replies, [{ content: 'Owner only.', ephemeral: true }]);
-  assert.strictEqual(ix.log.modals.length, 0);
-});
-test('an Administrator without the owner role is refused on Bounty, no modal', async () => {
-  reset();
-  const ix = ixOf('octl:bounty', [NOBODY], { admin: true });
-  await routeButton(ix);
-  assert.deepStrictEqual(ix.log.replies, [{ content: 'Owner only.', ephemeral: true }]);
-  assert.strictEqual(ix.log.modals.length, 0);
-});
-test('bounty modal submit runs postBountyContract with the parsed inputs', async () => {
-  bountyPostArgs.length = 0;
-  const ix = modalIx([OWNER], { contract: 'next:PvM', days: '7', proof_type: 'KC', proof_target: 'Zulrah', proof_amount: '25' });
-  await ownerControls.handleOwnerControlsModal(ix);
-  assert.deepStrictEqual(bountyPostArgs, [{ query: 'next:PvM', daysOverride: 7, proofType: 'kc', proofTarget: 'Zulrah', proofAmount: 25 }]);
-});
-test('bounty modal submit with a bad days value errors and posts nothing', async () => {
-  bountyPostArgs.length = 0;
-  const ix = modalIx([OWNER], { contract: 'next:PvM', days: 'soon' });
-  await ownerControls.handleOwnerControlsModal(ix);
-  assert.deepStrictEqual(ix.log.replies, [{ content: ownerControls.TEXT.bountyBadDays, ephemeral: true }]);
-  assert.strictEqual(bountyPostArgs.length, 0);
-});
-test('bounty modal submit with a bad proof type errors and posts nothing', async () => {
-  bountyPostArgs.length = 0;
-  const ix = modalIx([OWNER], { contract: 'next:PvM', proof_type: 'luck' });
-  await ownerControls.handleOwnerControlsModal(ix);
-  assert.strictEqual(ix.log.replies.length, 1);
-  assert.ok(ix.log.replies[0].content.includes('not one of'));
-  assert.strictEqual(bountyPostArgs.length, 0);
-});
-test('a staff bounty modal submit is refused Owner only. and posts nothing', async () => {
-  bountyPostArgs.length = 0;
-  const ix = modalIx([STAFF_ONLY], { contract: 'next:PvM' });
-  await ownerControls.handleOwnerControlsModal(ix);
-  assert.deepStrictEqual(ix.log.replies, [{ content: 'Owner only.', ephemeral: true }]);
-  assert.strictEqual(bountyPostArgs.length, 0);
+test('the bounty modal is gone from Owner Controls (boxed, never deleted)', () => {
+  assert.strictEqual(ownerControls.buildBountyModal, undefined);
+  assert.strictEqual(ownerControls.handleOwnerControlsModal, undefined);
 });
 test('Staff Controls no longer carries the bounty posting door', () => {
   assert.strictEqual(staffControls.handleStaffControlsModal, undefined);
@@ -452,11 +410,13 @@ test('Owner Controls panel: exact copy, buttons and styles', () => {
   assert.strictEqual(embed.footer, undefined);
   // Dec 27, 2026, the hub cards pass: one row per card group, the
   // same ten ids; all grey under the owner's colour ruling.
+  // Dec 28, 2026: Bounty is a link button (no custom id, style 5)
+  // to the Bounty Controls panel.
   const rows = ownerControls.buildButtons().map((r) => r.toJSON());
   assert.deepStrictEqual(rows.map((r) => r.components.map((c) => [c.custom_id, c.label, c.style])), [
     [['webctl:open', 'Set Standing', 2], ['octl:seniority', 'Sync Seniority', 2], ['octl:hold', 'Seniority Hold', 2], ['octl:quiet', 'Quiet Roster', 2]],
     [['octl:status', 'Bot Status', 2], ['octl:perms', 'Check Permissions', 2], ['octl:applystats', 'Apply Stats', 2]],
-    [['octl:bounty', 'Bounty', 2], ['octl:paneltext', 'Panel Text', 2], ['octl:panels', 'Repost Panels', 2]],
+    [[undefined, 'Bounty', 5], ['octl:paneltext', 'Panel Text', 2], ['octl:panels', 'Repost Panels', 2]],
   ]);
 });
 test('config: both panels are threaded under their verified parent channels', () => {

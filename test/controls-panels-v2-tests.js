@@ -122,12 +122,20 @@ test('Owner Controls card payload: picture in the gallery slot, divider, the ten
   assert.strictEqual(c.components[1].type, 14, 'a divider under the picture');
   // Dec 27, 2026, the hub cards pass: grouped as the card is
   // (Members and ranks, Checks, Panels and posts), the same ten ids
-  // and labels.
+  // and labels. Dec 28, 2026: Bounty is a link button to the
+  // Bounty Controls panel, so it carries no custom id, only its
+  // label and its URL.
   assert.deepStrictEqual(rowIds(c), [
     ['webctl:open', 'Set Standing'], ['octl:seniority', 'Sync Seniority'], ['octl:hold', 'Seniority Hold'], ['octl:quiet', 'Quiet Roster'],
     ['octl:status', 'Bot Status'], ['octl:perms', 'Check Permissions'], ['octl:applystats', 'Apply Stats'],
-    ['octl:bounty', 'Bounty'], ['octl:paneltext', 'Panel Text'], ['octl:panels', 'Repost Panels'],
+    [undefined, 'Bounty'], ['octl:paneltext', 'Panel Text'], ['octl:panels', 'Repost Panels'],
   ]);
+  const bountyBtn = c.components
+    .filter((part) => part.type === 1)
+    .flatMap((row) => row.components)
+    .find((b) => b.label === 'Bounty');
+  assert.strictEqual(bountyBtn.style, 5, 'Bounty is a link button (style 5)');
+  assert.ok(typeof bountyBtn.url === 'string' && bountyBtn.url.includes('discord.com/channels/'), 'Bounty links to the Bounty Controls panel post');
 });
 
 test('Controls cards: the card rows stand in the same groups and order as the button rows', () => {

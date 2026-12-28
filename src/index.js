@@ -57,7 +57,8 @@ const { handleAutomodAlertMessage, armAutomodNotes } = require('./staff/automod-
 const { handleWebsiteControlsSelect } = require('./staff/website-controls');
 const { refreshChecklist } = require('./cc-checklist');
 const { refresh: refreshStaffControlsPanel } = require('./staff/staff-controls');
-const { refresh: refreshOwnerControlsPanel, handleOwnerControlsModal, handleHoldSelect, handlePanelTextSelect, handlePanelTextModal } = require('./staff/owner-controls');
+const { refresh: refreshOwnerControlsPanel, handleHoldSelect, handlePanelTextSelect, handlePanelTextModal } = require('./staff/owner-controls');
+const { refresh: refreshBountyControlsPanel, handleBountyControlsSelect, handleBountyControlsModal } = require('./staff/bounty-controls');
 const { warmProfiles } = require('./profile-warm');
 const { syncChampions } = require('./competitions/champions');
 const { syncCompetitions } = require('./competitions/competitions');
@@ -419,6 +420,7 @@ client.once(Events.ClientReady, async (c) => {
       await step('panel:rsn-lookup', () => ensureLookupThread(client));
       await step('panel:staff-controls', () => refreshStaffControlsPanel(guild));
       await step('panel:owner-controls', () => refreshOwnerControlsPanel(guild));
+      await step('panel:bounty-controls', () => refreshBountyControlsPanel(guild));
       await step('panel:reminders', async () => {
         const ok = await ensureReminderPanel(client);
         // The boot refresh IS a reminder-panel sweep: record it under
@@ -693,6 +695,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleForceUnlinkRsnSelect(interaction);
       } else if (interaction.customId === 'octl:paneltext:group' || interaction.customId === 'octl:paneltext:key') {
         await handlePanelTextSelect(interaction);
+      } else if (interaction.customId.startsWith('bctl:')) {
+        // Bounty Controls flow selects (lane, pool, repost,
+        // proof type, proof target, close pick).
+        await handleBountyControlsSelect(interaction);
       } else if (interaction.customId === 'team:pick') {
         await handleTeamSelect(interaction);
       } else if (interaction.customId.startsWith('team:mksel:')) {
@@ -742,8 +748,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleStaffLinkModal(interaction);
       } else if (modalKind === 'modmail') {
         await handleStartModal(interaction);
-      } else if (modalKind === 'octl') {
-        await handleOwnerControlsModal(interaction);
+      } else if (modalKind === 'bctl') {
+        // The Bounty Controls add-a-target step (the one typed
+        // field in the surface; the old octl:bounty modal is
+        // boxed, Dec 28, 2026).
+        await handleBountyControlsModal(interaction);
       } else if (modalKind === 'paneltext') {
         await handlePanelTextModal(interaction);
       } else if (modalKind === 'note') {

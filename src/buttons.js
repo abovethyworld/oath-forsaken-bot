@@ -19,6 +19,7 @@ const { handleRoleSyncButton } = require('./ranks/role-sync-panel');
 const { handleStandingWatchButton } = require('./leavers/standing-watch');
 const { handleStaffControlsButton } = require('./staff/staff-controls');
 const { handleOwnerControlsButton } = require('./staff/owner-controls');
+const { handleBountyControlsButton } = require('./staff/bounty-controls');
 const { handleModmailButton } = require('./conversations/modmail');
 const { handleConversationButton } = require('./conversations/conversations');
 const { handleNoteButton, handleNoteCardButton } = require('./staff/notes');
@@ -63,6 +64,7 @@ async function routeButton(interaction) {
   if (kind === 'swatch') return handleStandingWatchButton(interaction);
   if (kind === 'sctl') return handleStaffControlsButton(interaction);
   if (kind === 'octl') return handleOwnerControlsButton(interaction);
+  if (kind === 'bctl') return handleBountyControlsButton(interaction);
   if (kind === 'modmail') return handleModmailButton(interaction);
   // Conversation thread header (src/conversations/conversations.js): Close and Notes,
   // both keyed to the thread (conv:close:<threadId>, conv:notes:<threadId>).
