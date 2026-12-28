@@ -116,12 +116,12 @@ async function runTests() {
   // ---- 2. the feeding set --------------------------------------------------------
   {
     assert.deepStrictEqual([...hub.HUB_FEED_STORES].sort(), [
-      'activity', 'application-stats', 'applications', 'cc-checklist',
+      'activity', 'application-stats', 'applications', 'bounty-controls-panel', 'cc-checklist',
       'conversations', 'join-dates', 'membership', 'modmail',
       'modnotes-dashboard', 'reminder-panel', 'rsn-links', 'staff-controls-panel',
       'wom-sync-alerts',
     ]);
-    ok('feeding set: exactly the stores the hub reads, named once (modnotes-dashboard and staff-controls-panel feed only their link destinations; the notes store no longer feeds the hub since its row went plain; the rsn-lookup store stopped feeding the hub when its row came off)');
+    ok('feeding set: exactly the stores the hub reads, named once (modnotes-dashboard, staff-controls-panel and bounty-controls-panel feed only their link destinations; the notes store no longer feeds the hub since its row went plain; the rsn-lookup store stopped feeding the hub when its row came off)');
   }
 
   // ---- 3. the armed refresh -------------------------------------------------------
