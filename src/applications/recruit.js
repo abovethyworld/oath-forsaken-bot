@@ -1144,23 +1144,21 @@ async function runApprovalPrelink(client, target, appAnswers) {
   return result;
 }
 
-// Who gets pinged on a decision log post. Member approvals (iron and
-// main applications) ping the role in config.tickets.acceptPingRoleId
-// (Inquisitor; owner ruling, Dec 17, 2026: ping them when new members
-// get accepted). Guest approvals and denials ping no role. Without a
-// configured role id, member approvals ping nobody either.
-function acceptPingRoleId() {
-  return (config.tickets && config.tickets.acceptPingRoleId) || null;
-}
-
+// Who gets pinged on a decision log post: no role, on any decision.
+// The post names the decided-on member and who decided, and the
+// member's own mention is the only one. Member approvals used to lead
+// with the Inquisitor role from config.tickets.acceptPingRoleId
+// (owner ruling, Dec 17, 2026: ping them when new members get
+// accepted); the owner reversed that ruling on Dec 28, 2026 after his
+// own approval pinged the role in Joins-And-Leaves, and the ping, the
+// config key, and its reader came out together. Guest approvals and
+// denials never pinged a role.
 function decisionLogPayload({ decision, type, label, userId, decidedByTag }) {
   const text = `Application **${decision}d** (${label || type}): <@${userId}> by ${decidedByTag}`;
   // A test account's decision posts the same line with no ping
-  // (Dec 26, 2026): no Inquisitor role, not even the account itself.
+  // (Dec 26, 2026): not even the account itself.
   if (isTestAccount(userId)) return { content: text, allowedMentions: { parse: [] } };
-  const roleId = decision === 'approve' && type !== 'guest' ? acceptPingRoleId() : null;
-  if (!roleId) return { content: text, allowedMentions: { users: [userId] } };
-  return { content: `<@&${roleId}> ${text}`, allowedMentions: { users: [userId], roles: [roleId] } };
+  return { content: text, allowedMentions: { users: [userId] } };
 }
 
 // The server nickname an approval sets, from the applicant's own
@@ -1596,6 +1594,5 @@ module.exports = {
   youngAccountFlag,
   accountAgeDays,
   pendingApps,
-  acceptPingRoleId,
   decisionLogPayload,
 };
