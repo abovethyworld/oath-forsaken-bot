@@ -625,6 +625,16 @@ function buildConfirmPayload(session, entry) {
     new ButtonBuilder().setCustomId('bctl:cancel').setLabel(TEXT.cancel).setStyle(ButtonStyle.Secondary),
   ));
   return {
+    // The legacy fields are cleared on purpose: these V2 payloads
+    // land by interaction.update on the pickers above them, which
+    // are classic messages carrying content. Discord rejects a
+    // V2-flagged edit whose message still holds legacy content
+    // (50035 MESSAGE_CANNOT_USE_LEGACY_FIELDS_WITH_COMPONENTS_V2)
+    // unless the edit clears content and embeds itself; an omitted
+    // content field leaves the picker's text standing and the pick
+    // dies. Every V2 payload this module builds carries the clear.
+    content: '',
+    embeds: [],
     flags: MessageFlags.IsComponentsV2,
     components: [container],
     allowedMentions: { parse: [] },
@@ -637,6 +647,9 @@ function notePayload(text) {
   const container = new ContainerBuilder().setAccentColor(HOUSE_RED);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
   return {
+    // Legacy fields cleared: see buildConfirmPayload.
+    content: '',
+    embeds: [],
     flags: MessageFlags.IsComponentsV2,
     components: [container],
     allowedMentions: { parse: [] },
@@ -693,6 +706,11 @@ function buildCloseConfirmPayload(row) {
     new ButtonBuilder().setCustomId('bctl:closecancel').setLabel(TEXT.keepIt).setStyle(ButtonStyle.Secondary),
   ));
   return {
+    // Legacy fields cleared: see buildConfirmPayload. The close
+    // picker above this card is a classic message with content,
+    // so this update hits the same Discord rule.
+    content: '',
+    embeds: [],
     flags: MessageFlags.IsComponentsV2,
     components: [container],
     allowedMentions: { parse: [] },
