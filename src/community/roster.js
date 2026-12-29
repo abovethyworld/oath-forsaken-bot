@@ -95,12 +95,23 @@ function rosterPayload(eventName, roster, rosterId) {
     allowedMentions: { parse: [] },
   };
   // The layout store ("Event Roster Post"). [Count] is the signed-up
-  // total (the footer line's number). The template's per-role lines
-  // reuse one [Count] and one [Member mentions], which cannot hold
-  // each role's own list, so [Member mentions] is not filled. The
-  // post is edited on every tap, so the style is pinned.
+  // total (the footer line's number); each role line carries its own
+  // count ([Tank count], [DPS count], [Learner count],
+  // [Unassigned count]). The per-role lines reuse one
+  // [Member mentions], which cannot hold each role's own list, so
+  // [Member mentions] is not filled. The post is edited on every
+  // tap, so the style is pinned.
+  const roleCount = (role) => Object.values(roster).filter((r) => r === role).length;
   return layouts.applyLayout('Event Roster Post', payload, {
-    slots: { Event: String(eventName), Count: Object.keys(roster).length, 'Roster ID': String(rosterId) },
+    slots: {
+      Event: String(eventName),
+      Count: Object.keys(roster).length,
+      'Tank count': roleCount('Tank'),
+      'DPS count': roleCount('DPS'),
+      'Learner count': roleCount('Learner'),
+      'Unassigned count': Object.values(roster).filter((r) => !r).length,
+      'Roster ID': String(rosterId),
+    },
     editsInPlace: true,
   });
 }

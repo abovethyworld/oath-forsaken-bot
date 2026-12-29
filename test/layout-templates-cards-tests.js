@@ -106,8 +106,10 @@ async function assertUnchanged(surface, build) {
 
 const PACK = {
   "/comp Answer": {"name":"/comp Answer (template)","payload":{"flags":32768,"embeds":[],"components":[{"type":17,"accent_color":11158049,"components":[{"type":12,"items":[{"media":{"url":"attachment://comp.png"},"description":"[Picture]"}]},{"type":14},{"type":1,"components":[{"type":2,"custom_id":"comphub:refresh:[Member ID]","label":"Refresh","style":2}]}]}],"allowed_mentions":{"parse":[]}}},
-  "Quiet Roster": {"name":"Quiet Roster (template)","payload":{"flags":32768,"components":[{"type":17,"accent_color":11158049,"components":[{"type":12,"items":[{"media":{"url":"attachment://quiet-roster.png"},"description":"[Picture]"}]},{"type":10,"content":"**[Section]** · [Window] · Page [Page] of [Pages] · [Count] people\n• [Member name] ([Standing]) — [Count] messages · [Count] clan chat · [Voice time] · last active [Date]"},{"type":14},{"type":1,"components":[{"type":2,"custom_id":"quiet:s:friends:[Window]:1","label":"Friends of the Clan","style":2},{"type":2,"custom_id":"quiet:s:guests:[Window]:1","label":"Guests","style":2},{"type":2,"custom_id":"quiet:s:members:[Window]:1","label":"Members","style":1},{"type":2,"custom_id":"quiet:s:gonequiet:[Window]:1","label":"Gone Quiet","style":2}]},{"type":1,"components":[{"type":2,"custom_id":"quiet:w:[Section]:[Window]:[Page]","label":"[Window]","style":2},{"type":2,"custom_id":"quiet:p:[Section]:[Window]:[Page]","label":"Prev","style":2,"emoji":{"name":"◀️"}},{"type":2,"custom_id":"quiet:n:[Section]:[Window]:[Page]","label":"Next","style":2,"emoji":{"name":"▶️"}},{"type":2,"custom_id":"quiet:r:[Section]:[Window]:[Page]","label":"Refresh","style":2}]}]}],"allowed_mentions":{"parse":[]}}},
-  "Character Card": {"name":"Character Card (template)","payload":{"flags":32768,"components":[{"type":17,"accent_color":10688033,"components":[{"type":10,"content":"## Character\n**[Member name]**\n**Total level:** [Count]\n**Combat:** [Count]\n**Total XP:** [Count]"},{"type":12,"items":[{"media":{"url":"[Picture]"}}]},{"type":10,"content":"-# Pet equipped"},{"type":14,"spacing":1,"divider":true},{"type":1,"components":[{"type":2,"style":1,"custom_id":"char:edit","label":"Edit character"}]}]}]}},
+  "Quiet Roster": {"name":"Quiet Roster (template)","payload":{"flags":32768,"components":[{"type":17,"accent_color":11158049,"components":[{"type":12,"items":[{"media":{"url":"attachment://quiet-roster.png"},"description":"[Picture]"}]},{"type":10,"content":"**[Section label]** · [Window label] · Page [Page] of [Pages] · [People count] people\n• [Member name] ([Standing]) — [Message count] messages · [Clan chat count] clan chat · [Voice time] · last active [Date]"},{"type":14},{"type":1,"components":[{"type":2,"custom_id":"quiet:s:friends:[Window]:1","label":"Friends of the Clan","style":2},{"type":2,"custom_id":"quiet:s:guests:[Window]:1","label":"Guests","style":2},{"type":2,"custom_id":"quiet:s:members:[Window]:1","label":"Members","style":1},{"type":2,"custom_id":"quiet:s:gonequiet:[Window]:1","label":"Gone Quiet","style":2}]},{"type":1,"components":[{"type":2,"custom_id":"quiet:w:[Section]:[Window]:[Page]","label":"[Window label]","style":2},{"type":2,"custom_id":"quiet:p:[Section]:[Window]:[Page]","label":"Prev","style":2,"emoji":{"name":"◀️"}},{"type":2,"custom_id":"quiet:n:[Section]:[Window]:[Page]","label":"Next","style":2,"emoji":{"name":"▶️"}},{"type":2,"custom_id":"quiet:r:[Section]:[Window]:[Page]","label":"Refresh","style":2}]}]}],"allowed_mentions":{"parse":[]}}},
+  "Character Card": {"name":"Character Card (template)","payload":{"flags":32768,"components":[{"type":17,"accent_color":10688033,"components":[{"type":10,"content":"## Character\n**[Member name]**\n**Total level:** [Total level]\n**Combat:** [Combat]\n**Total XP:** [Total XP]"},{"type":12,"items":[{"media":{"url":"[Picture]"}}]},{"type":10,"content":"-# Pet equipped"},{"type":14,"spacing":1,"divider":true},{"type":1,"components":[{"type":2,"style":1,"custom_id":"char:edit","label":"Edit character"}]}]}]}},
+  "Cards — /compare Answer Frame": {"name":"Cards — /compare Answer Frame (template)","payload":{"files":[{"filename":"compare.png","description":"[Picture]"}],"components":[{"type":1,"components":[{"type":2,"custom_id":"cmp:overall:-:[Pair]","label":"Overall","style":4,"disabled":true},{"type":2,"custom_id":"cmp:bossbase:-:[Pair]","label":"PvM","style":2},{"type":2,"custom_id":"cmp:skills:-:[Pair]","label":"Skills","style":2},{"type":2,"custom_id":"cmp:clogs:-:[Pair]","label":"Clogs","style":2},{"type":2,"custom_id":"cmpswap:overall:-:[Pair]","label":"Change players","style":2}]},{"type":1,"components":[{"type":2,"custom_id":"prof:overview:-:[RSN]","label":"[RSN]'s profile","style":2},{"type":2,"custom_id":"prof:overview:-:[RSN B]","label":"[RSN B]'s profile","style":2}]}]}},
+  "Character Maker — Editor": {"name":"Character Maker — Editor (template)","payload":{"flags":32768,"components":[{"type":17,"accent_color":10688033,"components":[{"type":10,"content":"## Edit character\n**[Slot name]** — page [Page] of [Pages]. Pick a slot, then a piece."},{"type":12,"items":[{"media":{"url":"[Picture]"}}]},{"type":14,"spacing":1,"divider":true},{"type":1,"components":[{"type":3,"custom_id":"char:sec:[Session]","placeholder":"Section","options":[{"label":"Gear equipped","value":"gear","default":true},{"label":"Design — style","value":"style"},{"label":"Design — colours","value":"colours"},{"label":"Pet","value":"pet"}]}]},{"type":1,"components":[{"type":3,"custom_id":"char:slot:[Session]","placeholder":"Choose a slot","options":[{"label":"[Slot name]","value":"[Slot]"}]}]},{"type":1,"components":[{"type":3,"custom_id":"char:piece:[Session]","placeholder":"Choose a piece","options":[{"label":"Nothing worn","value":"0","default":true},{"label":"[Piece name]","value":"[Piece]"}]}]},{"type":1,"components":[{"type":2,"style":2,"custom_id":"char:page:[Session]:prev","label":"◀ Pieces","disabled":true},{"type":2,"style":2,"custom_id":"char:page:[Session]:next","label":"Pieces ▶"},{"type":2,"style":3,"custom_id":"char:save:[Session]","label":"Save"},{"type":2,"style":2,"custom_id":"char:cancel:[Session]","label":"Cancel"},{"type":2,"style":2,"custom_id":"char:refresh:[Session]","label":"Refresh preview"}]}]}]}},
   "/help Menu": {"name":"/help Menu (template)","payload":{"flags":32768,"components":[{"type":17,"accent_color":10688033,"components":[{"type":12,"items":[{"media":{"url":"[Picture]"}}]},{"type":9,"components":[{"type":10,"content":"## Help Menu"},{"type":10,"content":"Guides for everything are in the [Bot Guide](https://oathforsaken.cc/guide)."}],"accessory":{"type":11,"media":{"url":"https://oathforsaken.cc/assets/server-icon-helm.gif"},"size":2}},{"type":10,"content":"**Look up a player**\n</profile:[Command ID]> - Posts the profile card for you or another player.\n</character:[Command ID]> - Posts the character card for you or another player, and opens the maker on your own.\n</skills:[Command ID]> - Posts the skill levels card for you or another player.\n</total:[Command ID]> - Posts the in-game skills tab card for you or another player.\n</gains:[Command ID]> - Posts the XP and KC gained over the last day, week, month, or year.\n</compare:[Command ID]> - Compares two players on one card."},{"type":10,"content":"**Bosses and drops**\n</kc:[Command ID]> - Posts the kill count and collection log card for a boss.\n</clog:[Command ID]> - Posts your collection log card, or one page of it.\n</dry:[Command ID]> - Posts what you are dry on at a boss, and your luck."},{"type":10,"content":"**The clan**\n</comp:[Command ID]> - Shows the running clan comp and where you place in it.\n</leaderboard:[Command ID]> - Posts the clan leaderboards.\n</activity:[Command ID]> - Pulls up your activity card: messages, voice time, clan chat."},{"type":14,"spacing":1,"divider":true},{"type":1,"components":[{"type":2,"style":4,"custom_id":"team:rsn","label":"Link RSN","emoji":{"name":"🔗"}},{"type":2,"style":2,"custom_id":"help:setup","label":"🙋 View Setup Guide"}]},{"type":1,"components":[{"type":2,"style":5,"label":"Bot Guide ↗","url":"https://oathforsaken.cc/guide"}]}]}]}},
   "/help — Setup Card": {"name":"/help — Setup Card (template)","payload":{"flags":32768,"components":[{"type":17,"accent_color":10688033,"components":[{"type":10,"content":"## ⛧ Getting started with Oath Forsaken ⛧"},{"type":10,"content":"In four steps:"},{"type":10,"content":"1. Link your RSN. Run /profile and press **Link RSN** on the reply, then type your RSN."},{"type":10,"content":"2. Check your account type. The bot reads it from Wise Old Man; group iron picks by hand with **Account Type**."},{"type":10,"content":"3. Sync your collection log. Install RuneProfile in RuneLite, open your Collection Log, and press the RuneProfile button in the top-left. That is what lets the bot read your log for your cards."},{"type":10,"content":"Stats and KC need nothing else. The bot looks your name up on Wise Old Man."},{"type":10,"content":"4. Set up DropTracker so your drops and achievements post to the clan gallery: https://oathforsaken.cc/guide/setup-droptracker/"},{"type":10,"content":"DropTracker is a separate RuneLite plugin made by other people. It is not the clan bot."},{"type":10,"content":"Install the plugin:"},{"type":10,"content":"1. Open your RuneLite client."},{"type":10,"content":"2. Open the Plugin Hub (bottom of the plugin list)."},{"type":10,"content":"3. Search for DropTracker."},{"type":10,"content":"4. Press Install."},{"type":10,"content":"5. In the DropTracker settings, open the Advanced section and turn on Use API."},{"type":10,"content":"Claim your name:"},{"type":10,"content":"6. Run `/claim-rsn` with your in-game name. /claim-rsn links your name to your Discord."},{"type":10,"content":"7. Get a drop or an achievement with the plugin on. The plugin sends it on its own from there."},{"type":10,"content":"Drops post only for names on the clan's Wise Old Man group."},{"type":10,"content":"We never ask for a Jagex login anywhere. Anything that does is a scam."},{"type":14,"spacing":1,"divider":true},{"type":1,"components":[{"type":2,"style":2,"custom_id":"team:rsn","label":"Link your RSN"},{"type":2,"style":5,"label":"Bot Guide","url":"https://oathforsaken.cc/guide"},{"type":2,"style":5,"label":"Safety","url":"https://oathforsaken.cc/guide/safety/"},{"type":2,"style":5,"label":"Set up DropTracker","url":"https://oathforsaken.cc/guide/setup-droptracker/"}]}]}]}},
   "Cards — /profile Answer Frame": {"name":"Cards — /profile Answer Frame (template)","payload":{"flags":32768,"components":[{"type":17,"accent_color":10688033,"components":[{"type":10,"content":"<https://oathforsaken.cc/members/[RSN slug].html>"},{"type":12,"items":[{"media":{"url":"[Picture]"}}]},{"type":14,"spacing":1,"divider":true},{"type":1,"components":[{"type":2,"style":4,"custom_id":"hub:tab:overview:[State]","label":"Overview","disabled":true},{"type":2,"style":2,"custom_id":"hub:tab:skills:[State]","label":"Skills"},{"type":2,"style":2,"custom_id":"hub:tab:pvm:[State]","label":"PvM"},{"type":2,"style":2,"custom_id":"hub:tab:clogs:[State]","label":"Clogs"}]},{"type":1,"components":[{"type":2,"style":2,"custom_id":"hub:tab:dry:[State]","label":"Dry"},{"type":2,"style":2,"custom_id":"hub:tab:gains:[State]","label":"Gains"}]},{"type":1,"components":[{"type":2,"style":2,"custom_id":"hub:lb:[State]","label":"Leaderboard"},{"type":2,"style":2,"custom_id":"hub:cmp:[State]","label":"Compare"},{"type":2,"style":2,"custom_id":"hub:chg:[State]","label":"Change player"},{"type":2,"style":2,"custom_id":"refresh:hub:[State]","label":"Refresh"},{"type":2,"style":4,"custom_id":"hub:unlink:[State]","label":"Unlink my RSN"}]}]}]}},
@@ -213,7 +215,7 @@ test('character card: empty store posts the built card unchanged', async () => {
   const p = await assertUnchanged('Character Card', () => character.cardPayload(RECORD, { stats: STATS_C }));
   assert.deepStrictEqual(idsOf(p), ['char:edit']);
 });
-test('character card: the pack template posts with [Member name] and [Picture]; [Count] is left and logged', async () => {
+test('character card: the pack template posts with each number under its own name', async () => {
   reset();
   layouts.saveLayout('Character Card', PACK['Character Card']);
   const built = await withoutStore(() => character.cardPayload(RECORD, { stats: STATS_C }));
@@ -221,15 +223,60 @@ test('character card: the pack template posts with [Member name] and [Picture]; 
   const p = character.cardPayload(RECORD, { stats: STATS_C });
   const c = box(p);
   assert.strictEqual(c.accent_color, 10688033, 'the template look posts');
-  assert.match(c.components[0].content, /^## Character\n\*\*Casey\*\*\n/);
+  // Three different numbers (1500 / 100 / 12,345,678): each stands
+  // in its own spot, none borrowed from another.
+  assert.strictEqual(c.components[0].content,
+    '## Character\n**Casey**\n**Total level:** 1500\n**Combat:** 100\n**Total XP:** 12,345,678');
   assert.strictEqual(c.components[1].items[0].media.url, portrait);
   assert.deepStrictEqual(idsOf(p), ['char:edit']);
-  assert.deepStrictEqual(unfilled(), ['Count'], 'the one slot the card cannot fill (three different numbers)');
+  assert.deepStrictEqual(unfilled(), []);
   assert.strictEqual(refusals().length, 0);
   // Someone else's card has no Edit button, so the template (which
   // carries one) is refused there.
   character.cardPayload(RECORD, { self: false, stats: STATS_C });
   assert.match(refusals()[0].text, /does not answer \(char:edit\)/);
+});
+
+// ---- Cards — /compare Answer Frame -----------------------------------------
+test('/compare: the pack template routes like the live card, each profile button on its own player', async () => {
+  reset();
+  layouts.saveLayout('Cards — /compare Answer Frame', PACK['Cards — /compare Answer Frame']);
+  const built = await withoutStore(() => showoff.compareOverallPayload('Alpha One', 'Beta Two', null, null));
+  const p = await showoff.compareOverallPayload('Alpha One', 'Beta Two', null, null);
+  // [RSN] fills player A and [RSN B] player B, so the filled
+  // template's ids are the live card's own, both profile buttons
+  // standing apart (the v2 template used one id twice and was
+  // refused every time).
+  assert.deepStrictEqual(idsOf(p).sort(), idsOf(built).sort());
+  assert.ok(idsOf(p).includes('prof:overview:-:Alpha_One'));
+  assert.ok(idsOf(p).includes('prof:overview:-:Beta_Two'));
+  const labels = [];
+  const walk = (x) => {
+    if (Array.isArray(x)) { x.forEach(walk); return; }
+    if (!x || typeof x !== 'object') return;
+    if (typeof x.label === 'string') labels.push(x.label);
+    Object.values(x).forEach(walk);
+  };
+  walk(json(p).components);
+  assert.ok(labels.includes("Alpha_One's profile"), JSON.stringify(labels));
+  assert.ok(labels.includes("Beta_Two's profile"), JSON.stringify(labels));
+  assert.strictEqual(refusals().length, 0, JSON.stringify(health));
+  assert.deepStrictEqual(unfilled(), []);
+});
+
+// ---- Character Maker — Editor ----------------------------------------------
+test('character editor: the pack template posts with the page and the page count filled apart', async () => {
+  reset();
+  layouts.saveLayout('Character Maker — Editor', PACK['Character Maker — Editor']);
+  const items = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, name: `Piece ${i + 1}` }));
+  const catalogue = { slots: [{ slot: 0, name: 'Head', items }] };
+  const s = { token: 'tok1', ownerId: 'u1', section: 'gear', slot: 0, outfit: [0, 0, 0, 0, 0, 0, 0, 0], page: 1, portrait: 'https://example.com/p.png' };
+  const p = character.editorPayload(s, catalogue);
+  const c = box(p);
+  assert.strictEqual(c.components[0].content, '## Edit character\n**Head** — page 2 of 2. Pick a slot, then a piece.');
+  assert.deepStrictEqual(idsOf(p).sort(), ['char:cancel:tok1', 'char:page:tok1:next', 'char:page:tok1:prev', 'char:piece:tok1', 'char:refresh:tok1', 'char:save:tok1', 'char:sec:tok1', 'char:slot:tok1'].sort());
+  assert.deepStrictEqual(unfilled(), []);
+  assert.strictEqual(refusals().length, 0, JSON.stringify(health));
 });
 
 // ---- /help Menu -----------------------------------------------------------
@@ -284,17 +331,23 @@ test('quiet roster: empty store posts the built card unchanged', async () => {
   assert.ok(idsOf(p).includes('quiet:w:members:all:1'));
   await assertUnchanged('Quiet Roster', () => qrBuild(null));
 });
-test('quiet roster: the pack template posts with the state keys and pages filled', async () => {
+test('quiet roster: the pack template posts with the labels in the words, the keys in the ids, and the counts filled', async () => {
   reset();
   layouts.saveLayout('Quiet Roster', PACK['Quiet Roster']);
   const p = qrBuild([{ name: 'quiet-roster.png' }]);
   const c = box(p);
   assert.strictEqual(c.components[0].items[0].media.url, 'attachment://quiet-roster.png');
-  assert.match(c.components[1].content, /^\*\*members\*\* · all · Page 1 of 1 · /);
+  // The header's words carry the labels, not the routing keys; the
+  // head count is the section total; the sample row is the page's
+  // first row with its own two counts.
+  assert.strictEqual(c.components[1].content,
+    '**Members** · All-time · Page 1 of 1 · 1 people\n• Stale Member ([Standing]) — 12 messages · 2 clan chat · 1.0 hours · last active November 22, 2026');
   assert.deepStrictEqual(idsOf(p).sort(), idsOf(qrBuild([{ name: 'quiet-roster.png' }])).sort());
   assert.ok(idsOf(p).includes('quiet:r:members:all:1'));
   assert.deepStrictEqual(p.allowedMentions, { parse: [] });
-  assert.deepStrictEqual(unfilled().sort(), ['Count', 'Date', 'Member name', 'Standing', 'Voice time']);
+  // A section row has no standing to show (Gone Quiet rows carry
+  // one); that is the one slot left standing.
+  assert.deepStrictEqual(unfilled().sort(), ['Standing']);
   // Card down: the template's picture is not attached, so the built
   // text form posts.
   const down = qrBuild(null);

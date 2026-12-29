@@ -320,7 +320,12 @@ function buildPayload(text, rows, slots) {
 // The open entry's slot values: the same values entryText and
 // entryButtons put in the built-in entry.
 function entrySlots(info) {
-  const slots = { 'User ID': String(info.userId), Standing: label(info.implied) };
+  const slots = {
+    'User ID': String(info.userId),
+    Standing: label(info.implied),
+    'Record standing': info.recorded ? label(info.recorded) : 'no record',
+  };
+  if (info.actorId) slots['Changed by ID'] = String(info.actorId);
   const who = typeof info.name === 'string' ? info.name.replace(/[*`]/g, '').trim() : '';
   if (who) slots['Member name'] = who;
   return slots;

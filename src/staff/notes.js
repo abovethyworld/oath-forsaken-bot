@@ -379,13 +379,14 @@ function notesViewPayload(targetTag, userId, notes) {
   const payload = { flags: MessageFlags.IsComponentsV2, components: [container] };
   // The layout store ("Conversation — Notes View"). The template's
   // text shows one note: it takes the newest (the list's first), and
-  // [Count] the list's count (its first use, the heading). The menu
-  // keeps its live options.
+  // [Count] the list's count (the heading). The note's own number is
+  // [Note number]. The menu keeps its live options.
   const newest = notes.slice().sort((a, b) => b.id - a.id)[0];
   return layouts.applyLayout('Conversation — Notes View', payload, {
     slots: {
       'Member name': String(targetTag),
       Count: notes.length,
+      'Note number': newest.id,
       Author: newest.authorTag || 'unknown',
       Date: noteDate(newest.at),
       Note: String(newest.text || ''),

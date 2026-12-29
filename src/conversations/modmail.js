@@ -878,7 +878,14 @@ function buildHeaderPayload(args = {}, rows = []) {
       Picture: (json.thumbnail && json.thumbnail.url) || undefined,
       'User ID': user ? String(user.id) : undefined,
       Standing: standingFailed ? 'Lookup failed' : (standing && standing.standing ? String(standing.standing) : 'No record'),
+      // The standing's own date and the last close's date fill under
+      // their own names, on the same conditions the embed prints
+      // them; [Date] is the footer's own time.
+      'Standing since': standing && Number.isFinite(Number(standing.at)) && Number(standing.at) > 0
+        ? Math.floor(Number(standing.at) / 1000) : undefined,
       Count: history === null ? 'Log unavailable' : (history && history.count > 0 ? history.count : 'None'),
+      'Last closed date': args.showLastClose && history && Number.isFinite(history.lastClosedAt) && history.lastClosedAt > 0
+        ? Math.floor(history.lastClosedAt / 1000) : undefined,
       'Thread ID': headerThreadId(rows),
       Date: embedUnix(json),
     }),
@@ -890,10 +897,11 @@ function buildClosePayload(name) {
     slots: liveSlots({ 'Member name': name, Date: embedUnix(embed.toJSON()) }),
   });
 }
-function closingLogSlots({ userId, closedAt, closedBy } = {}) {
+function closingLogSlots({ userId, openedAt, closedAt, closedBy } = {}) {
   return liveSlots({
     'User ID': userId ? String(userId) : undefined,
     'Staff name': closerName(closedBy),
+    'Opened date': msUnix(openedAt),
     Date: msUnix(closedAt),
   });
 }
@@ -1292,9 +1300,9 @@ async function relayToUser(client, userId, text, { attachments } = {}) {
 // pointing at the upload, the same attachment:// pattern the
 // picture cards use for their galleries, so the one post carries
 // the card and the transcript together.
-// closedAt / closedBy fill the stored Transcript Post layout's
+// openedAt / closedAt / closedBy fill the stored Transcript Post layout's
 // slots (src/layouts); the built card does not need them.
-async function sendTranscript(channel, { buildPayload, buildFile, username, userId, closedAt, closedBy }) {
+async function sendTranscript(channel, { buildPayload, buildFile, username, userId, openedAt, closedAt, closedBy }) {
   let file = null;
   const theFile = () => { if (!file) file = buildFile(); return file; };
   try {
@@ -1310,7 +1318,7 @@ async function sendTranscript(channel, { buildPayload, buildFile, username, user
       container.components.push({ type: 13, file: { url: `attachment://${upload.name}` } });
     }
     const out = layouts.applyLayout(LAYOUT.transcriptPost, { ...payload, files: [upload], allowedMentions: { parse: [] } }, {
-      slots: { ...closingLogSlots({ userId, closedAt, closedBy }), ...(upload && upload.name ? { 'Transcript file': upload.name } : {}) },
+      slots: { ...closingLogSlots({ userId, openedAt, closedAt, closedBy }), ...(upload && upload.name ? { 'Transcript file': upload.name } : {}) },
     });
     await channel.send(out);
   } catch (err) {
@@ -1342,6 +1350,7 @@ async function postCloseToModLog(client, { userId, username, openedAt, closedAt,
     await sendTranscript(channel, {
       username,
       userId,
+      openedAt,
       closedAt,
       closedBy,
       buildPayload: () => buildClosingLogPayload({ username, userId, openedAt, closedAt, closedBy }),

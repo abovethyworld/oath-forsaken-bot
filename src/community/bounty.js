@@ -307,7 +307,7 @@ function claimCardPayload(state, threadId) {
   const bounty = state.bounties[claim.bountyId];
   if (!bounty) return payload;
   return layouts.applyLayout('Bounty — Claim First Post', payload, {
-    slots: claimSlots({ bounty, claimerId: claim.claimerId, threadId }),
+    slots: claimSlots({ bounty, claimerId: claim.claimerId, pingUserId: claimPingUserId(), pingRoleId: claimPingRoleId(), threadId }),
     liveRows: ['bounty:done:', 'bounty:grant:', 'bounty:reject:', 'bounty:lock:'],
     editsInPlace: true,
   });
@@ -587,10 +587,11 @@ function boardPayload(bounty, { bountyId, png = null, statusText = null, close =
     Date: Math.floor(bountyExpiresAt(bounty) / 1000),
     'Bounty ID': String(bountyId),
   };
-  // The template names one [Role ID] for both the ping line and the
-  // Reward line; the ping line's role is the one the post mentions.
-  const roleId = notifyRoleId || rewardRoleId;
-  if (roleId) slots['Role ID'] = String(roleId);
+  // The template names the two roles apart: [Role ID] is the ping
+  // role (the ping line and the post's mention list), [Reward role
+  // ID] is the reward line's role.
+  if (notifyRoleId) slots['Role ID'] = String(notifyRoleId);
+  if (rewardRoleId) slots['Reward role ID'] = String(rewardRoleId);
   if (png) slots.Picture = `Bounty: ${bounty.target}`;
   if (config.bounty?.claimEmojiId) slots['Emoji ID'] = String(config.bounty.claimEmojiId);
   if (bounty.wiki) slots['Wiki URL'] = String(bounty.wiki);
@@ -704,7 +705,7 @@ function claimThreadPayload({ bounty, claimerId, pingUserId, pingRoleId, threadI
 
 // Slot values for "Bounty — Claim First Post": the values the
 // claim's own frame carries. [Member mention] is the claimer (the
-// template names it in both the ping line and the body).
+// body); the ping line's first mention is the owner, [Owner mention].
 function claimSlots({ bounty, claimerId, pingUserId = null, pingRoleId = null, threadId }) {
   const slots = {
     'Member mention': `<@${claimerId}>`,
@@ -712,6 +713,7 @@ function claimSlots({ bounty, claimerId, pingUserId = null, pingRoleId = null, t
     'Bounty target': String(bounty.target),
     'Thread ID': String(threadId),
   };
+  if (pingUserId) slots['Owner mention'] = `<@${pingUserId}>`;
   if (pingRoleId) {
     slots['Role mention'] = `<@&${pingRoleId}>`;
     slots['Role ID'] = String(pingRoleId);

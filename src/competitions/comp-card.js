@@ -489,12 +489,17 @@ function cardPayload(week) {
 }
 
 // Slot values for "Competition Card": the values cardPayload puts
-// in its own frame. [Date] is the week's start (the template names
-// one [Date] for both ends); [Member mention] is the week's owner.
+// in its own frame. [Date] is the week's start and [End date] its
+// end; [Member mention] is the week's owner.
 function cardSlots(week, start) {
   const slots = { Competition: String(week.name), Date: start };
+  const end = Math.floor(new Date(week.endISO).getTime() / 1000);
+  if (Number.isFinite(end)) slots['End date'] = end;
   const owner = ownerOf(week);
   if (owner) slots['Member mention'] = `<@${owner}>`;
+  // The claimed line names the owner, the value cardPayload prints
+  // there when the week is claimed.
+  if (week.claimedBy && week.ownerId) slots['Claimed by mention'] = `<@${week.ownerId}>`;
   if (week.alert && week.stage === 'setup') slots.Reason = week.alertReason || 'a step above is refused or still missing.';
   const create = week.steps && week.steps.create;
   if (create && create.note) slots.Note = String(create.note);

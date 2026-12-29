@@ -274,9 +274,15 @@ function eventSuggestPanelEmbed() {
 }
 
 // The layout store ("Event Suggestions Panel"). The template names
-// one [Emoji ID] for three different emojis, so it is not filled.
+// each emoji on its own; the ids are the config's, the same ones the
+// built panel's words carry.
 function eventSuggestPanelPayload() {
-  return layouts.applyLayout('Event Suggestions Panel', builtEventSuggestPanelPayload());
+  const E = (config.suggestions && config.suggestions.emojiIds) || {};
+  const slots = {};
+  if (E.bluepartyhat) slots['Blue party hat emoji ID'] = String(E.bluepartyhat);
+  if (E.fishing) slots['Fishing emoji ID'] = String(E.fishing);
+  if (E.tokjad) slots['Tok Jad emoji ID'] = String(E.tokjad);
+  return layouts.applyLayout('Event Suggestions Panel', builtEventSuggestPanelPayload(), { slots });
 }
 
 function builtEventSuggestPanelPayload() {

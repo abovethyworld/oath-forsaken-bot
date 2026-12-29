@@ -4,7 +4,7 @@
 // template stored, the surface posts the template with its slots
 // filled by the builder's live values, or falls back to the built-in
 // payload where the store's checks refuse it. The templates are
-// inline copies from the Menu Forge templates pack (v2), which lives
+// inline copies from the Menu Forge templates pack (v3), which lives
 // outside the repo.
 // Run with: node test/layout-templates-staff-tests.js
 const assert = require('node:assert');
@@ -74,7 +74,7 @@ const PACK = {
           "components": [
             {
               "type": 10,
-              "content": "## ⛧ Standing watch ⛧\n<@[User ID]> — standing roles changed by hand, and the record does not match.\nRoles say: **[Standing]** · Record says: **[Standing]**\nChanged by: <@[User ID]>\nRecord as [Standing] updates the record to match the roles. Dismiss leaves both as they are."
+              "content": "## ⛧ Standing watch ⛧\n<@[User ID]> — standing roles changed by hand, and the record does not match.\nRoles say: **[Standing]** · Record says: **[Record standing]**\nChanged by: <@[Changed by ID]>\nRecord as [Standing] updates the record to match the roles. Dismiss leaves both as they are."
             },
             {
               "type": 14,
@@ -122,7 +122,7 @@ const PACK = {
             },
             {
               "type": 10,
-              "content": "━━━━━━ ⧧ ━━━━━━\n⧧ **A new contract: [Bounty target]** ⧧\n[Bounty blurb]\nReward: <@&[Role ID]>\n⏳ Closes <t:[Date]:R>"
+              "content": "━━━━━━ ⧧ ━━━━━━\n⧧ **A new contract: [Bounty target]** ⧧\n[Bounty blurb]\nReward: <@&[Reward role ID]>\n⏳ Closes <t:[Date]:R>"
             },
             {
               "type": 12,
@@ -179,7 +179,7 @@ const PACK = {
         {
           "title": "⧧ Comp Week — [Competition] ⧧",
           "color": 7012366,
-          "description": "**[Competition]** — <t:[Date]:F> to <t:[Date]:F>\n**Owner this week:** [Member mention]\nClaimed by [Member mention] — pings for this week go to them.\n\n⬜ **Poll posted:** still missing\n✅ **Winner picked:** done\n⬜ **Wise Old Man comp created:** still missing — [Note]\n⬜ **Announcement drafted:** still missing\n\n**Needs fixing:** [Reason]\n\n## Final standings\n1. **[RSN]** — [Count]\n\nThe winner announcement draft is posted below, in this thread only, ready for the owner to post. The bot does not post it anywhere."
+          "description": "**[Competition]** — <t:[Date]:F> to <t:[End date]:F>\n**Owner this week:** [Member mention]\nClaimed by [Claimed by mention] — pings for this week go to them.\n\n⬜ **Poll posted:** still missing\n✅ **Winner picked:** done\n⬜ **Wise Old Man comp created:** still missing — [Note]\n⬜ **Announcement drafted:** still missing\n\n**Needs fixing:** [Reason]\n\n## Final standings\n1. **[RSN]** — [Count]\n\nThe winner announcement draft is posted below, in this thread only, ready for the owner to post. The bot does not post it anywhere."
         }
       ],
       "components": [
@@ -217,7 +217,7 @@ const PACK = {
           "components": [
             {
               "type": 10,
-              "content": "## Notes for [Member name] ([Count])\n\n**#[Count]** — [Author] · [Date]\n[Note]"
+              "content": "## Notes for [Member name] ([Count])\n\n**#[Note number]** — [Author] · [Date]\n[Note]"
             },
             {
               "type": 14,
@@ -233,9 +233,9 @@ const PACK = {
                   "placeholder": "Pick a note to open it",
                   "options": [
                     {
-                      "label": "#[Count] — [Note]",
+                      "label": "#[Note number] — [Note]",
                       "description": "[Date] · by [Author]",
-                      "value": "[Count]"
+                      "value": "[Note number]"
                     }
                   ]
                 }
@@ -517,6 +517,11 @@ test('Standing Watch Entry: the stored template fills the person, standing and n
   assert.strictEqual(c.opts.editsInPlace, true);
   assert.match(textsIn(p)[0], new RegExp(`<@${USER}> — standing roles changed by hand`));
   assert.match(textsIn(p)[0], /Roles say: \*\*Member\*\*/);
+  // The record's standing and the actor are different values from
+  // the roles' standing and the member: each stands in its own
+  // spot ([Record standing], [Changed by ID]), not borrowed.
+  assert.match(textsIn(p)[0], /Record says: \*\*Guest\*\*/);
+  assert.match(textsIn(p)[0], new RegExp(`Changed by: <@${STAFFER}>`));
   const labels = J(p.components)[0].components.find((x) => x.type === 1).components.map((b) => b.label);
   assert.deepStrictEqual(labels, ['Record memberone as Member', 'Dismiss']);
   assert.deepStrictEqual(idsIn(p), [`swatch:record:${USER}`, `swatch:dismiss:${USER}`]);
@@ -543,6 +548,10 @@ test('Bounty — Board Post: the stored template fills target, blurb, date, ids,
   assert.strictEqual(c.opts.editsInPlace, true);
   const texts = textsIn(p);
   assert.strictEqual(texts[0], `<@&${config.bounty.notifyRoleId}>`);
+  // The reward line names the reward role, not the ping role:
+  // [Role ID] is the ping line's, [Reward role ID] the reward's.
+  assert.ok(texts[1].includes('Reward: <@&333>'), texts[1]);
+  assert.ok(!texts[1].includes(`Reward: <@&${config.bounty.notifyRoleId}>`));
   assert.ok(texts[1].includes('**A new contract: Infernal Cape**'));
   assert.ok(texts[1].includes('The drop has to be earned after the contract posts. First hunter back with the drop takes the title.'));
   assert.ok(texts[1].includes('⏳ Closes <t:1700604800:R>'));
@@ -588,9 +597,23 @@ test('Competition Card: the stored template stays a classic embed with the live 
   const e = p.embeds[0];
   assert.strictEqual(e.title, '⧧ Comp Week — Raid of the Week ⧧');
   const start = Math.floor(new Date(week.startISO).getTime() / 1000);
-  assert.ok(e.description.startsWith(`**Raid of the Week** — <t:${start}:F>`));
+  const end = Math.floor(new Date(week.endISO).getTime() / 1000);
+  assert.notStrictEqual(end, start);
+  // [Date] is the start and [End date] the end: the end spot does
+  // not borrow the start's value.
+  assert.ok(e.description.startsWith(`**Raid of the Week** — <t:${start}:F> to <t:${end}:F>`), e.description);
   assert.ok(e.description.includes(`**Owner this week:** <@${STAFFER}>`));
   assert.deepStrictEqual(idsIn(p), ['compcard:claim', 'compcard:refresh']);
+});
+test('Competition Card: a claimed week names the claimer spot with the built card\'s own value', () => {
+  reset();
+  store('Competition Card');
+  const week = compWeek();
+  week.ownerId = STAFFER;
+  week.claimedBy = 'memberone';
+  const p = card.cardPayload(week);
+  assert.strictEqual(lastCall('Competition Card').source, 'stored');
+  assert.ok(p.embeds[0].description.includes(`Claimed by <@${STAFFER}> — pings for this week go to them.`), p.embeds[0].description);
 });
 test('Competition Card: a V2 layout is refused (the card is edited in place)', () => {
   reset();
@@ -620,6 +643,24 @@ test('Conversation — Notes View: the stored template fills the person and newe
   const menu = J(p.components)[0].components.find((x) => x.type === 1).components[0];
   assert.strictEqual(menu.custom_id, `note:open:${USER}`);
   assert.deepStrictEqual(menu.options.map((o) => o.value), ['2', '1'], 'the live options, newest first');
+  noMarkers(p);
+});
+test('Conversation — Notes View: the note number is the note\'s own, not the list count', () => {
+  reset();
+  store('Conversation — Notes View');
+  // Two notes, the newest numbered 5: the heading counts the list
+  // (2) and the note line numbers the note (5) — [Note number]
+  // does not borrow [Count]'s value.
+  const numbered = [
+    { id: 3, text: 'Older note', authorTag: 'staffer', at: Date.parse('2026-12-01T15:00:00Z') },
+    { id: 5, text: 'Newest note', authorTag: 'otherstaff', at: Date.parse('2026-12-10T15:00:00Z') },
+  ];
+  const p = notes.notesViewPayload('memberone', USER, numbered);
+  assert.strictEqual(lastCall('Conversation — Notes View').source, 'stored');
+  const t = textsIn(p)[0];
+  assert.ok(t.startsWith('## Notes for memberone (2)'), t);
+  assert.ok(t.includes('**#5**'), t);
+  assert.ok(!t.includes('**#2**'), t);
   noMarkers(p);
 });
 

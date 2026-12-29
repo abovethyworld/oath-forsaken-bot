@@ -369,10 +369,16 @@ function cardPayload(data, { self = true, stats = null } = {}) {
       new ButtonBuilder().setCustomId('char:edit').setLabel('Edit character').setStyle(ButtonStyle.Primary),
     ));
   }
-  // Layout store. [Count] is not filled: the template uses it for
-  // three different numbers (total level, combat, total XP).
+  // Layout store. The template names each of the card's three
+  // numbers on its own ([Total level], [Combat], [Total XP]); each
+  // fills with the same value, in the same form, as the built line.
   const slots = {};
   if (data && data.exists) slots['Member name'] = data.name || 'Oath member';
+  if (stats) {
+    slots['Total level'] = stats.totalLevel;
+    slots.Combat = stats.combat;
+    slots['Total XP'] = Number(stats.totalXp).toLocaleString('en-US');
+  }
   if (portrait) slots.Picture = portrait;
   return layouts.applyLayout('Character Card', payload, { slots });
 }
@@ -620,10 +626,16 @@ function editorPayload(s, catalogue, note) {
     container.addActionRowComponents(...kept);
   }
   // Layout store: every editor press updates this message in place.
-  // [Count] is not filled: the template uses it for both the page
-  // and the page count. The menu option slots take the live options.
+  // [Page] and [Pages] fill from the description's own page line
+  // (the sections that page carry one; the pet section does not).
+  // The menu option slots take the live options.
   const slots = { Session: s.token };
   if (slotName) slots['Slot name'] = slotName;
+  const pageLine = /page (\d+) of (\d+)/.exec(description || '');
+  if (pageLine) {
+    slots.Page = Number(pageLine[1]);
+    slots.Pages = Number(pageLine[2]);
+  }
   if (s.portrait) slots.Picture = s.portrait;
   return layouts.applyLayout('Character Maker — Editor', {
     flags: MessageFlags.IsComponentsV2,

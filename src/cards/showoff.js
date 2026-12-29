@@ -3856,7 +3856,7 @@ async function compareOverallPayload(aName, bName, userId, ownerId, ui = {}) {
   const components = await compareComponents('overall', aName, bName, ui.bossKey || null, ownerId ?? userId, ui);
   if (card) {
     return cardFrame(LAYOUT.compare, { files: [new AttachmentBuilder(card, { name: 'compare.png' })], components },
-      { Pair: encodePair(aName, bName, ownerId ?? userId), RSN: encName(aName) });
+      { Pair: encodePair(aName, bName, ownerId ?? userId), RSN: encName(aName), 'RSN B': encName(bName) });
   }
   const tallyLine = wa === wb ? `All square at ${wa} - ${wb}` : `${wa > wb ? aName : bName} leads ${wa} - ${wb}`;
   return { content: `**${aName}** vs **${bName}** - ${tallyLine}. The card service is down right now.`, components };

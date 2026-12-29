@@ -440,8 +440,13 @@ function buildPayload(body, files, rows) {
   container.addActionRowComponents(...rows);
   // Layout store: the buttons edit this post in place. The template
   // routes on the state keys, so [Section] and [Window] are the keys
-  // the custom ids carry. [Count] (three different numbers) and the
-  // per-person row slots are not filled.
+  // the custom ids carry; the header's words take the labels
+  // ([Section label], [Window label]) and the head count
+  // ([People count]). The template holds one sample row: it takes
+  // the page's first row, the way the Notes View takes the newest
+  // note. A section row carries no standing (the built words show
+  // none), so [Standing] fills only where a row has one (Gone Quiet).
+  const firstRow = (body.rows || [])[0];
   return layouts.applyLayout('Quiet Roster', {
     flags: MessageFlags.IsComponentsV2,
     files: files || [],
@@ -453,8 +458,19 @@ function buildPayload(body, files, rows) {
       ...(files ? { Picture: 'attachment://quiet-roster.png' } : {}),
       Section: body.section,
       Window: body.window,
+      'Section label': body.sectionLabel,
+      'Window label': body.windowLabel,
       Page: body.page,
       Pages: body.pages,
+      'People count': body.total,
+      ...(firstRow ? {
+        'Member name': firstRow.name,
+        'Message count': firstRow.messages,
+        'Clan chat count': firstRow.cc || 0,
+        'Voice time': fmtVoice(firstRow.voiceSeconds),
+        Date: firstRow.never ? 'never' : firstRow.lastActive,
+        ...(firstRow.standing ? { Standing: firstRow.standing } : {}),
+      } : {}),
     },
   });
 }

@@ -650,6 +650,12 @@ function reviewCardSlots(json, userId, type, bracket) {
   };
   const ageDays = /(\d+) days/.exec(String(field('Account age') || ''));
   if (ageDays) slots.Count = Number(ageDays[1]);
+  // The type's display label stands in the card's words; the routing
+  // key ([Application type], filled above) stays in the button ids.
+  const typeLine = /^\*\*Application type:\*\* ?(.+)$/.exec(lines[0] || '');
+  if (typeLine) slots['Application type label'] = typeLine[1].trim();
+  const minDays = /(\d+)-day minimum/.exec(String(field('Account age') || ''));
+  if (minDays) slots['Minimum days'] = Number(minDays[1]);
   const first = /^\*\*(.+?):\*\* ?([\s\S]*)$/.exec(lines[1] || '');
   if (first) {
     slots.Question = first[1];
