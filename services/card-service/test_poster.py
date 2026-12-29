@@ -18,6 +18,12 @@ in the frame:
   pictures than the set fails.
 - A large-picture check: a full-size picture still fits the
   frame the way it always did.
+- A shadow check: the builder adds no shadow of its own under
+  the art (the owner's ruling, Dec 28, 2026: the wiki pet art
+  carries no ground shadow, so the poster shows the art as it
+  is). A shadow-free source picture must come out with no
+  shadow under it: near-black pixels in the frame just below
+  or just right of the art fail the render.
 
 Run: CARD_ASSETS=<assets dir> python3 test_poster.py
 Exit 0 = every check passed; 1 = a check failed.
@@ -94,6 +100,33 @@ def in_box(hits, box):
     return [h for h in hits if box[0] <= h[0] <= box[2] and box[1] <= h[1] <= box[3]]
 
 
+def shadow_hits(img, art_bbox, frame, right=False):
+    """Near-black pixels in the frame just below the art (and,
+    when asked, just right of it). The builder's old added
+    shadow was a blurred dark silhouette of the art, offset
+    down and right, so it lands in those strips. The parchment
+    is light and its speckle is mid-brown, so near-black pixels
+    there can only be an added shadow."""
+    x0, y0, x1, y1 = art_bbox
+    fx0, fy0, fx1, fy1 = frame
+    px = img.load()
+    hits = 0
+    # The strips stop 10px short of the frame edge: the frame's
+    # own border line is near-black too, and it is not a shadow.
+    for y in range(y1 + 3, min(fy1 - 10, y1 + 48)):
+        for x in range(max(fx0 + 2, x0), min(fx1 - 2, x1 + 1)):
+            r, g, b = px[x, y][:3]
+            if r < 100 and g < 100 and b < 100:
+                hits += 1
+    if right:
+        for y in range(max(fy0 + 2, y0), min(fy1 - 10, y1 + 1)):
+            for x in range(x1 + 3, min(fx1 - 10, x1 + 48)):
+                r, g, b = px[x, y][:3]
+                if r < 100 and g < 100 and b < 100:
+                    hits += 1
+    return hits
+
+
 FAILURES = []
 
 
@@ -122,13 +155,18 @@ SET_COLOURS = [RED, GREEN, BLUE, YELLOW]
 img = render(payload(image=ICON))
 hits = in_box(colour_hits(img, RED), STD_FRAME)
 if hits:
-    _, y0, _, y1 = bbox(hits)
+    x0, y0, x1, y1 = bbox(hits)
     span = y1 - y0 + 1
     check("standard tiny icon fills its frame",
           len(hits) > 50000 and span >= 0.7 * STD_INNER_H,
           f"{len(hits)} px, {span} of {STD_INNER_H} inner rows")
+    sh = shadow_hits(img, (x0, y0, x1, y1), STD_FRAME, right=True)
+    check("standard poster adds no shadow under the art", sh <= 20,
+          f"{sh} near-black px below/right of the art")
 else:
     check("standard tiny icon fills its frame", False, "no art in the frame")
+    check("standard poster adds no shadow under the art", False,
+          "no art in the frame")
 
 # 2. Standard poster, set of four: every picture lands, in order.
 img = render(payload(images=SET4))
@@ -147,6 +185,10 @@ if all_in:
     ordered = all(centres[i] < centres[i + 1] for i in range(len(centres) - 1))
     check("standard set of 4 lands side by side, in order", ordered,
           f"centres at {[round(c) for c in centres]}")
+    first = in_box(colour_hits(img, RED), STD_FRAME)
+    sh = shadow_hits(img, bbox(first), STD_FRAME)
+    check("standard set poster adds no shadow under a set picture",
+          sh <= 20, f"{sh} near-black px below the first set picture")
 
 # 3. Standard poster, one large picture: still fits the frame.
 img = render(payload(image=LARGE))
@@ -172,13 +214,18 @@ check("extreme set of 4 lands in full", not missing,
 img = render(payload(variant="classic", image=ICON))
 hits = in_box(colour_hits(img, RED), LEGACY_FRAME)
 if hits:
-    _, y0, _, y1 = bbox(hits)
+    x0, y0, x1, y1 = bbox(hits)
     span = y1 - y0 + 1
     check("legacy tiny icon fills its frame",
           len(hits) > 50000 and span >= 0.7 * LEGACY_INNER_H,
           f"{len(hits)} px, {span} of {LEGACY_INNER_H} inner rows")
+    sh = shadow_hits(img, (x0, y0, x1, y1), LEGACY_FRAME, right=True)
+    check("legacy poster adds no shadow under the art", sh <= 20,
+          f"{sh} near-black px below/right of the art")
 else:
     check("legacy tiny icon fills its frame", False, "no art in the frame")
+    check("legacy poster adds no shadow under the art", False,
+          "no art in the frame")
 
 if FAILURES:
     print(f"POSTER GUARD FAILED: {len(FAILURES)} check(s): {', '.join(FAILURES)}")

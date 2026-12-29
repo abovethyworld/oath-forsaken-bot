@@ -2676,13 +2676,16 @@ def _fit_art(art, max_w, max_h):
                       Image.LANCZOS)
 
 
-def _paste_art_cells(img, box, raw, pad, shadow):
+def _paste_art_cells(img, box, raw, pad):
     """Paste the poster's subject picture(s) into the frame box.
     raw is one base64 picture or a list of them: a set contract
     (one that pays on any of a set) shows its whole set side by
     side, each picture fitted to its own cell of the frame.
+    No shadow is added under the art: the source pictures carry
+    no ground shadow of their own, and the owner's ruling
+    (Dec 28, 2026) is that the poster shows the art as it is.
     Returns True when at least one picture landed."""
-    from PIL import Image, ImageFilter
+    from PIL import Image
     fx0, fy0, fx1, fy1 = box
     raws = raw if isinstance(raw, (list, tuple)) else ([raw] if raw else [])
     arts = []
@@ -2703,17 +2706,12 @@ def _paste_art_cells(img, box, raw, pad, shadow):
         art = _fit_art(art, cell_w, inner_h)
         ax = fx0 + pad + i * (cell_w + gap) + (cell_w - art.width) // 2
         ay = fy0 + pad + (inner_h - art.height) // 2
-        if shadow:
-            sh = Image.new("RGBA", art.size, (30, 20, 10, 0))
-            sh.paste((30, 20, 10, 255), (0, 0), art.split()[3])
-            sh = sh.filter(ImageFilter.GaussianBlur(9))
-            img.paste(sh, (ax + 9, ay + 13), sh)
         img.paste(art, (ax, ay), art)
     return True
 
 
 def _poster_art(img, draw, box, raw, ink):
-    """Frame + centered item art with drop shadow. raw is one
+    """Frame + centered item art, no added shadow. raw is one
     base64 picture or a list of them (a set contract shows its
     whole set, side by side). Returns a fresh draw object (paste
     invalidates the old one)."""
@@ -2722,7 +2720,7 @@ def _poster_art(img, draw, box, raw, ink):
     draw.rectangle([fx0, fy0, fx1, fy1], outline=ink, width=3)
     if raw:
         try:
-            if _paste_art_cells(img, box, raw, 18, True):
+            if _paste_art_cells(img, box, raw, 18):
                 draw = ImageDraw.Draw(img)
         except Exception:
             pass
@@ -2917,7 +2915,7 @@ def render_bounty(data):
     raw = _poster_raw(data)
     if raw:
         try:
-            if _paste_art_cells(img, (fx0, fy0, fx1, fy1), raw, 28, False):
+            if _paste_art_cells(img, (fx0, fy0, fx1, fy1), raw, 28):
                 draw = ImageDraw.Draw(img)
         except Exception:
             pass
