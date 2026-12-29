@@ -13,6 +13,11 @@ is a PNG.
 ## What lives here
 
 - `card_service.py` - the service itself (routes in its header).
+- `test_poster.py` - the bounty poster guard: renders posters from
+  synthetic pictures and fails if a subject picture lands
+  speck-sized in its frame or a set contract's poster drops a
+  member of its set. `deploy-card-service.sh` runs it against the
+  deployed service on every deploy.
 - `panel/` - the total-level panel renderer (`render_total.py` plus
   its baked picture pieces), imported by the service for
   `/api/cards/total`. Homed here Dec 23, 2026; before that it lived

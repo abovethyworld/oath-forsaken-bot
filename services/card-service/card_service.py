@@ -2647,24 +2647,83 @@ def _poster_stamp(draw_img, cx, cy, status, accent):
                    layer)
 
 
+def _poster_raw(data):
+    """The poster's subject picture(s): the images list when the
+    payload carries one (a set contract shows its whole set), else
+    the single image."""
+    return data.get("images") or data.get("image")
+
+
+def _fit_art(art, max_w, max_h):
+    """Fit art inside max_w x max_h, growing it as well as shrinking
+    it. Image.thumbnail() only ever shrinks, which is how a 28x24
+    inventory icon landed as a speck in the middle of a 700x370
+    poster frame (the owner's catch, Dec 28, 2026). Icon-sized
+    sources grow by whole steps with NEAREST so the pixel art stays
+    crisp; larger art scales smoothly with LANCZOS either way."""
+    from PIL import Image
+    if art.width < 1 or art.height < 1 or max_w < 1 or max_h < 1:
+        return art
+    scale = min(max_w / art.width, max_h / art.height)
+    if 0.99 < scale < 1.01:
+        return art
+    if scale > 1 and max(art.width, art.height) <= 64:
+        step = max(1, int(scale))
+        return art.resize((art.width * step, art.height * step),
+                          Image.NEAREST)
+    return art.resize((max(1, round(art.width * scale)),
+                       max(1, round(art.height * scale))),
+                      Image.LANCZOS)
+
+
+def _paste_art_cells(img, box, raw, pad, shadow):
+    """Paste the poster's subject picture(s) into the frame box.
+    raw is one base64 picture or a list of them: a set contract
+    (one that pays on any of a set) shows its whole set side by
+    side, each picture fitted to its own cell of the frame.
+    Returns True when at least one picture landed."""
+    from PIL import Image, ImageFilter
+    fx0, fy0, fx1, fy1 = box
+    raws = raw if isinstance(raw, (list, tuple)) else ([raw] if raw else [])
+    arts = []
+    for r in raws:
+        if not r:
+            continue
+        try:
+            arts.append(Image.open(io.BytesIO(base64.b64decode(r))).convert("RGBA"))
+        except Exception:
+            continue
+    if not arts:
+        return False
+    inner_w = fx1 - fx0 - 2 * pad
+    inner_h = fy1 - fy0 - 2 * pad
+    gap = 12 if len(arts) > 1 else 0
+    cell_w = (inner_w - gap * (len(arts) - 1)) // len(arts)
+    for i, art in enumerate(arts):
+        art = _fit_art(art, cell_w, inner_h)
+        ax = fx0 + pad + i * (cell_w + gap) + (cell_w - art.width) // 2
+        ay = fy0 + pad + (inner_h - art.height) // 2
+        if shadow:
+            sh = Image.new("RGBA", art.size, (30, 20, 10, 0))
+            sh.paste((30, 20, 10, 255), (0, 0), art.split()[3])
+            sh = sh.filter(ImageFilter.GaussianBlur(9))
+            img.paste(sh, (ax + 9, ay + 13), sh)
+        img.paste(art, (ax, ay), art)
+    return True
+
+
 def _poster_art(img, draw, box, raw, ink):
-    """Frame + centered item art with drop shadow. Returns a fresh
-    draw object (paste invalidates the old one)."""
-    from PIL import Image, ImageDraw, ImageFilter
+    """Frame + centered item art with drop shadow. raw is one
+    base64 picture or a list of them (a set contract shows its
+    whole set, side by side). Returns a fresh draw object (paste
+    invalidates the old one)."""
+    from PIL import ImageDraw
     fx0, fy0, fx1, fy1 = box
     draw.rectangle([fx0, fy0, fx1, fy1], outline=ink, width=3)
     if raw:
         try:
-            art = Image.open(io.BytesIO(base64.b64decode(raw))).convert("RGBA")
-            art.thumbnail((fx1 - fx0 - 36, fy1 - fy0 - 36), Image.LANCZOS)
-            ax = fx0 + (fx1 - fx0 - art.width) // 2
-            ay = fy0 + (fy1 - fy0 - art.height) // 2
-            shadow = Image.new("RGBA", art.size, (30, 20, 10, 0))
-            shadow.paste((30, 20, 10, 255), (0, 0), art.split()[3])
-            shadow = shadow.filter(ImageFilter.GaussianBlur(9))
-            img.paste(shadow, (ax + 9, ay + 13), shadow)
-            img.paste(art, (ax, ay), art)
-            draw = ImageDraw.Draw(img)
+            if _paste_art_cells(img, box, raw, 18, True):
+                draw = ImageDraw.Draw(img)
         except Exception:
             pass
     return draw
@@ -2717,7 +2776,7 @@ def _render_bounty_standard(data, cfg):
                   fill=(74, 58, 40), anchor="ma")
     _poster_divider(draw, 380, ink, accent)
     draw = _poster_art(img, draw, (150, 406, 850, 776),
-                       data.get("image"), ink)
+                       _poster_raw(data), ink)
     _poster_divider(draw, 806, ink, accent)
     draw.text((cx, 830), "REWARD", font=_western(44), fill=ink, anchor="ma")
     title = str(data.get("rewardTitle") or "")
@@ -2789,7 +2848,7 @@ def _render_bounty_extreme(data, cfg):
     fy0 = y + 24
     fy1 = fy0 + 230
     draw = _poster_art(img, draw, (250, fy0, 750, fy1),
-                       data.get("image"), ink)
+                       _poster_raw(data), ink)
     draw.text((cx, fy1 + 26), "The reward:", font=_serif(28), fill=ink,
               anchor="ma")
     title = str(data.get("rewardTitle") or "")
@@ -2812,7 +2871,8 @@ def render_bounty(data):
     in-game item image in the framed box, REWARD along the bottom.
     Portrait. Payload: {target, location, tier, lane, rewardTitle,
     daysLeft, proofText, hunters (optional), variant (optional),
-    image: base64 PNG or null}
+    image: base64 PNG or null, images: [base64 PNG, ...] for a set
+    contract (the whole set, side by side in the frame)}
     """
     from PIL import Image, ImageDraw
     cfg = POSTER_VARIANTS.get(str(data.get("variant") or "v3"),
@@ -2854,14 +2914,11 @@ def render_bounty(data):
     draw.rectangle([fx0, fy0, fx1, fy1],
                    outline=accent if cfg["wanted_red"] else ink,
                    width=cfg["frame_w"])
-    raw = data.get("image")
+    raw = _poster_raw(data)
     if raw:
         try:
-            art = Image.open(io.BytesIO(base64.b64decode(raw))).convert("RGBA")
-            art.thumbnail((fx1 - fx0 - 56, fy1 - fy0 - 56), Image.LANCZOS)
-            img.paste(art, (fx0 + (fx1 - fx0 - art.width) // 2,
-                            fy0 + (fy1 - fy0 - art.height) // 2), art)
-            draw = ImageDraw.Draw(img)
+            if _paste_art_cells(img, (fx0, fy0, fx1, fy1), raw, 28, False):
+                draw = ImageDraw.Draw(img)
         except Exception:
             pass
 

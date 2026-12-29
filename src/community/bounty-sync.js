@@ -76,6 +76,48 @@ function isPet(name) {
   return getPetNames().has(name.toLowerCase()) || WORD_PET.test(name);
 }
 
+// ---- Contract sets --------------------------------------------------
+// A set contract pays on any one of a named set, and its poster
+// shows the whole set side by side, not one member of it (the
+// owner's ruling, Dec 28, 2026). The sheet carries one thumbnail
+// per contract, so a contract's set is defined here, in code: the
+// member names the contract pays on, each with the picture the
+// poster draws for it. buildContracts attaches the set to the
+// pool entry, so a sheet sync can never wipe it, and the names
+// join the entry's proof targets (poolProofTargets below), so
+// the proof set and the poster always name the same set.
+//
+// Any Hunter Pet: the four Hunter pets, by their real names as
+// the owner named them off the wiki (Dec 28, 2026) - Baby
+// Chinchompa, Herbi, Quetzin, and Mr McGroot. The Chompy chick
+// is not a Hunter pet and is not in the set.
+const CONTRACT_SETS = {
+  'any hunter pet': [
+    { name: 'Baby Chinchompa', image: 'https://oldschool.runescape.wiki/images/Baby_Chinchompa_%28grey%29.png?a3a4c' },
+    { name: 'Herbi', image: 'https://oldschool.runescape.wiki/images/Herbi_%28follower%29.png?af968' },
+    { name: 'Quetzin', image: 'https://oldschool.runescape.wiki/images/Quetzin_%28follower%29.png?ca338' },
+    { name: 'Mr McGroot', image: 'https://oldschool.runescape.wiki/images/Mr_McGroot_%28follower%29.png?6cb7d' },
+  ],
+};
+
+function contractSetFor(name) {
+  const set = CONTRACT_SETS[String(name || '').toLowerCase()];
+  return Array.isArray(set) && set.length ? set : null;
+}
+
+// The line a set contract's board post carries under its closes
+// line, naming the set in the post's own words (the owner's
+// wording, word for word, approved Dec 28, 2026). The post names
+// the baby chinchompa "Baby Chin"; the proof set above keeps the
+// real names.
+const CONTRACT_SET_LINES = {
+  'any hunter pet': 'Four pets can be earned by training Hunter: Baby Chin, Herbi, Quetzin, and Mr McGroot. Bring back any one of the four.',
+};
+
+function contractSetLineFor(name) {
+  return CONTRACT_SET_LINES[String(name || '').toLowerCase()] || null;
+}
+
 const clean = (v) => (v == null ? '' : String(v).trim());
 
 // Returns { contracts } or { error }.
@@ -96,7 +138,7 @@ function buildContracts(rows) {
     const winRaw = clean(r[11]) || '1';
     const winners = Number(winRaw);
     if (!/^\d+$/.test(winRaw) || !Number.isSafeInteger(winners) || winners < 1) return { error: `row ${line}: bad winners "${winRaw}"` };
-    contracts.push({
+    const entry = {
       id,
       name,
       content: clean(r[2]),
@@ -107,7 +149,14 @@ function buildContracts(rows) {
       pet: isPet(name),
       blurb: clean(r[12]) || null,
       winLine: clean(r[13]) || null,
-    });
+    };
+    const set = contractSetFor(name);
+    if (set) {
+      entry.set = set;
+      const setLine = contractSetLineFor(name);
+      if (setLine) entry.setLine = setLine;
+    }
+    contracts.push(entry);
   }
   return { contracts };
 }
@@ -137,7 +186,8 @@ async function fetchCsv() {
 function poolProofTargets(entry) {
   if (!entry) return [];
   const out = [];
-  for (const t of [entry.name, entry.content, ...(Array.isArray(entry.addedTargets) ? entry.addedTargets : [])]) {
+  const setNames = Array.isArray(entry.set) ? entry.set.map((s) => s && s.name) : [];
+  for (const t of [entry.name, entry.content, ...setNames, ...(Array.isArray(entry.addedTargets) ? entry.addedTargets : [])]) {
     const v = clean(t);
     if (v && !out.some((o) => o.toLowerCase() === v.toLowerCase())) out.push(v);
   }
@@ -236,4 +286,4 @@ async function syncBountyPool(client) {
   }
 }
 
-module.exports = { syncBountyPool, parseCsv, buildContracts, readCurrentPool, poolProofTargets, addPoolProofTarget, removePoolProofTarget };
+module.exports = { syncBountyPool, parseCsv, buildContracts, readCurrentPool, poolProofTargets, addPoolProofTarget, removePoolProofTarget, contractSetFor, contractSetLineFor };

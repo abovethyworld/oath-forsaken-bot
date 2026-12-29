@@ -410,9 +410,31 @@ const _cardDispatcher = _cardAgent ? { dispatcher: _cardAgent } : {};
 // Wanted-poster render from the card service. Null on any failure;
 // callers fall back to the board post's words as container text so
 // posting never breaks.
+// The poster's set pictures for a bounty, as image URLs: a set
+// contract (one that pays on any of a set) shows its whole set on
+// the poster, not one member of it (the owner's ruling, Dec 28,
+// 2026). The set rides on the record when the contract was posted
+// after sets existed; an older record picks the set up from the
+// pool entry it came from. Null when the contract has no set, and
+// the poster falls back to the record's single image.
+function posterSetImages(bounty) {
+  let set = Array.isArray(bounty.set) && bounty.set.length ? bounty.set : null;
+  if (!set && bounty.poolId != null) {
+    const entry = loadPool().find((c) => c.id === bounty.poolId);
+    if (entry && Array.isArray(entry.set) && entry.set.length) set = entry.set;
+  }
+  if (!set) return null;
+  const urls = set.map((s) => s && s.image).filter(Boolean);
+  return urls.length ? urls : null;
+}
+
 async function fetchPoster(bounty, hunters, statusText) {
   try {
     const lane = bountyLane(bounty);
+    const setUrls = posterSetImages(bounty);
+    const setImages = setUrls
+      ? (await Promise.all(setUrls.map((u) => thumbB64(u)))).filter(Boolean)
+      : null;
     const daysLeft = bounty.expiresAt
       ? Math.max(0, Math.ceil((bounty.expiresAt - Date.now()) / DAY_MS))
       : bounty.days;
@@ -436,7 +458,8 @@ async function fetchPoster(bounty, hunters, statusText) {
         hunters,
         bottomLine: { text: 'First back with the drop takes the title.', kind: 'voice' },
         statusText: statusText || null,
-        image: bounty.image ? await thumbB64(bounty.image) : null,
+        image: setImages && setImages.length ? null : (bounty.image ? await thumbB64(bounty.image) : null),
+        images: setImages && setImages.length ? setImages : null,
       }),
       signal: ctrl.signal,
       ..._cardDispatcher,
@@ -455,16 +478,32 @@ const HOUSE_RED = 0xA31621; // the card-style frame red (Surface 1)
 // re-render: the rule line, the contract line, the blurb, the
 // Reward line, and the Closes line, exactly as the post has always
 // carried them. The notify-role ping line rides apart (below).
+// The set line a set contract's board post carries under its
+// closes line, naming the set it pays on. It rides on the record
+// when the contract was posted after set lines existed; an older
+// record picks it up from the pool entry it came from.
+function bountySetLine(bounty) {
+  if (bounty.setLine) return bounty.setLine;
+  if (bounty.poolId != null) {
+    const entry = loadPool().find((c) => c.id === bounty.poolId);
+    if (entry && entry.setLine) return entry.setLine;
+  }
+  return null;
+}
+
 function boardLines(bounty, rewardRoleId) {
   const lane = bountyLane(bounty);
-  return [
+  const lines = [
     '━━━━━━ ⛧ ━━━━━━',
     `⛧ **A new contract: ${bounty.target}** ⛧`,
     bounty.blurb ||
       `The drop has to be earned after the contract posts. First ${bounty.pet ? 'pet hunter' : lane === 'Skilling' ? 'skiller' : 'hunter'} back with the drop takes the title.`,
     rewardRoleId ? `Reward: <@&${rewardRoleId}>` : `Reward: ${LANE_TITLES[lane]}`,
     `⏳ Closes <t:${Math.floor(bountyExpiresAt(bounty) / 1000)}:R>`,
-  ].join('\n');
+  ];
+  const setLine = bountySetLine(bounty);
+  if (setLine) lines.push(setLine);
+  return lines.join('\n');
 }
 
 function boardButtons(bountyId, wikiUrl) {
@@ -761,6 +800,8 @@ async function postBountyContract(interaction, { query, daysOverride = null, pro
       days,
       wiki: wikiUrl,
       image: contract.thumbnail || null,
+      set: contract.set || null,
+      setLine: contract.setLine || null,
       active: true,
       winnerId: null,
       winnerIds: [],
@@ -1701,4 +1742,4 @@ async function handleBountyButton(interaction) {
   if (action === 'lock') return handleLock(interaction, id);
 }
 
-module.exports = { handleBountyButton, sweepExpiredBounties, expireBountyNow, bountyAutocompleteChoices, nextContract, postBountyContract, boardPayload, claimThreadPayload, convertActiveBoardPosts, onConversationPicture, _internals: { fetchFeedLines, claimPingRoleId, claimPingUserId, bountyExpiresAt, bountyExpired, boardLines, boardPosterEdit, claimThreadId, isEngineClaim, newClaimKey, claimPingPayload, claimDmText, claimCardPayload, runProofCheck, loadState } };
+module.exports = { handleBountyButton, sweepExpiredBounties, expireBountyNow, bountyAutocompleteChoices, nextContract, postBountyContract, boardPayload, claimThreadPayload, convertActiveBoardPosts, onConversationPicture, _internals: { fetchFeedLines, claimPingRoleId, claimPingUserId, bountyExpiresAt, bountyExpired, boardLines, boardPosterEdit, claimThreadId, isEngineClaim, newClaimKey, claimPingPayload, claimDmText, claimCardPayload, runProofCheck, loadState, posterSetImages, bountySetLine } };
