@@ -765,7 +765,14 @@ Dec 28, 2026, through the engine's own `postBountyContract`, and an early close
 stamps the record's expiry and runs the standing sweep through the engine's
 `expireBountyNow` trigger. The pool door in `bounty-sync` also carries the
 staff-added proof targets: `addedTargets` on a contract's pool entry, written
-through the pool's own store and carried over a sheet sync by contract id,
+through the pool's own store and carried over a sheet sync by contract id. The
+same door carries contract sets: a set contract pays on any one of a named set
+(`CONTRACT_SETS` in `bounty-sync`, attached by `buildContracts` so a sync cannot
+wipe it), its member names join the entry's proof targets, its board post
+carries the set line under the closes line, and its poster shows the whole set
+side by side; the card service fits every poster picture to its frame, and
+`services/card-service/test_poster.py` guards both the fit and the set count on
+every card-service deploy,
 `src/community/bounty-verify.js` - proof checks; expired ones are
 swept by the `bounties-sweep` job; the board post stands in
 the new card style: a Components V2 container in house red, the notify ping line as the

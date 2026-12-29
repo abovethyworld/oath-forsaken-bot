@@ -33,13 +33,13 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 
 echo "Backing up the live files with stamp ${STAMP}"
 ssh "${SSH_OPTS[@]}" "${VM_USER}@${VM_HOST}" \
-  "sudo cp '${LIVE_HOME}/card_service.py' '${LIVE_HOME}/card_service.py.bak-${STAMP}' && sudo cp '${LIVE_HOME}/board_card_handler.py' '${LIVE_HOME}/board_card_handler.py.bak-${STAMP}' && sudo cp -a '${LIVE_HOME}/panel' '${LIVE_HOME}/panel.bak-${STAMP}'"
+  "sudo cp '${LIVE_HOME}/card_service.py' '${LIVE_HOME}/card_service.py.bak-${STAMP}' && sudo cp '${LIVE_HOME}/board_card_handler.py' '${LIVE_HOME}/board_card_handler.py.bak-${STAMP}' && sudo cp -a '${LIVE_HOME}/panel' '${LIVE_HOME}/panel.bak-${STAMP}' && (sudo cp '${LIVE_HOME}/test_poster.py' '${LIVE_HOME}/test_poster.py.bak-${STAMP}' 2>/dev/null || true)"
 
 echo "Copying the repo files to ${VM_HOST}:${LIVE_HOME}"
-scp "${SSH_OPTS[@]}" "$SCRIPT_DIR/card_service.py" "$SCRIPT_DIR/board_card_handler.py" "${VM_USER}@${VM_HOST}:/tmp/"
+scp "${SSH_OPTS[@]}" "$SCRIPT_DIR/card_service.py" "$SCRIPT_DIR/board_card_handler.py" "$SCRIPT_DIR/test_poster.py" "${VM_USER}@${VM_HOST}:/tmp/"
 scp -r "${SSH_OPTS[@]}" "$SCRIPT_DIR/panel" "${VM_USER}@${VM_HOST}:/tmp/card-panel-new"
 ssh "${SSH_OPTS[@]}" "${VM_USER}@${VM_HOST}" \
-  "sudo mv /tmp/card_service.py /tmp/board_card_handler.py '${LIVE_HOME}/' && sudo rm -rf '${LIVE_HOME}/panel' && sudo mv /tmp/card-panel-new '${LIVE_HOME}/panel' && sudo chown -R clan-cards:clan-cards '${LIVE_HOME}'"
+  "sudo mv /tmp/card_service.py /tmp/board_card_handler.py /tmp/test_poster.py '${LIVE_HOME}/' && sudo rm -rf '${LIVE_HOME}/panel' && sudo mv /tmp/card-panel-new '${LIVE_HOME}/panel' && sudo chown -R clan-cards:clan-cards '${LIVE_HOME}'"
 
 echo "Restarting ${SERVICE}"
 ssh "${SSH_OPTS[@]}" "${VM_USER}@${VM_HOST}" \
@@ -70,5 +70,9 @@ ssh "${SSH_OPTS[@]}" "${VM_USER}@${VM_HOST}" '
   fi
   echo "render checks ok (lore, total, board PNGs returned)"
 '
+
+echo "Running the poster guard against the deployed service"
+ssh "${SSH_OPTS[@]}" "${VM_USER}@${VM_HOST}" \
+  "cd '${LIVE_HOME}' && sudo -u clan-cards env CARD_ASSETS='${LIVE_HOME}/assets' python3 test_poster.py"
 
 echo "Done. The previous live files are kept in ${LIVE_HOME} with the .bak-${STAMP} stamp."

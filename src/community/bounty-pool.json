@@ -1115,7 +1115,26 @@
    "winners": 1,
    "pet": true,
    "blurb": null,
-   "winLine": null
+   "winLine": null,
+   "setLine": "Four pets can be earned by training Hunter: Baby Chin, Herbi, Quetzin, and Mr McGroot. Bring back any one of the four.",
+   "set": [
+    {
+     "name": "Baby Chinchompa",
+     "image": "https://oldschool.runescape.wiki/images/Baby_Chinchompa_%28grey%29.png?a3a4c"
+    },
+    {
+     "name": "Herbi",
+     "image": "https://oldschool.runescape.wiki/images/Herbi_%28follower%29.png?af968"
+    },
+    {
+     "name": "Quetzin",
+     "image": "https://oldschool.runescape.wiki/images/Quetzin_%28follower%29.png?ca338"
+    },
+    {
+     "name": "Mr McGroot",
+     "image": "https://oldschool.runescape.wiki/images/Mr_McGroot_%28follower%29.png?6cb7d"
+    }
+   ]
   },
   {
    "id": 95,
