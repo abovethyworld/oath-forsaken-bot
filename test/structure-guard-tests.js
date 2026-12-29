@@ -34,6 +34,7 @@ const BRANCH_FOLDERS = new Set([
   'conversations', 'leavers', 'wom-sync', 'reminders', 'staff',
   'community', 'website',
   'layouts', // the layout store: the owner's stored menu layouts, read by every surface through one door (FEATURES.md 16)
+  'forms', // the forms sweep's shared steps: name picker, number stepper, saved names (FEATURES.md 17)
 ]);
 
 // Service homes under services/: standalone services that live in

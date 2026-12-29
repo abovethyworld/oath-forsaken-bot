@@ -59,6 +59,7 @@ const { refreshChecklist } = require('./cc-checklist');
 const { refresh: refreshStaffControlsPanel } = require('./staff/staff-controls');
 const { refresh: refreshOwnerControlsPanel, handleHoldSelect, handlePanelTextSelect, handlePanelTextModal } = require('./staff/owner-controls');
 const { refresh: refreshBountyControlsPanel, handleBountyControlsSelect, handleBountyControlsModal } = require('./staff/bounty-controls');
+const { handleFormsSelect, handleFormsModal } = require('./forms/router');
 const { warmProfiles } = require('./profile-warm');
 const { syncChampions } = require('./competitions/champions');
 const { syncCompetitions } = require('./competitions/competitions');
@@ -731,6 +732,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
         // Bounty Controls flow selects (lane, pool, repost,
         // proof type, proof target, close pick).
         await handleBountyControlsSelect(interaction);
+      } else if (interaction.customId.startsWith('fstep:')) {
+        // The forms steps' pickers (dormant, test-account door).
+        await handleFormsSelect(interaction);
       } else if (interaction.customId === 'team:pick') {
         await handleTeamSelect(interaction);
       } else if (interaction.customId.startsWith('team:mksel:')) {
@@ -780,6 +784,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleStaffLinkModal(interaction);
       } else if (modalKind === 'modmail') {
         await handleStartModal(interaction);
+      } else if (modalKind === 'fstepnp' || modalKind === 'fstepsn') {
+        // The forms steps' add steps (dormant, test-account door).
+        await handleFormsModal(interaction);
       } else if (modalKind === 'bctl') {
         // The Bounty Controls add-a-target step (the one typed
         // field in the surface; the old octl:bounty modal is

@@ -909,6 +909,21 @@ standing panels register their own refresh with the store (`src/index.js`),
 so a stored, replaced or removed layout re-posts the panel in place within
 the watch interval. The surface names and doors are in the menu map.
 
+### 17. Forms steps (the sweep's shared steps, dormant)
+Files: `src/forms/name-picker.js` (Improvement 1: linked and clan names as
+taps, plus an Add a Name step whose one short field files the name into the
+link store through `src/rsn-links.js` after the link paths' own checks),
+`src/forms/number-stepper.js` (Improvement 2: tap-to-step by 1 and 10 inside
+a per-surface lowest/highest, with a Clear tap where a blank is allowed),
+`src/forms/saved-names.js` (Improvement 3: per-member Party Hub and Friends
+Chat name lists in `data/saved-names.json`, one home, with their pick step,
+Add step, and Clear tap), `src/forms/router.js` (the one door every step
+component routes through). Built Dec 28, 2026 from the forms sweep board.
+DORMANT: no live form, button, or command wires into the steps; the router
+refuses everyone but the test account, and each handler checks the same
+door again. The 14 forms the board marked Improve Then Convert convert
+onto these steps only at the owner's word, one surface at a time.
+
 ## The box (inactive, detached, kept)
 
 On the `archive/scrapped-2026-12` branch:

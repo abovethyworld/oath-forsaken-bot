@@ -37,6 +37,7 @@ const { handleMember360Button } = require('./staff/member-360');
 const { handleCompHubButton } = require('./competitions/comp-hub');
 const { handleCompCardButton } = require('./competitions/comp-card');
 const { handleCharacterButton } = require('./character/character');
+const { handleFormsButton } = require('./forms/router');
 const config = require('./config');
 
 function panelRoleIds() {
@@ -65,6 +66,7 @@ async function routeButton(interaction) {
   if (kind === 'sctl') return handleStaffControlsButton(interaction);
   if (kind === 'octl') return handleOwnerControlsButton(interaction);
   if (kind === 'bctl') return handleBountyControlsButton(interaction);
+  if (kind === 'fstep') return handleFormsButton(interaction);
   if (kind === 'modmail') return handleModmailButton(interaction);
   // Conversation thread header (src/conversations/conversations.js): Close and Notes,
   // both keyed to the thread (conv:close:<threadId>, conv:notes:<threadId>).
