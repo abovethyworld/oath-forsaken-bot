@@ -1,12 +1,15 @@
 // Tests for the rebuilt /poll (src/community/polls.js, Dec 30,
 // 2026): the registration, the option cleaning and dedupe fold,
-// the legacy-record refusal, the multi-vote counts and results,
-// the card payload shaping, the component budget at the option
-// cap, and the full handler flow (create -> staff gate -> vote ->
-// suggest -> close) against fake interactions.
+// the legacy-record refusal at every door, the multi-vote counts
+// and results, the embed shaping (live-text rows, block bars,
+// footer state), the component budget at the option cap, the
+// embed size at the cap, counts staying true under concurrent
+// toggles, the gate's deny-after-post refusal, a suggestion whose
+// post was deleted, and the full handler flow (create -> staff
+// gate -> vote -> suggest -> close) against fake interactions.
 // Run with: node test/polls-tests.js
-// Stubs only: the store lives in memory and the card service
-// answers a fake PNG. No Discord, no real data/ reads or writes.
+// Stubs only: the store lives in memory. No Discord, no card
+// service, no real data/ reads or writes.
 const assert = require('node:assert');
 const path = require('node:path');
 const { Collection } = require('discord.js');
@@ -39,14 +42,6 @@ require.cache[dbPath].exports = {
   storeUpdatedAt: () => 1,
   verifyRead: () => {},
 };
-// The card service door: a fake PNG back, and every payload kept
-// so a test can read what the card was asked to draw.
-const cardCalls = [];
-const showoffPath = require.resolve('../src/cards/showoff');
-require.cache[showoffPath] = {
-  id: showoffPath, filename: showoffPath, loaded: true,
-  exports: { fetchCard: async (route, payload) => { cardCalls.push({ route, payload: clone(payload) }); return Buffer.from('PNG'); } },
-};
 
 const polls = require('../src/community/polls');
 const config = require('../src/config');
@@ -54,6 +49,8 @@ const I = polls._internals;
 const STATE_FILE = I.STATE_FILE;
 const REVIEW_CHANNEL_ID = config.staffControls.parentChannelId;
 const ORIGIN_CHANNEL_ID = 'origin-channel';
+const HOUSE_RED = 0x6B0E0E;
+const GOLD = 0xE6CC80;
 
 let passed = 0;
 function ok(name) { passed += 1; console.log(`ok ${passed} - ${name}`); }
@@ -112,6 +109,11 @@ function storedPolls() {
   return files.get(STATE_FILE) || {};
 }
 
+function embedOf(payload) {
+  assert.ok(payload && Array.isArray(payload.embeds) && payload.embeds.length === 1, 'the payload carries exactly one embed');
+  return payload.embeds[0].data;
+}
+
 async function main() {
   // ---- registration -----------------------------------------------------------
   {
@@ -138,14 +140,6 @@ async function main() {
     ok('options clean to trimmed, collapsed, 80 chars; the fold ignores case and spacing');
   }
 
-  // ---- legacy records -------------------------------------------------------------
-  {
-    const legacy = { id: 'old1', question: 'Old?', options: ['A', 'B'], votes: { u: 0 }, pending: false, closed: false };
-    assert.strictEqual(I.livePoll({ old1: legacy }, 'old1'), null, 'no version mark reads as expired');
-    assert.strictEqual(I.findPendingPoll({ old1: { ...legacy, pending: true, authorId: 'user-1' } }, 'user-1'), null);
-    ok('pre-removal poll records (no version mark) read as expired at every door');
-  }
-
   // ---- counts and results -----------------------------------------------------------
   {
     const poll = { options: ['A', 'B', 'C'], votes: { u1: [0, 1], u2: [0], u3: [1, 2], u4: [] } };
@@ -163,27 +157,53 @@ async function main() {
     ok('multi-vote counts, voter count, winner, tie and no-vote results all read right');
   }
 
-  // ---- card payload -------------------------------------------------------------------
+  // ---- the embed face -------------------------------------------------------------------
   {
+    assert.strictEqual(I.barText(0), '░'.repeat(12));
+    assert.strictEqual(I.barText(100), '█'.repeat(12));
+    assert.strictEqual(I.barText(50), '█'.repeat(6) + '░'.repeat(6));
     const base = { question: 'Q?', authorTag: 'userone', pending: false, closed: false, options: ['PEAK', 'R.E.P.O.'], votes: { u1: [0], u2: [0, 1] } };
-    const open = I.cardPayload(base);
-    assert.strictEqual(open.state, 'open');
-    assert.strictEqual(open.stateLine, null);
-    assert.deepStrictEqual(open.rows.map((r) => r.countText), ['2 · 67%', '1 · 33%']);
-    assert.ok(open.rows.every((r) => !r.winner && !r.tag));
-    assert.strictEqual(open.footLine, '2 Voters · 3 Votes');
-    const closed = I.cardPayload({ ...base, closed: true });
-    assert.strictEqual(closed.stateLine, 'Final Results');
-    assert.strictEqual(closed.rows[0].winner, true);
-    assert.strictEqual(closed.rows[0].tag, 'Winner');
-    assert.strictEqual(closed.rows[1].winner, false);
-    const tied = I.cardPayload({ ...base, closed: true, votes: { u1: [0], u2: [1] } });
-    assert.strictEqual(tied.stateLine, 'Final Results · It Is A Tie');
-    assert.ok(tied.rows.every((r) => r.winner && !r.tag), 'a tie golds both and tags neither');
-    const review = I.cardPayload({ ...base, pending: true, votes: {} });
-    assert.strictEqual(review.state, 'review');
-    assert.strictEqual(review.stateLine, 'Waiting For Staff');
-    ok('the card payload shapes open, review, winner, tie and closed states');
+    const open = I.pollEmbed(base).data;
+    assert.strictEqual(open.title, 'Q?');
+    assert.strictEqual(open.color, HOUSE_RED, 'an open poll wears the house red sidebar');
+    assert.strictEqual(open.description,
+      '**PEAK**\n`████████░░░░` | 67% (2)\n\n**R.E.P.O.**\n`████░░░░░░░░` | 33% (1)');
+    assert.strictEqual(open.footer.text, 'Poll By userone · 2 Voters · Open');
+    const fresh = I.pollEmbed({ ...base, votes: {} }).data;
+    assert.ok(fresh.description.includes('`░░░░░░░░░░░░` | 0% (0)'), 'zero votes: empty bars, zero counts');
+    assert.strictEqual(fresh.footer.text, 'Poll By userone · 0 Voters · Open');
+    const closed = I.pollEmbed({ ...base, closed: true }).data;
+    assert.strictEqual(closed.color, GOLD, 'the closed results take the gold sidebar');
+    assert.ok(closed.description.startsWith('**PEAK** 🏆'), 'the winning row carries the trophy');
+    assert.strictEqual(closed.footer.text, 'Poll By userone · 2 Voters · Final Results');
+    const tied = I.pollEmbed({ ...base, closed: true, votes: { u1: [0], u2: [1] } }).data;
+    assert.strictEqual(tied.footer.text, 'Poll By userone · 2 Voters · Final Results · It Is A Tie');
+    assert.strictEqual((tied.description.match(/🏆/g) || []).length, 2, 'a tie trophies both rows');
+    const none = I.pollEmbed({ ...base, closed: true, votes: {} }).data;
+    assert.strictEqual(none.footer.text, 'Poll By userone · 0 Voters · Final Results · No Votes Were Cast');
+    assert.ok(!none.description.includes('🏆'));
+    const review = I.pollEmbed({ ...base, pending: true, votes: {} }).data;
+    assert.strictEqual(review.color, HOUSE_RED);
+    assert.strictEqual(review.footer.text, 'Poll By userone · 0 Voters · Waiting For Staff');
+    ok('the embed shapes open, zero-vote, review, winner, tie and no-vote states in live text');
+  }
+
+  // ---- embed size at the cap --------------------------------------------------------------
+  {
+    const long = 'L'.repeat(80);
+    const poll = {
+      question: 'Q'.repeat(200), authorTag: 'userone', pending: false, closed: false,
+      options: Array.from({ length: I.MAX_OPTIONS }, (_, i) => `${long.slice(0, 76)} ${i}`.slice(0, 80)),
+      votes: { u1: [0], u2: [0] },
+    };
+    const e = I.pollEmbed(poll).data;
+    assert.ok(e.description.length <= 4096, `description ${e.description.length} inside the 4096 limit`);
+    const total = (e.title || '').length + e.description.length + (e.footer.text || '').length;
+    assert.ok(total <= 6000, `embed total ${total} inside the 6000 limit, no compromise at the cap`);
+    const rows = I.pollRows({ id: 'p80', options: [long, 'B'] });
+    const label = rows[0].components[0].data.label;
+    assert.strictEqual(label, long, 'an 80-character option stands whole on its button');
+    ok('at the cap the embed fits Discord\u2019s limits whole, and an 80-char option fits its button');
   }
 
   // ---- component budget ------------------------------------------------------------------
@@ -198,9 +218,11 @@ async function main() {
     assert.strictEqual(small.length, 2);
     const kinds = small.flatMap((r) => r.components.map((c) => c.data.custom_id));
     assert.ok(kinds.includes('poll:suggest:p2') && kinds.includes('poll:close:p2'));
+    const labels = small.flatMap((r) => r.components.map((c) => c.data.label));
+    assert.ok(labels.includes('A') && labels.includes('B'), 'vote buttons carry the option names themselves');
     const all = [...rows, ...small].flatMap((r) => r.components);
     assert.ok(all.every((c) => c.data.style === 2), 'every poll button is grey (Secondary)');
-    ok('the layout holds the 25-component budget at the 20-option cap; all buttons grey');
+    ok('the layout holds the 25-component budget at the 20-option cap; all buttons grey, named for their options');
   }
 
   // ---- the full flow ----------------------------------------------------------------------
@@ -220,12 +242,11 @@ async function main() {
     assert.strictEqual(poll.pending, true);
     assert.strictEqual(reviewChannel.sent.length, 1, 'the review post went to the staff channel');
     const reviewPayload = reviewChannel.sent[0].payload;
-    assert.ok(reviewPayload.files && reviewPayload.files.length === 1, 'the review post carries the drawn card');
+    const reviewEmbed = embedOf(reviewPayload);
+    assert.ok(reviewEmbed.footer.text.includes('Waiting For Staff'), 'the review post is the poll embed in its waiting state');
     assert.deepStrictEqual(reviewPayload.components[0].components.map((c) => c.data.custom_id), [`poll:gate:${pollId}:post`, `poll:gate:${pollId}:deny`]);
-    assert.strictEqual(cardCalls.at(-1).route, '/poll');
-    assert.strictEqual(cardCalls.at(-1).payload.state, 'review');
     assert.ok(ix.calls.edits.at(-1).content.includes('sent to staff for approval'));
-    ok('create: the draft waits as a card review post with Post Poll and Deny');
+    ok('create: the draft waits as an embed review post with Post Poll and Deny');
   }
   {
     const ix = interactionFake({ guild, options: { question: 'Another?', option1: 'A', option2: 'B' } });
@@ -249,9 +270,23 @@ async function main() {
     assert.strictEqual(originChannel.sent.length, 1, 'the poll posted in the channel it was created in');
     assert.strictEqual(poll.messageId, originChannel.sent[0].id);
     const post = originChannel.sent[0].payload;
-    assert.ok(post.files.length === 1 && post.components.length === 2, 'card plus vote row and control row');
+    const postEmbed = embedOf(post);
+    assert.ok(postEmbed.footer.text.endsWith('· Open'), 'the live post is the open embed');
+    assert.strictEqual(post.components.length, 2, 'embed plus vote row and control row');
     assert.ok(staff.calls.updates.at(-1).content.includes('Posted in'));
     ok('gate: a member tap is refused; a staff Post tap puts the poll live');
+  }
+  {
+    // A Deny tap that lands after the poll already posted must do
+    // nothing: the record stays live, no denial, no author DM.
+    const late = interactionFake({ guild, userId: 'staff-1', tag: 'staffone', staff: true, customId: `poll:gate:${pollId}:deny` });
+    await polls.handlePollButton(late);
+    const poll = storedPolls()[pollId];
+    assert.ok(late.calls.replies.at(-1).content.includes('already handled'));
+    assert.strictEqual(poll.closed, false, 'a late deny does not close a standing poll on the record');
+    assert.strictEqual(poll.denied, undefined);
+    assert.strictEqual(late.calls.dms.length, 0, 'a late deny sends no DM');
+    ok('gate: a deny that lands after the post is refused and changes nothing');
   }
   {
     // A second poll, denied at the gate: the author hears about it.
@@ -265,18 +300,19 @@ async function main() {
     assert.strictEqual(originChannel.sent.length, 1, 'a denied poll never posts');
     assert.strictEqual(staff.calls.dms.length, 1, 'the author is told by DM');
     assert.ok(staff.calls.dms[0].includes('was not posted'));
-    ok('gate: Deny closes the draft and it never posts');
+    ok('gate: Deny closes the draft, it never posts, and the author is told');
   }
 
-  async function vote(userId, idx) {
-    const ix = interactionFake({ guild, userId, customId: `poll:vote:${pollId}:${idx}` });
+  async function vote(userId, idx, target = pollId) {
+    const ix = interactionFake({ guild, userId, customId: `poll:vote:${target}:${idx}` });
     await polls.handlePollButton(ix);
     return ix;
   }
   {
     let ix = await vote('user-1', 0);
     assert.deepStrictEqual(storedPolls()[pollId].votes, { 'user-1': [0] });
-    assert.ok(ix.calls.updates.at(-1).files.length === 1, 'the vote re-posts the card');
+    const upd = embedOf(ix.calls.updates.at(-1));
+    assert.ok(upd.description.includes('100% (1)'), 'the vote re-posts the embed with the new counts');
     assert.ok(ix.calls.followUps.at(-1).content.includes('PEAK'));
     ix = await vote('user-1', 1);
     assert.deepStrictEqual(storedPolls()[pollId].votes['user-1'], [0, 1], 'a second option adds, never replaces');
@@ -289,6 +325,30 @@ async function main() {
     const bad = await vote('user-1', 7);
     assert.ok(bad.calls.replies.at(-1).content.includes('not a valid choice'));
     ok('vote: taps toggle per option, several picks stand at once, picks read back to the tapper');
+  }
+  {
+    // Counts stay true when two voters tap at the same time:
+    // interleaved toggles through the real handlers, settled
+    // through the one mutation queue, then one more render reads
+    // the store back exactly.
+    const ix = interactionFake({ guild, userId: 'user-3', tag: 'userthree', options: { question: 'Race?', option1: 'A', option2: 'B' } });
+    await polls.commands[0].run(ix);
+    const race = Object.values(storedPolls()).find((p) => p.question === 'Race?');
+    const staff = interactionFake({ guild, userId: 'staff-1', tag: 'staffone', staff: true, customId: `poll:gate:${race.id}:post` });
+    await polls.handlePollButton(staff);
+    await Promise.all([
+      vote('user-a', 0, race.id), vote('user-a', 0, race.id), vote('user-a', 1, race.id),
+      vote('user-b', 0, race.id), vote('user-b', 1, race.id), vote('user-b', 1, race.id),
+    ]);
+    assert.deepStrictEqual(storedPolls()[race.id].votes, { 'user-a': [1], 'user-b': [0] },
+      'paired toggles net out, single taps stand, nothing is lost or doubled');
+    assert.deepStrictEqual(I.countsFor(storedPolls()[race.id]), [1, 1]);
+    const settle = await vote('user-a', 1, race.id);
+    const shown = embedOf(settle.calls.updates.at(-1));
+    assert.strictEqual(shown.description, I.pollEmbed(storedPolls()[race.id]).data.description,
+      'the next render after the race reads the store exactly');
+    await vote('user-a', 1, race.id);
+    ok('vote: concurrent toggles from two voters settle to the true counts');
   }
 
   {
@@ -306,6 +366,7 @@ async function main() {
     assert.deepStrictEqual(storedPolls()[pollId].options, ['PEAK', 'R.E.P.O.', 'Lethal Company']);
     assert.strictEqual(pollMsg.edits.length, 1, 'the poll post was refreshed in place');
     assert.strictEqual(pollMsg.edits[0].components.length, 2, 'three vote buttons still fit one row plus the control row');
+    assert.ok(embedOf(pollMsg.edits[0]).description.includes('**Lethal Company**'), 'the refreshed embed carries the new row');
     assert.ok(submit.calls.edits.at(-1).content.includes('Added'));
     const dupe = interactionFake({ guild, userId: 'user-3', customId: `poll:suggest:${pollId}`, fieldValue: 'lethal company' });
     await polls.handlePollModal(dupe);
@@ -314,9 +375,23 @@ async function main() {
     ok('suggest: the typed option joins at once; a case-folded duplicate is refused to the tapper only');
   }
   {
+    // The poll post was deleted after the poll went live: the
+    // suggestion still lands on the record and the tapper is
+    // told the post could not be refreshed, never an error.
+    channelFake.edited.delete(storedPolls()[pollId].messageId);
+    const ghost = interactionFake({ guild, userId: 'user-2', customId: `poll:suggest:${pollId}`, fieldValue: 'Ghost Option' });
+    await polls.handlePollModal(ghost);
+    assert.ok(storedPolls()[pollId].options.includes('Ghost Option'), 'the option stands on the record');
+    assert.ok(ghost.calls.edits.at(-1).content.includes('could not be refreshed'), 'the tapper hears the post is gone, softly');
+    const pollMsg = { id: storedPolls()[pollId].messageId, edits: [], async edit(p) { this.edits.push(p); return this; } };
+    channelFake.edited.set(pollMsg.id, pollMsg);
+    ok('suggest: a deleted poll post fails soft - the option lands, the tapper is told');
+  }
+  {
     // Fill the poll to the cap through the same door, then one more.
-    for (let n = 4; n <= I.MAX_OPTIONS; n++) {
-      const ix = interactionFake({ guild, userId: 'user-2', customId: `poll:suggest:${pollId}`, fieldValue: `Filler ${n}` });
+    let n = storedPolls()[pollId].options.length;
+    for (; n < I.MAX_OPTIONS; n++) {
+      const ix = interactionFake({ guild, userId: 'user-2', customId: `poll:suggest:${pollId}`, fieldValue: `Filler ${n + 1}` });
       await polls.handlePollModal(ix);
     }
     assert.strictEqual(storedPolls()[pollId].options.length, I.MAX_OPTIONS);
@@ -342,17 +417,40 @@ async function main() {
     assert.strictEqual(poll.closed, true);
     const update = author.calls.updates.at(-1);
     assert.deepStrictEqual(update.components, [], 'closing strips the buttons');
-    assert.ok(update.files.length === 1, 'closing posts the results card');
-    const card = cardCalls.at(-1).payload;
-    assert.strictEqual(card.state, 'closed');
-    assert.strictEqual(card.stateLine, 'Final Results');
-    assert.strictEqual(card.rows[0].tag, 'Winner');
+    const results = embedOf(update);
+    assert.strictEqual(results.color, GOLD, 'closing posts the gold results embed');
+    assert.ok(results.footer.text.endsWith('· Final Results'));
+    assert.ok(results.description.includes('**PEAK** 🏆'), 'the winner is called out on its row');
     const again = interactionFake({ guild, userId: 'user-1', customId: `poll:close:${pollId}` });
     await polls.handlePollButton(again);
     assert.ok(again.calls.replies.at(-1).content.includes('already closed'));
     const lateVote = await vote('user-3', 1);
     assert.ok(lateVote.calls.replies.at(-1).content.includes('closed'));
-    ok('close: author or staff only; the post becomes the results card, buttons off');
+    ok('close: author or staff only; the post becomes the results embed, buttons off');
+  }
+
+  // ---- legacy records at every door ---------------------------------------------------------
+  {
+    const legacy = { id: 'old1', question: 'Old?', options: ['A', 'B'], votes: { u: 0 }, pending: false, closed: false, authorId: 'user-1', channelId: ORIGIN_CHANNEL_ID };
+    files.set(STATE_FILE, { ...storedPolls(), old1: legacy });
+    assert.strictEqual(I.livePoll(storedPolls(), 'old1'), null, 'no version mark reads as expired');
+    assert.strictEqual(I.findPendingPoll({ old1: { ...legacy, pending: true } }, 'user-1'), null);
+    const v = await vote('user-1', 0, 'old1');
+    assert.ok(v.calls.replies.at(-1).content.includes('expired'), 'vote door refuses a legacy record');
+    const s = interactionFake({ guild, userId: 'user-1', customId: 'poll:suggest:old1' });
+    await polls.handlePollButton(s);
+    assert.ok(s.calls.replies.at(-1).content.includes('expired'), 'suggest door refuses a legacy record');
+    const m = interactionFake({ guild, userId: 'user-1', customId: 'poll:suggest:old1', fieldValue: 'New' });
+    await polls.handlePollModal(m);
+    assert.ok(m.calls.edits.at(-1).content.includes('expired'), 'suggest modal door refuses a legacy record');
+    const c = interactionFake({ guild, userId: 'user-1', customId: 'poll:close:old1' });
+    await polls.handlePollButton(c);
+    assert.ok(c.calls.replies.at(-1).content.includes('expired'), 'close door refuses a legacy record');
+    const g = interactionFake({ guild, userId: 'staff-1', tag: 'staffone', staff: true, customId: 'poll:gate:old1:post' });
+    await polls.handlePollButton(g);
+    assert.ok(g.calls.replies.at(-1).content.includes('already handled'), 'gate door refuses a legacy record');
+    assert.deepStrictEqual(storedPolls().old1, legacy, 'the legacy record itself is never touched');
+    ok('legacy records (no version mark) read as expired at every door, history untouched');
   }
 
   console.log(`\n${passed} poll tests passed`);

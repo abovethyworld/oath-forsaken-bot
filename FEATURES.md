@@ -853,16 +853,21 @@ plain text (guard: test/event-calendar-description-tests.js), polls (`src/commun
 Dec 30, 2026 at the owner's order after the first /poll's Dec 10, 2026 removal: /poll
 creates a draft that waits on a staff Post or Deny tap on its review post in
 Bot-Commands-Staff, one pending draft per member, a denial DMs the author; a live poll's
-face is a drawn card from the card service (/api/cards/poll: the question, the options and
-their live counts), with one vote button per option under it - a tap toggles that option
+face is one house embed whose text is the poll: the question at the top, one live-text row
+per option (its name, a block bar filled to its share of the votes, its percent and its
+count), the voter total and the poll's state in the footer, rebuilt from the record on
+every vote, suggestion and close (the drawn card-service picture shipped first and was
+replaced the same day at the owner's ruling; the /api/cards/poll route was removed with
+no caller left), with one vote button per option under it, labeled with the option name
+- a tap toggles that option
 for the tapper, so a member can back several options and change or remove a vote at any
 tap, and the tapper's own picks come back to them alone; the Suggest button opens the
 surface's one typed field, a new option that joins the poll at once with no staff
 approval, duplicates folded case-insensitively with whitespace collapsed and refused to
 the tapper only; options cap at 20, so a full poll is four vote rows plus the Suggest and
 Close Poll row, inside Discord's five-row, 25-component limit; Close Poll belongs to the
-creator or staff and turns the post into the final results card, buttons off, the winner
-in the gold treatment, a tie stated plainly; state lives in the polls store, one vote
+creator or staff and turns the post into the final results, buttons off, a gold sidebar
+and a trophy on the winning row, a tie stated plainly; state lives in the polls store, one vote
 record per member per option, and pre-removal records carry no version mark and read as
 expired at every door).
 
