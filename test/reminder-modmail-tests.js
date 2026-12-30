@@ -75,12 +75,14 @@ function check(name, fn) {
 // ---- stageFor -----------------------------------------------------------
 check('stageFor picks the highest crossed stage', () => {
   assert.strictEqual(stageFor(NOW - 12 * 3600 * 1000, NOT_APPLIED_STAGES, NOW), 0);
-  assert.strictEqual(stageFor(NOW - 1 * DAY, NOT_APPLIED_STAGES, NOW), 1);
-  assert.strictEqual(stageFor(NOW - 4 * DAY, NOT_APPLIED_STAGES, NOW), 3);
-  // The joiner reach-out (Dec 30, 2026): day 5, before the day 7
-  // kick point.
+  // The joiner ladder is one stage (Dec 30, 2026, the rules fix):
+  // nothing at day 1 or day 3 any more - the day 5 reach-out,
+  // before the day 7 kick point, is the only stage there is, and
+  // a joiner long past it still sits on that one stage.
+  assert.strictEqual(stageFor(NOW - 1 * DAY, NOT_APPLIED_STAGES, NOW), 0);
+  assert.strictEqual(stageFor(NOW - 4 * DAY, NOT_APPLIED_STAGES, NOW), 0);
   assert.strictEqual(stageFor(NOW - 5 * DAY, NOT_APPLIED_STAGES, NOW), 5);
-  assert.strictEqual(stageFor(NOW - 30 * DAY, NOT_APPLIED_STAGES, NOW), 7);
+  assert.strictEqual(stageFor(NOW - 30 * DAY, NOT_APPLIED_STAGES, NOW), 5);
   // The guest cadence (Dec 30, 2026): one check-in at day 14, the
   // reach-out at day 30 - nothing at day 3 or 7 any more.
   assert.strictEqual(stageFor(NOW - 7 * DAY, GUEST_STAGES, NOW), 0);
@@ -100,12 +102,15 @@ check('computeRows: marker holder with no record is not-applied', () => {
   const rows = computeRows({
     members: [member('u1', [MARKER])],
     membership: {},
-    joinDateFor: () => NOW - 4 * DAY,
+    joinDateFor: () => NOW - 6 * DAY,
     now: NOW,
   });
   assert.strictEqual(rows.notApplied.length, 1);
   assert.strictEqual(rows.notApplied[0].userId, 'u1');
-  assert.strictEqual(rows.notApplied[0].stage, 3); // first-ever join date wins over joinedAt
+  // First-ever join date wins over joinedAt: the join date (day 6)
+  // has crossed the day 5 reach-out, the member's joinedAt (day 2)
+  // has crossed nothing.
+  assert.strictEqual(rows.notApplied[0].stage, 5);
   assert.strictEqual(rows.guests.length, 0);
 });
 
@@ -196,10 +201,10 @@ check('displayNameOf strips markdown so a nickname cannot corrupt the panel', ()
 
 check('reminder panel embed: a row with no recorded name renders the ID as text, never a bare mention', () => {
   const e = buildEmbed({
-    notApplied: [{ userId: '264600770576384000', stage: 1, since: NOW - DAY }],
+    notApplied: [{ userId: '264600770576384000', stage: 5, since: NOW - 5 * DAY }],
     guests: [],
   }).toJSON();
-  assert.ok(e.description.includes('**1.** **264600770576384000** — Not Applied, Day 1 Check-In'));
+  assert.ok(e.description.includes('**1.** **264600770576384000** — Not Applied, Day 5 Reach-Out'));
   assert.ok(!e.description.includes('<@264600770576384000>'));
 });
 
@@ -215,13 +220,16 @@ check('computeRows: a guest who left the server has no row', () => {
 
 // ---- stage ping dedup -------------------------------------------------------
 check('newStagePings fires once per person, for the highest crossed stage, then never again', () => {
-  const rows = { notApplied: [{ userId: 'u1', stage: 3 }], guests: [{ userId: 'g1', stage: 14 }] };
+  const rows = { notApplied: [{ userId: 'u1', stage: 5 }], guests: [{ userId: 'g1', stage: 14 }] };
   const first = newStagePings(rows, {});
-  assert.deepStrictEqual(first.map((p) => `${p.key}:${p.stage}`), ['na:u1:3', 'guest:g1:14']);
-  const pinged = { 'na:u1': [1, 3], 'guest:g1': [3, 7, 14] };
+  assert.deepStrictEqual(first.map((p) => `${p.key}:${p.stage}`), ['na:u1:5', 'guest:g1:14']);
+  const pinged = { 'na:u1': [5], 'guest:g1': [14] };
   assert.strictEqual(newStagePings(rows, pinged).length, 0);
-  const later = newStagePings({ notApplied: [{ userId: 'u1', stage: 7 }], guests: [] }, pinged);
-  assert.deepStrictEqual(later.map((p) => p.stage), [7]);
+  // A later stage still pings after the earlier one was sent -
+  // the guest ladder carries the case now (the joiner's one
+  // stage is already sent above).
+  const later = newStagePings({ notApplied: [], guests: [{ userId: 'g1', stage: 30 }] }, pinged);
+  assert.deepStrictEqual(later.map((p) => p.stage), [30]);
 });
 
 check('prunePinged drops people no longer tracked', () => {
@@ -318,8 +326,8 @@ check('header embed is the trimmed card: member, standing, past modmails only', 
 
 check('reminder panel embed: CC checklist shape - Zamorak red, one description, one line per person, no footer', () => {
   const e = buildEmbed({
-    notApplied: [{ userId: '111', name: 'NoBody', rsn: null, stage: 1, since: NOW - DAY }],
-    guests: [{ userId: '222', name: 'Gamma', rsn: 'Bud Curzon', stage: 3, since: NOW - 3 * DAY }],
+    notApplied: [{ userId: '111', name: 'NoBody', rsn: null, stage: 5, since: NOW - 5 * DAY }],
+    guests: [{ userId: '222', name: 'Gamma', rsn: 'Bud Curzon', stage: 14, since: NOW - 14 * DAY }],
   }).toJSON();
   assert.strictEqual(e.color, PANEL_COLOR);
   assert.strictEqual(e.color, 0x6b0e0e); // Zamorak red, the CC Rank Checklist panel's colour
@@ -330,10 +338,10 @@ check('reminder panel embed: CC checklist shape - Zamorak red, one description, 
   // reason in plain words (Dec 24, 2026, the split).
   assert.strictEqual(e.description, [
     '**Not Applied Yet**',
-    `**1.** **NoBody** <@111> — Not Applied, Day 1 Check-In · Joined <t:${Math.floor((NOW - DAY) / 1000)}:R>`,
+    `**1.** **NoBody** <@111> — Not Applied, Day 5 Reach-Out · Joined <t:${Math.floor((NOW - 5 * DAY) / 1000)}:R>`,
     '',
     '**Guests To Check In With**',
-    `**2.** **Gamma** <@222> [Bud Curzon] — Guest Day 3 Check-In · Guest Since <t:${Math.floor((NOW - 3 * DAY) / 1000)}:R>`,
+    `**2.** **Gamma** <@222> [Bud Curzon] — Guest Day 14 Check-In · Guest Since <t:${Math.floor((NOW - 14 * DAY) / 1000)}:R>`,
   ].join('\n'));
   assert.strictEqual(e.footer, undefined); // the checklist carries no instruction footer; neither does this panel
   assert.strictEqual(e.timestamp, undefined);
@@ -347,14 +355,14 @@ check('reminder panel embed: empty state is the one-line CC-style all-clear', ()
 
 check('grouped ping: one message, ping target mentioned once, tracked people never mentioned', () => {
   const pings = [
-    { key: 'na:1', kind: 'na', userId: '1', stage: 1 },
-    { key: 'guest:2', kind: 'guest', userId: '2', stage: 3 },
+    { key: 'na:1', kind: 'na', userId: '1', stage: 5 },
+    { key: 'guest:2', kind: 'guest', userId: '2', stage: 14 },
   ];
   const msg = buildPingMessage(pings, '<@999>', (id) => ({ 1: 'Fresh', 2: 'Gamma' }[id]));
   assert.strictEqual((msg.match(/<@999>/g) || []).length, 1);
   assert.ok(!msg.includes('<@1>') && !msg.includes('<@2>'));
-  assert.ok(msg.includes('Fresh (not applied, day 1)'));
-  assert.ok(msg.includes('Gamma (guest check-in, day 3)'));
+  assert.ok(msg.includes('Fresh (not applied reach-out, day 5)'));
+  assert.ok(msg.includes('Gamma (guest check-in, day 14)'));
   assert.strictEqual(buildPingMessage([], '<@999>', () => 'x'), null);
 });
 
@@ -621,7 +629,9 @@ check('a contacted stage never pings, even when it had not fired yet', () => {
 check('later stages still ping after a contact mark', () => {
   const contacted = recordContact({}, 'na', 'u1', 3, NOW);
   const later = newStagePings({ notApplied: [{ userId: 'u1', stage: 7 }], guests: [] }, {}, contacted);
-  assert.deepStrictEqual(later.map((p) => p.stage), [7]);
+  // The joiner ladder tops out at the day 5 reach-out (Dec 30,
+  // 2026): a row past it pings for that one stage.
+  assert.deepStrictEqual(later.map((p) => p.stage), [5]);
   const guestContacted = recordContact({}, 'guest', 'g1', 3, NOW);
   const guestLater = newStagePings({ notApplied: [], guests: [{ userId: 'g1', stage: 14 }] }, {}, guestContacted);
   assert.deepStrictEqual(guestLater.map((p) => p.stage), [14]);
@@ -630,7 +640,7 @@ check('later stages still ping after a contact mark', () => {
 check('contact marks compose with the pinged memory, not instead of it', () => {
   const contacted = recordContact({}, 'na', 'u1', 1, NOW);
   const out = newStagePings({ notApplied: [{ userId: 'u1', stage: 7 }], guests: [] }, { 'na:u1': [3] }, contacted);
-  assert.deepStrictEqual(out.map((p) => p.stage), [7]);
+  assert.deepStrictEqual(out.map((p) => p.stage), [5]);
 });
 
 check('pruneContacted drops people no longer tracked', () => {

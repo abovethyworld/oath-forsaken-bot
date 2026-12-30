@@ -103,6 +103,11 @@ function contactedNote(contacted, kind, userId) {
 // shows exactly the people the named buttons under it can mark.
 // The verdict still counts the FULL list of its own view, with
 // the checklist card's page note when the list runs past one page.
+// Rows arrive through reminder-panel's render view (visibleRows),
+// so every stage chip here has landed; the chip prints the stage
+// as it stands (the Math.max(1, ...) floor that once disguised a
+// not-yet-due stage 0 as "Day 1" came out with the Dec 30, 2026
+// rules fix - the view now keeps those rows off the card).
 const REMINDER_PER_PAGE = 5; // reminder-panel's PER_PAGE, the CC checklist's page size
 function reminderCard(rows, contacted, now, page = 0) {
   const safe = rows && typeof rows === 'object' ? rows : { notApplied: [], guests: [], goneQuiet: [] };
@@ -128,7 +133,7 @@ function reminderCard(rows, contacted, now, page = 0) {
     return {
       name: `${num}. ${cleanWho(r.name, r.rsns || r.rsn)}`,
       facts: bits.length ? bits.join(', ') : null,
-      chip: { text: `Day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
+      chip: { text: `Day ${r.stage}`, tone: toneForStage(r.stage) },
     };
   });
   const guestEntries = slice.filter((e) => e.kind === 'guest').map(({ r, num }) => {
@@ -140,7 +145,7 @@ function reminderCard(rows, contacted, now, page = 0) {
     return {
       name: `${num}. ${cleanWho(r.name, r.rsns || r.rsn)}`,
       facts: bits.length ? bits.join(', ') : null,
-      chip: { text: `Day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
+      chip: { text: `Day ${r.stage}`, tone: toneForStage(r.stage) },
     };
   });
   // The new clan rules' groups (Dec 30, 2026): the guest

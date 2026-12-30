@@ -11,10 +11,14 @@
 //
 //  - Not applied: members holding the "Not in the Clan Yet" marker
 //    role (src/reminders/not-in-clan.js) with no standing record in
-//    the membership record. Stages: Day 1, Day 3, Day 5, Day 7 after
-//    the server join date (data/join-dates.json first-ever date when
-//    known, else member.joinedAt). Day 5 is the reach-out before
-//    the day 7 kick point (Dec 30, 2026, the new clan rules).
+//    the membership record. One stage: Day 5 after the server join
+//    date (data/join-dates.json first-ever date when known, else
+//    member.joinedAt) - the reach-out before the day 7 kick point
+//    (Dec 30, 2026, the new clan rules). The Day 1 / 3 / 5 / 7
+//    ladder the rules rebuild first shipped was cut to this one
+//    stage later the same day, after the owner's screenshot showed
+//    a joiner pinged at day 1: a joiner crosses no stage, and
+//    stands on no card, before the day 5 reach-out.
 //  - Guests: members whose recorded standing is "guest". Stages:
 //    Day 14 (the one check-in) and Day 30 (the reach-out) after
 //    the guest approval timestamp (the membership record's `at`).
@@ -311,7 +315,7 @@ const HOUSE_RED = 0xA31621; // the hub's frame red (card-style run, Surface 1)
 const STYLE_VERSION = 19; // in the panel signature: a restyle re-renders once (19: the Extend Guest button row under each guest's Start Modmail button, Dec 30, 2026; 18: the new clan rules' stages - guest Day 14 / Day 30, the joiner Day 5 reach-out, the guest extension check-in and the member 90-day reach-out, Dec 30, 2026; 17: the Start Modmail buttons carry their person's name, Dec 27, 2026; 16: the Start Modmail button row under each card's named buttons, Dec 27, 2026; 15: the hub cards renderer restyle, Dec 27, 2026; 14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const PER_PAGE = 5; // the CC Rank Checklist panel's page size
-const NOT_APPLIED_STAGES = [1, 3, 5, 7];
+const NOT_APPLIED_STAGES = [5]; // the one joiner stage: the day 5 reach-out (Dec 30, 2026, the new clan rules; the Day 1 / 3 / 5 / 7 ladder was cut to it the same day)
 const GUEST_STAGES = [14, 30];
 const GONE_QUIET_MARKS = [30, 60, 90];
 // The new clan rules (Dec 30, 2026): the joiner reach-out stage
@@ -355,7 +359,7 @@ const TEXT = {
   memberReachRow: (n, who, row) => `**${n}.** ${who} — 90-Day Inactivity Reach-Out · Inactive ${row.days} Days (${row.lastActive ? `Last Active ${fmtDayLong(row.lastActive)}` : 'Never Active'}) · ${row.standing}`,
   pingLead: (lead) => `${lead} New reminders:`,
   pingItem: (name, kind, stage, extra) => {
-    if (kind === 'na') return `${name} (not applied, day ${stage})`;
+    if (kind === 'na') return `${name} (${stage >= JOINER_REACH_OUT_STAGE ? 'not applied reach-out' : 'not applied'}, day ${stage})`;
     if (kind === 'guest') return `${name} (${stage >= GUEST_REACH_OUT_STAGE ? 'guest reach-out' : 'guest check-in'}, day ${stage})`;
     if (kind === 'ext') return `${name} (guest extension, ends ${Number.isFinite(extra) ? fmtDayLong(new Date(extra).toISOString().slice(0, 10)) : 'soon'})`;
     if (kind === 'm90') return `${name} (member reach-out, 90 days inactive)`;
@@ -788,7 +792,20 @@ function pruneContacted(rows, contacted) {
 // suppression rule newGoneQuietPings applies. Only the render
 // (embed, card, buttons, page cut, signature) reads this view;
 // pings, ping memory and pruneContacted keep the unfiltered rows.
-// Pure.
+//
+// The view also holds back a stage row whose stage has not
+// landed yet (Dec 30, 2026, the rules fix): computeRows tracks
+// every joiner and guest from day 0 so the sweep knows them, but
+// a joiner is not due until the day 5 reach-out and a guest not
+// until the day 14 check-in, so a stage 0 row in the not-applied
+// or guest section never renders - the card names a person when
+// their stage lands, not before (a guest stood on the card
+// badged "Day 1" ten days early in the owner's screenshot). The
+// extension check-in and member reach-out rows exist only once
+// due by construction, so they need no such cut. The unfiltered
+// rows keep feeding pings, ping memory and pruneContacted
+// exactly as before: only this render view drops the
+// not-yet-due rows. Pure.
 function visibleRows(rows, contacted) {
   const rec = (kind, userId) => (contacted && typeof contacted === 'object'
     ? contacted[contactKey(kind, userId)] : null);
@@ -806,8 +823,8 @@ function visibleRows(rows, contacted) {
     return !!(r && r.spell === row.spell && Number.isFinite(r.stage) && r.stage >= row.stage);
   };
   return {
-    notApplied: (rows.notApplied || []).filter((row) => !stageHidden('na', row)),
-    guests: (rows.guests || []).filter((row) => !stageHidden('guest', row)),
+    notApplied: (rows.notApplied || []).filter((row) => row.stage > 0 && !stageHidden('na', row)),
+    guests: (rows.guests || []).filter((row) => row.stage > 0 && !stageHidden('guest', row)),
     guestExt: (rows.guestExt || []).filter((row) => !spellHidden('ext', row)),
     memberReach: (rows.memberReach || []).filter((row) => !spellHidden('m90', row)),
     goneQuiet: (rows.goneQuiet || []).filter((row) => {
@@ -1043,6 +1060,11 @@ function contactedNoteFor(contacted, kind, userId) {
 // section heading prints when the page holds that section's rows.
 // The quiet rows are NOT this card's: the caller hands it the
 // reminders view (remindersViewOf), whose quiet list is empty.
+// Rows arrive through the render view (visibleRows), so every
+// stage printed here has landed; the stage prints as it stands,
+// unmasked (the Math.max(stage, 1) floor that once disguised a
+// not-yet-due stage 0 as "Day 1" came out with the Dec 30, 2026
+// rules fix - the view now keeps those rows off the card).
 function buildEmbed(rows, contacted, page = 0) {
   const embed = new EmbedBuilder()
     .setColor(PANEL_COLOR)
@@ -1055,11 +1077,11 @@ function buildEmbed(rows, contacted, page = 0) {
   const pg = panelPage(rows, page);
   const sections = [];
   if (pg.notApplied.length) {
-    const entries = pg.notApplied.map((e) => TEXT.notAppliedRow(e.num, whoOf(e.row), Math.max(e.row.stage, 1), e.row.since) + contactedNoteFor(contacted, 'na', e.userId));
+    const entries = pg.notApplied.map((e) => TEXT.notAppliedRow(e.num, whoOf(e.row), e.row.stage, e.row.since) + contactedNoteFor(contacted, 'na', e.userId));
     sections.push(`**${TEXT.notAppliedHeading}**\n${entries.join('\n')}`);
   }
   if (pg.guests.length) {
-    const entries = pg.guests.map((e) => TEXT.guestRow(e.num, whoOf(e.row), Math.max(e.row.stage, 1), e.row.since) + contactedNoteFor(contacted, 'guest', e.userId));
+    const entries = pg.guests.map((e) => TEXT.guestRow(e.num, whoOf(e.row), e.row.stage, e.row.since) + contactedNoteFor(contacted, 'guest', e.userId));
     sections.push(`**${TEXT.guestsHeading}**\n${entries.join('\n')}`);
   }
   if (pg.guestExt.length) {
@@ -1306,9 +1328,9 @@ function parseBarePingPost(msg, { owner, rows }) {
       if (matches.length !== 1) return null;
       person = { kind: 'gq', userId: matches[0].userId, stage: Number(m[3]), spell: null, text };
     } else {
-      const m = /^(.*) \((not applied|guest check-in|guest reach-out), day (\d+)\)$/.exec(text);
+      const m = /^(.*) \((not applied|not applied reach-out|guest check-in|guest reach-out), day (\d+)\)$/.exec(text);
       if (m) {
-        const kind = m[2] === 'not applied' ? 'na' : 'guest';
+        const kind = m[2].startsWith('not applied') ? 'na' : 'guest';
         const list = kind === 'na' ? rows.notApplied : rows.guests;
         const matches = (list || []).filter((r) => nameOf(r) === m[1]);
         if (matches.length !== 1) return null;
