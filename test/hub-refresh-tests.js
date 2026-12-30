@@ -11,7 +11,10 @@
 // the shared chain door in needs-attention (order, failure
 // isolation, honest counts) and the button path itself, with every
 // panel's refresh door stubbed at its module so the recorders
-// stand where the real doors stand.
+// stand where the real doors stand. Group 7b covers the
+// already-current answer (Dec 30, 2026): a door whose contract
+// calls false "silent" (the WOM Sync panel) counts as checked,
+// never failed, and posts no failure note.
 // The waits after a poke poll on a deadline instead of sleeping a
 // fixed span: the debounce is 1.5s, and a loaded machine can land
 // its timers seconds late (the VM running this suite showed bare
@@ -287,6 +290,31 @@ async function runTests() {
     ok('all-cards chain: doors run in order, one failure never stops the chain, the answer line counts honestly');
   }
 
+  // ---- 7b. the already-current answer ------------------------------------------------
+  {
+    // A door whose documented contract answers false for
+    // "already current" (the WOM Sync panel's silent answer)
+    // counts its cards done on false, and onFailure - the
+    // Bot-Health door in the hub's wiring - never hears about
+    // it. The same false from a door without the flag still
+    // fails, and a throw fails even a flagged step.
+    const failures = [];
+    const steps = [
+      { names: ['Current'], falseMeansCurrent: true, run: async () => false },
+      { names: ['Edited'], falseMeansCurrent: true, run: async () => true },
+      { names: ['Flagged Throw'], falseMeansCurrent: true, run: async () => { throw new Error('boom'); } },
+      { names: ['Plain False'], run: async () => false },
+    ];
+    const res = await na.runRefreshChain(steps, {
+      onFailure: async ({ names, error }) => { failures.push({ names, error: error ? error.message : null }); },
+    });
+    assert.deepStrictEqual(res, { total: 4, done: ['Current', 'Edited'], failed: ['Flagged Throw', 'Plain False'] },
+      'an already-current false counts as done; an unflagged false and a flagged throw still count as failed');
+    assert.deepStrictEqual(failures, [{ names: ['Flagged Throw'], error: 'boom' }, { names: ['Plain False'], error: null }],
+      'onFailure hears only about the real failures: no Bot-Health note for a panel that was already current');
+    ok('already-current answer: a documented silent false counts as checked, posts no failure note, and real failures still count');
+  }
+
   // ---- 8 + 9. the Refresh button runs every staff card -----------------------------
   {
     const { Collection } = require('discord.js');
@@ -351,6 +379,8 @@ async function runTests() {
         'Staff Hub', 'Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet',
         'WOM Sync', 'Modmail', 'Mod And Notes', 'Staff Controls', 'Bounty Controls',
       ], 'the chain names all ten cards in the settled order');
+      assert.deepStrictEqual(hub.refreshAllSteps(client, guild).filter((s) => s.falseMeansCurrent).map((s) => s.key),
+        ['wom-sync'], 'the WOM Sync step alone carries the already-current flag: every other door resolves true on no change');
     }
 
     // Every door answers: the tap refreshes all ten cards.
@@ -368,6 +398,22 @@ async function runTests() {
         assert.ok(sentAtFirstDoor >= 1, 'the hub itself refreshed before the first panel door ran');
         assert.deepStrictEqual(staffer.edits, ['Refreshed all 10 staff cards.'],
           'the answer names the whole set when every card refreshed');
+      } finally { restore(); }
+    }
+
+    // WOM Sync answering its real already-current false (the
+    // panel stands word for word as the door would post it):
+    // the tap counts all ten cards, the defect the live proof
+    // of the first build found.
+    {
+      const { client } = fakeHub();
+      const { order, restore } = stubDoors({ 'WOM Sync': 'false' });
+      try {
+        const staffer = interaction({ staff: true, client });
+        await hub.handleStaffHubButton(staffer);
+        assert.ok(order.includes('WOM Sync'), 'the WOM Sync door ran');
+        assert.deepStrictEqual(staffer.edits, ['Refreshed all 10 staff cards.'],
+          'an already-current WOM Sync panel counts as refreshed, not failed');
       } finally { restore(); }
     }
 

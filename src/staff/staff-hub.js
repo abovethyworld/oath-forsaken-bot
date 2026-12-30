@@ -861,7 +861,18 @@ function refreshAllSteps(client, guild) {
     { names: ['Applications'], key: 'applications', run: () => recruit.repostApplicationPanel(guild) },
     { names: ['CC Rank Checklist'], key: 'cc-checklist', run: () => ccChecklist.refreshChecklist(guild) },
     { names: ['Reminders', 'Gone Quiet'], key: 'reminders', run: () => reminderPanel.sweepReminders(client) },
-    { names: ['WOM Sync'], key: 'wom-sync', run: () => womSync.refreshPanel(client) },
+    // The WOM Sync door's own contract (Dec 30, 2026): refreshPanel
+    // resolves true only when the panel changed. Its writer calls
+    // the no-change answer "silent" - the standing post already
+    // matches word for word - and the module answers input gaps
+    // the same silent way, so false from this door is "checked,
+    // already current", never a failure; the panel's real failure
+    // signal rides the daily sweep's own Bot-Health path, not
+    // this door. falseMeansCurrent carries that contract into
+    // the chain, so a normal Refresh tap counts the card done
+    // instead of naming it failed and posting a Bot-Health note
+    // about a panel that is not broken.
+    { names: ['WOM Sync'], key: 'wom-sync', falseMeansCurrent: true, run: () => womSync.refreshPanel(client) },
     { names: ['Modmail'], key: 'modmail', run: () => modmail.refreshModmailPanel(client) },
     { names: ['Mod And Notes'], key: 'modnotes', run: () => modnotesDashboard.refreshDashboard(client) },
     { names: ['Staff Controls'], key: 'staff-controls', run: () => staffControls.refresh(guild) },

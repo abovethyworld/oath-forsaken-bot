@@ -736,7 +736,14 @@ const refresh = serializeRefresh(doRefresh);
 // run is the door itself, resolving true when its cards stand
 // refreshed (a door whose own keeping check decides nothing
 // changed resolves true: the card counts as checked). A step
-// that throws or resolves false names its cards failed, and the
+// may also carry falseMeansCurrent: the step's door documents
+// false as its already-current answer (the panel stands word
+// for word as the door would post it, so nothing was edited),
+// and that false counts the cards checked, never failed. Only
+// one standing door answers that way (the WOM Sync panel, whose
+// writer calls the answer "silent"); every other door resolves
+// true on no change and keeps false for failure alone, and a
+// step that throws names its cards failed either way. The
 // chain carries on to the next step regardless; onFailure hears
 // about each failed step once, with the error when there is one,
 // and a failure inside onFailure never reaches the chain.
@@ -753,7 +760,7 @@ async function runRefreshChain(steps, { onFailure = null } = {}) {
     let ok = false;
     let err = null;
     try { ok = !!(await step.run()); } catch (e) { err = e; }
-    if (ok) { done.push(...names); continue; }
+    if (ok || (!err && step.falseMeansCurrent)) { done.push(...names); continue; }
     failed.push(...names);
     if (typeof onFailure === 'function') {
       try { await onFailure({ step, names, error: err }); } catch { /* the chain carries on */ }
