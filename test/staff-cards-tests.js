@@ -129,6 +129,28 @@ const DAY = 24 * 60 * 60 * 1000;
   ok('reminderCard: empty state is one calm line');
 }
 {
+  // The new clan rules' groups (Dec 30, 2026): the guest
+  // extension check-in and the member reach-out draw on the
+  // Reminders card under their own labels, numbered in the one
+  // panel-wide run, and the verdict counts them.
+  const rows = {
+    notApplied: [],
+    guests: [{ userId: 'u2', name: 'Gamma [Bud Curzon]', rsn: 'Bud Curzon', stage: 30, since: NOW - 31 * DAY }],
+    guestExt: [{ userId: 'u6', name: 'Busy', rsn: null, stage: 1, since: NOW - 20 * DAY, extendedUntil: NOW + 2 * DAY, spell: `x:${NOW + 2 * DAY}` }],
+    memberReach: [{ userId: 'u7', name: 'Quiet', rsn: null, stage: 90, days: 104, standing: 'Friend of the Clan', lastActive: null, spell: 'a:1', since: NOW - 104 * DAY }],
+    goneQuiet: [],
+  };
+  const card = staffCard.reminderCard(rows, {}, NOW);
+  assert.strictEqual(card.verdict, '1 Guest To Check In With, 1 Guest Extension, 1 Member Reach-Out.');
+  const groups = card.sections[0].groups;
+  assert.deepStrictEqual(groups.map((g) => g.label), ['Guests To Check In With', 'Guest Extensions', 'Member Reach-Outs']);
+  assert.strictEqual(groups[1].entries[0].name, '2. Busy');
+  assert.ok(groups[1].entries[0].facts.includes('Extended Time Ends'), groups[1].entries[0].facts);
+  assert.strictEqual(groups[2].entries[0].name, '3. Quiet');
+  assert.deepStrictEqual(groups[2].entries[0].chip, { text: '104 Days Inactive', tone: 'overdue' });
+  ok('reminderCard: the new rules groups draw with the panel-wide numbering');
+}
+{
   // The CC-pattern paging (Dec 23, 2026): the card shows one page of
   // the panel's list, numbered panel-wide, while the verdict still
   // counts everyone and names the page, checklist-card style.

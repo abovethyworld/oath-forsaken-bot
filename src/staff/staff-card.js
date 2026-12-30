@@ -94,7 +94,8 @@ function contactedNote(contacted, kind, userId) {
 
 // rows/contacted are reminder-panel's own loadRows output and state.
 // The two cards (Dec 24, 2026, the split): reminderCard draws the
-// stage view only (not applied, guests), goneQuietCard the quiet
+// stage view only (not applied, guests, and since Dec 30, 2026
+// the guest extension check-ins and member reach-outs), goneQuietCard the quiet
 // view only; each is handed its own view's rows, so no row from
 // one group can appear on the other group's card. Each card shows
 // ONE page of its own list: the same five-at-a-time cut
@@ -107,9 +108,13 @@ function reminderCard(rows, contacted, now, page = 0) {
   const safe = rows && typeof rows === 'object' ? rows : { notApplied: [], guests: [], goneQuiet: [] };
   const naAll = safe.notApplied || [];
   const guestAll = safe.guests || [];
+  const extAll = safe.guestExt || [];
+  const reachAll = safe.memberReach || [];
   const flat = [
     ...naAll.map((r, i) => ({ kind: 'na', r, num: i + 1 })),
     ...guestAll.map((r, i) => ({ kind: 'guest', r, num: naAll.length + i + 1 })),
+    ...extAll.map((r, i) => ({ kind: 'ext', r, num: naAll.length + guestAll.length + i + 1 })),
+    ...reachAll.map((r, i) => ({ kind: 'm90', r, num: naAll.length + guestAll.length + extAll.length + i + 1 })),
   ];
   const totalPages = Math.max(1, Math.ceil(flat.length / REMINDER_PER_PAGE));
   const p = Math.min(Math.max(0, Number.isFinite(page) ? page : 0), totalPages - 1);
@@ -138,14 +143,47 @@ function reminderCard(rows, contacted, now, page = 0) {
       chip: { text: `Day ${Math.max(1, r.stage || 1)}`, tone: toneForStage(r.stage) },
     };
   });
+  // The new clan rules' groups (Dec 30, 2026): the guest
+  // extension check-ins and the member 90-day reach-outs draw in
+  // the same shape under their own labels, after the guest group.
+  const extEntries = slice.filter((e) => e.kind === 'ext').map(({ r, num }) => {
+    const bits = [];
+    const since = longDay(r.since);
+    if (since) bits.push(`Guest Since ${since}`);
+    const ends = longDay(r.extendedUntil);
+    if (ends) bits.push(`Extended Time Ends ${ends}`);
+    const note = contactedNote(contacted, 'ext', r.userId);
+    if (note) bits.push(note);
+    return {
+      name: `${num}. ${cleanWho(r.name, r.rsns || r.rsn)}`,
+      facts: bits.length ? bits.join(', ') : null,
+      chip: { text: 'Extension', tone: 'overdue' },
+    };
+  });
+  const reachEntries = slice.filter((e) => e.kind === 'm90').map(({ r, num }) => {
+    const bits = [];
+    if (r.standing) bits.push(r.standing);
+    bits.push(r.lastActive ? `Last Active ${fmtDayLong(r.lastActive)}` : 'Never Active');
+    const note = contactedNote(contacted, 'm90', r.userId);
+    if (note) bits.push(note);
+    return {
+      name: `${num}. ${cleanWho(r.name, r.rsns || r.rsn)}`,
+      facts: bits.join(', '),
+      chip: { text: `${r.days} Days Inactive`, tone: toneForAge((r.days || 0) * DAY_MS) },
+    };
+  });
   const groups = [];
   if (naEntries.length) groups.push({ label: 'Not Applied Yet', entries: naEntries });
   if (guestEntries.length) groups.push({ label: 'Guests To Check In With', entries: guestEntries });
+  if (extEntries.length) groups.push({ label: 'Guest Extensions', entries: extEntries });
+  if (reachEntries.length) groups.push({ label: 'Member Reach-Outs', entries: reachEntries });
   const parts = [];
   const applied = naAll.length;
   const guests = guestAll.length;
   if (applied) parts.push(`${applied} Not Applied`);
   if (guests) parts.push(`${guests} Guest${guests === 1 ? '' : 's'} To Check In With`);
+  if (extAll.length) parts.push(`${extAll.length} Guest Extension${extAll.length === 1 ? '' : 's'}`);
+  if (reachAll.length) parts.push(`${reachAll.length} Member Reach-Out${reachAll.length === 1 ? '' : 's'}`);
   return {
     title: 'Reminders',
     verdict: parts.length

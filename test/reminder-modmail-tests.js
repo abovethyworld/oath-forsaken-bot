@@ -76,10 +76,18 @@ function check(name, fn) {
 check('stageFor picks the highest crossed stage', () => {
   assert.strictEqual(stageFor(NOW - 12 * 3600 * 1000, NOT_APPLIED_STAGES, NOW), 0);
   assert.strictEqual(stageFor(NOW - 1 * DAY, NOT_APPLIED_STAGES, NOW), 1);
-  assert.strictEqual(stageFor(NOW - 5 * DAY, NOT_APPLIED_STAGES, NOW), 3);
+  assert.strictEqual(stageFor(NOW - 4 * DAY, NOT_APPLIED_STAGES, NOW), 3);
+  // The joiner reach-out (Dec 30, 2026): day 5, before the day 7
+  // kick point.
+  assert.strictEqual(stageFor(NOW - 5 * DAY, NOT_APPLIED_STAGES, NOW), 5);
   assert.strictEqual(stageFor(NOW - 30 * DAY, NOT_APPLIED_STAGES, NOW), 7);
-  assert.strictEqual(stageFor(NOW - 13 * DAY, GUEST_STAGES, NOW), 7);
+  // The guest cadence (Dec 30, 2026): one check-in at day 14, the
+  // reach-out at day 30 - nothing at day 3 or 7 any more.
+  assert.strictEqual(stageFor(NOW - 7 * DAY, GUEST_STAGES, NOW), 0);
+  assert.strictEqual(stageFor(NOW - 13 * DAY, GUEST_STAGES, NOW), 0);
   assert.strictEqual(stageFor(NOW - 14 * DAY, GUEST_STAGES, NOW), 14);
+  assert.strictEqual(stageFor(NOW - 29 * DAY, GUEST_STAGES, NOW), 14);
+  assert.strictEqual(stageFor(NOW - 30 * DAY, GUEST_STAGES, NOW), 30);
   assert.strictEqual(stageFor(null, GUEST_STAGES, NOW), 0);
 });
 
@@ -120,7 +128,22 @@ check('computeRows: guest record rows up with the approval-age stage', () => {
     now: NOW,
   });
   assert.strictEqual(rows.guests.length, 1);
-  assert.strictEqual(rows.guests[0].stage, 7);
+  // Day 8 is before the one check-in now: no stage until day 14.
+  assert.strictEqual(rows.guests[0].stage, 0);
+  const later = computeRows({
+    members: [member('g1', [])],
+    membership: { g1: { standing: 'guest', at: NOW - 20 * DAY } },
+    joinDateFor: () => null,
+    now: NOW,
+  });
+  assert.strictEqual(later.guests[0].stage, 14);
+  const reach = computeRows({
+    members: [member('g1', [])],
+    membership: { g1: { standing: 'guest', at: NOW - 35 * DAY } },
+    joinDateFor: () => null,
+    now: NOW,
+  });
+  assert.strictEqual(reach.guests[0].stage, 30);
 });
 
 check('computeRows: bots, the owner and the excluded alt never appear', () => {
@@ -761,7 +784,7 @@ check('a contacted record survives a sweep for a person the view hides (the prun
     ...recordContact({}, 'guest', 'g1', 7, NOW),
     ...recordContact({}, 'gq', 'q1', 30, NOW, 'a:1000'),
   };
-  assert.deepStrictEqual(visibleRows(rows, contacted), { notApplied: [], guests: [], goneQuiet: [] },
+  assert.deepStrictEqual(visibleRows(rows, contacted), { notApplied: [], guests: [], guestExt: [], memberReach: [], goneQuiet: [] },
     'both handled people are off the panel');
   assert.deepStrictEqual(pruneContacted(rows, contacted), contacted,
     'and both records survive pruning against the unfiltered rows');
@@ -1116,6 +1139,184 @@ check('buildEmbed pages: the second page of a long list shows its entries with t
   const short = buildEmbed({ notApplied: rows.notApplied.slice(0, 2), guests: [], goneQuiet: [] }, {}, 0).toJSON();
   assert.ok(short.description.includes('**1.** **P1** <@u1>'));
   assert.ok(short.description.includes('**2.** **P2** <@u2>'));
+});
+
+// ---- The new clan rules (Dec 30, 2026) --------------------------------------
+const { computeMemberReachOut, TEXT: PANEL_TEXT } = require('../src/reminders/reminder-panel');
+
+check('new rules: a guest pings once at day 14, then once at day 30, and old-cadence memory never re-pings', () => {
+  const at14 = computeRows({
+    members: [member('g1', [])],
+    membership: { g1: { standing: 'guest', at: NOW - 15 * DAY } },
+    joinDateFor: () => null,
+    now: NOW,
+  });
+  // The old cadence's sent memory ([3, 7]) does not cover the new
+  // day 14 check-in: it fires, once, for 14.
+  const first = newStagePings(at14, { 'guest:g1': [3, 7] }, {});
+  assert.deepStrictEqual(first.map((p) => `${p.key}:${p.stage}`), ['guest:g1:14']);
+  assert.strictEqual(newStagePings(at14, { 'guest:g1': [3, 7, 14] }, {}).length, 0);
+  // Contacted at 14: silent at 14, and the day 30 reach-out fires.
+  const contacted = recordContact({}, 'guest', 'g1', 14, NOW);
+  assert.strictEqual(newStagePings(at14, { 'guest:g1': [3, 7, 14] }, contacted).length, 0);
+  const at30 = computeRows({
+    members: [member('g1', [])],
+    membership: { g1: { standing: 'guest', at: NOW - 31 * DAY } },
+    joinDateFor: () => null,
+    now: NOW,
+  });
+  assert.deepStrictEqual(newStagePings(at30, { 'guest:g1': [3, 7, 14] }, contacted).map((p) => p.stage), [30]);
+});
+
+check('new rules: the Gamma shape - day 14 handled by hand, no duplicate, day 30 lands Jan 3, 2027', () => {
+  // Guest since Dec 4, 2026 (00:17 ET); the owner hand-sent the
+  // day 14 check-in on Dec 30, 2026 and the record carries it.
+  const guestAt = Date.UTC(2026, 11, 4, 5, 17);
+  const dec30 = Date.UTC(2026, 11, 30, 12, 0);
+  const jan3 = Date.UTC(2027, 0, 3, 12, 0);
+  const contacted = recordContact({}, 'guest', 'gamma', 14, dec30);
+  const pinged = { 'guest:gamma': [3, 7, 14] };
+  const rowsNow = computeRows({
+    members: [member('gamma', [])],
+    membership: { gamma: { standing: 'guest', at: guestAt } },
+    joinDateFor: () => null,
+    now: dec30,
+  });
+  assert.strictEqual(rowsNow.guests[0].stage, 14);
+  assert.strictEqual(visibleRows(rowsNow, contacted).guests.length, 0, 'handled at 14: off the panel');
+  assert.strictEqual(newStagePings(rowsNow, pinged, contacted).length, 0, 'no duplicate day 14 ping');
+  const rowsJan3 = computeRows({
+    members: [member('gamma', [])],
+    membership: { gamma: { standing: 'guest', at: guestAt } },
+    joinDateFor: () => null,
+    now: jan3,
+  });
+  assert.strictEqual(rowsJan3.guests[0].stage, 30, 'the day 30 reach-out stands on Jan 3, 2027');
+  assert.strictEqual(visibleRows(rowsJan3, contacted).guests.length, 1, 'and the row is back on the panel');
+  assert.deepStrictEqual(newStagePings(rowsJan3, pinged, contacted).map((p) => p.stage), [30]);
+});
+
+check('new rules: the joiner day 5 row reads as the reach-out, day 7 stays the check-in line', () => {
+  const e = buildEmbed({
+    notApplied: [
+      { userId: 'u5', name: 'Five', stage: 5, since: NOW - 5 * DAY },
+      { userId: 'u7', name: 'Seven', stage: 7, since: NOW - 7 * DAY },
+    ],
+    guests: [],
+  }).toJSON();
+  assert.ok(e.description.includes('Not Applied, Day 5 Reach-Out'), e.description);
+  assert.ok(e.description.includes('Not Applied, Day 7 Check-In'), e.description);
+  const g = buildEmbed({
+    notApplied: [],
+    guests: [{ userId: 'g30', name: 'Thirty', stage: 30, since: NOW - 30 * DAY }],
+  }).toJSON();
+  assert.ok(g.description.includes('Guest Day 30 Reach-Out'), g.description);
+});
+
+check('new rules: an extended guest holds the reach-out, lands the extension check-in, then reaches out when the time is up', () => {
+  const start = NOW - 20 * DAY;
+  const deadline = NOW + 10 * DAY; // extended 30 days past the normal run
+  const rec = { standing: 'guest', at: start, guestExtendedUntil: deadline };
+  const rows = computeRows({
+    members: [member('g1', [])],
+    membership: { g1: rec },
+    joinDateFor: () => null,
+    now: NOW,
+  });
+  assert.strictEqual(rows.guests[0].stage, 14, 'day 30 held while the extension runs');
+  assert.strictEqual(rows.guestExt.length, 0, 'no check-in ten days out');
+  const near = computeRows({
+    members: [member('g1', [])],
+    membership: { g1: rec },
+    joinDateFor: () => null,
+    now: deadline - 2 * DAY,
+  });
+  assert.strictEqual(near.guestExt.length, 1, 'the check-in lands inside the last three days');
+  assert.strictEqual(near.guestExt[0].spell, `x:${deadline}`);
+  assert.deepStrictEqual(newStagePings(near, {}, {}).filter((p) => p.kind === 'ext').map((p) => p.stage), [1]);
+  // Handled for this deadline: off the panel, and silent.
+  const contacted = recordContact({}, 'ext', 'g1', 1, deadline - 2 * DAY, `x:${deadline}`);
+  assert.strictEqual(visibleRows(near, contacted).guestExt.length, 0);
+  assert.strictEqual(newStagePings(near, {}, contacted).filter((p) => p.kind === 'ext').length, 0);
+  // A new deadline is a new spell: the check-in can land again.
+  const moved = computeRows({
+    members: [member('g1', [])],
+    membership: { g1: { ...rec, guestExtendedUntil: deadline + 10 * DAY } },
+    joinDateFor: () => null,
+    now: deadline + 8 * DAY,
+  });
+  assert.strictEqual(visibleRows(moved, contacted).guestExt.length, 1);
+  // Once the extended time is up, the day 30 reach-out stands.
+  const after = computeRows({
+    members: [member('g1', [])],
+    membership: { g1: rec },
+    joinDateFor: () => null,
+    now: deadline + DAY,
+  });
+  assert.strictEqual(after.guests[0].stage, 30);
+  assert.strictEqual(after.guestExt.length, 0);
+});
+
+check('new rules: the member reach-out takes quiet members and Friends, and only them', () => {
+  const sections = {
+    members: [
+      { userId: 'm1', name: 'Quiet Member', lastActive: '2025-09-08' },
+      { userId: 'm2', name: 'Gaining Member', lastActive: '2025-09-08' },
+      { userId: 'm3', name: 'Break Member', lastActive: '2025-09-08' },
+      { userId: 'm4', name: 'Recent Member', lastActive: '2025-12-07' },
+    ],
+    guests: [{ userId: 'g1', name: 'Quiet Guest', lastActive: '2025-09-08' }],
+    friends: [{ userId: 'f1', name: 'Quiet Friend', lastActive: null }],
+  };
+  const rows = computeMemberReachOut({
+    sections,
+    membership: {
+      m1: { standing: 'member', at: NOW - 200 * DAY },
+      f1: undefined,
+    },
+    joinMsFor: (id) => (id === 'f1' ? NOW - 120 * DAY : null),
+    gainsFor: (id) => (id === 'm2' ? 5000 : 0),
+    breakFor: (id) => id === 'm3',
+    now: NOW,
+  });
+  assert.deepStrictEqual(rows.map((r) => r.userId), ['f1', 'm1'],
+    'the gaining member, the break member, the recent member and the guest all stay off');
+  const friend = rows.find((r) => r.userId === 'f1');
+  assert.strictEqual(friend.standing, 'Friend of the Clan', 'Friends sit in the member bucket');
+  assert.strictEqual(friend.stage, 90);
+  // No gains data at all (null) still counts as no gains.
+  const noData = computeMemberReachOut({
+    sections: { members: [{ userId: 'm9', name: 'No Data', lastActive: '2025-09-08' }], friends: [] },
+    membership: {},
+    joinMsFor: () => null,
+    gainsFor: () => null,
+    breakFor: () => false,
+    now: NOW,
+  });
+  assert.strictEqual(noData.length, 1);
+});
+
+check('new rules: the member reach-out pings once per spell and a contacted record hides the row for that spell only', () => {
+  const mk = (lastActive) => ({
+    notApplied: [], guests: [], guestExt: [],
+    memberReach: [{ userId: 'm1', name: 'Quiet', stage: 90, days: 100, lastActive, spell: `l:${lastActive}`, standing: 'Member', since: NOW - 100 * DAY }],
+    goneQuiet: [],
+  });
+  const rows = mk('2025-09-08');
+  assert.deepStrictEqual(newStagePings(rows, {}, {}).map((p) => `${p.key}:${p.stage}`), ['m90:m1:90']);
+  assert.strictEqual(newStagePings(rows, { 'm90:m1': [90] }, {}).length, 0);
+  const contacted = recordContact({}, 'm90', 'm1', 90, NOW, 'l:2025-09-08');
+  assert.strictEqual(visibleRows(rows, contacted).memberReach.length, 0);
+  const newSpell = mk('2025-09-22');
+  assert.strictEqual(visibleRows(newSpell, contacted).memberReach.length, 1, 'a new spell stands again');
+});
+
+check('new rules: ping lines for the new stages read back through the bare-post parse', () => {
+  assert.strictEqual(PANEL_TEXT.pingItem('Gamma', 'guest', 30), 'Gamma (guest reach-out, day 30)');
+  assert.strictEqual(PANEL_TEXT.pingItem('Gamma', 'guest', 14), 'Gamma (guest check-in, day 14)');
+  assert.strictEqual(PANEL_TEXT.pingItem('Quiet', 'm90', 90), 'Quiet (member reach-out, 90 days inactive)');
+  const extLine = PANEL_TEXT.pingItem('Busy', 'ext', 1, NOW + 2 * DAY);
+  assert.ok(/^Busy \(guest extension, ends .+\)$/.test(extLine), extLine);
 });
 
 // Async mirror checks (kept out of the sync check() flow above)
