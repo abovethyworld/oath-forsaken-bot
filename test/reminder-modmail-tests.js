@@ -694,8 +694,8 @@ check('button names and panel names agree, person for person', () => {
   assert.ok(desc.includes('**2.** **Gamma** <@b>'));
   assert.ok(desc.includes('**3.** **haaqo** <@c>'));
   const labels = buildPanelRows(rows, 0).flatMap((r) => r.toJSON().components.map((c) => c.label));
-  assert.deepStrictEqual(labels, ['Fresh', 'Gamma', 'haaqo', 'Start Modmail — Fresh', 'Start Modmail — Gamma', 'Start Modmail — haaqo'],
-    'the named buttons in panel order, then one named Start Modmail per person in the same order');
+  assert.deepStrictEqual(labels, ['Fresh', 'Gamma', 'haaqo', 'Start Modmail — Fresh', 'Start Modmail — Gamma', 'Start Modmail — haaqo', 'Extend Guest — Gamma', 'Extend Guest — haaqo'],
+    'the named buttons in panel order, then one named Start Modmail per person in the same order, then one Extend Guest per guest (Dec 30, 2026)');
 });
 
 check('buttonNameOf: the cleaned display name, then the RSN, never the ID', () => {
@@ -887,7 +887,15 @@ check('panel buttons: one page of named buttons, the Start Modmail row, plus the
   assert.strictEqual(nav0[1].custom_id, 'remind:page:reminders:next');
   assert.ok(!nav0[1].disabled);
   const lastStage = buildPanelRows(stageView, 3).map((r) => r.toJSON());
-  assert.strictEqual(lastStage[2].components[1].disabled, true); // Next off on the last page
+  // The last stage page is all guests (g3-g7), so the Extend
+  // Guest row stands between the modmail row and the nav row
+  // (Dec 30, 2026), one button per guest in page order.
+  assert.strictEqual(lastStage.length, 4);
+  assert.deepStrictEqual(
+    lastStage[2].components.map((c) => c.custom_id),
+    ['remind:extend:guest:g3', 'remind:extend:guest:g4', 'remind:extend:guest:g5', 'remind:extend:guest:g6', 'remind:extend:guest:g7'],
+  );
+  assert.strictEqual(lastStage[3].components[1].disabled, true); // Next off on the last page
   // The Gone Quiet card pages its own view alone (7 people, 2
   // pages), with its own view name on the page buttons.
   const gqView = goneQuietViewOf(rows);

@@ -73,7 +73,16 @@ as live must be live.
 - **Shared guild cache** - `src/guild-cache.js`: one shared fetch of
   the guild's members and channels (5-minute TTL, one in-flight
   fetch shared by concurrent callers) so the startup jobs and the
-  periodic syncs do not each pull the whole server again.
+  periodic syncs do not each pull the whole server again. Since
+  Dec 30, 2026 the member fetch also waits out a rate-limit
+  window: Discord rate-limits the gateway member list hard in
+  the minutes after a restart, so a rate-limit-shaped failure
+  (a 429, or an error carrying a retry-after) waits the stated
+  window plus a small buffer (the whole wait capped at 60
+  seconds) and retries once at this one shared door, which
+  covers every caller - the reminder sweep, the hub's all-cards
+  Refresh chain, the boot pass, the WOM Sync panel. A second
+  failure reports failed as before; other errors never retry.
 - **WOM rate limiter** - `src/wom-limiter.js`: the one door every
   live Wise Old Man API request passes through. It enforces WOM's
   Oct 25, 2026 caps (keyless 20/min, 500/hour, 3,000/day; keyed
@@ -473,7 +482,19 @@ staff-start door for that person (its own staff gate, its
 confirm card, the thread under Modmail, nothing sent at open),
 and a landed open records the same contacted write through the
 door's post-open hook, so messaging a person from their row
-clears the row the way a Mark contacted tap does. Both card posts stand
+clears the row the way a Mark contacted tap does. Under that
+row, each guest on the Reminders card carries an Extend Guest
+button of their own (Dec 30, 2026, "Extend Guest — <name>",
+grey, owner-gated like Mark contacted): the new clan rules let
+a guest who says they will be busy have up to 30 more days,
+and one tap sets the record's `guestExtendedUntil` to the
+guest's current deadline plus 30 days (the day 30 date when no
+extension runs, the standing deadline when one does, so taps
+stack), written through the store's membership door
+(`setMembershipGuestExtension`, which merges the one field and
+never restamps the record). The engine does the rest: the
+day 30 reach-out holds while the extension runs and the
+extension check-in stages three days before the deadline. Both card posts stand
 in Discord's new card style (Components V2): the card picture in a
 red container, the same words as container text when the card
 service is down, and the same named buttons under a divider; a

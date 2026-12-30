@@ -456,8 +456,14 @@ test('card button: the ack lands before the member fetch, and a rate-limited fet
   const ix = ixOf('quiet:s:members:all:1', [OWNER_ROLE], { guild });
   ix.deferUpdate = async () => { ix.log.defersUpdate++; order.push('deferUpdate'); };
   await qr.handleQuietRosterButton(ix);
-  assert.deepStrictEqual(order, ['deferUpdate', 'membersFetch'],
-    'deferUpdate is recorded before the member fetch is even attempted');
+  // Since Dec 30, 2026 the shared member fetch waits out the
+  // rate-limit window this error carries (22 seconds, plus the
+  // buffer) and retries ONCE at the guild-cache door before it
+  // gives up - so the fetch is attempted twice here, and the
+  // render still lands on the gateway-cache fallback after the
+  // second failure. The ack still lands before any of it.
+  assert.deepStrictEqual(order, ['deferUpdate', 'membersFetch', 'membersFetch'],
+    'deferUpdate is recorded before the member fetch is even attempted, and the one rate-limit retry follows it');
   assert.strictEqual(ix.log.edits.length, 1, 'the card still renders from the member cache');
   assert.strictEqual(ix.log.followUps.length, 0, 'no failure was surfaced for a render that worked');
 });
