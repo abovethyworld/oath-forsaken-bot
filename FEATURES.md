@@ -518,6 +518,14 @@ person handled at or past the stage or mark a post announced (or
 no longer standing in the group it announced) comes off the post,
 a post left naming nobody is deleted, and standing posts sent
 before the record existed are adopted by the same reconcile.
+The reconcile also reads the standing ladders (Dec 30, 2026,
+the ladder-cut follow-up): a line announcing a stage the
+kind's ladder no longer holds, for a person who has not
+reached that stage under the standing ladder, comes off the
+post the same way, and the sweep's sent-stage memory is
+reconciled to the same lists as it prunes, so a cut stage is
+never re-posted and a stage that returns to a ladder announces
+fresh when it lands.
 Since Dec 26, 2026 (the dedup) the grouped ping posts are bare:
 the owner's ping and the new names only, no buttons and no
 restated list, because the cards are the only button surface;

@@ -233,9 +233,12 @@ check('newStagePings fires once per person, for the highest crossed stage, then 
 });
 
 check('prunePinged drops people no longer tracked', () => {
-  const rows = { notApplied: [{ userId: 'u1', stage: 1 }], guests: [] };
-  const out = prunePinged(rows, { 'na:u1': [1], 'na:gone': [1, 3], 'guest:gone': [3] });
-  assert.deepStrictEqual(out, { 'na:u1': [1] });
+  // The tracked person's sent stage is the standing day 5 (the
+  // Dec 30, 2026 ladder): a cut stage in the memory reconciles
+  // out in prunePinged, covered in reminder-ping-reconcile-tests.
+  const rows = { notApplied: [{ userId: 'u1', stage: 5 }], guests: [] };
+  const out = prunePinged(rows, { 'na:u1': [5], 'na:gone': [1, 3], 'guest:gone': [3] });
+  assert.deepStrictEqual(out, { 'na:u1': [5] });
 });
 
 // ---- modmail ------------------------------------------------------------------

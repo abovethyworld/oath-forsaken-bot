@@ -338,6 +338,20 @@ const STAGES_BY_KIND = {
   ext: [1],
   m90: MEMBER_REACH_STAGES,
 };
+// The stage list per kind for the standing announcements and the
+// sent memory (the grouped-post clearing and prunePinged below):
+// the map above, plus Gone Quiet's own marks, whose announcements
+// ride the same grouped-post clearing. When a ladder is cut (Dec
+// 30, 2026: the joiner ladder went from 1 / 3 / 5 / 7 to the one
+// day 5 reach-out), standing lines and sent memory can name a
+// stage the kind no longer holds; this is the one check both
+// reconciles read. A kind with no list here reads as current, so
+// a kind the map has not met is never cleared by a guess.
+const CURRENT_STAGES_BY_KIND = { ...STAGES_BY_KIND, gq: GONE_QUIET_MARKS };
+function stageIsCurrent(kind, stage) {
+  const list = CURRENT_STAGES_BY_KIND[kind];
+  return !list || list.includes(stage);
+}
 // Every kind a card button can carry (the stage kinds plus Gone
 // quiet), the one set the button handlers validate against.
 const STAGE_KINDS = ['na', 'guest', 'gq', 'ext', 'm90'];
@@ -1031,6 +1045,14 @@ function newStagePings(rows, pinged, contacted) {
 }
 
 // Drop ping memory for people no longer tracked, keep the rest.
+// The kept memory reconciles to the standing ladders as it
+// passes (Dec 30, 2026, the ladder-cut follow-up, the grouped
+// posts' rule in prune form): a sent stage the kind's ladder no
+// longer holds comes out, so the memory never claims a stage
+// that cannot land was sent under the standing rules - and a
+// stage that ever returns to a ladder announces fresh when it
+// lands, its old memory already gone. Stages the ladder still
+// holds stand untouched, so nothing already announced re-pings.
 function prunePinged(rows, pinged) {
   const live = new Set();
   for (const r of rows.notApplied || []) live.add(`na:${r.userId}`);
@@ -1039,7 +1061,10 @@ function prunePinged(rows, pinged) {
   for (const r of rows.memberReach || []) live.add(`m90:${r.userId}`);
   const out = {};
   for (const [key, stages] of Object.entries(pinged || {})) {
-    if (live.has(key) && Array.isArray(stages) && stages.length) out[key] = stages;
+    if (!live.has(key) || !Array.isArray(stages)) continue;
+    const kind = key.slice(0, key.indexOf(':'));
+    const kept = stages.filter((s) => stageIsCurrent(kind, s));
+    if (kept.length) out[key] = kept;
   }
   return out;
 }
@@ -1157,9 +1182,12 @@ function trackPingPost(state, record) {
 }
 
 // Whether one person named on a ping post is done with that post:
-// handled at or past the level the post announced for them, or no
-// longer standing in the group the post announced. `rows` are the
-// UNFILTERED rows from loadRows; `contacted` the contacted store.
+// handled at or past the level the post announced for them, no
+// longer standing in the group the post announced, or announced
+// at a level the kind's ladder no longer holds that the person
+// has not reached under the standing ladder (the ladder-cut
+// case, Dec 30, 2026). `rows` are the UNFILTERED rows from
+// loadRows; `contacted` the contacted store.
 // A gone-quiet entry is handled only by a record for the spell the
 // post announced (the same scope newGoneQuietPings applies); a row
 // still listed under a newer spell means the announced spell is
@@ -1176,6 +1204,14 @@ function pingPersonResolved(person, rows, contacted) {
     const row = (list || []).find((r) => r.userId === person.userId);
     if (!row) return true;
     if (person.spell && row.spell !== person.spell) return true;
+    // The ladder-cut case (Dec 30, 2026), shared with the stage
+    // kinds below: the announced level is no longer one of the
+    // kind's levels, and the person has not reached it under the
+    // standing list (a gone-quiet row's level is its mark), so
+    // the announcement names a level that can never land now.
+    const rowLevel = person.kind === 'gq' ? row.mark : row.stage;
+    if (!stageIsCurrent(person.kind, person.stage)
+      && Number.isFinite(rowLevel) && rowLevel < person.stage) return true;
     const rec = contacted && typeof contacted === 'object' ? contacted[contactKey(person.kind, person.userId)] : null;
     return !!(rec && Number.isFinite(rec.stage) && rec.stage >= person.stage
       && (!person.spell || rec.spell === person.spell));
@@ -1183,6 +1219,17 @@ function pingPersonResolved(person, rows, contacted) {
   const list = person.kind === 'na' ? rows.notApplied : rows.guests;
   const row = (list || []).find((r) => r.userId === person.userId);
   if (!row) return true;
+  // The ladder-cut case (Dec 30, 2026): the post announced a
+  // stage the kind's ladder no longer holds - the standing post
+  // from the cut 1 / 3 / 5 / 7 joiner ladder still named Apache
+  // at day 1 under the one-stage ladder - and the person has not
+  // reached that stage under the standing ladder, so it can
+  // never land: the person is done with this post, and their
+  // next real stage announces on its own rules. A person still
+  // standing at or past the announced stage keeps the standing
+  // handled rule below, ladder or no ladder: old announcements
+  // resolve the same as new ones.
+  if (!stageIsCurrent(person.kind, person.stage) && row.stage < person.stage) return true;
   return contactedStage(contacted, contactKey(person.kind, person.userId)) >= person.stage;
 }
 
@@ -2490,6 +2537,7 @@ module.exports = {
   EXT_CHECKIN_LEAD_DAYS,
   EXTENSION_DAYS,
   STAGES_BY_KIND,
+  stageIsCurrent,
   computeMemberReachOut,
   stageFor,
   fmtDayLong,
