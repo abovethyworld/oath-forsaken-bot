@@ -43,6 +43,7 @@ const { snapshotToday } = require('./cards/gains');
 const { handleModalSubmit, youngAccountFlag } = require('./applications/recruit');
 const frontRoomSync = require('./applications/front-room-sync');
 const { handleSuggestModal } = require('./community/suggestions');
+const { handlePollModal } = require('./community/polls');
 const { sweepExpiredBounties } = require('./community/bounty');
 const { handleTeamModal, handleTeamSelect, handleTeamStepSelect, sweepExpiredTeams, sweepPendingButtons } = require('./teams');
 const { reconcileVerifiedLinks, verifyFromHeldPosts, surfaceHeldPosts, publishRolesSnapshot, revokeCodeFor, handleForceUnlinkSelect, handleForceUnlinkRsnSelect } = require('./website/plugin-connect');
@@ -774,6 +775,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
       const [modalKind] = interaction.customId.split(':');
       if (modalKind === 'suggest') {
         await handleSuggestModal(interaction);
+      } else if (modalKind === 'poll') {
+        // The poll Suggest step (poll:suggest:<pollId>): the typed
+        // new option joins the poll it was tapped on.
+        await handlePollModal(interaction);
       } else if (modalKind === 'hubmodal') {
         await handleHubModal(interaction);
       } else if (modalKind === 'cmpmodal') {

@@ -38,6 +38,7 @@ const { handleCompHubButton } = require('./competitions/comp-hub');
 const { handleCompCardButton } = require('./competitions/comp-card');
 const { handleCharacterButton } = require('./character/character');
 const { handleFormsButton } = require('./forms/router');
+const { handlePollButton } = require('./community/polls');
 const config = require('./config');
 
 function panelRoleIds() {
@@ -107,6 +108,8 @@ async function routeButton(interaction) {
   if (kind === 'womsync') return handleWomSyncButton(interaction);
   if (kind === 'roster') return handleRosterButton(interaction);
   if (kind === 'suggest') return handleSuggestButton(interaction);
+  // Polls (poll:vote / poll:suggest / poll:close / poll:gate).
+  if (kind === 'poll') return handlePollButton(interaction);
   if (kind === 'bounty') return handleBountyButton(interaction);
   if (kind === 'team') return handleTeamButton(interaction);
   if (kind === 'cmp') return handleCompareButton(interaction);

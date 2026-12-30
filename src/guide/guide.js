@@ -130,6 +130,7 @@ const MEMBER_GROUPS = [
     ['dry', 'Posts what you are dry on at a boss, and your luck.'],
   ]],
   ['The clan', [
+    ['poll', 'Starts a poll for the clan to vote on.'],
     ['comp', 'Shows the running clan comp and where you place in it.'],
     ['leaderboard', 'Posts the clan leaderboards.'],
     ['activity', 'Pulls up your activity card: messages, voice time, clan chat.'],

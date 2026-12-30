@@ -268,10 +268,11 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     // restructure minus /pb, retired Dec 16, 2026 (it could never
     // answer - no clan plugin, its flag file never existed), plus
     // /note, returned Dec 19, 2026 at the owner's order; /character,
-    // returned Dec 21, 2026 on the Dec 19, 2026 ruling.
+    // returned Dec 21, 2026 on the Dec 19, 2026 ruling; /poll,
+    // rebuilt Dec 30, 2026 at the owner's order.
     assert.deepStrictEqual([...names].sort(),
-      ['activity', 'character', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total'],
-      'the fourteen commands after the /pb retirement, the /note return, the /comp addition and the /character return');
+      ['activity', 'character', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'poll', 'profile', 'skills', 'total'],
+      'the fifteen commands after the /pb retirement, the /note return, the /comp addition, the /character return and the /poll rebuild');
     // Retired in the Dec 10, 2026 command cleanup: the ten /setup-*
     // commands (three live on as the Owner Controls Repost panels
     // button, seven as /setup choices), /poll-close (now the Close
@@ -280,15 +281,17 @@ function mockInteraction({ customId = '', member, guild, options = {}, channel =
     // moved it Dec 11, 2026), /strikes + /clear-strikes (merged
     // into /modrecord).
     // /connect and /lore were removed outright later the same day.
-    // /poll was removed entirely Dec 10, 2026 at the owner's order, and
-    // /bounty the same day (contract posting moved to Staff Controls,
+    // /poll was removed entirely Dec 10, 2026 at the owner's order; it
+    // was on this list until Dec 30, 2026, when the owner ordered the
+    // rebuild (Suggest button, drawn card) and it returned.
+    // /bounty was removed Dec 10, 2026 (contract posting moved to Staff Controls,
     // then to Owner Controls Dec 11, 2026 at the owner's ruling).
     // /warn and /modrecord were removed Dec 11, 2026 with the whole
     // strike system (the owner's order); the /setup strikes panel went
     // with them.
     for (const gone of ['setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks',
       'setup-roles', 'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel',
-      'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll', 'bounty',
+      'setup-tickets', 'poll-close', 'calendar-sync', 'strikes', 'clear-strikes', 'connect', 'lore', 'bounty',
       'warn', 'modrecord',
       // Removed in the Dec 14, 2026 restructure: every one of these
       // lives on a button now (Staff Controls, Owner Controls, the

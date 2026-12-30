@@ -84,6 +84,13 @@ Stdlib + Pillow. Binds 127.0.0.1:8902; nginx proxies /api/cards/ to it.
                                (the Member 360 staff card; the bot
                                assembles the seven fields from its
                                stores, this only draws)
+  POST /api/cards/poll        {question, byline, stateLine,
+                               stateTone, rows: [{label, countText,
+                               pct, winner, tag}], footLine}
+                               (the /poll card: open, staff review
+                               and closed results share the face;
+                               the bot computes the counts, this
+                               only draws)
 
 Every response is a PNG. Bad input gets a 400 JSON error.
 """
@@ -2520,6 +2527,88 @@ def render_comp(data):
     elif data.get("pastWinnersLine"):
         draw.text((MARGIN, y), str(data["pastWinnersLine"]),
                   font=_sans(27), fill=BONE)
+    return to_png(img)
+
+
+def render_poll(data):
+    """Poll card: the question, the options and their live counts,
+    drawn for the bot's /poll posts (open, staff review, and the
+    closed final results share the one face). The bot computes
+    every number and word; this only draws. Rows arrive as
+    [{label, countText, pct, winner, tag}] in poll order: a winner
+    row takes the compare cards' gold treatment (gold number, text
+    and count, gold bar, gold triangle marker), a tie golds every
+    tied row and the bot's state line says so in plain words.
+    Payload: {question, byline, stateLine, stateTone, rows,
+    footLine}."""
+    rows = data.get("rows") or []
+    question = str(data.get("question") or "Poll")
+    probe = base_canvas(height=10, panel=False)[1]
+    # The question is the headline: the largest display size whose
+    # wrap still fits three lines, floored at the smallest size.
+    q_size, q_lines = 28, None
+    for size in (60, 52, 46, 40, 34, 28):
+        lines = _wrap(probe, question, _display(size), CONTENT_W, lines=99)
+        q_size, q_lines = size, lines
+        if len(lines) <= 3:
+            break
+    if len(q_lines) > 4:
+        q_lines = _wrap(probe, question, _display(q_size), CONTENT_W, lines=4)
+    q_step = q_size + 14
+    num_f = _serif(34, True)
+    lab_f = _serif(34)
+    cnt_f = _sans(26, True)
+    tag_f = _sans(23, True)
+    blocks = []
+    for i, row in enumerate(rows):
+        right = str(row.get("countText") or "")
+        right_w = probe.textlength(right, font=cnt_f)
+        if row.get("tag"):
+            right_w += probe.textlength(str(row["tag"]), font=tag_f) + 18
+        label_w = CONTENT_W - 56 - right_w - 16
+        lines = _wrap(probe, str(row.get("label") or ""), lab_f, label_w, lines=2)
+        blocks.append((i, row, lines, right, right_w))
+    top = 118 + len(q_lines) * q_step + 16 + 36
+    if data.get("stateLine"):
+        top += 46
+    top += 26
+    height = top + sum(len(lines) * 44 + 38 for _, _, lines, _, _ in blocks) + 40 + 52
+    img, draw = base_canvas(height=max(360, height))
+    y = 118
+    for ln in q_lines:
+        draw.text((MARGIN, y), ln, font=_display(q_size), fill=BONE)
+        y += q_step
+    y += 16
+    if data.get("byline"):
+        draw.text((MARGIN, y), str(data["byline"]), font=_sans(25), fill=DIM)
+    y += 36
+    if data.get("stateLine"):
+        tone = GOLD if data.get("stateTone") == "gold" else DIM
+        draw.text((MARGIN, y), str(data["stateLine"]), font=_serif(30, True), fill=tone)
+        y += 46
+    y += 26
+    for i, row, lines, right, right_w in blocks:
+        winner = bool(row.get("winner"))
+        main = GOLD if winner else BONE
+        if winner:
+            cy = y + 20
+            draw.polygon([(MARGIN + 2, cy - 9), (MARGIN + 2, cy + 9), (MARGIN + 18, cy)], fill=GOLD)
+        draw.text((MARGIN + 24, y), "{}.".format(i + 1), font=num_f,
+                  fill=GOLD if winner else RED_HI)
+        for j, ln in enumerate(lines):
+            draw.text((MARGIN + 56, y + j * 44), ln, font=lab_f, fill=main)
+        rx = MARGIN + CONTENT_W - right_w
+        if row.get("tag"):
+            draw.text((rx, y + 6), str(row["tag"]), font=tag_f, fill=GOLD)
+            rx += probe.textlength(str(row["tag"]), font=tag_f) + 18
+        draw.text((rx, y + 4), right, font=cnt_f, fill=main)
+        bar_y = y + len(lines) * 44 + 6
+        frac = max(0.0, min(1.0, (row.get("pct") or 0) / 100.0))
+        bar(draw, MARGIN + 56, bar_y, CONTENT_W - 56, frac, h=16,
+            color=BAR_GOLD if winner else RED_HI)
+        y = bar_y + 38
+    if data.get("footLine"):
+        draw.text((MARGIN, y + 6), str(data["footLine"]), font=_sans(24), fill=DIM)
     return to_png(img)
 
 
@@ -7628,6 +7717,7 @@ ROUTES = {
     "/api/cards/gains": render_gains,
     "/api/cards/team-board": render_team_board,
     "/api/cards/comp": render_comp,
+    "/api/cards/poll": render_poll,
     "/api/cards/help-banner": render_help_banner,
     "/api/cards/lore": render_lore,
 }

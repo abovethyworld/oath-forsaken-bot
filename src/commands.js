@@ -29,6 +29,7 @@ const notes = require('./staff/notes');
 const activity = require('./cards/activity');
 const commandUsage = require('./command-usage');
 const compHub = require('./competitions/comp-hub');
+const polls = require('./community/polls');
 const character = require('./character/character');
 // /character returned on the Dec 19, 2026 ruling ("the maker is
 // ready, launch it"), reversing the Dec 14, 2026 removal. The module,
@@ -186,6 +187,11 @@ const commands = [
   // /character (returned Dec 21, 2026 on the Dec 19, 2026 ruling):
   // the character card and maker. The fourteenth command.
   ...character.commands,
+  // /poll (rebuilt Dec 30, 2026 at the owner's order, with the
+  // Suggest button and the drawn card): the fifteenth command.
+  // The first /poll was removed Dec 10, 2026; the rebuild keeps
+  // its staff-approval shape (src/community/polls.js).
+  ...polls.commands,
 ];
 
 async function handleCommand(interaction) {

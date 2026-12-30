@@ -838,7 +838,22 @@ event calendar (`src/community/event-calendar.js`, Google Calendar; the standing
 the new card style: a Components V2 container in house red carrying buildEmbed's words as
 text, the banner picture in a gallery at the foot, the View Calendar button inside the
 frame, and, when a thumbnail URL is configured, the calendar art as a Section thumbnail at
-the responsive size, Medium Responsive).
+the responsive size, Medium Responsive), polls (`src/community/polls.js`, rebuilt
+Dec 30, 2026 at the owner's order after the first /poll's Dec 10, 2026 removal: /poll
+creates a draft that waits on a staff Post or Deny tap on its review post in
+Bot-Commands-Staff, one pending draft per member, a denial DMs the author; a live poll's
+face is a drawn card from the card service (/api/cards/poll: the question, the options and
+their live counts), with one vote button per option under it - a tap toggles that option
+for the tapper, so a member can back several options and change or remove a vote at any
+tap, and the tapper's own picks come back to them alone; the Suggest button opens the
+surface's one typed field, a new option that joins the poll at once with no staff
+approval, duplicates folded case-insensitively with whitespace collapsed and refused to
+the tapper only; options cap at 20, so a full poll is four vote rows plus the Suggest and
+Close Poll row, inside Discord's five-row, 25-component limit; Close Poll belongs to the
+creator or staff and turns the post into the final results card, buttons off, the winner
+in the gold treatment, a tie stated plainly; state lives in the polls store, one vote
+record per member per option, and pre-removal records carry no version mark and read as
+expired at every door).
 
 ### 13. Website outputs
 The website reads a published contract, not the bot's data folder

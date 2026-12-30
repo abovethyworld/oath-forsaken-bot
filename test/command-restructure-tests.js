@@ -1,6 +1,9 @@
 // Tests for the Dec 14, 2026 command restructure: twelve slash
 // commands remained; /pb was retired Dec 16, 2026 (eleven remain);
-// /note returned Dec 19, 2026 at the owner's order (twelve again).
+// /note returned Dec 19, 2026 at the owner's order (twelve again);
+// /comp was added Dec 19, 2026 and /character returned Dec 21,
+// 2026 (fourteen); /poll was rebuilt Dec 30, 2026 at the owner's
+// order (fifteen).
 // The other removed commands' work lives on buttons
 // (Staff Controls, Owner Controls, the /profile card, the
 // /leaderboard card's Roster view).
@@ -9,10 +12,10 @@ const assert = require('node:assert');
 let passed = 0; let failed = 0; const queue = [];
 const test = (n, f) => queue.push(async () => { try { await f(); passed++; console.log(`ok - ${n}`); } catch (e) { failed++; console.log(`FAIL - ${n}: ${e.message}`); } });
 
-test('exactly the fourteen commands register', () => {
+test('exactly the fifteen commands register', () => {
   const { commands } = require('../src/commands');
   const names = commands.map((c) => c.data.name).sort();
-  assert.deepStrictEqual(names, ['activity', 'character', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total']);
+  assert.deepStrictEqual(names, ['activity', 'character', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'poll', 'profile', 'skills', 'total']);
 });
 
 test('removed modules export no slash commands', () => {

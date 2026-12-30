@@ -237,11 +237,12 @@ test('the covered slash commands are absent from the registration list and dispa
   // reset-application retired Dec 9, 2026 (owner ruling: applications
   // self-manage, the command must never be needed again).
   assert.ok(!names.includes('reset-application'), 'reset-application is retired');
-  // Exactly fourteen commands remain (/pb retired Dec 16, 2026;
+  // Exactly fifteen commands remain (/pb retired Dec 16, 2026;
   // /note returned Dec 19, 2026 at the owner's order; /character
-  // returned Dec 21, 2026 on the Dec 19, 2026 ruling).
+  // returned Dec 21, 2026 on the Dec 19, 2026 ruling; /poll rebuilt
+  // Dec 30, 2026 at the owner's order).
   assert.deepStrictEqual([...names].sort(),
-    ['activity', 'character', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'profile', 'skills', 'total']);
+    ['activity', 'character', 'clog', 'comp', 'compare', 'dry', 'gains', 'help', 'kc', 'leaderboard', 'note', 'poll', 'profile', 'skills', 'total']);
 });
 test('removed slash run functions are gone from source; guide names no removed command', () => {
   const rd = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
@@ -254,7 +255,7 @@ test('removed slash run functions are gone from source; guide names no removed c
   for (const gone of ['sync-seniority', 'apply-stats', 'check-permissions', 'link-rsn-panel', 'website-controls-panel', 'bot-status', 'setup-role-sync',
     'setup-applications', 'setup-cc-checklist', 'setup-owner-controls', 'setup-ranks', 'setup-roles',
     'setup-rules', 'setup-staff-controls', 'setup-strikes', 'setup-team-panel', 'setup-tickets',
-    'calendar-sync', 'poll-close', 'strikes', 'clear-strikes', 'connect', 'lore', 'poll', 'bounty',
+    'calendar-sync', 'poll-close', 'strikes', 'clear-strikes', 'connect', 'lore', 'bounty',
     'warn', 'modrecord']) {
     assert.ok(!guide.includes(`'${gone}'`), `guide.js still names ${gone}`);
   }
