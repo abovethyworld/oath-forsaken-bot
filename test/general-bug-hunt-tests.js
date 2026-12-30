@@ -120,19 +120,21 @@ test('health: an unresolvable channel does not burn the throttle hour', async ()
 
 // ---- Second pass, item 1: stage pings listed every crossed stage --
 // A person first tracked already at the top stage got one ping item
-// per crossed stage (day 1, day 3, day 7 as separate items in the
-// grouped message). The Gone Quiet path in the same file pings once,
-// for the highest mark crossed only.
+// per crossed stage (the old ladder's day 1, day 3, day 7 as separate
+// items in the grouped message). The Gone Quiet path in the same file
+// pings once, for the highest mark crossed only. The joiner ladder is
+// one stage since Dec 30, 2026 (the day 5 reach-out), so a joiner row
+// past it pings once, for that stage.
 test('reminder: a first-tracked person past several stages gets one ping item, for the highest stage', () => {
   const rows = { notApplied: [{ userId: 'u1', stage: 7 }], guests: [{ userId: 'g1', stage: 14 }] };
   const out = reminderPanel.newStagePings(rows, {});
-  assert.deepStrictEqual(out.map((p) => `${p.key}:${p.stage}`), ['na:u1:7', 'guest:g1:14']);
+  assert.deepStrictEqual(out.map((p) => `${p.key}:${p.stage}`), ['na:u1:5', 'guest:g1:14']);
 });
 
 test('reminder: highest-only still honours contact marks and the sent memory', () => {
   const contacted = reminderPanel.recordContact({}, 'na', 'u1', 3, Date.now());
   const later = reminderPanel.newStagePings({ notApplied: [{ userId: 'u1', stage: 7 }], guests: [] }, {}, contacted);
-  assert.deepStrictEqual(later.map((p) => p.stage), [7], 'stages above the handled one still ping, once');
+  assert.deepStrictEqual(later.map((p) => p.stage), [5], 'the one stage above the handled mark still pings, once');
   const covered = reminderPanel.newStagePings({ notApplied: [{ userId: 'u1', stage: 7 }], guests: [] }, { 'na:u1': [1, 3, 5, 7] });
   assert.deepStrictEqual(covered, [], 'every stage up to the pinged one is remembered as sent');
 });

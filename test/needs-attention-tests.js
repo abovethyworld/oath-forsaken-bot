@@ -297,11 +297,14 @@ async function runTests() {
 
     // Against the Reminders panel's REAL row builders (the shapes
     // loadRows returns): the fields this panel reads are the ones
-    // those builders emit.
+    // those builders emit. The guest stands 20 days in, past the
+    // day 14 check-in: a guest not yet due stands in the raw rows
+    // but counts nothing here, the same cut the panel's render
+    // view makes (Dec 30, 2026, the rules fix).
     const rp = require('../src/reminders/reminder-panel');
     const realRows = rp.computeRows({
-      members: [{ id: U1, bot: false, roleIds: [], joinedAtMs: NOW - 10 * DAY, displayName: 'Sam' }],
-      membership: { [U1]: { standing: 'guest', at: NOW - 10 * DAY } },
+      members: [{ id: U1, bot: false, roleIds: [], joinedAtMs: NOW - 20 * DAY, displayName: 'Sam' }],
+      membership: { [U1]: { standing: 'guest', at: NOW - 20 * DAY } },
       joinDateFor: () => null, rsnFor: () => null, now: NOW,
     });
     realRows.goneQuiet = rp.computeGoneQuiet({
@@ -312,7 +315,7 @@ async function runTests() {
     assert.strictEqual(rr.reminders.count, realRows.notApplied.length + realRows.guests.length);
     assert.strictEqual(rr.reminders.count, 1);
     assert.strictEqual(rr.reminders.oldestLabel, 'Sam (Guest Check-In)');
-    assert.strictEqual(rr.reminders.waited, '10 Days');
+    assert.strictEqual(rr.reminders.waited, '20 Days');
     assert.strictEqual(rr.gonequiet.count, realRows.goneQuiet.length);
     assert.strictEqual(rr.gonequiet.count, 1, 'Kit (9 days) is under every mark');
     assert.strictEqual(rr.gonequiet.oldestLabel, 'Rowan (Member)');

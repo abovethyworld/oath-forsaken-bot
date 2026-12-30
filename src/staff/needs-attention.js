@@ -396,10 +396,11 @@ function countGoneQuiet(rows, { nameFor, now }) {
 
 // The Reminders and Gone Quiet counters read the rows the two
 // cards actually show. loadRows hands back the raw rows; the
-// cards render reminder-panel's visibleRows (a stage row is
-// hidden while a contacted record exists at or above its stage, a
-// gone-quiet row while one sits at or above its mark in the same
-// spell). The hub counts the same view, fed with the panel's own
+// cards render reminder-panel's visibleRows (a not-applied or
+// guest row shows only once its stage has landed - the day 5
+// reach-out, the day 14 check-in - and is hidden while a
+// contacted record exists at or above its stage, a gone-quiet
+// row while one sits at or above its mark in the same spell). The hub counts the same view, fed with the panel's own
 // contacted record from the store set - before Dec 24, 2026 the
 // hub kept counting handled names the cards had dropped, so the
 // hub disagreed with both cards on the two queues worked from it.
