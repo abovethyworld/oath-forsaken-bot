@@ -108,6 +108,36 @@ async function fetchEvents() {
   }
 }
 
+// Google Calendar returns event descriptions as HTML. The agenda post
+// is plain text, so every description passes through this one door
+// before it reaches the post: paragraph and line-break tags become
+// real line breaks (a paragraph break or a doubled break tag is a
+// blank line), every other tag is stripped, HTML entities decode to
+// their characters, runs of 3+ newlines collapse to one blank line,
+// and the result is trimmed. (Dec 30, 2026: the Friend Slop Friday
+// entry reached the post with its <p> and <br> tags showing raw.)
+function plainDescription(html) {
+  if (!html) return '';
+  let text = String(html);
+  text = text.replace(/<br\s*\/?>/gi, '\n');
+  text = text.replace(/<\/p\s*>/gi, '\n\n');
+  text = text.replace(/<p(\s[^>]*)?>/gi, '');
+  text = text.replace(/<[^>]+>/g, '');
+  text = text
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0?39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (m, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&amp;/gi, '&');
+  text = text.replace(/\r\n?/g, '\n');
+  text = text.replace(/[ \t]+\n/g, '\n');
+  text = text.replace(/\n{3,}/g, '\n\n');
+  return text.trim();
+}
+
 // Discord timestamp: <t:UNIX:F> renders in each viewer's local timezone.
 function discordTimestamp(dateStr) {
   if (!dateStr) return null;
@@ -156,7 +186,8 @@ function buildEmbed(events, thumbnailUrl = THUMBNAIL_URL, bannerUrl = BANNER_URL
       timeLine = `**Starts:** ${startTs || 'TBD'}\n**Ends:** ${endTs || 'TBD'}`;
     }
 
-    const desc = ev.description ? `\n\n${ev.description.slice(0, 300)}` : '';
+    const cleaned = ev.description ? plainDescription(ev.description) : '';
+    const desc = cleaned ? `\n\n${cleaned.slice(0, 300)}` : '';
     const section = `## ⛧ *${name}*\n\n${timeLine}${desc}`;
     // First section is joined to the header with '\n\n'; later ones with the separator.
     const addedLength = (sections.length === 0 ? 2 : separator.length) + section.length;
@@ -411,4 +442,4 @@ async function syncCalendar(client, channelId = EVENT_CALENDAR_CHANNEL_ID) {
 // panel as the "Calendar sync" button, which runs syncCalendar.
 const commands = [];
 
-module.exports = { commands, syncCalendar, fetchEvents, buildEmbed, buildPayload, calendarSlots, THUMBNAIL_SIZE_MEDIUM_RESPONSIVE };
+module.exports = { commands, syncCalendar, fetchEvents, buildEmbed, buildPayload, plainDescription, calendarSlots, THUMBNAIL_SIZE_MEDIUM_RESPONSIVE };

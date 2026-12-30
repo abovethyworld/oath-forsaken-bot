@@ -838,7 +838,10 @@ event calendar (`src/community/event-calendar.js`, Google Calendar; the standing
 the new card style: a Components V2 container in house red carrying buildEmbed's words as
 text, the banner picture in a gallery at the foot, the View Calendar button inside the
 frame, and, when a thumbnail URL is configured, the calendar art as a Section thumbnail at
-the responsive size, Medium Responsive), polls (`src/community/polls.js`, rebuilt
+the responsive size, Medium Responsive). Google Calendar descriptions arrive as HTML and
+pass through the one plainDescription door, which turns paragraph and break tags into
+line breaks, strips every other tag, and decodes entities, so the post always reads as
+plain text (guard: test/event-calendar-description-tests.js), polls (`src/community/polls.js`, rebuilt
 Dec 30, 2026 at the owner's order after the first /poll's Dec 10, 2026 removal: /poll
 creates a draft that waits on a staff Post or Deny tap on its review post in
 Bot-Commands-Staff, one pending draft per member, a denial DMs the author; a live poll's
