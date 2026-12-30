@@ -81,8 +81,13 @@ as live must be live.
   window plus a small buffer (the whole wait capped at 60
   seconds) and retries once at this one shared door, which
   covers every caller - the reminder sweep, the hub's all-cards
-  Refresh chain, the boot pass, the WOM Sync panel. A second
-  failure reports failed as before; other errors never retry.
+  Refresh chain, the boot pass, the WOM Sync panel. The same
+  one retry covers the limit's silent form - the gateway sends
+  no member chunks and the fetch gives up with "Members didn't
+  arrive in time" (the shape the first in-window proof run hit
+  after the deploy; its own long wait was the window, so the
+  retry waits the short default). A second failure reports
+  failed as before; other errors never retry.
 - **WOM rate limiter** - `src/wom-limiter.js`: the one door every
   live Wise Old Man API request passes through. It enforces WOM's
   Oct 25, 2026 caps (keyless 20/min, 500/hour, 3,000/day; keyed

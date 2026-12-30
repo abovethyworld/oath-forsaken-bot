@@ -105,6 +105,46 @@ test('a non-rate-limit failure is never retried', async () => {
   assert.strictEqual(gc.getLastMembersFetchError(), 'boom');
 });
 
+test('retryWaitMs: the chunk timeout gets the default wait, plain errors get none', () => {
+  const { retryWaitMs, isMembersFetchTimeout } = freshCache();
+  // The shape the first in-window proof run actually hit
+  // (Dec 30, 2026): the gateway sent no chunks and discord.js
+  // gave up on the wait. No retry-after is carried - the long
+  // chunk wait was the window - so the default wait stands.
+  const timeout = new Error("Members didn't arrive in time.");
+  assert.strictEqual(isMembersFetchTimeout(timeout), true);
+  assert.strictEqual(retryWaitMs(timeout), 5500);
+  assert.strictEqual(isMembersFetchTimeout(new Error('boom')), false);
+  assert.strictEqual(retryWaitMs(new Error('boom')), null);
+  // A rate-limit shape still waits out its own window.
+  assert.strictEqual(retryWaitMs({ retry_after: 22 }), 22500);
+});
+
+test('a chunk timeout then success returns the list and records no failure', async () => {
+  const gc = freshCache();
+  const members = new Map([['u3', { id: 'u3' }]]);
+  let calls = 0;
+  const guild = guildWith(async () => {
+    calls += 1;
+    if (calls === 1) throw new Error("Members didn't arrive in time.");
+    return members;
+  });
+  const got = await gc.getMembers(guild);
+  assert.strictEqual(got, members, 'the retry lands the list');
+  assert.strictEqual(calls, 2, 'exactly one retry');
+  assert.strictEqual(gc.getLastMembersFetchError(), null, 'no failure recorded');
+});
+
+test('a persistent chunk timeout still reports failed, after exactly one retry', async () => {
+  const gc = freshCache();
+  let calls = 0;
+  const guild = guildWith(async () => { calls += 1; throw new Error("Members didn't arrive in time."); });
+  const got = await gc.getMembers(guild);
+  assert.strictEqual(got, null);
+  assert.strictEqual(calls, 2, 'the first try and the one retry, never a third');
+  assert.ok(/arrive in time/.test(gc.getLastMembersFetchError() || ''), 'the failure is recorded as before');
+});
+
 test('the strict door shares the same retry', async () => {
   const gc = freshCache();
   const members = new Map([['u2', { id: 'u2' }]]);
