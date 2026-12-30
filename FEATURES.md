@@ -838,7 +838,10 @@ event calendar (`src/community/event-calendar.js`, Google Calendar; the standing
 the new card style: a Components V2 container in house red carrying buildEmbed's words as
 text, the banner picture in a gallery at the foot, the View Calendar button inside the
 frame, and, when a thumbnail URL is configured, the calendar art as a Section thumbnail at
-the responsive size, Medium Responsive).
+the responsive size, Medium Responsive). Google Calendar descriptions arrive as HTML and
+pass through the one plainDescription door, which turns paragraph and break tags into
+line breaks, strips every other tag, and decodes entities, so the post always reads as
+plain text (guard: test/event-calendar-description-tests.js).
 
 ### 13. Website outputs
 The website reads a published contract, not the bot's data folder
