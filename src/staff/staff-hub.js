@@ -72,14 +72,17 @@
 // refresh, before the panel pass, in the settled panels' order.
 //
 // The wiring is shared, not copied (Dec 27, 2026 fold): the name
-// lookup, the one-at-a-time refresh chain, the staff-gated
-// Refresh button handler and the refreshed stamp live in
-// needs-attention.js, the module this card was built on, and the
-// hub builds its own from those doors; the panel record is read
-// through panel-store's recordFor door, the same read the Needs
-// Attention panel makes. What stands in this file is the hub's
-// own shape: the model, the rows, the header step and the
-// keeping rules.
+// lookup, the one-at-a-time refresh chain, the all-cards refresh
+// chain and the refreshed stamp live in needs-attention.js, the
+// module this card was built on, and the hub builds its own from
+// those doors; the panel record is read through panel-store's
+// recordFor door, the same read the Needs Attention panel makes.
+// The Refresh button handler is the hub's own (Dec 30, 2026:
+// the button refreshes every staff card, so its answer line is
+// the chain's count, not the shared handler's one line; the
+// staff gate's shape is the shared one). What stands in this
+// file is the hub's own shape: the model, the rows, the header
+// step and the keeping rules.
 const {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -99,7 +102,7 @@ const store = require('../store');
 const { postOrEdit, recordFor } = require('../panel-store');
 const layouts = require('../layouts');
 const { pinMessage } = require('../pin-door');
-const { DAY_MS, messageHasPicture, deleteThreadNotification } = require('../utils');
+const { DAY_MS, isStaff, messageHasPicture, deleteThreadNotification } = require('../utils');
 const { fetchCard } = require('../cards/showoff');
 const { alertHealth } = require('../bot-health');
 const na = require('./needs-attention');
@@ -145,9 +148,17 @@ const TEXT = {
   bounty: 'Bounty Controls',
   bountyReady: 'Post And Run Bounties',
   staffOnly: 'That button is for staff only.',
-  refreshed: 'Staff Hub is up to date.',
-  refreshFailed: 'Could not refresh the card right now. Try again in a bit.',
+  refreshedAll: (total) => `Refreshed all ${total} staff cards.`,
+  refreshedSome: (doneCount, total, failedNames) => `Refreshed ${doneCount} of ${total} staff cards. ${joinNames(failedNames)} failed, ${failedNames.length === 1 ? 'it is' : 'they are'} logged.`,
+  refreshFailed: 'Could not refresh the cards right now. Try again in a bit.',
 };
+
+// One name, two names, a list: "Reminders", "Reminders and Gone
+// Quiet", "Reminders, Gone Quiet and WOM Sync".
+function joinNames(names) {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
 
 function isObj(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -818,6 +829,71 @@ async function doRefresh(client, { files = na.FILES, now = Date.now(), loadRows 
 // built from the same wiring the Needs Attention panel uses.
 const refresh = na.serializeRefresh(doRefresh);
 
+// ---- Refresh all -----------------------------------------------------------
+// The Refresh button refreshes EVERY staff card (Dec 30, 2026,
+// the owner's order: "When I click refresh it should refresh all
+// the staff cards"). One tap runs each standing staff panel's own
+// refresh door, one at a time in the settled panels' order (the
+// hub first, then its surfaces in QUEUE_ORDER), through the
+// shared all-cards chain in needs-attention. No render path is
+// copied: every step is the door the panel already refreshes
+// through (the same doors the layout store's watcher registers),
+// so each panel keeps its own keeping rules and the layout store
+// applies exactly as it does on any other refresh. Reminders and
+// Gone Quiet share the reminder sweep, the one door both cards
+// refresh through, so the sweep is one step naming both cards.
+// RSN Lookup is not in the set: it is a lookup thread, not a
+// standing card (its own refresh door is ensureLookupThread,
+// registered with the layout watcher like the rest).
+// A step that fails never stops the chain: the failure is logged
+// to Bot-Health through alertHealth (no ping) and the tapper's
+// answer names the card. The 30-minute job and the boot step are
+// unchanged: they enter through refresh above and refresh the
+// hub alone.
+function refreshAllSteps(client, guild) {
+  const recruit = require('../applications/recruit');
+  const ccChecklist = require('../cc-checklist');
+  const reminderPanel = require('../reminders/reminder-panel');
+  const womSync = require('../wom-sync/wom-sync-alerts');
+  const modmail = require('../conversations/modmail');
+  return [
+    { names: ['Staff Hub'], key: 'staff-hub', run: () => refresh(client) },
+    { names: ['Applications'], key: 'applications', run: () => recruit.repostApplicationPanel(guild) },
+    { names: ['CC Rank Checklist'], key: 'cc-checklist', run: () => ccChecklist.refreshChecklist(guild) },
+    { names: ['Reminders', 'Gone Quiet'], key: 'reminders', run: () => reminderPanel.sweepReminders(client) },
+    { names: ['WOM Sync'], key: 'wom-sync', run: () => womSync.refreshPanel(client) },
+    { names: ['Modmail'], key: 'modmail', run: () => modmail.refreshModmailPanel(client) },
+    { names: ['Mod And Notes'], key: 'modnotes', run: () => modnotesDashboard.refreshDashboard(client) },
+    { names: ['Staff Controls'], key: 'staff-controls', run: () => staffControls.refresh(guild) },
+    { names: ['Bounty Controls'], key: 'bounty-controls', run: () => bountyControls.refresh(guild) },
+  ];
+}
+
+async function runRefreshAll(client) {
+  const guild = client && client.guilds && client.guilds.cache.get(config.guildId);
+  if (!guild) return null;
+  return na.runRefreshChain(refreshAllSteps(client, guild), {
+    onFailure: async ({ step, names, error }) => {
+      const label = joinNames(names);
+      console.error(`${TAG} refresh all: ${label} failed:`, error ? error.message : 'the panel refresh came back false');
+      await alertHealth(client, `hub-refresh:${step.key || 'unknown'}`,
+        `Staff Hub Refresh: the ${label} card${names.length > 1 ? 's' : ''} did not refresh. The rest of the staff cards carried on.`).catch(() => {});
+    },
+  });
+}
+
+// The chain runs one at a time through the same shared door as
+// the hub's own refresh, so two taps can never run two chains at
+// once.
+const refreshAll = na.serializeRefresh(runRefreshAll);
+
+// The tapper's answer, in plain words: every card, or the count
+// with the failed ones named.
+function refreshAllLine({ total, done, failed }) {
+  if (!failed.length) return TEXT.refreshedAll(total);
+  return TEXT.refreshedSome(done.length, total, failed);
+}
+
 // The armed refresh, mirroring the Reminders panel's
 // armPanelRefresh: index.js arms it once at startup with the
 // live client; every write to a feeding store then pokes a
@@ -905,9 +981,19 @@ function armHubRefresh(client, opts = {}) {
   }
 }
 
-// The Refresh button: the shared staff-gated handler from
-// needs-attention, built from this panel's refresh and its words.
-const handleStaffHubButton = na.refreshButtonHandler(refresh, TEXT);
+// The Refresh button: the staff gate in the shared handler's
+// shape (a non-staff tap refused ephemerally, a staff tap
+// deferred privately), but the tap runs the all-cards chain and
+// answers with its count.
+async function handleStaffHubButton(interaction) {
+  if (!isStaff(interaction)) {
+    await interaction.reply({ content: TEXT.staffOnly, ephemeral: true });
+    return;
+  }
+  await interaction.deferReply({ ephemeral: true });
+  const result = await refreshAll(interaction.client);
+  await interaction.editReply(result ? refreshAllLine(result) : TEXT.refreshFailed);
+}
 
 module.exports = {
   PANEL_KEY,
@@ -932,6 +1018,9 @@ module.exports = {
   renderFallback,
   messageHasPicture,
   refresh,
+  refreshAll,
+  refreshAllSteps,
+  refreshAllLine,
   handleStaffHubButton,
   armHubRefresh,
   pokeHubRefresh,

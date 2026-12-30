@@ -536,7 +536,14 @@ card reading every queue, including the Needs Attention math in
 the name lookup, the refresh chain, the Refresh button handler,
 and the refreshed stamp live there once, and the hub and the
 retired panel each build their own from those doors (the hub
-wiring fold, Dec 27, 2026)). The hub post stands in
+wiring fold, Dec 27, 2026)). Since Dec 30, 2026 the hub's
+Refresh button refreshes every staff card: one tap runs each
+panel's own refresh door one at a time in the settled order
+through the all-cards chain (`runRefreshChain` in
+needs-attention; Reminders and Gone Quiet ride the one reminder
+sweep), and the answer line counts the cards and names any that
+failed (a failure also lands in Bot-Health, no ping); the
+30-minute job still refreshes the hub alone. The hub post stands in
 Discord's new card style (Components V2): the card picture in a
 red container, the nine queue surfaces' links out front, three
 to a row and each labelled as its card row (Applications, CC Rank

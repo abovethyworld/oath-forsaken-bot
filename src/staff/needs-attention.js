@@ -726,6 +726,42 @@ function serializeRefresh(doRefreshFn) {
 
 const refresh = serializeRefresh(doRefresh);
 
+// The all-cards refresh chain (Dec 30, 2026, the owner's order:
+// the Staff Hub's Refresh button refreshes every staff card, not
+// just the hub). Runs a list of panels' own refresh doors one at
+// a time, in the order given, and reports the outcome per card.
+// A step is { names, run }: names is every card the step's door
+// refreshes (most doors refresh one card; the reminder sweep
+// refreshes two, Reminders and Gone Quiet, in the one pass), and
+// run is the door itself, resolving true when its cards stand
+// refreshed (a door whose own keeping check decides nothing
+// changed resolves true: the card counts as checked). A step
+// that throws or resolves false names its cards failed, and the
+// chain carries on to the next step regardless; onFailure hears
+// about each failed step once, with the error when there is one,
+// and a failure inside onFailure never reaches the chain.
+// Returns { total, done, failed } with card names in chain order.
+async function runRefreshChain(steps, { onFailure = null } = {}) {
+  const done = [];
+  const failed = [];
+  let total = 0;
+  for (const step of steps || []) {
+    const names = Array.isArray(step.names) && step.names.length
+      ? step.names
+      : [step.name].filter(Boolean);
+    total += names.length;
+    let ok = false;
+    let err = null;
+    try { ok = !!(await step.run()); } catch (e) { err = e; }
+    if (ok) { done.push(...names); continue; }
+    failed.push(...names);
+    if (typeof onFailure === 'function') {
+      try { await onFailure({ step, names, error: err }); } catch { /* the chain carries on */ }
+    }
+  }
+  return { total, done, failed };
+}
+
 // ---- Button --------------------------------------------------------------
 // The staff-gated Refresh button both panels carry: a non-staff tap
 // is refused ephemerally, a staff tap defers privately and answers
@@ -770,5 +806,6 @@ module.exports = {
   nameLookup,
   etStamp,
   serializeRefresh,
+  runRefreshChain,
   refreshButtonHandler,
 };

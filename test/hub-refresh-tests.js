@@ -6,7 +6,12 @@
 // the unchanged-post guard (a poke whose counts match the last
 // render makes no edit; a moved count edits; a plain refresh
 // always renders), and the hub's count basis (Reminders and Gone Quiet
-// count the cards' visible view - handled names are out).
+// count the cards' visible view - handled names are out). The last
+// groups cover the Refresh button's all-cards chain (Dec 30, 2026):
+// the shared chain door in needs-attention (order, failure
+// isolation, honest counts) and the button path itself, with every
+// panel's refresh door stubbed at its module so the recorders
+// stand where the real doors stand.
 // The waits after a poke poll on a deadline instead of sleeping a
 // fixed span: the debounce is 1.5s, and a loaded machine can land
 // its timers seconds late (the VM running this suite showed bare
@@ -253,6 +258,138 @@ async function runTests() {
     await waitFor(() => sent.length + edits.length > beforeCount, 15000);
     assert.ok(sent.length + edits.length > beforeCount, 'the poke re-rendered the hub post');
     ok('time-driven check: a crossed stage or mark pokes the same guarded refresh; quiet minutes poke nothing');
+  }
+
+  // ---- 7. the all-cards chain -----------------------------------------------------
+  {
+    const calls = [];
+    const failures = [];
+    const steps = [
+      { names: ['One'], run: async () => { calls.push('One'); return true; } },
+      { names: ['Two', 'Three'], run: async () => { calls.push('TwoThree'); return true; } },
+      { names: ['Four'], run: async () => { calls.push('Four'); throw new Error('boom'); } },
+      { names: ['Five'], run: async () => { calls.push('Five'); return false; } },
+      { names: ['Six'], run: async () => { calls.push('Six'); return true; } },
+    ];
+    const res = await na.runRefreshChain(steps, {
+      onFailure: async ({ names, error }) => { failures.push({ names, error: error ? error.message : null }); },
+    });
+    assert.deepStrictEqual(calls, ['One', 'TwoThree', 'Four', 'Five', 'Six'],
+      'every door runs, in order, even after a throw and a false');
+    assert.deepStrictEqual(res, { total: 6, done: ['One', 'Two', 'Three', 'Six'], failed: ['Four', 'Five'] },
+      'a two-card step counts both cards; a throw and a false both count as failed');
+    assert.deepStrictEqual(failures, [{ names: ['Four'], error: 'boom' }, { names: ['Five'], error: null }],
+      'onFailure hears about each failed step once, with the error when there is one');
+    assert.strictEqual(hub.refreshAllLine({ total: 10, done: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'], failed: [] }),
+      'Refreshed all 10 staff cards.');
+    assert.strictEqual(hub.refreshAllLine({ total: 10, done: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'], failed: ['Reminders'] }),
+      'Refreshed 9 of 10 staff cards. Reminders failed, it is logged.');
+    ok('all-cards chain: doors run in order, one failure never stops the chain, the answer line counts honestly');
+  }
+
+  // ---- 8 + 9. the Refresh button runs every staff card -----------------------------
+  {
+    const { Collection } = require('discord.js');
+    const recruit = require('../src/applications/recruit');
+    const ccChecklist = require('../src/cc-checklist');
+    const reminderPanel = require('../src/reminders/reminder-panel');
+    const womSync = require('../src/wom-sync/wom-sync-alerts');
+    const modmail = require('../src/conversations/modmail');
+    const modnotes = require('../src/staff/modnotes-dashboard');
+    const controls = require('../src/staff/staff-controls');
+    const bounty = require('../src/staff/bounty-controls');
+
+    function interaction({ staff, client }) {
+      const STAFF_ROLE = config.roles.staff[0];
+      const it = {
+        customId: 'hub:refresh',
+        member: {
+          roles: { cache: new Collection(staff ? [[STAFF_ROLE, { id: STAFF_ROLE }]] : []) },
+          permissions: { has: () => false },
+        },
+        client,
+        replies: [], deferred: [], edits: [],
+        reply: async (p) => { it.replies.push(p); },
+        deferReply: async (p) => { it.deferred.push(p); },
+        editReply: async (p) => { it.edits.push(p); },
+      };
+      return it;
+    }
+
+    // Patch each panel's own refresh door with a recorder. The
+    // hub's steps read the doors off their modules as they run,
+    // so the recorders stand exactly where the real doors stand.
+    function stubDoors(behaviour, onFirst) {
+      const order = [];
+      const saved = [];
+      const patch = (mod, fn, name) => {
+        saved.push([mod, fn, mod[fn]]);
+        mod[fn] = async () => {
+          order.push(name);
+          if (onFirst && order.length === 1) onFirst();
+          const b = behaviour[name];
+          if (b === 'throw') throw new Error(`${name} boom`);
+          return b !== 'false';
+        };
+      };
+      patch(recruit, 'repostApplicationPanel', 'Applications');
+      patch(ccChecklist, 'refreshChecklist', 'CC Rank Checklist');
+      patch(reminderPanel, 'sweepReminders', 'Reminders');
+      patch(womSync, 'refreshPanel', 'WOM Sync');
+      patch(modmail, 'refreshModmailPanel', 'Modmail');
+      patch(modnotes, 'refreshDashboard', 'Mod And Notes');
+      patch(controls, 'refresh', 'Staff Controls');
+      patch(bounty, 'refresh', 'Bounty Controls');
+      return { order, restore: () => { for (const [m, f, v] of saved) m[f] = v; } };
+    }
+
+    // The steps stand in the settled order, hub first.
+    {
+      const { client } = fakeHub();
+      const guild = client.guilds.cache.get(GUILD);
+      assert.deepStrictEqual(hub.refreshAllSteps(client, guild).flatMap((s) => s.names), [
+        'Staff Hub', 'Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet',
+        'WOM Sync', 'Modmail', 'Mod And Notes', 'Staff Controls', 'Bounty Controls',
+      ], 'the chain names all ten cards in the settled order');
+    }
+
+    // Every door answers: the tap refreshes all ten cards.
+    {
+      const { client, sent } = fakeHub();
+      let sentAtFirstDoor = null;
+      const { order, restore } = stubDoors({}, () => { sentAtFirstDoor = sent.length; });
+      try {
+        const staffer = interaction({ staff: true, client });
+        await hub.handleStaffHubButton(staffer);
+        assert.deepStrictEqual(order, [
+          'Applications', 'CC Rank Checklist', 'Reminders', 'WOM Sync',
+          'Modmail', 'Mod And Notes', 'Staff Controls', 'Bounty Controls',
+        ], 'every panel door ran, in the settled order');
+        assert.ok(sentAtFirstDoor >= 1, 'the hub itself refreshed before the first panel door ran');
+        assert.deepStrictEqual(staffer.edits, ['Refreshed all 10 staff cards.'],
+          'the answer names the whole set when every card refreshed');
+      } finally { restore(); }
+    }
+
+    // Two failures: the chain carries on and the answer names them.
+    {
+      const { client } = fakeHub();
+      const { order, restore } = stubDoors({ Reminders: 'false', 'WOM Sync': 'throw' });
+      try {
+        const staffer = interaction({ staff: true, client });
+        await hub.handleStaffHubButton(staffer);
+        assert.deepStrictEqual(order.slice(-2), ['Staff Controls', 'Bounty Controls'],
+          'the doors after the failures still ran');
+        assert.deepStrictEqual(staffer.edits, ['Refreshed 7 of 10 staff cards. Reminders, Gone Quiet and WOM Sync failed, they are logged.'],
+          'the sweep names both its cards failed; the count is honest');
+        const outsider = interaction({ staff: false, client });
+        const ranBefore = order.length;
+        await hub.handleStaffHubButton(outsider);
+        assert.deepStrictEqual(outsider.replies, [{ content: hub.TEXT.staffOnly, ephemeral: true }]);
+        assert.strictEqual(order.length, ranBefore, 'a non-staff tap runs no door at all');
+      } finally { restore(); }
+    }
+    ok('refresh button: one tap refreshes all ten staff cards in order; failures are named, counted, and never stop the chain; the staff gate is unchanged');
   }
 
   fs.rmSync(tmp, { recursive: true, force: true });
