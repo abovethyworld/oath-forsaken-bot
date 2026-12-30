@@ -26,6 +26,17 @@ let lastMembersFetchError = null; // message of the most recent failed fetch
 // capped) and the fetch runs ONCE more. A second failure is a
 // failure, reported as before; there is no third try, and an
 // error that is not rate-limit-shaped is never retried.
+//
+// The second shape (Dec 30, 2026, the reconcile pass the owner's
+// hard-way proof ordered): the same boot-window limit also
+// answers with silence - the gateway sends no member chunks at
+// all and discord.js gives up on the wait with "Members didn't
+// arrive in time." That error carries no retry-after (the chunk
+// wait itself was the window), and the first in-window proof run
+// on the rate-limit retry alone hit exactly it and posted the
+// note again. It is the same transient class at the same door:
+// retryWaitMs below gives it the default wait and the same one
+// retry.
 const MAX_RATE_LIMIT_WAIT_MS = 60 * 1000; // the cap on the whole wait
 const RATE_LIMIT_BUFFER_MS = 500; // added past the stated window
 const DEFAULT_RATE_LIMIT_WAIT_MS = 5 * 1000; // a 429 carrying no window
@@ -70,6 +81,29 @@ function rateLimitWaitMs(err) {
   return Math.min(Math.max(waitMs, 0) + RATE_LIMIT_BUFFER_MS, MAX_RATE_LIMIT_WAIT_MS);
 }
 
+// The chunk-timeout shape: discord.js's member fetch gave up
+// waiting for the gateway's member chunks ("Members didn't
+// arrive in time."). In the boot window this is the rate
+// limit's silent form; outside it, a genuinely stalled gateway
+// - either way a single retry after a short wait is the same
+// medicine, and a second timeout reports failed as before.
+function isMembersFetchTimeout(err) {
+  return !!err && typeof err.message === 'string' && /didn'?t arrive in time/i.test(err.message);
+}
+
+// The one retry decision startMembersFetch makes: how long to
+// wait before the one retry, or null for no retry. A
+// rate-limit-shaped error waits out its own window
+// (rateLimitWaitMs); the chunk timeout waits the default (its
+// own long wait already ran); anything else is never retried.
+// Pure: the tests drive this directly.
+function retryWaitMs(err) {
+  const waitMs = rateLimitWaitMs(err);
+  if (waitMs !== null) return waitMs;
+  if (isMembersFetchTimeout(err)) return DEFAULT_RATE_LIMIT_WAIT_MS + RATE_LIMIT_BUFFER_MS;
+  return null;
+}
+
 // One live fetch, shared by concurrent callers. Resolves to the
 // fresh member collection, or null when the fetch failed - the
 // stale-cache decision belongs to the caller (see getMembers).
@@ -82,11 +116,12 @@ function startMembersFetch(guild) {
       try {
         let { value: members, error } = await safeFetchResult(guild.members.fetch(), 'guild members fetch');
         if (!members && error) {
-          const waitMs = rateLimitWaitMs(error);
+          const waitMs = retryWaitMs(error);
           if (waitMs !== null) {
-            console.warn(`[guild-cache] member fetch rate limited; waiting ${waitMs >= 1000 ? `${Math.round(waitMs / 1000)}s` : `${waitMs}ms`} and retrying once`);
+            const shape = rateLimitWaitMs(error) !== null ? 'rate limited' : 'timed out waiting for member chunks';
+            console.warn(`[guild-cache] member fetch ${shape}; waiting ${waitMs >= 1000 ? `${Math.round(waitMs / 1000)}s` : `${waitMs}ms`} and retrying once`);
             await sleep(waitMs);
-            ({ value: members, error } = await safeFetchResult(guild.members.fetch(), 'guild members fetch (rate-limit retry)'));
+            ({ value: members, error } = await safeFetchResult(guild.members.fetch(), 'guild members fetch (boot-window retry)'));
           }
         }
         if (members) {
@@ -164,4 +199,4 @@ function invalidateCache() {
   membersFetch = null;
 }
 
-module.exports = { getMembers, getMembersStrict, getLastMembersFetchError, getChannels, invalidateCache, CACHE_TTL_MS, rateLimitWaitMs, MAX_RATE_LIMIT_WAIT_MS };
+module.exports = { getMembers, getMembersStrict, getLastMembersFetchError, getChannels, invalidateCache, CACHE_TTL_MS, rateLimitWaitMs, retryWaitMs, isMembersFetchTimeout, MAX_RATE_LIMIT_WAIT_MS };
