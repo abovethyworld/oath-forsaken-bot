@@ -11,6 +11,61 @@ let channelsCache = { data: null, at: 0, guildId: null };
 let membersFetch = null; // in-flight member fetch, shared by concurrent callers
 let lastMembersFetchError = null; // message of the most recent failed fetch
 
+// ---- The rate-limit retry (Dec 30, 2026, the owner's "fix
+// everything" order) --------------------------------------------------
+// The full member list fetch is a gateway request, and Discord
+// rate-limits it hard in the minutes after a container restart
+// (the journal shows retry-after windows of roughly 3-26 seconds
+// at boot). Every caller of this door - the reminder sweep, the
+// Staff Hub's all-cards Refresh chain, the boot pass, the WOM
+// Sync panel - failed the same way in that window, and the hub
+// chain posted a Bot-Health failure note for cards that were not
+// broken. The retry sits HERE, at the one shared fetch, so every
+// caller gets it: a rate-limit-shaped failure waits out the
+// window the error carries (plus a small buffer, the whole wait
+// capped) and the fetch runs ONCE more. A second failure is a
+// failure, reported as before; there is no third try, and an
+// error that is not rate-limit-shaped is never retried.
+const MAX_RATE_LIMIT_WAIT_MS = 60 * 1000; // the cap on the whole wait
+const RATE_LIMIT_BUFFER_MS = 500; // added past the stated window
+const DEFAULT_RATE_LIMIT_WAIT_MS = 5 * 1000; // a 429 carrying no window
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// How long to wait before the one retry, or null when the error
+// is not rate-limit-shaped. Rate-limit-shaped means: an HTTP 429
+// (status or code), a carried retry-after (retry_after in
+// seconds, the gateway's field; retryAfter read as seconds under
+// 1000 and as milliseconds at or above it), or a message that
+// names a rate limit or a retry-after (with the seconds read out
+// of the message when it states them). Pure: the tests drive
+// this directly.
+function rateLimitWaitMs(err) {
+  if (!err) return null;
+  let shaped = false;
+  let waitMs = null;
+  const status = Number.isFinite(err.status) ? err.status : err.code;
+  if (status === 429) shaped = true;
+  if (Number.isFinite(err.retry_after) && err.retry_after >= 0) {
+    shaped = true;
+    waitMs = err.retry_after * 1000; // the gateway's field is seconds
+  } else if (Number.isFinite(err.retryAfter) && err.retryAfter >= 0) {
+    shaped = true;
+    waitMs = err.retryAfter >= 1000 ? err.retryAfter : err.retryAfter * 1000;
+  }
+  const message = typeof err.message === 'string' ? err.message : '';
+  if (/rate.?limit|retry.?after|too many requests/i.test(message)) {
+    shaped = true;
+    if (waitMs === null) {
+      const m = /retry[ _-]?after\D{0,12}(\d+(?:\.\d+)?)/i.exec(message);
+      if (m) waitMs = Number(m[1]) * 1000;
+    }
+  }
+  if (!shaped) return null;
+  if (waitMs === null) waitMs = DEFAULT_RATE_LIMIT_WAIT_MS;
+  return Math.min(Math.max(waitMs, 0) + RATE_LIMIT_BUFFER_MS, MAX_RATE_LIMIT_WAIT_MS);
+}
+
 // One live fetch, shared by concurrent callers. Resolves to the
 // fresh member collection, or null when the fetch failed - the
 // stale-cache decision belongs to the caller (see getMembers).
@@ -21,7 +76,15 @@ function startMembersFetch(guild) {
   if (!membersFetch) {
     membersFetch = (async () => {
       try {
-        const { value: members, error } = await safeFetchResult(guild.members.fetch(), 'guild members fetch');
+        let { value: members, error } = await safeFetchResult(guild.members.fetch(), 'guild members fetch');
+        if (!members && error) {
+          const waitMs = rateLimitWaitMs(error);
+          if (waitMs !== null) {
+            console.warn(`[guild-cache] member fetch rate limited; waiting ${waitMs >= 1000 ? `${Math.round(waitMs / 1000)}s` : `${waitMs}ms`} and retrying once`);
+            await sleep(waitMs);
+            ({ value: members, error } = await safeFetchResult(guild.members.fetch(), 'guild members fetch (rate-limit retry)'));
+          }
+        }
         if (members) {
           membersCache = { data: members, at: Date.now(), guildId: guild.id };
           lastMembersFetchError = null;
@@ -97,4 +160,4 @@ function invalidateCache() {
   membersFetch = null;
 }
 
-module.exports = { getMembers, getMembersStrict, getLastMembersFetchError, getChannels, invalidateCache, CACHE_TTL_MS };
+module.exports = { getMembers, getMembersStrict, getLastMembersFetchError, getChannels, invalidateCache, CACHE_TTL_MS, rateLimitWaitMs, MAX_RATE_LIMIT_WAIT_MS };

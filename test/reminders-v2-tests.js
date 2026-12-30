@@ -70,13 +70,14 @@ test('reminders card payload: picture in the gallery slot, divider, the same nam
   assert.strictEqual(c.components[1].type, 14, 'a divider under the picture');
   assert.deepStrictEqual(rowButtons(c), expectedButtons(ROWS, 0, 'reminders'), 'every button stands, in order');
   const labels = rowButtons(c).map((b) => b[1]);
-  assert.deepStrictEqual(labels, ['Alex', 'Blair', 'Casey', 'Start Modmail — Alex', 'Start Modmail — Blair', 'Start Modmail — Casey'],
-    'the named contact row stands first, the named Start Modmail row under it in the same person order');
+  assert.deepStrictEqual(labels, ['Alex', 'Blair', 'Casey', 'Start Modmail — Alex', 'Start Modmail — Blair', 'Start Modmail — Casey', 'Extend Guest — Casey'],
+    'the named contact row stands first, the named Start Modmail row under it in the same person order, then the guest\'s Extend Guest (Dec 30, 2026)');
   const ids = rowButtons(c).map((b) => b[0]);
   assert.deepStrictEqual(ids, [
     'remind:contact:na:111', 'remind:contact:na:222', 'remind:contact:guest:333',
     'remind:modmail:na:111', 'remind:modmail:na:222', 'remind:modmail:guest:333',
-  ], 'the contact ids are unchanged; each person gains their modmail id in the same position');
+    'remind:extend:guest:333',
+  ], 'the contact ids are unchanged; each person gains their modmail id in the same position, and the guest gains the extend id');
 });
 
 test('gone quiet card payload: its own picture name, its own named button', () => {

@@ -539,6 +539,25 @@ module.exports = {
     saveJson(MEMBERSHIP_FILE, data);
     noteMembershipChange(guildId, userId);
   },
+  // The guest extension deadline (Dec 30, 2026, the new clan
+  // rules): one field merged into the record that already stands -
+  // the standing, the approval timestamp and the via are the
+  // record's own and are never restamped here, because the guest
+  // stage math runs off `at`. A finite untilMs sets
+  // `guestExtendedUntil`; anything else clears it. A person with
+  // no record gets none: the write answers false and changes
+  // nothing. The reminder panel's Extend Guest door is the one
+  // caller; the engine reads the field back on its next pass.
+  setMembershipGuestExtension(guildId, userId, untilMs) {
+    const data = loadJson(MEMBERSHIP_FILE);
+    const rec = data[guildId] && typeof data[guildId] === 'object' ? data[guildId][userId] : null;
+    if (!rec || typeof rec !== 'object') return false;
+    if (Number.isFinite(untilMs)) rec.guestExtendedUntil = untilMs;
+    else delete rec.guestExtendedUntil;
+    saveJson(MEMBERSHIP_FILE, data);
+    noteMembershipChange(guildId, userId);
+    return true;
+  },
   // The Website controls panel's hand fix: drop one member's
   // record entirely. Only ever run by a staff tap; nothing calls
   // this automatically. Other members and guilds are untouched.

@@ -160,6 +160,24 @@
 // mail being open" - the confirm's already-open line is the
 // whole answer on that path).
 //
+// Extend Guest buttons (Dec 30, 2026, the owner's "fix
+// everything" order, and his ruling the same morning that Gamma
+// gets the extension): the new clan rules let a guest who says
+// they will be busy have up to 30 more days, and the engine has
+// read the deadline off the record since the rules landed - but
+// no staff surface could set it. Each guest row on the Reminders
+// card now carries a third per-person button under the Start
+// Modmail row, "Extend Guest — <name>", grey, owner-gated like
+// this panel's own Mark contacted button. One tap, no form: the
+// tap sets the record's guestExtendedUntil to the guest's
+// current deadline plus 30 days (the day 30 date when no
+// extension runs, the standing deadline when one does, so a
+// second tap stacks), written through the store's membership
+// door, and a normal sweep re-renders the card. The engine does
+// the rest on its own: the day 30 reach-out holds while the
+// extension runs and the extension check-in stages three days
+// before the new deadline.
+//
 // Ping post clearing (Dec 25, 2026, owner report "Does not delete
 // message when I remove one off"): a grouped ping post is a
 // worklist for one announcement, and it now lives only as long as
@@ -290,7 +308,7 @@ const HEADER_ART = {
 };
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
 const HOUSE_RED = 0xA31621; // the hub's frame red (card-style run, Surface 1)
-const STYLE_VERSION = 18; // in the panel signature: a restyle re-renders once (18: the new clan rules' stages - guest Day 14 / Day 30, the joiner Day 5 reach-out, the guest extension check-in and the member 90-day reach-out, Dec 30, 2026; 17: the Start Modmail buttons carry their person's name, Dec 27, 2026; 16: the Start Modmail button row under each card's named buttons, Dec 27, 2026; 15: the hub cards renderer restyle, Dec 27, 2026; 14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
+const STYLE_VERSION = 19; // in the panel signature: a restyle re-renders once (19: the Extend Guest button row under each guest's Start Modmail button, Dec 30, 2026; 18: the new clan rules' stages - guest Day 14 / Day 30, the joiner Day 5 reach-out, the guest extension check-in and the member 90-day reach-out, Dec 30, 2026; 17: the Start Modmail buttons carry their person's name, Dec 27, 2026; 16: the Start Modmail button row under each card's named buttons, Dec 27, 2026; 15: the hub cards renderer restyle, Dec 27, 2026; 14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const PER_PAGE = 5; // the CC Rank Checklist panel's page size
 const NOT_APPLIED_STAGES = [1, 3, 5, 7];
@@ -305,6 +323,9 @@ const GUEST_REACH_OUT_STAGE = 30;
 const MEMBER_REACH_STAGES = [90];
 const MEMBER_REACH_DAYS = 90;
 const EXT_CHECKIN_LEAD_DAYS = 3;
+// How many days one Extend Guest tap adds (Dec 30, 2026): the
+// rules' "up to 30 more days", granted whole per tap.
+const EXTENSION_DAYS = 30;
 // The stage list per reminder kind, the one map the ping memory
 // and the sweep's sent-marking read.
 const STAGES_BY_KIND = {
@@ -347,8 +368,10 @@ const TEXT = {
   contactedNote: (at) => ` · contacted <t:${Math.floor(at / 1000)}:R>`,
   contactButtonLabel: 'Mark Contacted',
   modmailButtonLabel: 'Start Modmail',
+  extendButtonLabel: 'Extend Guest',
   ownerOnly: 'These reminder buttons are for the clan owner only.',
   marked: (name) => `Marked ${name} as contacted.`,
+  extended: (name, until) => `Extended ${name} as a guest until ${until}.`,
   gone: 'They are not on the reminders list anymore. Nothing was recorded.',
 };
 
@@ -832,6 +855,10 @@ function modmailButtonId(kind, userId) {
   return `remind:modmail:${kind}:${userId}`;
 }
 
+function extendButtonId(userId) {
+  return `remind:extend:guest:${userId}`;
+}
+
 // One button per person, in the order given ([{ kind, userId,
 // name }]), packed five to a row up to Discord's cap. The button
 // is NAMED: the person's name is the label (Dec 24, 2026, owner
@@ -895,6 +922,63 @@ function buildModmailRows(people) {
     rows.push(row);
   }
   return rows;
+}
+
+// One Extend Guest button's label: the words plus the person's
+// name, the Start Modmail label shape ("Extend Guest — Gamma"),
+// inside Discord's 80-character label limit; a long name leads,
+// trimmed so both stand. A person with no name on their row
+// falls back to the plain words. Pure.
+function extendButtonLabel(name) {
+  if (!name) return TEXT.extendButtonLabel;
+  const n = String(name);
+  const lead = `${TEXT.extendButtonLabel} — ${n}`;
+  if (lead.length <= 80) return lead;
+  const suffix = ` — ${TEXT.extendButtonLabel}`;
+  return `${n.slice(0, 80 - suffix.length)}${suffix}`;
+}
+
+// The Extend Guest row (Dec 30, 2026): one button per GUEST on
+// the page, in the page's person order, under the Start Modmail
+// row. Only guest rows are handed in (the caller filters): the
+// extension is a guest rule, and no other kind carries the
+// button. Grey, the same packing as the rows above it. Pure.
+function buildExtendRows(people) {
+  const rows = [];
+  const list = (people || []).slice(0, MAX_CONTACT_BUTTONS);
+  for (let i = 0; i < list.length; i += 5) {
+    const row = new ActionRowBuilder();
+    for (const p of list.slice(i, i + 5)) {
+      row.addComponents(new ButtonBuilder()
+        .setCustomId(extendButtonId(p.userId))
+        .setLabel(extendButtonLabel(p.name))
+        .setStyle(ButtonStyle.Secondary));
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+// A guest row's current deadline in the engine's own day math:
+// the standing extension deadline when one runs, else the day
+// 30 date (the approval timestamp plus GUEST_REACH_OUT_STAGE
+// days - the same boundary stageFor crosses). Null when the row
+// carries neither. Pure.
+function guestDeadlineFor(row) {
+  if (!row) return null;
+  if (Number.isFinite(row.extendedUntil)) return row.extendedUntil;
+  if (Number.isFinite(row.since)) return row.since + GUEST_REACH_OUT_STAGE * DAY_MS;
+  return null;
+}
+
+// The deadline one Extend Guest tap sets: the current deadline
+// plus EXTENSION_DAYS, so a tap on a guest already extended
+// stacks on the standing deadline instead of restarting from
+// the day 30 date. Null when the row has no deadline to extend.
+// Pure.
+function extendedDeadlineFor(row) {
+  const base = guestDeadlineFor(row);
+  return base === null ? null : base + EXTENSION_DAYS * DAY_MS;
 }
 
 // Stages newly crossed since the last sweep, per tracked person.
@@ -1551,7 +1635,8 @@ function panelPage(rows, page) {
 // split): a NAMED button per entry on the page (the person's name
 // is the label; the tap runs their Mark contacted), the Start
 // Modmail row under it in the same person order (Dec 27, 2026),
-// plus - when the card's list runs past one page - the
+// the Extend Guest row under that for the page's guests (Dec 30,
+// 2026), plus - when the card's list runs past one page - the
 // checklist's Prev / Next row, each end disabled on its own page.
 // The page buttons carry the card's view name ('reminders' or
 // 'gq'), so a turn moves only that card's stored page. Pure:
@@ -1560,7 +1645,10 @@ function buildPanelRows(rows, page, view = 'reminders') {
   const pg = panelPage(rows, page);
   const entries = [...pg.notApplied, ...pg.guests, ...pg.guestExt, ...pg.memberReach, ...pg.goneQuiet]
     .map((e) => ({ kind: e.kind, userId: e.userId, name: buttonNameOf(e.row) }));
-  const out = [...buildContactRows(entries), ...buildModmailRows(entries)];
+  // The Extend Guest row (Dec 30, 2026): the page's guests only,
+  // in the page's person order, under the Start Modmail row.
+  const guestEntries = pg.guests.map((e) => ({ userId: e.userId, name: buttonNameOf(e.row) }));
+  const out = [...buildContactRows(entries), ...buildModmailRows(entries), ...buildExtendRows(guestEntries)];
   if (pg.totalPages > 1) {
     const nav = new ActionRowBuilder();
     nav.addComponents(
@@ -2213,6 +2301,57 @@ async function handleModmailButton(interaction, kind, userId) {
   });
 }
 
+// The Extend Guest write itself (Dec 30, 2026): find the person's
+// guest row in the live rows, take the deadline one tap sets
+// (extendedDeadlineFor: the standing deadline + 30 days, or the
+// day 30 date + 30 days), and write it onto the membership
+// record through the store's door. Nothing else on the record
+// moves: the standing, the approval timestamp and the contacted
+// state all stand as they stood. Returns { name, until } for the
+// answer line, or null when the person is not a standing guest
+// (no row, or no record to write). The loadRows seam exists for
+// the tests, the same bargain the hub's refresh doors strike.
+async function extendGuest(client, userId, { loadRowsFn = null } = {}) {
+  const loaded = loadRowsFn ? await loadRowsFn(client) : await loadRows(client);
+  if (!loaded) return null;
+  const row = (loaded.rows.guests || []).find((r) => r.userId === userId);
+  if (!row) return null;
+  const until = extendedDeadlineFor(row);
+  if (!Number.isFinite(until)) return null;
+  const guildId = (loaded.guild && loaded.guild.id) || config.guildId;
+  if (!store.setMembershipGuestExtension(guildId, userId, until)) return null;
+  const member = loaded.members && typeof loaded.members.get === 'function' ? loaded.members.get(userId) : null;
+  const name = row.name || row.rsn || (member ? (member.displayName || member.user.username) : userId);
+  return { name, until };
+}
+
+// "Extend Guest" tap (customId remind:extend:guest:<userId>),
+// from the Reminders card. Owner only, like this panel's own
+// Mark contacted button (the Start Modmail button's wider staff
+// gate belongs to the conversations door it delegates to; this
+// write is the panel's own). One tap, no form: the write lands,
+// the answer names the new deadline, and a normal sweep
+// re-renders the card (the membership write also pokes the
+// armed refresh on its own). Nothing is sent to the guest.
+async function handleExtendButton(interaction, userId) {
+  if (!canMarkContact(interaction.user.id)) {
+    await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true }).catch(() => {});
+    return;
+  }
+  const res = await extendGuest(interaction.client, userId);
+  if (!res) {
+    await interaction.reply({ content: TEXT.gone, ephemeral: true }).catch(() => {});
+    return;
+  }
+  const untilText = fmtDayLong(new Date(res.until).toISOString().slice(0, 10));
+  await interaction.reply({ content: TEXT.extended(res.name, untilText), ephemeral: true }).catch(() => {});
+  try {
+    await sweepReminders(interaction.client);
+  } catch (err) {
+    console.error(`${TAG} post-extend sweep failed:`, err.message);
+  }
+}
+
 // "Mark contacted" tap (customId remind:contact:<kind>:<userId>),
 // from a grouped ping or the standing panel. Owner only. Records
 // the person's current stage as handled - for a Gone quiet row
@@ -2236,6 +2375,15 @@ async function handleReminderButton(interaction) {
     const userId = parts[3];
     if (!STAGE_KINDS.includes(kind) || !/^\d+$/.test(userId || '')) return;
     await handleModmailButton(interaction, kind, userId);
+    return;
+  }
+  if (parts[1] === 'extend') {
+    // remind:extend:guest:<userId> - guests only; the kind slot
+    // is validated, never trusted.
+    const kind = parts[2];
+    const userId = parts[3];
+    if (kind !== 'guest' || !/^\d+$/.test(userId || '')) return;
+    await handleExtendButton(interaction, userId);
     return;
   }
   if (parts[1] !== 'contact') return;
@@ -2318,6 +2466,7 @@ module.exports = {
   MEMBER_REACH_STAGES,
   MEMBER_REACH_DAYS,
   EXT_CHECKIN_LEAD_DAYS,
+  EXTENSION_DAYS,
   STAGES_BY_KIND,
   computeMemberReachOut,
   stageFor,
@@ -2355,6 +2504,13 @@ module.exports = {
   modmailButtonLabel,
   buildContactRows,
   buildModmailRows,
+  extendButtonId,
+  extendButtonLabel,
+  buildExtendRows,
+  guestDeadlineFor,
+  extendedDeadlineFor,
+  extendGuest,
+  handleExtendButton,
   recordModmailContact,
   handleModmailButton,
   pingPersonResolved,
