@@ -30,12 +30,21 @@
 //   insensitively with whitespace collapsed and are refused to the
 //   tapper only, with the reason.
 //
-//   The poll's face is a drawn card from the card service
-//   (/api/cards/poll), the question, the options and their live
-//   counts in the house treatment, with the buttons under it.
+//   The poll's face is one house embed whose text is the poll
+//   (the owner's shape, Dec 30, 2026): the question at the top,
+//   one live-text row per option - its name, a block bar filled
+//   to its share of the votes cast, its percent and its count -
+//   and the voter total and the poll's state in the footer. The
+//   embed is rebuilt from the record on every vote, suggestion
+//   and close, so the post is always current. The buttons stand
+//   under the embed, labeled with the option names themselves.
 //   Closing (the creator or staff) turns the same post into the
-//   final results card: buttons off, the winning option in the
-//   gold winner treatment, a tie stated plainly as a tie.
+//   final results: buttons off, a gold sidebar, the winning row
+//   carrying a trophy, a tie stated plainly as a tie. (The first
+//   rebuild drew the poll as a card-service picture; the owner
+//   ruled the same day that numbers baked into a picture were
+//   the problem, and the /api/cards/poll route was removed with
+//   no caller left.)
 //
 // Component budget (Discord allows 5 action rows and 25 components
 // on one message): one vote button per option at 5 per row, plus a
@@ -51,7 +60,6 @@
 
 const {
   ActionRowBuilder,
-  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
@@ -66,7 +74,6 @@ const path = require('node:path');
 const config = require('../config');
 const { atomicWrite } = require('../store');
 const { isStaff, labelForTextInput, ZAMORAK_RED } = require('../utils');
-const showoff = require('../cards/showoff');
 
 const STATE_FILE = path.join(__dirname, '..', '..', 'data', 'polls.json');
 const RECORD_VERSION = 2;
@@ -161,44 +168,60 @@ function resultsFor(poll) {
   return { counts, top, winners, tie: winners.length > 1 };
 }
 
-// --- the card ----------------------------------------------------------------
+// --- the face: one embed that is the poll -------------------------------------
+//
+// The poll post is a single house embed whose text IS the poll
+// (the owner's ruling, Dec 30, 2026, on the Appy poll shape): the
+// question at the top, then one row per option in live text - the
+// option's name in bold, a block-character bar filled to its
+// share of the votes cast, its percent and its count - and the
+// voter total and the poll's state in the footer. The embed is
+// rebuilt from the record on every vote, suggestion and close,
+// so the post is always current and the standings read at a
+// glance with nothing tapped. No picture is drawn: numbers baked
+// into a picture were the problem this shape replaced. The
+// closed results take a gold sidebar and a trophy on the winning
+// row; a tie trophies every tied row and the footer says so.
+//
+// Size check at the cap: 20 options at the 80-character label
+// cap, each row carrying its name, a 12-cell bar and its stats,
+// run to roughly 2,400 of the description's 4,096 characters,
+// and the whole embed stays well under the 6,000-character total,
+// so no compromise is forced at the cap.
 
-function cardPayload(poll) {
+const BAR_CELLS = 12;
+// The closed embed's gold sidebar: the compare cards' BAR_GOLD.
+const GOLD = 0xE6CC80;
+
+function barText(pct) {
+  const filled = Math.max(0, Math.min(BAR_CELLS, Math.round((pct / 100) * BAR_CELLS)));
+  return '█'.repeat(filled) + '░'.repeat(BAR_CELLS - filled);
+}
+
+function pollEmbed(poll) {
   const counts = countsFor(poll);
   const totalVotes = counts.reduce((a, b) => a + b, 0);
   const voters = voterCount(poll);
   const res = poll.closed ? resultsFor(poll) : null;
-  const rows = poll.options.map((label, i) => ({
-    label,
-    countText: `${counts[i]} · ${totalVotes ? Math.round((counts[i] / totalVotes) * 100) : 0}%`,
-    pct: totalVotes ? Math.round((counts[i] / totalVotes) * 100) : 0,
-    winner: !!(res && res.winners.includes(i)),
-    tag: res && res.winners.length === 1 && res.winners[0] === i ? 'Winner' : null,
-  }));
-  let stateLine = null;
-  let stateTone = 'dim';
-  if (poll.pending) {
-    stateLine = 'Waiting For Staff';
-  } else if (poll.closed) {
-    stateTone = 'gold';
-    if (!res || !res.winners.length) stateLine = 'Final Results · No Votes Were Cast';
-    else if (res.tie) stateLine = 'Final Results · It Is A Tie';
-    else stateLine = 'Final Results';
+  const rows = poll.options.map((label, i) => {
+    const pct = totalVotes ? Math.round((counts[i] / totalVotes) * 100) : 0;
+    const mark = res && res.winners.includes(i) ? ' 🏆' : '';
+    return `**${label}**${mark}\n\`${barText(pct)}\` | ${pct}% (${counts[i]})`;
+  });
+  let state = 'Open';
+  if (poll.pending) state = 'Waiting For Staff';
+  else if (poll.closed) {
+    if (!res || !res.winners.length) state = 'Final Results · No Votes Were Cast';
+    else if (res.tie) state = 'Final Results · It Is A Tie';
+    else state = 'Final Results';
   }
-  return {
-    question: poll.question,
-    state: poll.pending ? 'review' : poll.closed ? 'closed' : 'open',
-    byline: `Poll By ${poll.authorTag}`,
-    stateLine,
-    stateTone,
-    rows,
-    footLine: `${voters} Voter${voters === 1 ? '' : 's'} · ${totalVotes} Vote${totalVotes === 1 ? '' : 's'}`,
-  };
-}
-
-async function renderPollCard(poll) {
-  const png = await showoff.fetchCard('/poll', cardPayload(poll)).catch(() => null);
-  return png ? [new AttachmentBuilder(png, { name: 'poll.png' })] : null;
+  return new EmbedBuilder()
+    .setTitle(poll.question.slice(0, 256))
+    .setDescription(rows.join('\n\n'))
+    .setColor(poll.closed ? GOLD : ZAMORAK_RED)
+    .setFooter({
+      text: `Poll By ${poll.authorTag} · ${voters} Voter${voters === 1 ? '' : 's'} · ${state}`,
+    });
 }
 
 // --- components ---------------------------------------------------------------
@@ -234,55 +257,18 @@ function gateRow(poll) {
   )];
 }
 
-// The live poll post: the drawn card with the buttons under it, and
-// nothing else riding along (a payload built here that lands as an
-// edit clears any old embeds and files itself).
-function pollMessage(files, poll) {
+// The poll post, in every state: the one embed with the buttons
+// under it, and nothing else riding along (a payload built here
+// that lands as an edit clears any old files itself).
+function pollMessage(poll) {
   return {
     content: '',
-    embeds: [],
-    files,
+    embeds: [pollEmbed(poll)],
+    files: [],
     attachments: [],
     components: pollRows(poll),
     allowedMentions: { parse: [] },
   };
-}
-
-// The review post's fallback, used only when the card service is
-// down at creation time: staff still see the exact draft they are
-// approving. The live poll post itself never falls back (the gate's
-// Post tap waits for the card service instead).
-function reviewEmbed(poll) {
-  return new EmbedBuilder()
-    .setTitle(poll.question.slice(0, 256))
-    .setDescription(
-      poll.options.map((opt, i) => `${i + 1}. **${opt}**`).join('\n') +
-        `\n\nPoll by ${poll.authorTag} for <#${poll.channelId}>`
-    )
-    .setColor(ZAMORAK_RED)
-    .setFooter({ text: 'Staff: post it or deny it. It stays here until you do.' });
-}
-
-// The close fallback, used only when the card service is down at
-// closing time: the poll still closes and its post still becomes
-// the results, in plain embed words, rather than standing open with
-// live buttons.
-function resultsEmbed(poll) {
-  const res = resultsFor(poll);
-  const totalVotes = res.counts.reduce((a, b) => a + b, 0);
-  const lines = poll.options.map((opt, i) => {
-    const pct = totalVotes ? Math.round((res.counts[i] / totalVotes) * 100) : 0;
-    const mark = res.winners.includes(i) ? ' 🏆' : '';
-    return `${i + 1}. **${opt}** - ${res.counts[i]} vote${res.counts[i] === 1 ? '' : 's'} (${pct}%)${mark}`;
-  });
-  let head = 'Final Results';
-  if (!res.winners.length) head = 'Final Results · No Votes Were Cast';
-  else if (res.tie) head = 'Final Results · It Is A Tie';
-  return new EmbedBuilder()
-    .setTitle(poll.question.slice(0, 256))
-    .setDescription(`${head}\n\n${lines.join('\n')}`)
-    .setColor(ZAMORAK_RED)
-    .setFooter({ text: `Poll by ${poll.authorTag} - closed` });
 }
 
 // --- creation -----------------------------------------------------------------
@@ -354,11 +340,8 @@ async function createPoll(interaction) {
     return;
   }
 
-  const files = await renderPollCard(poll);
   const review = await reviewChannel.send(
-    files
-      ? { content: '', embeds: [], files, attachments: [], components: gateRow(poll), allowedMentions: { parse: [] } }
-      : { embeds: [reviewEmbed(poll)], components: gateRow(poll), allowedMentions: { parse: [] } }
+    { embeds: [pollEmbed(poll)], components: gateRow(poll), allowedMentions: { parse: [] } }
   ).catch(() => null);
   if (!review) {
     await mutatePolls((state, save) => { delete state[poll.id]; save(state); });
@@ -387,14 +370,25 @@ async function handleGate(interaction, pollId, action) {
     return;
   }
   if (action === 'deny') {
-    await mutatePolls((state, save) => {
+    // The denial lands inside the one mutation, and only while
+    // the draft is still pending: a Post tap that won the race a
+    // moment earlier has already put the poll live, and a late
+    // Deny must not mark a standing poll closed on the record
+    // while its post stands open.
+    const applied = await mutatePolls((state, save) => {
       const saved = livePoll(state, pollId);
-      if (saved) { saved.closed = true; saved.pending = false; saved.denied = true; save(state); }
+      if (!saved || !saved.pending) return false;
+      saved.closed = true; saved.pending = false; saved.denied = true; save(state);
+      return true;
     });
+    if (!applied) {
+      await interaction.reply({ content: 'That poll draft is already handled.', ephemeral: true });
+      return;
+    }
     await interaction.update({
       content: `Denied by ${interaction.user.tag}.`,
       embeds: [], files: [], attachments: [], components: [],
-    });
+    }).catch((err) => console.error(`[polls] review post update failed on a deny for poll ${pollId}:`, err.message));
     // Tell the author - they were told it posts if approved, so a
     // denial should not be silence (approved DM, ruling 2026-11-21).
     // A failed DM (closed DMs, left the server) is not an error.
@@ -416,14 +410,6 @@ async function handleGate(interaction, pollId, action) {
     await interaction.reply({ content: 'That channel is gone, so the poll cannot post.', ephemeral: true });
     return;
   }
-  // The live post is the drawn card or nothing: while the card
-  // service is down the draft stays waiting rather than posting in
-  // a lesser face.
-  const files = await renderPollCard(poll);
-  if (!files) {
-    await interaction.reply({ content: 'The card service is down right now. The poll is still waiting for approval.', ephemeral: true });
-    return;
-  }
   // Claim the draft synchronously before the send, so two staff
   // clicking Post in the same moment can't both pass the pending
   // check and post it.
@@ -438,7 +424,12 @@ async function handleGate(interaction, pollId, action) {
     await interaction.reply({ content: 'That poll draft is already handled.', ephemeral: true });
     return;
   }
-  const msg = await channel.send(pollMessage(files, poll)).catch(() => null);
+  // The post is built from the record as it now stands, claimed
+  // and no longer pending: building it from the snapshot read at
+  // the top would put the review face (Waiting For Staff) on a
+  // live poll until the first vote re-rendered it.
+  const live = await mutatePolls((state) => livePoll(state, pollId));
+  const msg = await channel.send(pollMessage(live || poll)).catch(() => null);
   if (!msg) {
     // Send failed: hand the draft back so staff can approve it again.
     await mutatePolls((state, save) => {
@@ -493,16 +484,8 @@ async function handleVote(interaction, pollId, idx) {
     await interaction.reply({ content: 'This poll is closed.', ephemeral: true });
     return;
   }
-  const files = await renderPollCard(updated);
-  if (!files) {
-    // The vote stands in the store; only the picture could not
-    // refresh. Say so to the tapper instead of failing in silence.
-    console.error(`[polls] card render failed on a vote for poll ${pollId}; the vote was saved`);
-    await interaction.reply({ content: 'Your vote is counted. The card could not refresh just now.', ephemeral: true });
-    return;
-  }
-  await interaction.update(pollMessage(files, updated));
-  // Buttons are shared, so the card cannot show a voter their own
+  await interaction.update(pollMessage(updated));
+  // Buttons are shared, so the post cannot show a voter their own
   // picks; the tapper gets them here, where only they can see.
   const mine = (updated.votes[userId] || []).map((i) => updated.options[i]);
   await interaction.followUp({
@@ -576,13 +559,12 @@ async function handlePollModal(interaction) {
   if (outcome.kind === 'full') { await interaction.editReply({ content: `This poll already has ${MAX_OPTIONS} options, the most a poll post can hold.` }); return; }
 
   const poll = outcome.poll;
-  const files = await renderPollCard(poll);
   let refreshed = false;
-  if (files && poll.channelId && poll.messageId) {
+  if (poll.channelId && poll.messageId) {
     const channel = interaction.guild.channels.cache.get(poll.channelId) ||
       (await interaction.guild.channels.fetch(poll.channelId).catch(() => null));
     const msg = channel ? await channel.messages.fetch(poll.messageId).catch(() => null) : null;
-    if (msg) refreshed = !!(await msg.edit(pollMessage(files, poll)).catch(() => null));
+    if (msg) refreshed = !!(await msg.edit(pollMessage(poll)).catch(() => null));
   }
   if (!refreshed) {
     console.error(`[polls] poll post refresh failed after a suggestion on poll ${pollId}; the option was saved`);
@@ -624,19 +606,10 @@ async function handleClose(interaction, pollId) {
     await interaction.reply({ content: 'This poll is already closed.', ephemeral: true });
     return;
   }
-  const files = await renderPollCard(closed);
-  if (files) {
-    await interaction.update({
-      content: '', embeds: [], files, attachments: [], components: [],
-      allowedMentions: { parse: [] },
-    });
-  } else {
-    console.error(`[polls] card render failed at close for poll ${pollId}; the results went up as an embed`);
-    await interaction.update({
-      content: '', embeds: [resultsEmbed(closed)], files: [], attachments: [], components: [],
-      allowedMentions: { parse: [] },
-    });
-  }
+  await interaction.update({
+    content: '', embeds: [pollEmbed(closed)], files: [], attachments: [], components: [],
+    allowedMentions: { parse: [] },
+  });
   const voters = voterCount(closed);
   await interaction.followUp({
     content: `Closed **${closed.question}** with ${voters} voter${voters === 1 ? '' : 's'}.`,
@@ -686,9 +659,11 @@ module.exports = {
     countsFor,
     voterCount,
     resultsFor,
-    cardPayload,
     pollRows,
     gateRow,
+    pollMessage,
+    pollEmbed,
+    barText,
     loadState,
     mutatePolls,
     livePoll,
