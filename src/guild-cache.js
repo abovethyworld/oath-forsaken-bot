@@ -34,18 +34,22 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // How long to wait before the one retry, or null when the error
 // is not rate-limit-shaped. Rate-limit-shaped means: an HTTP 429
-// (status or code), a carried retry-after (retry_after in
-// seconds, the gateway's field; retryAfter read as seconds under
-// 1000 and as milliseconds at or above it), or a message that
-// names a rate limit or a retry-after (with the seconds read out
-// of the message when it states them). Pure: the tests drive
-// this directly.
+// (status or code), the gateway's own rate-limit error name (the
+// opcode 8 failure is a GatewayRateLimitError whose message
+// states the seconds: "Request with opcode 8 was rate limited.
+// Retry after 22 seconds."), a carried retry-after (retry_after
+// in seconds, the gateway's field; retryAfter read as seconds
+// under 1000 and as milliseconds at or above it), or a message
+// that names a rate limit or a retry-after (with the seconds
+// read out of the message when it states them). Pure: the tests
+// drive this directly.
 function rateLimitWaitMs(err) {
   if (!err) return null;
   let shaped = false;
   let waitMs = null;
   const status = Number.isFinite(err.status) ? err.status : err.code;
   if (status === 429) shaped = true;
+  if (err.name === 'GatewayRateLimitError') shaped = true;
   if (Number.isFinite(err.retry_after) && err.retry_after >= 0) {
     shaped = true;
     waitMs = err.retry_after * 1000; // the gateway's field is seconds

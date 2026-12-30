@@ -38,6 +38,12 @@ test('rateLimitWaitMs reads the window the error carries', () => {
   // A message that names the limit and states the seconds.
   assert.strictEqual(rateLimitWaitMs(new Error('Request Guild Members rate limited, retry after 12 seconds')), 12500);
   assert.strictEqual(rateLimitWaitMs(new Error('Too Many Requests')), 5500);
+  // The gateway's own shape, exactly as Discord sends it (the
+  // Dec 15, 2026 journal): the error name plus the seconds in
+  // the message.
+  const gw = new Error('Request with opcode 8 was rate limited. Retry after 22 seconds.');
+  gw.name = 'GatewayRateLimitError';
+  assert.strictEqual(rateLimitWaitMs(gw), 22500);
 });
 
 test('rateLimitWaitMs caps the whole wait at 60 seconds', () => {
