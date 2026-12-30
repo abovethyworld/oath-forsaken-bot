@@ -1414,6 +1414,7 @@ module.exports = {
   PHOTOS_DIR,
   emptyNotes,
   validNotes,
+  loadNotes,
   addNote,
   getNotes,
   removeNote,

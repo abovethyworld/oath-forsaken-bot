@@ -11,12 +11,29 @@
 //
 //  - Not applied: members holding the "Not in the Clan Yet" marker
 //    role (src/reminders/not-in-clan.js) with no standing record in
-//    the membership record. Stages: Day 1, Day 3, Day 7 after the
-//    server join date (data/join-dates.json first-ever date when
-//    known, else member.joinedAt).
+//    the membership record. Stages: Day 1, Day 3, Day 5, Day 7 after
+//    the server join date (data/join-dates.json first-ever date when
+//    known, else member.joinedAt). Day 5 is the reach-out before
+//    the day 7 kick point (Dec 30, 2026, the new clan rules).
 //  - Guests: members whose recorded standing is "guest". Stages:
-//    Day 3, Day 7, Day 14 after the guest approval timestamp (the
-//    membership record's `at`).
+//    Day 14 (the one check-in) and Day 30 (the reach-out) after
+//    the guest approval timestamp (the membership record's `at`).
+//    The old Day 3 / 7 / 14 guest set was replaced by the single
+//    Day 14 check-in on Dec 30, 2026 (the new clan rules). A guest
+//    who applied stops being a guest, so the day 30 row clears on
+//    its own; a guest record carrying an extension deadline
+//    (`guestExtendedUntil`, ms) holds the day 30 reach-out until
+//    the extended time is up, and an extension check-in stage
+//    lands three days before that deadline.
+//  - Member reach-out (Dec 30, 2026, the new clan rules): Members
+//    and Friends of the Clan (Friends sit in the member bucket,
+//    the owner's ruling the same day) who have been inactive for
+//    90 days - no counted activity (the quiet roster's own last
+//    active day) and no WOM gains in the trailing month window
+//    the daily sync keeps warm, summed across every RSN the
+//    person has linked, so an alt's gains count as the person's.
+//    A person with a standing staff note recording a break is
+//    excluded. One stage, at 90 days, on the Reminders card.
 //
 //  - Gone quiet (Dec 15, 2026, owner ruling): a third section
 //    listing Members, Guests and Friends of the Clan who have gone
@@ -273,12 +290,32 @@ const HEADER_ART = {
 };
 const PANEL_COLOR = ZAMORAK_RED; // the CC Rank Checklist panel's red
 const HOUSE_RED = 0xA31621; // the hub's frame red (card-style run, Surface 1)
-const STYLE_VERSION = 17; // in the panel signature: a restyle re-renders once (17: the Start Modmail buttons carry their person's name, Dec 27, 2026; 16: the Start Modmail button row under each card's named buttons, Dec 27, 2026; 15: the hub cards renderer restyle, Dec 27, 2026; 14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
+const STYLE_VERSION = 18; // in the panel signature: a restyle re-renders once (18: the new clan rules' stages - guest Day 14 / Day 30, the joiner Day 5 reach-out, the guest extension check-in and the member 90-day reach-out, Dec 30, 2026; 17: the Start Modmail buttons carry their person's name, Dec 27, 2026; 16: the Start Modmail button row under each card's named buttons, Dec 27, 2026; 15: the hub cards renderer restyle, Dec 27, 2026; 14: the new card style, Components V2; 13: no named-buttons footer on the empty Reminders card; 12: the Gone Quiet card's own thread, and no named-buttons footer on the empty quiet card; 11: the two-card split, named buttons, reason-first rows; 10: one bracket group per row; 9: the CC-pattern paging rebuild)
 const MAX_CONTACT_BUTTONS = 25; // Discord's per-message component cap
 const PER_PAGE = 5; // the CC Rank Checklist panel's page size
-const NOT_APPLIED_STAGES = [1, 3, 7];
-const GUEST_STAGES = [3, 7, 14];
+const NOT_APPLIED_STAGES = [1, 3, 5, 7];
+const GUEST_STAGES = [14, 30];
 const GONE_QUIET_MARKS = [30, 60, 90];
+// The new clan rules (Dec 30, 2026): the joiner reach-out stage
+// (before the day 7 kick point), the guest reach-out stage, the
+// member reach-out's single stage, and how far ahead of an
+// extension deadline the extension check-in lands.
+const JOINER_REACH_OUT_STAGE = 5;
+const GUEST_REACH_OUT_STAGE = 30;
+const MEMBER_REACH_STAGES = [90];
+const MEMBER_REACH_DAYS = 90;
+const EXT_CHECKIN_LEAD_DAYS = 3;
+// The stage list per reminder kind, the one map the ping memory
+// and the sweep's sent-marking read.
+const STAGES_BY_KIND = {
+  na: NOT_APPLIED_STAGES,
+  guest: GUEST_STAGES,
+  ext: [1],
+  m90: MEMBER_REACH_STAGES,
+};
+// Every kind a card button can carry (the stage kinds plus Gone
+// quiet), the one set the button handlers validate against.
+const STAGE_KINDS = ['na', 'guest', 'gq', 'ext', 'm90'];
 
 const TEXT = {
   // DRAFT strings (Dec 10, 2026), not yet ruled on by the owner.
@@ -289,10 +326,20 @@ const TEXT = {
   // Reason first (Dec 24, 2026, the split): after the person's
   // name, the row leads with WHY they are listed, in plain words,
   // so the two cards never read as one blur.
-  notAppliedRow: (n, who, stage, since) => `**${n}.** ${who} — Not Applied, Day ${stage} Check-In${since ? ` · Joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
-  guestRow: (n, who, stage, since) => `**${n}.** ${who} — Guest Day ${stage} Check-In${since ? ` · Guest Since <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  notAppliedRow: (n, who, stage, since) => `**${n}.** ${who} — Not Applied, Day ${stage} ${stage === JOINER_REACH_OUT_STAGE ? 'Reach-Out' : 'Check-In'}${since ? ` · Joined <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  guestRow: (n, who, stage, since) => `**${n}.** ${who} — Guest Day ${stage} ${stage >= GUEST_REACH_OUT_STAGE ? 'Reach-Out' : 'Check-In'}${since ? ` · Guest Since <t:${Math.floor(since / 1000)}:R>` : ''}`,
+  extHeading: 'Guest Extensions',
+  extRow: (n, who, row) => `**${n}.** ${who} — Guest Extension Check-In · Extended Time Ends <t:${Math.floor(row.extendedUntil / 1000)}:R>${row.since ? ` · Guest Since <t:${Math.floor(row.since / 1000)}:R>` : ''}`,
+  memberReachHeading: 'Member Reach-Outs',
+  memberReachRow: (n, who, row) => `**${n}.** ${who} — 90-Day Inactivity Reach-Out · Inactive ${row.days} Days (${row.lastActive ? `Last Active ${fmtDayLong(row.lastActive)}` : 'Never Active'}) · ${row.standing}`,
   pingLead: (lead) => `${lead} New reminders:`,
-  pingItem: (name, kind, stage) => `${name} (${kind === 'na' ? 'not applied' : 'guest check-in'}, day ${stage})`,
+  pingItem: (name, kind, stage, extra) => {
+    if (kind === 'na') return `${name} (not applied, day ${stage})`;
+    if (kind === 'guest') return `${name} (${stage >= GUEST_REACH_OUT_STAGE ? 'guest reach-out' : 'guest check-in'}, day ${stage})`;
+    if (kind === 'ext') return `${name} (guest extension, ends ${Number.isFinite(extra) ? fmtDayLong(new Date(extra).toISOString().slice(0, 10)) : 'soon'})`;
+    if (kind === 'm90') return `${name} (member reach-out, 90 days inactive)`;
+    return `${name} (guest check-in, day ${stage})`;
+  },
   goneQuietHeading: 'Gone Quiet',
   goneQuietRow: (n, who, row) => `**${n}.** ${who} — Quiet ${row.days} Days (${row.lastActive ? `Last Active ${fmtDayLong(row.lastActive)}` : 'Never Active'}) · ${row.standing}`,
   goneQuietPingLead: (lead) => `${lead} Gone quiet:`,
@@ -531,6 +578,7 @@ function computeRows({ members, membership, joinDateFor, rsnFor, rsnsFor, now })
   const records = membership && typeof membership === 'object' ? membership : {};
   const notApplied = [];
   const guests = [];
+  const guestExt = [];
   for (const m of members || []) {
     if (!m || m.bot || excluded.has(m.id) || isTestAccount(m.id)) continue;
     const rec = records[m.id];
@@ -539,8 +587,29 @@ function computeRows({ members, membership, joinDateFor, rsnFor, rsnsFor, now })
     const rsn = typeof rsnFor === 'function' ? rsnFor(m.id) : null;
     const rsns = typeof rsnsFor === 'function' ? rsnsFor(m.id) : null;
     if (rec && rec.standing === 'guest') {
-      const stage = stageFor(Number(rec.at), GUEST_STAGES, now);
-      guests.push({ userId: m.id, name, rsn, rsns, since: Number(rec.at) || null, stage });
+      // The extension (Dec 30, 2026, the new clan rules): a guest
+      // record can carry an extension deadline (guestExtendedUntil,
+      // ms) - up to 30 more days when the guest told staff they
+      // will be busy. While the extended time runs, the day 30
+      // reach-out holds (the stage caps at the day 14 check-in);
+      // once it is up, the reach-out stands. The extension
+      // check-in lands EXT_CHECKIN_LEAD_DAYS before the deadline
+      // as its own row (guestExt below), keyed to the deadline so
+      // a changed deadline can land it again.
+      const extUntil = Number.isFinite(rec.guestExtendedUntil) ? rec.guestExtendedUntil : null;
+      let stage = stageFor(Number(rec.at), GUEST_STAGES, now);
+      if (extUntil && now < extUntil) stage = Math.min(stage, GUEST_STAGES[0]);
+      if (extUntil && now >= extUntil) stage = Math.max(stage, GUEST_REACH_OUT_STAGE);
+      guests.push({ userId: m.id, name, rsn, rsns, since: Number(rec.at) || null, stage, extendedUntil: extUntil });
+      if (extUntil && now >= extUntil - EXT_CHECKIN_LEAD_DAYS * DAY_MS && now < extUntil) {
+        guestExt.push({
+          userId: m.id, name, rsn, rsns,
+          since: Number(rec.at) || null,
+          stage: 1,
+          extendedUntil: extUntil,
+          spell: `x:${extUntil}`,
+        });
+      }
       continue;
     }
     if (rec) continue; // any other standing record: not waiting
@@ -554,7 +623,88 @@ function computeRows({ members, membership, joinDateFor, rsnFor, rsnsFor, now })
   const byStageThenAge = (a, b) => (b.stage - a.stage) || ((a.since || 0) - (b.since || 0));
   notApplied.sort(byStageThenAge);
   guests.sort(byStageThenAge);
-  return { notApplied, guests };
+  guestExt.sort((a, b) => (a.extendedUntil || 0) - (b.extendedUntil || 0));
+  return { notApplied, guests, guestExt };
+}
+
+// ---- Member reach-out (Dec 30, 2026, the new clan rules) -------------------
+// Rows for the member 90-day inactivity reach-out, built from the
+// quiet roster's own sections the way computeGoneQuiet is: the
+// roster's members and friends sections only (Friends of the Clan
+// sit in the member bucket, the owner's ruling of Dec 30, 2026;
+// guests run on the guest stages instead). A person lands here
+// when BOTH inactivity tests pass:
+//  - no counted activity for MEMBER_REACH_DAYS days (the roster's
+//    last active day - Discord messages, voice, clan chat; a
+//    person never counted runs from their approval date, a Friend
+//    from their first-ever server join date, the gone-quiet rule);
+//  - no WOM gains in the trailing month window (gainsFor: the
+//    person's total XP + KC gained in that window, summed across
+//    every RSN they have linked, so an alt's gains count as the
+//    person's own; null - no gains data for any linked RSN -
+//    counts as no gains).
+// A standing staff note recording a break excludes the person
+// (breakFor). `spell` identifies the inactivity spell the way the
+// gone-quiet rows' does (the last active day, or the approval /
+// join start): any new activity changes it, so a contacted record
+// or ping memory from an older spell handles nothing in this one.
+// Pure: the caller passes the roster sections, the membership map,
+// and the join / RSN / gains / break lookups.
+const MEMBER_REACH_SECTIONS = [
+  ['members', 'Member'],
+  ['friends', 'Friend of the Clan'],
+];
+
+function computeMemberReachOut({ sections, membership, joinMsFor, rsnFor, rsnsFor, gainsFor, breakFor, now }) {
+  const records = membership && typeof membership === 'object' ? membership : {};
+  const excluded = excludedIds();
+  const rows = [];
+  for (const [section, standing] of MEMBER_REACH_SECTIONS) {
+    for (const e of (sections && sections[section]) || []) {
+      if (!e || excluded.has(e.userId) || isTestAccount(e.userId)) continue;
+      let days = null;
+      let spell = null;
+      let since = null;
+      if (e.lastActive) {
+        const dayMs = Date.parse(`${e.lastActive}T00:00:00Z`);
+        if (Number.isFinite(dayMs)) {
+          days = Math.floor(now / DAY_MS) - Math.floor(dayMs / DAY_MS);
+          spell = `l:${e.lastActive}`;
+          since = dayMs;
+        }
+      } else {
+        const rec = records[e.userId];
+        const start = rec && Number.isFinite(rec.at)
+          ? rec.at
+          : (typeof joinMsFor === 'function' ? joinMsFor(e.userId) : null);
+        if (Number.isFinite(start)) {
+          days = Math.floor((now - start) / DAY_MS);
+          spell = `a:${start}`;
+          since = start;
+        }
+      }
+      if (days === null || days < MEMBER_REACH_DAYS) continue;
+      const gains = typeof gainsFor === 'function' ? gainsFor(e.userId) : null;
+      if (Number.isFinite(gains) && gains > 0) continue;
+      if (typeof breakFor === 'function' && breakFor(e.userId)) continue;
+      rows.push({
+        userId: e.userId,
+        name: e.name || null,
+        rsn: typeof rsnFor === 'function' ? rsnFor(e.userId) : null,
+        rsns: typeof rsnsFor === 'function' ? rsnsFor(e.userId) : null,
+        standing,
+        days,
+        stage: MEMBER_REACH_DAYS,
+        lastActive: e.lastActive || null,
+        spell,
+        since,
+      });
+    }
+  }
+  // Longest inactive first; name breaks ties so the order is stable.
+  rows.sort((a, b) => (b.days - a.days)
+    || String(a.name || '').toLowerCase().localeCompare(String(b.name || '').toLowerCase()));
+  return rows;
 }
 
 // ---- Contacted records ----------------------------------------------------
@@ -591,6 +741,8 @@ function pruneContacted(rows, contacted) {
   const live = new Set();
   for (const r of rows.notApplied) live.add(`na:${r.userId}`);
   for (const r of rows.guests) live.add(`guest:${r.userId}`);
+  for (const r of rows.guestExt || []) live.add(`ext:${r.userId}`);
+  for (const r of rows.memberReach || []) live.add(`m90:${r.userId}`);
   for (const r of rows.goneQuiet || []) live.add(`gq:${r.userId}`);
   const out = {};
   for (const [key, rec] of Object.entries(contacted || {})) {
@@ -621,9 +773,20 @@ function visibleRows(rows, contacted) {
     const r = rec(kind, row.userId);
     return !!(r && Number.isFinite(r.stage) && r.stage >= row.stage);
   };
+  // The spell-scoped kinds (the extension check-in, the member
+  // reach-out): a record hides the row only when it belongs to
+  // the row's current spell (the extension deadline, the
+  // inactivity spell) at or above the row's stage - the gone
+  // quiet rule below, shared.
+  const spellHidden = (kind, row) => {
+    const r = rec(kind, row.userId);
+    return !!(r && r.spell === row.spell && Number.isFinite(r.stage) && r.stage >= row.stage);
+  };
   return {
     notApplied: (rows.notApplied || []).filter((row) => !stageHidden('na', row)),
     guests: (rows.guests || []).filter((row) => !stageHidden('guest', row)),
+    guestExt: (rows.guestExt || []).filter((row) => !spellHidden('ext', row)),
+    memberReach: (rows.memberReach || []).filter((row) => !spellHidden('m90', row)),
     goneQuiet: (rows.goneQuiet || []).filter((row) => {
       const r = rec('gq', row.userId);
       const handled = r && r.spell === row.spell && Number.isFinite(r.stage) ? r.stage : 0;
@@ -640,12 +803,18 @@ function visibleRows(rows, contacted) {
 // appears once in each view. Pure.
 function remindersViewOf(view) {
   const v = view && typeof view === 'object' ? view : {};
-  return { notApplied: v.notApplied || [], guests: v.guests || [], goneQuiet: [] };
+  return {
+    notApplied: v.notApplied || [],
+    guests: v.guests || [],
+    guestExt: v.guestExt || [],
+    memberReach: v.memberReach || [],
+    goneQuiet: [],
+  };
 }
 
 function goneQuietViewOf(view) {
   const v = view && typeof view === 'object' ? view : {};
-  return { notApplied: [], guests: [], goneQuiet: v.goneQuiet || [] };
+  return { notApplied: [], guests: [], guestExt: [], memberReach: [], goneQuiet: v.goneQuiet || [] };
 }
 
 // Only the clan owner can mark someone contacted (unchanged by the
@@ -741,7 +910,7 @@ function newStagePings(rows, pinged, contacted) {
   const out = [];
   const sent = pinged && typeof pinged === 'object' ? pinged : {};
   const scan = (list, kind, stages) => {
-    for (const row of list) {
+    for (const row of list || []) {
       if (!row.stage) continue;
       const key = `${kind}:${row.userId}`;
       const done = new Set(Array.isArray(sent[key]) ? sent[key] : []);
@@ -755,14 +924,18 @@ function newStagePings(rows, pinged, contacted) {
   };
   scan(rows.notApplied, 'na', NOT_APPLIED_STAGES);
   scan(rows.guests, 'guest', GUEST_STAGES);
+  scan(rows.guestExt, 'ext', STAGES_BY_KIND.ext);
+  scan(rows.memberReach, 'm90', MEMBER_REACH_STAGES);
   return out;
 }
 
 // Drop ping memory for people no longer tracked, keep the rest.
 function prunePinged(rows, pinged) {
   const live = new Set();
-  for (const r of rows.notApplied) live.add(`na:${r.userId}`);
-  for (const r of rows.guests) live.add(`guest:${r.userId}`);
+  for (const r of rows.notApplied || []) live.add(`na:${r.userId}`);
+  for (const r of rows.guests || []) live.add(`guest:${r.userId}`);
+  for (const r of rows.guestExt || []) live.add(`ext:${r.userId}`);
+  for (const r of rows.memberReach || []) live.add(`m90:${r.userId}`);
   const out = {};
   for (const [key, stages] of Object.entries(pinged || {})) {
     if (live.has(key) && Array.isArray(stages) && stages.length) out[key] = stages;
@@ -790,7 +963,8 @@ function buildEmbed(rows, contacted, page = 0) {
   const embed = new EmbedBuilder()
     .setColor(PANEL_COLOR)
     .setTitle(PANEL_TITLE);
-  if (!rows.notApplied.length && !rows.guests.length) {
+  if (!rows.notApplied.length && !rows.guests.length
+    && !(rows.guestExt || []).length && !(rows.memberReach || []).length) {
     embed.setDescription(TEXT.empty);
     return embed;
   }
@@ -803,6 +977,14 @@ function buildEmbed(rows, contacted, page = 0) {
   if (pg.guests.length) {
     const entries = pg.guests.map((e) => TEXT.guestRow(e.num, whoOf(e.row), Math.max(e.row.stage, 1), e.row.since) + contactedNoteFor(contacted, 'guest', e.userId));
     sections.push(`**${TEXT.guestsHeading}**\n${entries.join('\n')}`);
+  }
+  if (pg.guestExt.length) {
+    const entries = pg.guestExt.map((e) => TEXT.extRow(e.num, whoOf(e.row), e.row) + contactedNoteFor(contacted, 'ext', e.userId));
+    sections.push(`**${TEXT.extHeading}**\n${entries.join('\n')}`);
+  }
+  if (pg.memberReach.length) {
+    const entries = pg.memberReach.map((e) => TEXT.memberReachRow(e.num, whoOf(e.row), e.row) + contactedNoteFor(contacted, 'm90', e.userId));
+    sections.push(`**${TEXT.memberReachHeading}**\n${entries.join('\n')}`);
   }
   embed.setDescription(sections.join('\n\n'));
   return embed;
@@ -829,10 +1011,13 @@ function buildGoneQuietEmbed(rows, contacted, page = 0) {
 
 // One grouped ping message for a whole sweep: the ping target is
 // mentioned once, then each crossing is one compact item (display
-// names only - tracked people are never mentioned). Pure.
-function buildPingMessage(pings, lead, nameFor) {
+// names only - tracked people are never mentioned). extraFor,
+// when given, supplies a ping's extra fact (the extension
+// check-in's deadline) from its row, so the printed line and the
+// recorded line are built by the one TEXT.pingItem call. Pure.
+function buildPingMessage(pings, lead, nameFor, extraFor) {
   if (!pings || !pings.length || !lead) return null;
-  const items = pings.map((p) => TEXT.pingItem(nameFor(p.userId), p.kind, p.stage));
+  const items = pings.map((p) => TEXT.pingItem(nameFor(p.userId), p.kind, p.stage, typeof extraFor === 'function' ? extraFor(p) : undefined));
   return `${TEXT.pingLead(lead)} ${items.join(' • ')}`;
 }
 
@@ -875,11 +1060,17 @@ function trackPingPost(state, record) {
 // over, and the new spell's crossings get their own posts. Pure.
 function pingPersonResolved(person, rows, contacted) {
   if (!person || !rows) return true;
-  if (person.kind === 'gq') {
-    const row = (rows.goneQuiet || []).find((r) => r.userId === person.userId);
+  if (person.kind === 'gq' || person.kind === 'ext' || person.kind === 'm90') {
+    // The spell-scoped kinds: a record handles the announcement
+    // only when it belongs to the spell the post announced (the
+    // gone-quiet rule; the extension check-in's spell is its
+    // deadline, the member reach-out's its inactivity spell).
+    const list = person.kind === 'gq' ? rows.goneQuiet
+      : person.kind === 'ext' ? rows.guestExt : rows.memberReach;
+    const row = (list || []).find((r) => r.userId === person.userId);
     if (!row) return true;
     if (person.spell && row.spell !== person.spell) return true;
-    const rec = contacted && typeof contacted === 'object' ? contacted[contactKey('gq', person.userId)] : null;
+    const rec = contacted && typeof contacted === 'object' ? contacted[contactKey(person.kind, person.userId)] : null;
     return !!(rec && Number.isFinite(rec.stage) && rec.stage >= person.stage
       && (!person.spell || rec.spell === person.spell));
   }
@@ -958,14 +1149,21 @@ function parsePingPost(msg, { botId, owner }) {
   if (!buttons.length || items.length !== buttons.length) return null;
   const people = [];
   for (let i = 0; i < buttons.length; i += 1) {
-    const m = /^remind:contact:(na|guest|gq):(\d+)$/.exec(buttons[i].customId);
+    const m = /^remind:contact:(na|guest|gq|ext|m90):(\d+)$/.exec(buttons[i].customId);
     if (!m) return null;
     const kind = m[1];
     if (thread === 'gq' ? kind !== 'gq' : kind === 'gq') return null;
     const text = items[i];
+    // The extension check-in's line ends in a date, not a stage
+    // number, and no buttoned post can carry one (the kind
+    // postdates the buttoned shape): refuse it here; the bare
+    // parse below reads those posts by their lines instead.
+    if (kind === 'ext') return null;
     const stageMatch = kind === 'gq'
       ? /, (\d+) days quiet\)$/.exec(text)
-      : /, day (\d+)\)$/.exec(text);
+      : kind === 'm90'
+        ? /, (\d+) days inactive\)$/.exec(text)
+        : /, day (\d+)\)$/.exec(text);
     if (!stageMatch) return null;
     people.push({
       kind,
@@ -1024,13 +1222,28 @@ function parseBarePingPost(msg, { owner, rows }) {
       if (matches.length !== 1) return null;
       person = { kind: 'gq', userId: matches[0].userId, stage: Number(m[3]), spell: null, text };
     } else {
-      const m = /^(.*) \((not applied|guest check-in), day (\d+)\)$/.exec(text);
-      if (!m) return null;
-      const kind = m[2] === 'not applied' ? 'na' : 'guest';
-      const list = kind === 'na' ? rows.notApplied : rows.guests;
-      const matches = (list || []).filter((r) => nameOf(r) === m[1]);
-      if (matches.length !== 1) return null;
-      person = { kind, userId: matches[0].userId, stage: Number(m[3]), spell: null, text };
+      const m = /^(.*) \((not applied|guest check-in|guest reach-out), day (\d+)\)$/.exec(text);
+      if (m) {
+        const kind = m[2] === 'not applied' ? 'na' : 'guest';
+        const list = kind === 'na' ? rows.notApplied : rows.guests;
+        const matches = (list || []).filter((r) => nameOf(r) === m[1]);
+        if (matches.length !== 1) return null;
+        person = { kind, userId: matches[0].userId, stage: Number(m[3]), spell: null, text };
+      } else {
+        const extMatch = /^(.*) \(guest extension, ends .+\)$/.exec(text);
+        const m90Match = /^(.*) \(member reach-out, (\d+) days inactive\)$/.exec(text);
+        if (extMatch) {
+          const matches = (rows.guestExt || []).filter((r) => nameOf(r) === extMatch[1]);
+          if (matches.length !== 1) return null;
+          person = { kind: 'ext', userId: matches[0].userId, stage: 1, spell: matches[0].spell || null, text };
+        } else if (m90Match) {
+          const matches = (rows.memberReach || []).filter((r) => nameOf(r) === m90Match[1]);
+          if (matches.length !== 1) return null;
+          person = { kind: 'm90', userId: matches[0].userId, stage: Number(m90Match[2]), spell: matches[0].spell || null, text };
+        } else {
+          return null;
+        }
+      }
     }
     if (seen.has(person.userId)) return null;
     seen.add(person.userId);
@@ -1099,14 +1312,20 @@ async function reconcilePingPosts({ state, rows, thread, gqThread }) {
           { owner, rows },
         ));
         if (!record) continue;
-        // A gone-quiet entry's spell: the person's current row
-        // when they still stand in the spell the post announced,
-        // else their contacted record's spell, else null (the
-        // resolved check then leans on the record alone).
+        // A spell-scoped entry's spell (gone quiet, the
+        // extension check-in, the member reach-out): the person's
+        // current row when they still stand in the spell the post
+        // announced, else their contacted record's spell, else
+        // null (the resolved check then leans on the record
+        // alone). The bare parse already fills it from the row it
+        // matched; this covers the buttoned parse.
         for (const person of record.people) {
-          if (person.kind !== 'gq') continue;
-          const row = (rows.goneQuiet || []).find((r) => r.userId === person.userId);
-          const rec = state.contacted && state.contacted[contactKey('gq', person.userId)];
+          if (person.kind !== 'gq' && person.kind !== 'ext' && person.kind !== 'm90') continue;
+          if (person.spell) continue;
+          const list = person.kind === 'gq' ? rows.goneQuiet
+            : person.kind === 'ext' ? rows.guestExt : rows.memberReach;
+          const row = (list || []).find((r) => r.userId === person.userId);
+          const rec = state.contacted && state.contacted[contactKey(person.kind, person.userId)];
           person.spell = (row && row.spell) || (rec && rec.spell) || null;
         }
         trackPingPost(state, record);
@@ -1291,6 +1510,8 @@ function trackedPeople(rows) {
   return [
     ...rows.notApplied.map((r) => ({ kind: 'na', userId: r.userId, num: ++n })),
     ...rows.guests.map((r) => ({ kind: 'guest', userId: r.userId, num: ++n })),
+    ...(rows.guestExt || []).map((r) => ({ kind: 'ext', userId: r.userId, num: ++n })),
+    ...(rows.memberReach || []).map((r) => ({ kind: 'm90', userId: r.userId, num: ++n })),
     ...(rows.goneQuiet || []).map((r, i) => ({ kind: 'gq', userId: r.userId, num: i + 1 })),
   ];
 }
@@ -1306,17 +1527,21 @@ function panelPage(rows, page) {
   const byKey = new Map();
   for (const r of rows.notApplied || []) byKey.set(`na:${r.userId}`, r);
   for (const r of rows.guests || []) byKey.set(`guest:${r.userId}`, r);
+  for (const r of rows.guestExt || []) byKey.set(`ext:${r.userId}`, r);
+  for (const r of rows.memberReach || []) byKey.set(`m90:${r.userId}`, r);
   for (const r of rows.goneQuiet || []) byKey.set(`gq:${r.userId}`, r);
   const all = trackedPeople(rows);
   const totalPages = Math.max(1, Math.ceil(all.length / PER_PAGE));
   const p = Math.min(Math.max(0, Number.isFinite(page) ? page : 0), totalPages - 1);
-  const out = { notApplied: [], guests: [], goneQuiet: [], page: p, totalPages, total: all.length };
+  const out = { notApplied: [], guests: [], guestExt: [], memberReach: [], goneQuiet: [], page: p, totalPages, total: all.length };
   for (const e of all.slice(p * PER_PAGE, p * PER_PAGE + PER_PAGE)) {
     const row = byKey.get(`${e.kind}:${e.userId}`);
     if (!row) continue;
     const entry = { kind: e.kind, userId: e.userId, num: e.num, row };
     if (e.kind === 'na') out.notApplied.push(entry);
     else if (e.kind === 'guest') out.guests.push(entry);
+    else if (e.kind === 'ext') out.guestExt.push(entry);
+    else if (e.kind === 'm90') out.memberReach.push(entry);
     else out.goneQuiet.push(entry);
   }
   return out;
@@ -1333,7 +1558,7 @@ function panelPage(rows, page) {
 // callers pass the card's view rows and its stored page.
 function buildPanelRows(rows, page, view = 'reminders') {
   const pg = panelPage(rows, page);
-  const entries = [...pg.notApplied, ...pg.guests, ...pg.goneQuiet]
+  const entries = [...pg.notApplied, ...pg.guests, ...pg.guestExt, ...pg.memberReach, ...pg.goneQuiet]
     .map((e) => ({ kind: e.kind, userId: e.userId, name: buttonNameOf(e.row) }));
   const out = [...buildContactRows(entries), ...buildModmailRows(entries)];
   if (pg.totalPages > 1) {
@@ -1665,7 +1890,45 @@ async function loadRows(client) {
     rsnsFor: (id) => rsnListTextOf(id, links),
     now: Date.now(),
   });
-  return { guild, members, rows: { ...rows, goneQuiet } };
+  // Member reach-out (Dec 30, 2026, the new clan rules): the same
+  // roster fold, plus the two tests the quiet list does not run.
+  // Gains: the WOM gains cache's trailing month window (the daily
+  // sync keeps it warm for group members), read through the wom
+  // card module's totals door, summed across every RSN the person
+  // has linked - an alt's gains are the person's gains. Breaks:
+  // the staff notes store, read through the notes module's own
+  // doors; a note whose text records a break excludes the person.
+  // Both lazily required, like the roster modules above.
+  const { getGainsTotals } = require('../cards/wom');
+  const gainsFor = (userId) => {
+    const entry = links && typeof links === 'object' ? links[userId] : null;
+    let total = null;
+    for (const rsn of rsnLinks.entryRsns(entry)) {
+      const t = getGainsTotals(rsn, 'month');
+      if (t) total = (total || 0) + (t.xp || 0) + (t.kc || 0);
+    }
+    return total;
+  };
+  const notes = require('../staff/notes');
+  const notesData = notes.loadNotes();
+  const breakFor = (userId) => notes.getNotes(notesData, userId)
+    .some((n) => n && typeof n.text === 'string' && /\bbreak\b/i.test(n.text));
+  const memberReach = computeMemberReachOut({
+    sections: roster,
+    membership,
+    joinMsFor: (id) => {
+      const d = getOriginalJoinDate(id);
+      if (d) return d.getTime();
+      const m = members.get(id);
+      return m && m.joinedAt ? m.joinedAt.getTime() : null;
+    },
+    rsnFor: (id) => activeRsnOf(id, links),
+    rsnsFor: (id) => rsnListTextOf(id, links),
+    gainsFor,
+    breakFor,
+    now: Date.now(),
+  });
+  return { guild, members, rows: { ...rows, goneQuiet, memberReach } };
 }
 
 // The thread move's take-down (Dec 24, 2026): a Gone Quiet card
@@ -1728,7 +1991,7 @@ async function sweepReminders(client) {
     // who a row is; the live member is only the fallback for a row
     // without one.
     const rowById = new Map();
-    for (const r of [...rows.notApplied, ...rows.guests]) rowById.set(r.userId, r);
+    for (const r of [...rows.notApplied, ...rows.guests, ...(rows.guestExt || []), ...(rows.memberReach || [])]) rowById.set(r.userId, r);
     const pingNameFor = (id) => {
       const row = rowById.get(id);
       if (row && row.name) return row.name;
@@ -1736,7 +1999,7 @@ async function sweepReminders(client) {
       const member = members.get(id);
       return member ? (member.displayName || member.user.username) : id;
     };
-    const content = buildPingMessage(pings, target.lead, pingNameFor);
+    const content = buildPingMessage(pings, target.lead, pingNameFor, (p) => (rowById.get(p.userId) || {}).extendedUntil);
     try {
       const sent = await thread.send({ content, allowedMentions: target.allowedMentions });
       // Record the post so the reconcile can clear each person
@@ -1746,20 +2009,27 @@ async function sweepReminders(client) {
       trackPingPost(state, {
         id: sent.id,
         thread: 'reminders',
-        people: pings.map((ping) => ({
-          kind: ping.kind,
-          userId: ping.userId,
-          stage: ping.stage,
-          spell: null,
-          text: TEXT.pingItem(pingNameFor(ping.userId), ping.kind, ping.stage),
-        })),
+        people: pings.map((ping) => {
+          const row = rowById.get(ping.userId) || {};
+          return {
+            kind: ping.kind,
+            userId: ping.userId,
+            stage: ping.stage,
+            // The spell-scoped kinds carry their row's spell (the
+            // extension deadline, the inactivity spell) so the
+            // reconcile can tell this announcement's spell from a
+            // later one; stage kinds carry none.
+            spell: (ping.kind === 'ext' || ping.kind === 'm90') ? (row.spell || null) : null,
+            text: TEXT.pingItem(pingNameFor(ping.userId), ping.kind, ping.stage, row.extendedUntil),
+          };
+        }),
       });
       for (const ping of pings) {
         const done = new Set(Array.isArray(state.pinged[ping.key]) ? state.pinged[ping.key] : []);
         // The ping names only the highest stage crossed, but it
         // covers every stage up to it: mark them all sent, or the
         // lower stages would each ping on a later sweep.
-        const stages = ping.kind === 'guest' ? GUEST_STAGES : NOT_APPLIED_STAGES;
+        const stages = STAGES_BY_KIND[ping.kind] || [];
         for (const s of stages) if (s <= ping.stage) done.add(s);
         state.pinged[ping.key] = [...done].sort((a, b) => a - b);
       }
@@ -1873,6 +2143,28 @@ async function handlePageButton(interaction, view, dir) {
   }
 }
 
+// The row list a kind reads from, the one lookup the button
+// handlers share (the spell-scoped kinds added Dec 30, 2026 -
+// the extension check-in and the member reach-out - read their
+// own lists the same way).
+function rowListFor(rows, kind) {
+  if (kind === 'na') return rows.notApplied || [];
+  if (kind === 'guest') return rows.guests || [];
+  if (kind === 'ext') return rows.guestExt || [];
+  if (kind === 'm90') return rows.memberReach || [];
+  return rows.goneQuiet || [];
+}
+
+// The contacted record for a row, kind by kind: a stage kind
+// records the stage; the spell-scoped kinds (Gone quiet, the
+// extension check-in, the member reach-out) record the level
+// AND the row's spell, so the record handles this spell only.
+function contactForRow(contacted, kind, userId, row, at) {
+  if (kind === 'gq') return recordContact(contacted, kind, userId, row.mark, at, row.spell);
+  if (kind === 'ext' || kind === 'm90') return recordContact(contacted, kind, userId, row.stage, at, row.spell);
+  return recordContact(contacted, kind, userId, row.stage, at);
+}
+
 // The contacted write a landed Start Modmail open performs
 // (Dec 27, 2026): the same record a Mark contacted tap writes,
 // taken from the rows as they stand when the open lands - the
@@ -1884,13 +2176,10 @@ async function handlePageButton(interaction, view, dir) {
 async function recordModmailContact(client, kind, userId) {
   const loaded = await loadRows(client);
   if (!loaded) return;
-  const list = kind === 'na' ? loaded.rows.notApplied : kind === 'guest' ? loaded.rows.guests : loaded.rows.goneQuiet;
-  const row = list.find((r) => r.userId === userId);
+  const row = rowListFor(loaded.rows, kind).find((r) => r.userId === userId);
   if (!row) return;
   const state = loadState();
-  state.contacted = kind === 'gq'
-    ? recordContact(state.contacted, kind, userId, row.mark, Date.now(), row.spell)
-    : recordContact(state.contacted, kind, userId, row.stage, Date.now());
+  state.contacted = contactForRow(state.contacted, kind, userId, row, Date.now());
   saveState(state);
   try {
     await sweepReminders(client);
@@ -1945,31 +2234,27 @@ async function handleReminderButton(interaction) {
   if (parts[1] === 'modmail') {
     const kind = parts[2];
     const userId = parts[3];
-    if ((kind !== 'na' && kind !== 'guest' && kind !== 'gq') || !/^\d+$/.test(userId || '')) return;
+    if (!STAGE_KINDS.includes(kind) || !/^\d+$/.test(userId || '')) return;
     await handleModmailButton(interaction, kind, userId);
     return;
   }
   if (parts[1] !== 'contact') return;
   const kind = parts[2];
   const userId = parts[3];
-  if ((kind !== 'na' && kind !== 'guest' && kind !== 'gq') || !/^\d+$/.test(userId || '')) return;
+  if (!STAGE_KINDS.includes(kind) || !/^\d+$/.test(userId || '')) return;
   if (!canMarkContact(interaction.user.id)) {
     await interaction.reply({ content: TEXT.ownerOnly, ephemeral: true }).catch(() => {});
     return;
   }
   const loaded = await loadRows(interaction.client);
-  const list = loaded
-    ? (kind === 'na' ? loaded.rows.notApplied : kind === 'guest' ? loaded.rows.guests : loaded.rows.goneQuiet)
-    : [];
+  const list = loaded ? rowListFor(loaded.rows, kind) : [];
   const row = list.find((r) => r.userId === userId);
   if (!row) {
     await interaction.reply({ content: TEXT.gone, ephemeral: true }).catch(() => {});
     return;
   }
   const state = loadState();
-  state.contacted = kind === 'gq'
-    ? recordContact(state.contacted, kind, userId, row.mark, Date.now(), row.spell)
-    : recordContact(state.contacted, kind, userId, row.stage, Date.now());
+  state.contacted = contactForRow(state.contacted, kind, userId, row, Date.now());
   saveState(state);
   const member = loaded.members.get(userId);
   const name = row.name || row.rsn || (member ? (member.displayName || member.user.username) : userId);
@@ -2028,6 +2313,13 @@ module.exports = {
   NOT_APPLIED_STAGES,
   GUEST_STAGES,
   GONE_QUIET_MARKS,
+  JOINER_REACH_OUT_STAGE,
+  GUEST_REACH_OUT_STAGE,
+  MEMBER_REACH_STAGES,
+  MEMBER_REACH_DAYS,
+  EXT_CHECKIN_LEAD_DAYS,
+  STAGES_BY_KIND,
+  computeMemberReachOut,
   stageFor,
   fmtDayLong,
   goneQuietMark,

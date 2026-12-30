@@ -50,7 +50,8 @@
 //    store holds these: they are live counts from the Reminders
 //    panel's own row computation (src/reminders/reminder-panel.js loadRows),
 //    called ONCE per refresh and shared by both queues. Reminders =
-//    rows.notApplied + rows.guests; Gone Quiet = rows.goneQuiet past
+//    rows.notApplied + rows.guests + rows.guestExt + rows.memberReach
+//    (the last two since the Dec 30, 2026 clan rules); Gone Quiet = rows.goneQuiet past
 //    a quiet mark (row.mark set). Oldest: Reminders by the row's
 //    `since` (earliest start), Gone Quiet by the row's `days`
 //    (largest). This panel only reads what the sweep computes: no
@@ -351,13 +352,13 @@ function rowWho(row, nameFor) {
   return cleanName(row.name) || cleanName(row.rsn) || cleanName(nameFor(row.userId));
 }
 
-const REMINDER_KIND = { na: 'Not Applied', guest: 'Guest Check-In' };
+const REMINDER_KIND = { na: 'Not Applied', guest: 'Guest Check-In', ext: 'Guest Extension', m90: 'Member Reach-Out' };
 
 function countReminders(rows, { nameFor }) {
   if (!isObj(rows) || !Array.isArray(rows.notApplied) || !Array.isArray(rows.guests)) return null;
   const items = [];
   const add = (list, kind) => {
-    for (const r of list) {
+    for (const r of list || []) {
       const who = isObj(r) ? rowWho(r, nameFor) : null;
       items.push({
         at: isObj(r) && Number.isFinite(r.since) ? r.since : null,
@@ -367,6 +368,12 @@ function countReminders(rows, { nameFor }) {
   };
   add(rows.notApplied, 'na');
   add(rows.guests, 'guest');
+  // The new clan rules' stages (Dec 30, 2026): the hub counts
+  // what the Reminders card shows, extension check-ins and
+  // member reach-outs included. A row set from before the change
+  // simply lacks the lists and counts without them.
+  add(rows.guestExt, 'ext');
+  add(rows.memberReach, 'm90');
   return { items };
 }
 

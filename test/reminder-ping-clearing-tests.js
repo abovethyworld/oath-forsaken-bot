@@ -285,6 +285,45 @@ check('bare parse: a gone-quiet post matches on name and standing', () => {
   ]);
 });
 
+check('bare parse: the new rules lines match their rows (guest reach-out, extension, member reach-out)', () => {
+  const rows = {
+    notApplied: [],
+    guests: [{ userId: 'g30', name: 'Gamma', rsn: null, rsns: null, stage: 30 }],
+    guestExt: [{ userId: 'gx', name: 'Busy', rsn: null, rsns: null, stage: 1, extendedUntil: 1800000000000, spell: 'x:1800000000000' }],
+    memberReach: [{ userId: 'm1', name: 'Quiet', rsn: null, rsns: null, stage: 90, days: 100, spell: 'l:2025-09-08', standing: 'Member' }],
+    goneQuiet: [],
+  };
+  const reach = parseBarePingPost({
+    id: 'n1', thread: 'reminders',
+    content: `<@${OWNER}> New reminders: Gamma (guest reach-out, day 30)`,
+  }, { owner: OWNER, rows });
+  assert.deepStrictEqual(reach.people, [
+    { kind: 'guest', userId: 'g30', stage: 30, spell: null, text: 'Gamma (guest reach-out, day 30)' },
+  ]);
+  const ext = parseBarePingPost({
+    id: 'n2', thread: 'reminders',
+    content: `<@${OWNER}> New reminders: Busy (guest extension, ends January 15, 2027)`,
+  }, { owner: OWNER, rows });
+  assert.deepStrictEqual(ext.people, [
+    { kind: 'ext', userId: 'gx', stage: 1, spell: 'x:1800000000000', text: 'Busy (guest extension, ends January 15, 2027)' },
+  ]);
+  const m90 = parseBarePingPost({
+    id: 'n3', thread: 'reminders',
+    content: `<@${OWNER}> New reminders: Quiet (member reach-out, 90 days inactive)`,
+  }, { owner: OWNER, rows });
+  assert.deepStrictEqual(m90.people, [
+    { kind: 'm90', userId: 'm1', stage: 90, spell: 'l:2025-09-08', text: 'Quiet (member reach-out, 90 days inactive)' },
+  ]);
+  // Handled in the announced spell: off the post. A record from
+  // another spell leaves the name standing.
+  const handled = recordContact({}, 'm90', 'm1', 90, 1000, 'l:2025-09-08');
+  assert.strictEqual(pingPersonResolved(m90.people[0], rows, handled), true);
+  const otherSpell = recordContact({}, 'm90', 'm1', 90, 1000, 'l:2025-08-01');
+  assert.strictEqual(pingPersonResolved(m90.people[0], rows, otherSpell), false);
+  const extHandled = recordContact({}, 'ext', 'gx', 1, 1000, 'x:1800000000000');
+  assert.strictEqual(pingPersonResolved(ext.people[0], rows, extHandled), true);
+});
+
 check('bare parse: a handled person comes off an adopted bare post', () => {
   const record = parseBarePingPost({
     id: 'b4',

@@ -318,6 +318,23 @@ async function runTests() {
     assert.strictEqual(rr.gonequiet.oldestLabel, 'Rowan (Member)');
     assert.strictEqual(rr.gonequiet.waited, `${realRows.goneQuiet[0].days} Days`);
     ok('reminders / gone quiet: counts match rows from the real Reminders panel builders');
+
+    // The new clan rules' stages (Dec 30, 2026): the hub counts
+    // the extension check-ins and member reach-outs the card
+    // shows, under their own labels.
+    const nr2 = byKey(na.computeCounts({
+      ...fixtures(),
+      reminderRows: {
+        notApplied: [],
+        guests: [],
+        guestExt: [{ userId: U3, name: 'Kit', rsn: null, since: NOW - 20 * DAY, stage: 1, extendedUntil: NOW + 2 * DAY, spell: 'x:1' }],
+        memberReach: [{ userId: U4, name: 'Ash', rsn: null, since: NOW - 95 * DAY, stage: 90, days: 95, standing: 'Member', spell: 'l:x' }],
+        goneQuiet: [],
+      },
+    }, { guildId: GUILD, now: NOW, nameFor }));
+    assert.strictEqual(nr2.reminders.count, 2);
+    assert.strictEqual(nr2.reminders.oldestLabel, 'Ash (Member Reach-Out)', 'the reach-out start is the oldest wait');
+    ok('reminders: the hub counts the extension check-ins and member reach-outs');
   }
 
   // ---- 3. missing / corrupt stores -------------------------------------------

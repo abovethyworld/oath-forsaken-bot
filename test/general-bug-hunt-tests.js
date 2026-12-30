@@ -133,7 +133,7 @@ test('reminder: highest-only still honours contact marks and the sent memory', (
   const contacted = reminderPanel.recordContact({}, 'na', 'u1', 3, Date.now());
   const later = reminderPanel.newStagePings({ notApplied: [{ userId: 'u1', stage: 7 }], guests: [] }, {}, contacted);
   assert.deepStrictEqual(later.map((p) => p.stage), [7], 'stages above the handled one still ping, once');
-  const covered = reminderPanel.newStagePings({ notApplied: [{ userId: 'u1', stage: 7 }], guests: [] }, { 'na:u1': [1, 3, 7] });
+  const covered = reminderPanel.newStagePings({ notApplied: [{ userId: 'u1', stage: 7 }], guests: [] }, { 'na:u1': [1, 3, 5, 7] });
   assert.deepStrictEqual(covered, [], 'every stage up to the pinged one is remembered as sent');
 });
 
