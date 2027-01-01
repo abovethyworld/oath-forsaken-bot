@@ -541,7 +541,7 @@ async function fileTitleSets(client, entries, deps = {}) {
         // untrusted: hold the filing (no item, no guard) so a later
         // sweep retries, rather than filing a placeholder 'None'.
         if (!currentRank && !rankIndex.ok) { held.push(t.rsn); continue; }
-        items.push({ entry, userId: t.userId, rsn: t.rsn, oldRank: currentRank || 'None', newRank: wk.name, what: `title set (${wk.name})` });
+        items.push({ entry, userId: t.userId, rsn: t.rsn, oldRank: currentRank || 'None', newRank: wk.name });
       }
     }
     if (held.length) {
@@ -581,8 +581,12 @@ async function fileWinnerChecklist(client, entry, deps = {}) {
 // Title-off push: a winner's clan chat title lasts 2 weeks from their
 // comp's end. At now >= endsAt + 14d each winner who was title-filed (in
 // ccFiled or ccFiledRsns) and has no removal yet gets ONE removal entry
-// ("<KIND> Winner" -> Remove, rendered "Remove CC rank"), by userId when
-// linked (now or then) else by RSN. One batch, one message, one ping.
+// ("<KIND> Winner" -> the rank they go back to, or Remove when there is
+// none), by userId when linked (now or then) else by RSN. One batch, one
+// message, one ping. The items carry ranks only: the batch row's words
+// are built from them in cc-checklist (batchWordingOf), so the ping can
+// never again contradict the panel the way the old free-text
+// "title off (<KIND> Winner: remove CC rank)" did (Jan 1, 2027).
 // Guards ccTitleOff (userIds) / ccTitleOffRsns (normalised RSNs) are
 // written only for removals that really happened. A winner whose title
 // was renewed by a newer win (that comp's 14 days still open) is
@@ -686,7 +690,7 @@ async function fileTitleOffs(client, recorded, deps = {}) {
         const targetRank = (userId && rankByUser.get(userId))
           || (itemRsn && rankByUser.get(owners.get(norm(itemRsn))))
           || null;
-        items.push({ wins: allWins, userId, rsn: itemRsn, oldRank: latest ? latest.name : wk.name, newRank: targetRank || 'Remove', what: `title off (${latest ? latest.name : wk.name}: remove CC rank)` });
+        items.push({ wins: allWins, userId, rsn: itemRsn, oldRank: latest ? latest.name : wk.name, newRank: targetRank || 'Remove' });
       }
     }
     if (!items.length) return false;

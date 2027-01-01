@@ -999,8 +999,54 @@ async function addRsEntry(guild, rsn, oldRank, newRank) {
   } catch (e) { console.error('[cc-checklist] RSN ping flow failed (entry saved, CC Updaters may not be pinged):', e.message); }
 }
 
+// The batch ping row (Jan 1, 2027): one name per person, in the
+// panel card's own form - staffCard.cleanWho over the recorded
+// name and the full linked list, the same inputs buildCard uses -
+// with NO user mention in the row. The old row printed whoOf's
+// name, the mention (which Discord renders as the member's
+// display name a second time), and the RSN list after it, so the
+// live title-off post read "Odin @Odin [Bax da boy (active), Bax
+// Da Boy]" and named Ben Lad Iron three times. The role mention
+// in the head is the only ping the post makes (allowedMentions
+// already restricts it to the role). A person with neither a
+// recorded name nor a linked RSN keeps the bare mention: there
+// is no printed name for it to duplicate. cleanWho also carries
+// the name==RSN collapse (Dec 26, 2026 nickname rule): a recorded
+// "Ben Lad Iron [Ben Lad Iron]" renders as the one name.
+function batchRowOf(it, names, links) {
+  let label;
+  if (it.userId) {
+    const nm = names.get(String(it.userId)) || it.name || null;
+    const rsn = listTextOf({ ...it, name: nm || undefined }, links);
+    const who = staffCard.cleanWho(nm, rsn);
+    label = who && who !== 'Someone' ? `**${who}**` : `<@${it.userId}>`;
+  } else {
+    label = `**${staffCard.cleanWho(it.rsn, it.rsn)}**`;
+  }
+  return `- ${label} - ${batchWordingOf(it)}`;
+}
+
+// The batch row's wording, built from the item's ranks - the
+// same words the panel prints for the entry. A title-off names
+// the rank the winner goes back to ("BOTW Winner \u2192 Acolyte
+// (title off)"); a title-off with no rank to go back to says so
+// ("BOTW Winner title off: remove CC rank"); anything else reads
+// "old \u2192 new". The caller's old free-text `what` no longer
+// feeds the row: champions' title-off string ("title off (BOTW
+// Winner: remove CC rank)") contradicted the panel for every
+// winner who had a rank to go back to, and its only reader was
+// this row.
+function batchWordingOf(it) {
+  const oldD = oldRankDisplay(it.oldRank);
+  if (isTitleRemoval(it)) {
+    if (!it.newRank || it.newRank === 'Remove') return `${oldD} title off: remove CC rank`;
+    return `${oldD} \u2192 ${newRankDisplay(it.newRank)} (title off)`;
+  }
+  return `${oldD} \u2192 ${newRankDisplay(it.newRank)}`;
+}
+
 // Batched filing for pushes (champions title-set / title-off). Each item
-// is { userId | rsn, oldRank, newRank, what? }. Every entry goes onto the
+// is { userId | rsn, oldRank, newRank }. Every entry goes onto the
 // panel data individually (so each stays clearable with its own button),
 // the panel is refreshed ONCE, and the thread gets ONE message listing
 // the whole push with ONE CC Updater ping. Same dedupe as addEntry /
@@ -1085,10 +1131,7 @@ async function addEntriesBatch(guild, items) {
     const channel = await getChecklistThread(guild);
     if (channel) {
       const links = loadLinks();
-      const rows = added.map((it) => {
-        const nm = it.userId ? names.get(String(it.userId)) : null;
-        return `- ${whoOf(nm ? { ...it, name: nm } : it, links)} - ${it.what || newRankDisplay(it.newRank)}`;
-      });
+      const rows = added.map((it) => batchRowOf(it, names, links));
       const head = `<@&${CC_UPDATER_ROLE_ID}> ${added.length} new CC update${added.length === 1 ? '' : 's'} needed:\n`;
       let body = rows.join('\n');
       if (head.length + body.length > 1900) {

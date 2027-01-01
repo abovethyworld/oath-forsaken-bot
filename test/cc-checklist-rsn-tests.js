@@ -109,10 +109,16 @@ test('batch message rows lead with the display name for resolvable winners', asy
   ]);
   const ping = sends.find((s) => s.content && s.content.includes('new CC update'));
   assert.ok(ping, 'ping message sent');
-  assert.ok(ping.content.includes('- **chris** <@9> [aqui] - title set'), ping.content);
+  // Jan 1, 2027: the batch row names the person once, in the panel
+  // card's form, with no user mention, and words the change from
+  // the ranks like the panel does (emoji markup stripped: the
+  // words are what is pinned here).
+  const plain = ping.content.replace(/<:[a-z0-9_]+:\d+>/gi, '').replace(/\s+/g, ' ');
+  assert.ok(plain.includes('- **chris [aqui]** - New \u2192 SOTW Winner'), ping.content);
+  assert.ok(!ping.content.includes('<@9>'), ping.content);
   assert.strictEqual(disk.entries[0].name, 'chris', 'name recorded on the batched entry');
 });
-test('batch message rows include [ActiveRSN] for linked winners', async () => {
+test('batch message rows name a linked winner by their RSN once; the bare mention stands only when nothing else names them', async () => {
   reset();
   await cc.addEntriesBatch(guild, [
     { userId: '1', oldRank: 'None', newRank: 'SOTW Winner', what: 'title set (SOTW Winner)' },
@@ -120,8 +126,9 @@ test('batch message rows include [ActiveRSN] for linked winners', async () => {
   ]);
   const ping = sends.find((s) => s.content && s.content.includes('new CC update'));
   assert.ok(ping, 'ping message sent');
-  assert.ok(ping.content.includes('- <@1> [RuneReap3r] - title set'), ping.content);
-  assert.ok(ping.content.includes('- <@2> - title set'), ping.content);
+  const plain = ping.content.replace(/<:[a-z0-9_]+:\d+>/gi, '').replace(/\s+/g, ' ');
+  assert.ok(plain.includes('- **RuneReap3r** - New \u2192 SOTW Winner'), ping.content);
+  assert.ok(plain.includes('- <@2> - New \u2192 SOTW Winner'), ping.content);
 });
 
 // A member whose server display name carries its own bracket
