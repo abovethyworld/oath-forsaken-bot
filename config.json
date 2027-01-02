@@ -464,7 +464,7 @@
   },
   "calendar": {
     "timezone": "America/Chicago",
-    "eventsChannelId": "1558428257114923019",
+    "eventsChannelId": null,
     "reminders": [
       60,
       15
@@ -830,7 +830,7 @@
       "nm": "1558469070553358446",
       "wag": "1558468981105365024"
     },
-    "listingsChannelId": "1561600601861783562",
+    "listingsChannelId": null,
     "modeRoles": {
       "ironman": "1558469085287682088",
       "hc": "1558469100139716609",
@@ -905,6 +905,6 @@
     "_comment": "Comp recap deck (Dec 19, 2026): the three achievement gallery channels the recap reads. Loot-Tracker feeds the drops slide, Sacrifices feeds the toll, Personal-Best feeds the PB slide. null leaves that slide out of every deck.",
     "lootTrackerChannelId": "1568449226361536543",
     "sacrificesChannelId": "1558460747275833434",
-    "personalBestChannelId": "1568449239242248277"
+    "personalBestChannelId": null
   }
 }
