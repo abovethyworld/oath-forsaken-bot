@@ -101,11 +101,10 @@ if (rl.staffNoPing !== undefined) {
   }
 }
 const cal = config.calendar || {};
-for (const [name, id] of Object.entries({
-  eventsChannelId: cal.eventsChannelId,
-})) {
-  if (looksPlaceholder(id)) problems.push(`config.calendar.${name} is not set`);
-}
+// The calendar's old eventsChannelId pointer was retired Jan 2,
+// 2027: its channel was deleted in the Jan 1 channel pass and no
+// code read the field. The timezone is the calendar's only
+// required setting now.
 if (!cal.timezone) problems.push('config.calendar.timezone is not set');
 // Comp recap deck: the two achievement gallery channels it reads.
 // Either may be null (that slide is left out); a set value must be

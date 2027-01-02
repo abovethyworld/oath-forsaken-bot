@@ -464,7 +464,6 @@
   },
   "calendar": {
     "timezone": "America/Chicago",
-    "eventsChannelId": null,
     "reminders": [
       60,
       15
