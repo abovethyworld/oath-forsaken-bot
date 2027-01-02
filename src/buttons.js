@@ -29,6 +29,7 @@ const { handleQuietRosterButton } = require('./staff/quiet-roster');
 const { handleNeedsAttentionButton } = require('./staff/needs-attention');
 const { handleStaffHubButton } = require('./staff/staff-hub');
 const { handleWrappedButton } = require('./competitions/wrapped-demo');
+const { handleSotwWrappedButton } = require('./competitions/sotw-wrapped-demo');
 const { handleRecapButton } = require('./competitions/wrapped-recap');
 const { handleMember360Button } = require('./staff/member-360');
 const { handleCompHubButton } = require('./competitions/comp-hub');
@@ -79,6 +80,8 @@ async function routeButton(interaction) {
   // inventory, item 1).
   if (kind === 'hub' && roleId === 'refresh') return handleStaffHubButton(interaction);
   if (kind === 'wrapped') return handleWrappedButton(interaction);
+  // SOTW Wrapped demo deck (sotwwrapped:prev|next|mine).
+  if (kind === 'sotwwrapped') return handleSotwWrappedButton(interaction);
   // Comp recap deck (recap:prev|next|mine|guess|receipts|winnercard).
   if (kind === 'recap') return handleRecapButton(interaction);
   // Member 360: the Staff Controls button (m360:open) and the card's
