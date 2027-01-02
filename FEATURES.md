@@ -466,9 +466,7 @@ named button (their name is the label) that runs their Mark
 contacted; a name handled at its current stage or quiet mark
 leaves its card until the next stage or mark. Under the named
 row, each card carries a Start Modmail row in the same person
-order (Dec 27, 2026), each button labelled with the words and
-its person's name ("Start Modmail — Grub"; a long name leads,
-trimmed so both stand, 80 characters at most): the tap runs the conversations engine's
+order (Dec 27, 2026): the tap runs the conversations engine's
 staff-start door for that person (its own staff gate, its
 confirm card, the thread under Modmail, nothing sent at open),
 and a landed open records the same contacted write through the

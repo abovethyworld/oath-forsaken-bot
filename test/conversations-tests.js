@@ -1413,16 +1413,14 @@ test('start door: a post-open hook registered by a naming door runs when the ope
   const m = makeUser('300000000000000054', 'fake-rue');
   const w = makeWorld({ users: [m] });
   let ran = 0;
-  let outcome = null;
   const i = forUserTap(w, 'Rue Display');
-  await conversations.handleStartForUser(i, m.id, { onOpen: async (o) => { ran++; outcome = o; } });
+  await conversations.handleStartForUser(i, m.id, { onOpen: async () => { ran++; } });
   assert.strictEqual(i.calls.reply.length, 1, 'the confirm card answers as usual');
   assert.strictEqual(ran, 0, 'the hook waits for the confirm');
   const c = confirmTap(w, m.id, 'Rue Display');
   await modmail.handleModmailButton(c);
   assert.ok(w.threads.get('thread1'), 'the thread opened');
   assert.strictEqual(ran, 1, 'the hook ran once, on the open');
-  assert.strictEqual(outcome, 'opened', 'the hook is told the open landed');
   // One-shot: a later confirm press (the already-open answer)
   // without a fresh registration runs nothing.
   const again = confirmTap(w, m.id, 'Rue Display');
@@ -1430,7 +1428,7 @@ test('start door: a post-open hook registered by a naming door runs when the ope
   assert.strictEqual(ran, 1, 'the spent hook does not run again');
 });
 
-test('start door: a hook is told the already-open outcome, and a cancel runs none', async () => {
+test('start door: a hook runs on the already-open outcome too, and a cancel runs none', async () => {
   const m = makeUser('300000000000000055', 'fake-sal');
   const w = makeWorld({ users: [m] });
   // Open the conversation with no hook in play.
@@ -1438,19 +1436,14 @@ test('start door: a hook is told the already-open outcome, and a cancel runs non
   await modmail.handleModmailButton(first);
   assert.ok(w.threads.get('thread1'), 'the conversation stands open');
   // A naming door registers a hook and the staff member confirms:
-  // the answer is the already-open line, and the hook still runs,
-  // told the outcome was the join - a door whose write belongs to
-  // a real open alone (the Reminders contacted write) stands
-  // down on exactly this word.
+  // the answer is the already-open line, and the hook still runs.
   let ran = 0;
-  let outcome = null;
   const i = forUserTap(w, 'Sal Display');
-  await conversations.handleStartForUser(i, m.id, { onOpen: async (o) => { ran++; outcome = o; } });
+  await conversations.handleStartForUser(i, m.id, { onOpen: async () => { ran++; } });
   const c = confirmTap(w, m.id, 'Sal Display');
   await modmail.handleModmailButton(c);
   assert.ok(contText(c.calls.editReply[0]).includes('already has an open conversation'));
   assert.strictEqual(ran, 1, 'the hook ran on the join outcome');
-  assert.strictEqual(outcome, 'existing', 'the hook is told nothing new opened');
   // A hook registered and then cancelled never runs.
   let ranCancelled = 0;
   const i2 = forUserTap(w, 'Sal Display');
@@ -1562,10 +1555,10 @@ test('wiring: buttons route conv:*, the router owns MessageCreate DMs, the start
 
 test('config: the dead ticket panel keys and categoryId are gone; the keys other systems read stay', async () => {
   const raw = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config.json'), 'utf8'));
-  for (const k of ['title', 'description', 'buttonLabel', 'introMessage', 'banner', 'categoryId', 'acceptPingRoleId']) {
+  for (const k of ['title', 'description', 'buttonLabel', 'introMessage', 'banner', 'categoryId']) {
     assert.ok(!(k in raw.tickets), `tickets.${k} removed`);
   }
-  for (const k of ['panelChannelId', 'applyPingRoleId', 'logChannelId']) {
+  for (const k of ['panelChannelId', 'applyPingRoleId', 'acceptPingRoleId', 'logChannelId']) {
     assert.ok(raw.tickets[k], `tickets.${k} kept`);
   }
   const cfgSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'config.js'), 'utf8');

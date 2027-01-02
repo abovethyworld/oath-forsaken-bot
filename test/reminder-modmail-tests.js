@@ -20,7 +20,6 @@ const {
   canMarkContact,
   contactButtonId,
   modmailButtonId,
-  modmailButtonLabel,
   buildContactRows,
   buildModmailRows,
   trackedPeople,
@@ -671,8 +670,8 @@ check('button names and panel names agree, person for person', () => {
   assert.ok(desc.includes('**2.** **Gamma** <@b>'));
   assert.ok(desc.includes('**3.** **haaqo** <@c>'));
   const labels = buildPanelRows(rows, 0).flatMap((r) => r.toJSON().components.map((c) => c.label));
-  assert.deepStrictEqual(labels, ['Fresh', 'Gamma', 'haaqo', 'Start Modmail — Fresh', 'Start Modmail — Gamma', 'Start Modmail — haaqo'],
-    'the named buttons in panel order, then one named Start Modmail per person in the same order');
+  assert.deepStrictEqual(labels, ['Fresh', 'Gamma', 'haaqo', 'Start Modmail', 'Start Modmail', 'Start Modmail'],
+    'the named buttons in panel order, then one Start Modmail per person in the same order');
 });
 
 check('buttonNameOf: the cleaned display name, then the RSN, never the ID', () => {
@@ -884,7 +883,7 @@ check('panel buttons: one page of named buttons, the Start Modmail row, plus the
   assert.deepStrictEqual(buildPanelRows({ notApplied: [], guests: [], goneQuiet: [] }, 0), []);
 });
 
-check('modmail buttons: the id carries kind and userId, the label carries the words and the name, grey, five to a row', () => {
+check('modmail buttons: the id carries kind and userId, the label is uniform, grey, five to a row', () => {
   assert.strictEqual(modmailButtonId('gq', '42'), 'remind:modmail:gq:42');
   const people = [
     { kind: 'na', userId: '1', name: 'Ana' }, { kind: 'na', userId: '2', name: 'Bo' }, { kind: 'guest', userId: '3', name: 'Cy' },
@@ -896,42 +895,21 @@ check('modmail buttons: the id carries kind and userId, the label carries the wo
   assert.strictEqual(rows[1].components.length, 1);
   const first = rows[0].components[0];
   assert.strictEqual(first.custom_id, 'remind:modmail:na:1');
-  // The words plus the person's name, so each button says whose
-  // conversation it opens (Dec 27, 2026, the owner's ruling on
-  // the nameless first shape); never an ID; grey, and no emoji -
-  // the door's own button carries none.
-  assert.strictEqual(first.label, 'Start Modmail — Ana');
-  assert.deepStrictEqual(
-    rows.flatMap((r) => r.components.map((c) => c.label)),
-    ['Start Modmail — Ana', 'Start Modmail — Bo', 'Start Modmail — Cy', 'Start Modmail — Di', 'Start Modmail — Ed', 'Start Modmail — Fi'],
-  );
+  // The uniform action label (the Modmail panel's own Start
+  // button's words), never the person's name and never an ID;
+  // grey, and no emoji - the door's own button carries none.
+  assert.strictEqual(first.label, 'Start Modmail');
   assert.strictEqual(first.style, 2); // ButtonStyle.Secondary
   assert.strictEqual(first.emoji, undefined);
   assert.deepStrictEqual(buildModmailRows([]), []);
 });
 
-check('modmail button label: the name leads when it would crowd the words out, both always stand, 80 at most', () => {
-  assert.strictEqual(modmailButtonLabel('Grub'), 'Start Modmail — Grub');
-  assert.strictEqual(modmailButtonLabel(null), 'Start Modmail');
-  assert.strictEqual(modmailButtonLabel(''), 'Start Modmail');
-  const long = 'A'.repeat(70);
-  const label = modmailButtonLabel(long);
-  assert.strictEqual(label, `${'A'.repeat(64)} — Start Modmail`);
-  assert.strictEqual(label.length, 80);
-  assert.ok(label.endsWith('Start Modmail'), 'the words stand even for a long name');
-  // A nameless row keeps the plain words on the built button.
-  const bare = buildModmailRows([{ kind: 'guest', userId: '9' }]).map((r) => r.toJSON());
-  assert.strictEqual(bare[0].components[0].label, 'Start Modmail');
-});
-
-check('the modmail tap runs the engine staff-start door with the contacted write as its post-open hook, on the opened outcome only', () => {
+check('the modmail tap runs the engine staff-start door with the contacted write as its post-open hook', () => {
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'reminders', 'reminder-panel.js'), 'utf8');
   assert.ok(src.includes("if (parts[1] === 'modmail')"), 'the button router carries the modmail branch');
   assert.ok(src.includes('await handleStartForUser(interaction, userId, {'), 'the tap hands the named person to the standing door');
-  assert.ok(src.includes("onOpen: (outcome) => (outcome === 'opened'"),
-    'the hook reads the outcome the door reports');
-  assert.ok(src.includes('? recordModmailContact(interaction.client, kind, userId)'),
-    'the contacted write rides the door as its post-open hook, on the opened outcome only: a cancelled confirm records nothing, and a confirm that joins a conversation already standing open records nothing either (Dec 27, 2026, the owner\'s ruling on Grub\'s tap)');
+  assert.ok(src.includes('onOpen: () => recordModmailContact(interaction.client, kind, userId)'),
+    'the contacted write rides the door as its post-open hook, so a cancelled confirm records nothing');
   // The door's own staff gate answers for this button: the
   // panel's owner-only Mark contacted gate must not wrap it.
   const branch = src.slice(src.indexOf('async function handleModmailButton'));
@@ -952,7 +930,7 @@ check('gone quiet people carry named buttons of their own on their own card', ()
     'remind:contact:gq:q1', 'remind:contact:gq:q2',
     'remind:modmail:gq:q1', 'remind:modmail:gq:q2',
   ]);
-  assert.deepStrictEqual(comps.map((c) => c.label), ['Berk', 'Limp', 'Start Modmail — Berk', 'Start Modmail — Limp']);
+  assert.deepStrictEqual(comps.map((c) => c.label), ['Berk', 'Limp', 'Start Modmail', 'Start Modmail']);
 });
 
 check('trackedPeople includes gone quiet, numbered within their own section', () => {

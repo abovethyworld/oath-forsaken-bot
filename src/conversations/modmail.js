@@ -293,45 +293,6 @@ function relayText(content, attachments) {
   return urls.length ? [base, ...urls].filter(Boolean).join('\n') : base;
 }
 
-// Staff type emoji the way Discord's own box teaches them: a
-// :name: shortcode. In a DM that text stays literal - the member
-// saw the plain words ":catblep:" instead of the emoji (owner
-// report, Dec 27, 2026) - because nothing on the relay ever
-// swapped the shortcode for the guild's real emoji markup. The
-// swap happens here, at the send points only: a :name: whose name
-// matches a guild emoji becomes that emoji's markup (<:name:id>,
-// <a:name:id> when animated); a name the guild does not hold
-// stays exactly as typed, and markup already written out passes
-// through untouched. The transcript log keeps the typed words;
-// only what is sent is resolved. Pure: tests drive this.
-function resolveEmojiShortcodes(text, emojis) {
-  if (typeof text !== 'string' || !text) return text;
-  const byName = new Map();
-  for (const e of emojis || []) {
-    if (e && e.name && e.id) byName.set(String(e.name), e);
-  }
-  if (!byName.size) return text;
-  // Split out markup already written in full so its inner
-  // :name: is never mistaken for a fresh shortcode.
-  return text.split(/(<a?:[A-Za-z0-9_]+:\d+>)/g).map((part, i) => {
-    if (i % 2 === 1) return part;
-    return part.replace(/:([A-Za-z0-9_]{2,32}):/g, (whole, name) => {
-      const e = byName.get(name);
-      return e ? `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>` : whole;
-    });
-  }).join('');
-}
-
-// The same swap, reading the emoji set off a guild object (its
-// cache is the guild's standing set). No guild, no swap.
-function resolveGuildEmojis(text, guild) {
-  try {
-    const cache = guild && guild.emojis && guild.emojis.cache;
-    if (!cache || !cache.size) return text;
-    return resolveEmojiShortcodes(text, [...cache.values()]);
-  } catch { return text; }
-}
-
 // Text for a message whose own content relays as empty: a forwarded
 // message (its words live in the message snapshot, not in content),
 // a sticker, or a poll. Returns '' when the message carries nothing
@@ -1116,10 +1077,8 @@ async function openConversationInner(client, user, openedBy, opts = {}) {
 // as well as in the embed, like a normal DM.
 async function relayToUser(client, userId, text, { attachments } = {}) {
   const user = await client.users.fetch(userId);
-  const guild = client.guilds && client.guilds.cache
-    ? client.guilds.cache.get(config.guildId) : null;
   const payload = buildStaffDmPayload({
-    text: resolveGuildEmojis(text, guild),
+    text,
     attachments,
   });
   const files = (attachments || []).map((a) => a && a.url).filter(Boolean);
@@ -1291,7 +1250,7 @@ async function replaceWithStaffEmbed(message) {
       staffName: message.author.username,
       staffAvatar: typeof message.author.displayAvatarURL === 'function'
         ? message.author.displayAvatarURL() : undefined,
-      text: resolveGuildEmojis(message.content, message.guild),
+      text: message.content,
       attachments: mirrored,
     });
     // The re-uploaded files ride under the card; their
@@ -2333,8 +2292,6 @@ module.exports = {
   commands,
   shouldRelayThreadMessage,
   relayText,
-  resolveEmojiShortcodes,
-  resolveGuildEmojis,
   threadNameFor,
   conversationForThread,
   modmailLogChannelId,
