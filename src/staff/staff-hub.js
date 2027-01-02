@@ -191,6 +191,7 @@ function buildModel({ queueRows, now }) {
     (a, b) => QUEUE_ORDER.indexOf(a.key) - QUEUE_ORDER.indexOf(b.key),
   );
   const queueEntries = [];
+  const plainEntries = [];
   for (const row of orderedRows) {
     if (!row.available) {
       queueEntries.push({ name: row.name, countText: 'Count Unavailable' });
@@ -203,7 +204,10 @@ function buildModel({ queueRows, now }) {
       // or START HERE.
       // plain marks it a door, not a queue: the card draws it
       // without the all-clear tick (hub cards pass, Dec 27, 2026).
-      queueEntries.push({ name: row.name, countText: row.plainText, calm: true, plain: true });
+      // The doors stand in their own Panels section, boxed with
+      // dividers like the staff panels draw their rows (Jan 2,
+      // 2027, owner order), apart from the queues above them.
+      plainEntries.push({ name: row.name, countText: row.plainText, calm: true, plain: true });
       continue;
     }
     if (row.standing) {
@@ -270,6 +274,9 @@ function buildModel({ queueRows, now }) {
     startHere,
     sections: [
       { title: 'Needs Attention', groups: [{ label: null, entries: queueEntries }] },
+      ...(plainEntries.length
+        ? [{ title: 'Panels', joined: true, groups: [{ label: null, entries: plainEntries }] }]
+        : []),
     ],
     queueRows: orderedRows,
   };

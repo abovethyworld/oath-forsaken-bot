@@ -5293,8 +5293,9 @@ def _hub_entry(draw, x, y, w, e, lines, img=None):
         side_lines, _h = _calm_layout(draw, e, w)
         if lead:
             _h += HUB_LEAD_H
-        draw.rounded_rectangle([x, y, x + w, y + _h], radius=8,
-                               fill=fill, outline=edge, width=ew)
+        if not e.get("_joined"):
+            draw.rounded_rectangle([x, y, x + w, y + _h], radius=8,
+                                   fill=fill, outline=edge, width=ew)
         y0 = y
         if lead:
             _hub_lead_band(draw, x, y, w)
@@ -5322,7 +5323,9 @@ def _hub_entry(draw, x, y, w, e, lines, img=None):
         for ln in side_lines:
             draw.text((name_x, ly), ln, font=_hub_detail_font(), fill=DIM)
             ly += 32
-        return y0 + _h + 10
+        # A joined row shares its group's frame (drawn by the
+        # caller) and stacks with no gap of its own.
+        return y0 + _h if e.get("_joined") else y0 + _h + 10
     name_f = _sans(HUB_NAME, True)
     detail_f = _hub_detail_font()
     _, h = _hub_entry_h(draw, e, w)

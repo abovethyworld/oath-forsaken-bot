@@ -588,18 +588,26 @@ async function runTests() {
     const model = hub.buildModel({ queueRows: rows, now: NOW });
     const entries = model.sections[0].groups[0].entries;
     assert.deepStrictEqual(entries.map((e) => e.name),
-      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail', 'Mod And Notes', 'Staff Controls', 'Bounty Controls'],
-      'the card rows stand in the one surface order, Mod and Notes, Staff Controls and Bounty Controls included');
+      ['Applications', 'CC Rank Checklist', 'Reminders', 'Gone Quiet', 'WOM Sync', 'Modmail'],
+      'the queue rows stand in the one surface order');
+    assert.strictEqual(model.sections.length, 2, 'the doors stand in a second section of their own');
+    const panelSec = model.sections[1];
+    assert.strictEqual(panelSec.title, 'Panels', 'the doors section is named for what it holds');
+    assert.strictEqual(panelSec.joined, true, 'the doors section draws joined: one frame, dividers between the rows');
+    const doorEntries = panelSec.groups[0].entries;
+    assert.deepStrictEqual(doorEntries.map((e) => e.name),
+      ['Mod And Notes', 'Staff Controls', 'Bounty Controls'],
+      'the door rows keep the surface order inside their section');
     assert.deepStrictEqual(hub.QUEUE_ORDER,
       ['applications', 'checklist', 'reminders', 'gonequiet', 'wom', 'modmail', 'modnotes', 'controls', 'bountycontrols'],
       'the one ordered list of surfaces');
-    const notesEntry = entries.find((e) => e.name === 'Mod And Notes');
+    const notesEntry = doorEntries.find((e) => e.name === 'Mod And Notes');
     assert.deepStrictEqual(notesEntry, { name: 'Mod And Notes', countText: 'Member Notes', calm: true, plain: true },
       'the Mod and Notes row stands plain, no number on it');
-    const controlsEntry = entries.find((e) => e.name === 'Staff Controls');
+    const controlsEntry = doorEntries.find((e) => e.name === 'Staff Controls');
     assert.deepStrictEqual(controlsEntry, { name: 'Staff Controls', countText: 'Staff Commands', calm: true, plain: true },
       'the Staff Controls row carries no count, only the panel lead as its plain line');
-    const bountyEntry = entries.find((e) => e.name === 'Bounty Controls');
+    const bountyEntry = doorEntries.find((e) => e.name === 'Bounty Controls');
     assert.deepStrictEqual(bountyEntry, { name: 'Bounty Controls', countText: 'Post And Run Bounties', calm: true, plain: true },
       'the Bounty Controls row carries no count, only the owner line as its plain text');
     assert.strictEqual(model.total, 13, 'the standing count and the plain rows never feed the total');
